@@ -374,6 +374,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 
 @media (max-width: 400px) {
   .phases li:not(.active) .ph-name { display: none; }
+  .phases li.active { flex: 0 0 auto; }
+  .phases li:not(.active) { flex: 1 1 0; }
   .phases li:not(:last-child)::after { margin: 0 .15rem; }
 }
 @media (pointer: coarse) {

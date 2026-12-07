@@ -396,7 +396,7 @@ function updateChip() {
   chip.hidden = false;
   chip.classList.toggle('busy', loading || !!gen);
   const info = engine?.info || {};
-  const text = loading ? `Loading ${modelName(source)}…`
+  const text = loading ? `Loading ${modelName(source).replace(/-Q8_0$/i, '')}…`
     : [modelName(source).replace(/-Q8_0$/i, ''), info.threads ? `${info.threads} thread${info.threads > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
   chip.replaceChildren(el('span', { class: 'led', 'aria-hidden': 'true' }), el('span', { text }), el('span', { class: 'sr-only', text: ' — details' }));
   chip.title = 'Model and system details';
