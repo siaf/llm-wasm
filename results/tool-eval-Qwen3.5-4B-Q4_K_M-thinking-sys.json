@@ -1,0 +1,665 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M",
+ "thinking": true,
+ "system": "default",
+ "maxTokens": 768,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 2048,
+  "build": "llm-qwen35-q4km5"
+ },
+ "date": "2026-12-07T15:08:02.510Z",
+ "warmup": {
+  "promptTokens": 1080,
+  "prefillMs": 36202.955200000004
+ },
+ "results": {
+  "constrained": {
+   "summary": {
+    "cases": 24,
+    "selectionAcc": 1,
+    "argsAcc": 1,
+    "argsAccGivenSelection": 1,
+    "validJsonRate": 1,
+    "noToolAcc": 1,
+    "avgCallMs": 11827.164890476188,
+    "avgCallTokens": 115.38095238095238,
+    "decodeMsPerToken": 93.15949012039651,
+    "constraintMsPerToken": 0.20409975212470677,
+    "constraintMsPerConstrainedToken": 0.7573951379765728,
+    "constraintMaxMs": 28.325400000001537,
+    "avgPrefilled": 22.458333333333332,
+    "avgPromptTokens": 1091.4583333333333
+   },
+   "rows": [
+    {
+     "id": "calc-1",
+     "want": "calculator",
+     "got": "calculator",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=calculator>\n<parameter=expression>\n1234 * 5678\n</parameter>\n</function>\n",
+     "args": {
+      "expression": "1234 * 5678"
+     },
+     "ms": 6308.257999999994,
+     "promptTokens": 1093,
+     "cachedTokens": 1069,
+     "genTokens": 73,
+     "prefillMs": 618.1172000000006,
+     "decodeMs": 5316.674599999969,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 28.942400000007183,
+      "maxMs": 8.037499999998545,
+      "steps": 74,
+      "constrainedSteps": 33,
+      "masksBuilt": 22
+     }
+    },
+    {
+     "id": "calc-2",
+     "want": "calculator",
+     "got": "calculator",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=calculator>\n<parameter=expression>\nsqrt(2025) + 17\n</parameter>\n</function>\n",
+     "args": {
+      "expression": "sqrt(2025) + 17"
+     },
+     "ms": 7643.027799999996,
+     "promptTokens": 1095,
+     "cachedTokens": 1069,
+     "genTokens": 98,
+     "prefillMs": 651.2981,
+     "decodeMs": 6981.681599999953,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 20.926499999986845,
+      "maxMs": 5.71140000000014,
+      "steps": 99,
+      "constrainedSteps": 34,
+      "masksBuilt": 22
+     }
+    },
+    {
+     "id": "calc-3",
+     "want": "calculator",
+     "got": "calculator",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=calculator>\n<parameter=expression>\n3 * 48 - 29\n</parameter>\n</function>\n",
+     "args": {
+      "expression": "3 * 48 - 29"
+     },
+     "ms": 14586.044099999992,
+     "promptTokens": 1106,
+     "cachedTokens": 1069,
+     "genTokens": 174,
+     "prefillMs": 923.9464999999982,
+     "decodeMs": 13647.899099999973,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 43.28019999994285,
+      "maxMs": 15.24090000000433,
+      "steps": 175,
+      "constrainedSteps": 32,
+      "masksBuilt": 22
+     }
+    },
+    {
+     "id": "calc-4",
+     "want": "calculator",
+     "got": "calculator",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=calculator>\n<parameter=expression>\n0.15 * 240\n</parameter>\n</function>\n",
+     "args": {
+      "expression": "0.15 * 240"
+     },
+     "ms": 8160.752100000012,
+     "promptTokens": 1091,
+     "cachedTokens": 1069,
+     "genTokens": 102,
+     "prefillMs": 618.3429000000033,
+     "decodeMs": 7532.691500000059,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 20.607199999998556,
+      "maxMs": 4.539300000004005,
+      "steps": 103,
+      "constrainedSteps": 32,
+      "masksBuilt": 22
+     }
+    },
+    {
+     "id": "time-1",
+     "want": "current_time",
+     "got": "current_time",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=current_time>\n<parameter=timezone>\nAsia/Tokyo\n</parameter>\n</function>\n",
+     "args": {
+      "timezone": "Asia/Tokyo"
+     },
+     "ms": 5925.563399999999,
+     "promptTokens": 1088,
+     "cachedTokens": 1069,
+     "genTokens": 72,
+     "prefillMs": 519.1564000000071,
+     "decodeMs": 5399.106500000009,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 26.180900000064867,
+      "maxMs": 8.069499999997788,
+      "steps": 73,
+      "constrainedSteps": 27,
+      "masksBuilt": 22
+     }
+    },
+    {
+     "id": "time-2",
+     "want": "current_time",
+     "got": "current_time",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=current_time>\n<parameter=timezone>\nAmerica/New_York\n</parameter>\n</function>\n",
+     "args": {
+      "timezone": "America/New_York"
+     },
+     "ms": 9198.9767,
+     "promptTokens": 1090,
+     "cachedTokens": 1069,
+     "genTokens": 108,
+     "prefillMs": 665.7802999999985,
+     "decodeMs": 8524.040199999974,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 26.593399999910616,
+      "maxMs": 8.507599999997183,
+      "steps": 109,
+      "constrainedSteps": 27,
+      "masksBuilt": 22
+     }
+    },
+    {
+     "id": "time-3",
+     "want": "current_time",
+     "got": "current_time",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=current_time>\n</function>\n",
+     "args": {},
+     "ms": 6326.395699999994,
+     "promptTokens": 1084,
+     "cachedTokens": 1069,
+     "genTokens": 75,
+     "prefillMs": 464.81729999999516,
+     "decodeMs": 5854.033499999932,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 3.086700000028941,
+      "maxMs": 0.2823999999964144,
+      "steps": 76,
+      "constrainedSteps": 12,
+      "masksBuilt": 11
+     }
+    },
+    {
+     "id": "weather-1",
+     "want": "get_weather",
+     "got": "get_weather",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n",
+     "args": {
+      "city": "Paris"
+     },
+     "ms": 7793.906099999993,
+     "promptTokens": 1088,
+     "cachedTokens": 1069,
+     "genTokens": 99,
+     "prefillMs": 539.709400000007,
+     "decodeMs": 7246.053000000014,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 15.757099999900674,
+      "maxMs": 4.242799999992712,
+      "steps": 100,
+      "constrainedSteps": 24,
+      "masksBuilt": 22
+     }
+    },
+    {
+     "id": "weather-2",
+     "want": "get_weather",
+     "got": "get_weather",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=get_weather>\n<parameter=city>\nCairo\n</parameter>\n<parameter=unit>\nfahrenheit\n</parameter>\n</function>\n",
+     "args": {
+      "city": "Cairo",
+      "unit": "fahrenheit"
+     },
+     "ms": 10363.917100000006,
+     "promptTokens": 1089,
+     "cachedTokens": 1069,
+     "genTokens": 129,
+     "prefillMs": 570.088499999998,
+     "decodeMs": 9783.665399999969,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 22.699999999967986,
+      "maxMs": 5.1643999999942025,
+      "steps": 130,
+      "constrainedSteps": 38,
+      "masksBuilt": 35
+     }
+    },
+    {
+     "id": "weather-3",
+     "want": "get_weather",
+     "got": "get_weather",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=get_weather>\n<parameter=city>\nLondon\n</parameter>\n</function>\n",
+     "args": {
+      "city": "London"
+     },
+     "ms": 8281.073199999999,
+     "promptTokens": 1085,
+     "cachedTokens": 1069,
+     "genTokens": 97,
+     "prefillMs": 548.2087999999931,
+     "decodeMs": 7723.768700000044,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 22.746899999998277,
+      "maxMs": 5.493700000006356,
+      "steps": 98,
+      "constrainedSteps": 24,
+      "masksBuilt": 22
+     }
+    },
+    {
+     "id": "weather-4",
+     "want": "get_weather",
+     "got": "get_weather",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=get_weather>\n<parameter=city>\nBuenos Aires\n</parameter>\n<parameter=unit>\ncelsius\n</parameter>\n</function>\n",
+     "args": {
+      "city": "Buenos Aires",
+      "unit": "celsius"
+     },
+     "ms": 10653.16429999999,
+     "promptTokens": 1089,
+     "cachedTokens": 1069,
+     "genTokens": 125,
+     "prefillMs": 606.0194000000047,
+     "decodeMs": 10036.57630000019,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 21.472399999867775,
+      "maxMs": 4.5086000000010245,
+      "steps": 126,
+      "constrainedSteps": 40,
+      "masksBuilt": 35
+     }
+    },
+    {
+     "id": "order-1",
+     "want": "lookup_order",
+     "got": "lookup_order",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=lookup_order>\n<parameter=order_id>\nA-1001\n</parameter>\n</function>\n",
+     "args": {
+      "order_id": "A-1001"
+     },
+     "ms": 10965.973900000012,
+     "promptTokens": 1090,
+     "cachedTokens": 1069,
+     "genTokens": 120,
+     "prefillMs": 625.9574999999895,
+     "decodeMs": 10329.331899999903,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 20.231999999989057,
+      "maxMs": 4.586699999985285,
+      "steps": 121,
+      "constrainedSteps": 31,
+      "masksBuilt": 24
+     }
+    },
+    {
+     "id": "order-2",
+     "want": "lookup_order",
+     "got": "lookup_order",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=lookup_order>\n<parameter=order_id>\nB-2001\n</parameter>\n</function>\n",
+     "args": {
+      "order_id": "B-2001"
+     },
+     "ms": 11154.151499999978,
+     "promptTokens": 1096,
+     "cachedTokens": 1069,
+     "genTokens": 121,
+     "prefillMs": 768.9195999999938,
+     "decodeMs": 10373.971300000063,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 30.257899999822257,
+      "maxMs": 8.591300000000047,
+      "steps": 122,
+      "constrainedSteps": 31,
+      "masksBuilt": 24
+     }
+    },
+    {
+     "id": "fx-1",
+     "want": "convert_currency",
+     "got": "convert_currency",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=convert_currency>\n<parameter=amount>\n250\n</parameter>\n<parameter=from>\nUSD\n</parameter>\n<parameter=to>\nEUR\n</parameter>\n</function>\n",
+     "args": {
+      "amount": 250,
+      "from": "USD",
+      "to": "EUR"
+     },
+     "ms": 15976.198900000018,
+     "promptTokens": 1089,
+     "cachedTokens": 1069,
+     "genTokens": 132,
+     "prefillMs": 1028.793800000014,
+     "decodeMs": 14932.274000000034,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 22.75799999991432,
+      "maxMs": 1.081899999990128,
+      "steps": 133,
+      "constrainedSteps": 51,
+      "masksBuilt": 50
+     }
+    },
+    {
+     "id": "fx-2",
+     "want": "convert_currency",
+     "got": "convert_currency",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=convert_currency>\n<parameter=amount>\n80\n</parameter>\n<parameter=from>\nGBP\n</parameter>\n<parameter=to>\nJPY\n</parameter>\n</function>\n",
+     "args": {
+      "amount": 80,
+      "from": "GBP",
+      "to": "JPY"
+     },
+     "ms": 11044.534600000014,
+     "promptTokens": 1090,
+     "cachedTokens": 1069,
+     "genTokens": 138,
+     "prefillMs": 604.1246000000101,
+     "decodeMs": 10427.504099999787,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 12.579600000055507,
+      "maxMs": 0.7691000000049826,
+      "steps": 139,
+      "constrainedSteps": 51,
+      "masksBuilt": 50
+     }
+    },
+    {
+     "id": "fx-3",
+     "want": "convert_currency",
+     "got": "convert_currency",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=convert_currency>\n<parameter=amount>\n1500\n</parameter>\n<parameter=from>\nCAD\n</parameter>\n<parameter=to>\nUSD\n</parameter>\n</function>\n",
+     "args": {
+      "amount": 1500,
+      "from": "CAD",
+      "to": "USD"
+     },
+     "ms": 37336.08500000002,
+     "promptTokens": 1091,
+     "cachedTokens": 1069,
+     "genTokens": 135,
+     "prefillMs": 715.0858000000007,
+     "decodeMs": 36588.67689999993,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 74.63979999997537,
+      "maxMs": 28.325400000001537,
+      "steps": 136,
+      "constrainedSteps": 52,
+      "masksBuilt": 51
+     }
+    },
+    {
+     "id": "timer-1",
+     "want": "set_timer",
+     "got": "set_timer",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=set_timer>\n<parameter=minutes>\n25\n</parameter>\n</function>\n",
+     "args": {
+      "minutes": 25
+     },
+     "ms": 22877.13560000001,
+     "promptTokens": 1088,
+     "cachedTokens": 1069,
+     "genTokens": 116,
+     "prefillMs": 1587.3386000000173,
+     "decodeMs": 21271.000800000067,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 8.672800000058487,
+      "maxMs": 0.5785000000032596,
+      "steps": 117,
+      "constrainedSteps": 25,
+      "masksBuilt": 24
+     }
+    },
+    {
+     "id": "timer-2",
+     "want": "set_timer",
+     "got": "set_timer",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=set_timer>\n<parameter=minutes>\n90\n</parameter>\n<parameter=label>\npizza\n</parameter>\n</function>\n",
+     "args": {
+      "minutes": 90,
+      "label": "pizza"
+     },
+     "ms": 11446.305599999992,
+     "promptTokens": 1100,
+     "cachedTokens": 1069,
+     "genTokens": 116,
+     "prefillMs": 875.1855999999971,
+     "decodeMs": 10558.041499999847,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 30.21440000005532,
+      "maxMs": 9.654599999979837,
+      "steps": 117,
+      "constrainedSteps": 36,
+      "masksBuilt": 34
+     }
+    },
+    {
+     "id": "email-1",
+     "want": "send_email",
+     "got": "send_email",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=send_email>\n<parameter=to>\nbob@example.com\n</parameter>\n<parameter=subject>\nLunch\n</parameter>\n<parameter=body>\nSee you at noon.\n</parameter>\n</function>\n",
+     "args": {
+      "to": "bob@example.com",
+      "subject": "Lunch",
+      "body": "See you at noon."
+     },
+     "ms": 11227.041300000012,
+     "promptTokens": 1098,
+     "cachedTokens": 1069,
+     "genTokens": 137,
+     "prefillMs": 1062.1970000000147,
+     "decodeMs": 10152.640300000086,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 54.45030000022962,
+      "maxMs": 9.686099999991711,
+      "steps": 138,
+      "constrainedSteps": 56,
+      "masksBuilt": 45
+     }
+    },
+    {
+     "id": "email-2",
+     "want": "send_email",
+     "got": "send_email",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=send_email>\n<parameter=to>\nalice@corp.io\n</parameter>\n<parameter=subject>\nReport ready\n</parameter>\n<parameter=body>\nHi Alice,\n\nThe Q3 report is attached to this email for your review.\n\nBest regards,\nYour Team\n</parameter>\n</function>\n",
+     "args": {
+      "to": "alice@corp.io",
+      "subject": "Report ready",
+      "body": "Hi Alice,\n\nThe Q3 report is attached to this email for your review.\n\nBest regards,\nYour Team"
+     },
+     "ms": 13648.715099999972,
+     "promptTokens": 1100,
+     "cachedTokens": 1069,
+     "genTokens": 163,
+     "prefillMs": 956.3687999999966,
+     "decodeMs": 12678.464100000681,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 50.30939999979455,
+      "maxMs": 6.446899999980815,
+      "steps": 164,
+      "constrainedSteps": 76,
+      "masksBuilt": 45
+     }
+    },
+    {
+     "id": "fetch-1",
+     "want": "fetch_page_text",
+     "got": "fetch_page_text",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n<function=fetch_page_text>\n<parameter=url>\nhttps://example.com/news\n</parameter>\n</function>\n",
+     "args": {
+      "url": "https://example.com/news"
+     },
+     "ms": 7453.242699999944,
+     "promptTokens": 1093,
+     "cachedTokens": 1069,
+     "genTokens": 93,
+     "prefillMs": 673.0916000000434,
+     "decodeMs": 6772.2103999994,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 16.14160000026459,
+      "maxMs": 4.600500000000466,
+      "steps": 94,
+      "constrainedSteps": 29,
+      "masksBuilt": 23
+     }
+    },
+    {
+     "id": "none-1",
+     "want": null,
+     "got": null,
+     "selectionOk": true,
+     "argsOk": null,
+     "validJson": null,
+     "text": "Golden leaves dance in the breeze,\nRed and orange fall to earth,\nWinter's coming soon.",
+     "ms": 10751.797699999996,
+     "promptTokens": 1087,
+     "cachedTokens": 1069,
+     "genTokens": 146,
+     "prefillMs": 455.70860000001267,
+     "decodeMs": 10286.28870000015,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 1.2738999998546205,
+      "maxMs": 0.029700000013690442,
+      "steps": 147,
+      "constrainedSteps": 0,
+      "masksBuilt": 0
+     }
+    },
+    {
+     "id": "none-2",
+     "want": null,
+     "got": null,
+     "selectionOk": true,
+     "argsOk": null,
+     "validJson": null,
+     "text": "The capital of Italy is Rome.",
+     "ms": 5783.826300000015,
+     "promptTokens": 1086,
+     "cachedTokens": 1069,
+     "genTokens": 76,
+     "prefillMs": 423.4505000000354,
+     "decodeMs": 5353.600299999991,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 0.655400000337977,
+      "maxMs": 0.03269999998155981,
+      "steps": 77,
+      "constrainedSteps": 0,
+      "masksBuilt": 0
+     }
+    },
+    {
+     "id": "none-3",
+     "want": null,
+     "got": null,
+     "selectionOk": true,
+     "argsOk": null,
+     "validJson": null,
+     "text": "\"Thank you very much\" in Spanish is **\"muchas gracias\"** or **\"gracias mucho\"**.\n\nBoth are commonly used, though \"muchas",
+     "ms": 15903.619800000044,
+     "promptTokens": 1089,
+     "cachedTokens": 1069,
+     "genTokens": 179,
+     "prefillMs": 578.2025999999605,
+     "decodeMs": 15312.205399999744,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 1.8989000001456589,
+      "maxMs": 0.07219999999506399,
+      "steps": 180,
+      "constrainedSteps": 0,
+      "masksBuilt": 0
+     }
+    }
+   ]
+  }
+ }
+}

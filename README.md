@@ -28,6 +28,9 @@ Q8_0 files, **31.7 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 
   full attention) on both backends — DeltaNet kernels in WAT and WGSL, Q5_K, recurrent-state
   checkpoints for multi-turn reuse; 12 KiB of KV cache per token instead of 112 KiB — see
   [Qwen3.5 (M5)](#qwen35-m5).
+- M5: **Qwen3.5 tool calling** (the XML-style `<function=…><parameter=…>` calls: template, streaming
+  parser, schema-constrained decoding) and **Qwen3.5-2B / 4B** (Q4_K_M) — Qwen3.5-4B calls the right
+  tool with the right arguments on all 24 eval prompts — see [Qwen3.5 tool calls](#qwen35-xml-tool-calls).
 
 Parked ideas for later (not implemented): [docs/future-ideas.md](docs/future-ideas.md).
 
@@ -176,9 +179,10 @@ prompts as token ids, and `logitsProcessor`.
 `role: 'tool'` messages are grouped into one user turn of `<tool_response>` blocks. The output
 matches HF `apply_chat_template` byte for byte, and the token ids match too (fixtures in
 `test/fixtures/tools-template-cases.json`). `formatChat(messages, {tools, enableThinking,
-addGenerationPrompt})`. Tools may be registry tools, MCP tools (`inputSchema`) or OpenAI-style
+addGenerationPrompt, template})`. Tools may be registry tools, MCP tools (`inputSchema`) or OpenAI-style
 definitions. `<tool_call>` (151657) and `</tool_call>` (151658) are single tokens in Qwen3's
-vocabulary.
+vocabulary. Qwen3.5 models use their own format (`template: 'qwen35'`, picked automatically by the
+agent): see [Qwen3.5 tool calls](#qwen35-xml-tool-calls).
 
 **Agent loop** (`src/js/agent.js`):
 ```js
@@ -191,6 +195,7 @@ for await (const ev of runAgent(engine, messagesOrString, {
   maxSteps: 4,           // generations per run (tool rounds + final answer)
   constrained: true,     // schema-constrained decoding inside <tool_call>
   toolChoice: 'auto',    // 'auto' | 'none' | 'required' | {name} (first step; forcing assumes thinking off)
+  template,              // 'qwen3' (JSON calls) | 'qwen35' (XML calls); default from engine.info.config.arch
   enableThinking: false, maxTokens: 512, toolTimeoutMs: 30000, signal, onEvent,
   systemPrompt: TOOL_SYSTEM_PROMPT, // optional; prepended only if there is no system message
   maxResultChars: 8000,  // longer tool results are cut (with a "[truncated: N more characters]" note)
@@ -383,6 +388,166 @@ on, adds the MCP server through the Tools panel (a cross-origin call from the pa
 - Tool results longer than `maxResultChars` (8,000) are truncated; the UI shows at most 4,000
   characters per result card.
 - MCP: no stdio (needs a bridge), no OAuth, CORS required in browsers (see above).
+
+### Qwen3.5 XML tool calls
+
+Qwen3.5's GGUF template (the Qwen3-Coder format; llama.cpp parses it with its `qwen3-coder` parser)
+lists the tools with different instructions and has the model write XML-style calls:
+
+```
+<|im_start|>system
+# Tools
+
+You have access to the following functions:
+
+<tools>
+{"type": "function", "function": {"name": "get_weather", "description": …, "parameters": {…}}}
+</tools>
+
+If you choose to call a function ONLY reply in the following format with NO suffix:
+… (example call, then an <IMPORTANT> reminder: required parameters, reasoning only BEFORE the call)
+
+<the system prompt, if any><|im_end|>
+<|im_start|>user
+What is the weather in Tokyo?<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+<tool_call>
+<function=get_weather>
+<parameter=city>
+Tokyo
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+{"city": "Tokyo", "temp_c": 22}
+</tool_response><|im_end|>
+```
+
+- **Template**: `formatChat(messages, {tools, template: 'qwen35'})` writes the tools header (the
+  system prompt goes after it) and leaves the conversation to the core Qwen3.5 port (assistant turns
+  after the last user query keep a `<think>` block; contents and tool responses are trimmed; thinking
+  is off unless enabled). Parameter values: strings raw, objects / arrays as `tojson` (`[1, "a"]`),
+  numbers / booleans as text (`3`, `true`). It matches HF `apply_chat_template` (transformers.js,
+  `Qwen/Qwen3.5-0.8B`) on 8 cases — single and parallel calls, two tool rounds, multi-line and typed
+  values, thinking on and off, system prompts — in text and token ids
+  (`test/fixtures/tools-template-cases-qwen35.json`, `node scripts/tools-template-oracle.mjs qwen35`).
+  This also fixed the core template, which wrote array / object values without the spaces. Outside
+  the oracle: a `null` value renders as `null` (HF's Jinja raises), and string `arguments` are parsed
+  as JSON (the Jinja template would render no parameters).
+- **Parser** (`tool-parser.js`: the same streaming parser and events; the call body decides the
+  format): `<function=NAME>`, then `<parameter=K>` blocks. A value ends at the first `\n</parameter>\n`
+  (as llama.cpp reads it). Missing newlines, a missing `</function>` and a cut-off value are tolerated.
+  Values are typed by the tool's schema, as llama.cpp does: string-only properties stay text (`007`
+  stays `"007"`). Other values are parsed as JSON when that yields an allowed type (`3`, `true`,
+  `[1, 2]`; Python `True` / `None` count as repaired); otherwise they stay text and fail the schema
+  check. `tool_call` events carry the arguments object; `raw` is the XML body. The UI card shows
+  `key: value` lines while a call streams.
+- **Constrained decoding** (`constrain/xml-tool-grammar.js`, on the same byte automaton, trie and mask
+  cache): after `<tool_call>` comes `\n<function=` + a tool name + `>\n`, then the parameters **in any
+  order**, as llama.cpp's grammar allows (the models do not always keep schema order). Each comes at
+  most once and unknown names are rejected; `</function>\n` is allowed only when every required
+  parameter is there, and then only `</tool_call>`. Values follow the property schema:
+  - strings: free text up to `\n</parameter>\n` (multi-line allowed). Once `\n</parameter>` is
+    written, the closing newline is forced; before that rule, Qwen3.5-2B (thinking) once wrote
+    `</parameter></function>` and looped inside the value;
+  - `enum` / `const`: one of the values;
+  - number / integer / boolean / null / array / object: canonical JSON (`tojson` formatting);
+  - unions that include string: free text;
+  - tools without declared properties take any `[A-Za-z0-9_.-]+` names.
+
+  Free text reuses the free-string fast path: only the 2,774 tokens (1.1%) that contain a control
+  byte, `"` or `\` are simulated. Tests: accept / reject suites; trie masks equal brute force on a fake
+  and the real vocabulary; steered random walks always end in a schema-valid call that renders back
+  to exactly the generated text; the template's tokenization of 5 calls is never masked.
+- **Cost** (Qwen3.5 vocabulary: 248,044 tokens, a 591k-node trie built in 0.3–0.45 s): 0.31 ms/token
+  cold (template calls) and 0.21 ms warm (random walks) in the unit tests. In the eval it is 0.5–0.75
+  ms per constrained token, with a worst single step of 9–16 ms (a cold mask after a partial
+  `\n</par…` match scans the vocabulary once). That is 2–3% of a 0.8B decode step while inside a call,
+  under 1% for 4B, and 0.15–0.2 ms averaged over all tokens with thinking on. Call latency is the same
+  with and without the constraint, within noise. Per token this is about 2× Qwen3's cost: the
+  vocabulary is 1.6× larger and the structural tokens are finer (`<`, `function`, `=get`, …).
+- **Agent**: `runAgent` picks the format from `engine.info.config.arch` (or `template`). With thinking
+  on, the generation prompt opens the `<think>` block (as Qwen3.5's template does), so the reasoning
+  streams as thinking text. **Prefix reuse with a recurrent state** (`test/agent-real.test.js`,
+  Qwen3.5-0.8B Q8_0, MCP `get_weather` + calculator, 8 threads):
+
+| run | step | prompt | cached | prefilled | |
+|---|---|---|---|---|---|
+| "What is the weather in Tokyo right now?" (cold) | 1 | 593 | 0 | 593 | → `get_weather {"city": "Tokyo", "unit": "celsius"}` |
+| | 2 | 672 | 632 = 593 + 39 generated | **40** | the `<tool_response>` turn only: the live state continues |
+| follow-up "And in Paris?" on `done.messages` | 1 | 698 | 586 (before: 0) | 112 (before: 698) | from the checkpoint at the previous assistant turn |
+| | 2 | 775 | 736 | 39 | |
+| new conversation, another question | 1 | 602 | 572 (before: 0) | 30 (before: 602) | from the checkpoint at the end of the system / tools turn |
+
+Within a run, each prompt extends everything cached, so the live recurrent state simply continues.
+Across turns the template re-renders the history (earlier assistant turns lose their `<think>`
+blocks), so the state has to come from a checkpoint. With 4 LRU slots and 3 checkpoints per prefill, a
+2-step run evicted exactly the two that matter (cached 0, "before" above). The engine now pins both
+for the current prompt: the end of the system turn, and the start of the first assistant turn after
+the last user query.
+
+**Eval across models** (`npm run eval:tools -- --model … [--system default] [--thinking]`, the 24
+prompts above, greedy, wasm engine in Node with 8 threads, ctx 2048). Qwen3.5 uses the XML format and
+Qwen3 the JSON one. "valid" = parsed without repair and schema-valid, unconstrained → constrained.
+Selection and arguments were identical with and without the constraint in every run, so they are
+listed once. Latency and tok/s are unconstrained / constrained; they are noisy because another agent
+was benchmarking on the machine (the 0.8B Q8_0 decode measured 22.5 ms/token in a quieter re-run).
+`results/tool-eval-<model>[-thinking][-sys].json`:
+
+| model | thinking | sys | tool selection | args (all 21 tool cases) | args, right tool | valid calls | no-tool correct | avg call latency (tokens) | decode tok/s | constraint ms / constrained token |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Qwen3.5-0.8B Q8_0 | off | ✓ | 96% | 95% | 95% | 100% → 100% | 67% | 1.3 s / 1.3 s (40) | 36 / 36 | 0.75 (max 11) |
+| Qwen3.5-0.8B Q4_K_M | off | ✓ | 88% | 86% | 95% | 100% → 100% | 67% | 0.8 s / 0.9 s (40) | 59 / 56 | 0.65 (max 9) |
+| Qwen3.5-2B Q4_K_M | off | ✓ | 96% | **100%** | 100% | 100% → 100% | 67% | 2.0 s / 2.0 s (43) | 26 / 27 | 0.71 (max 14) |
+| **Qwen3.5-4B Q4_K_M** | off | ✓ | **100%** | **100%** | 100% | 100% → 100% | 100% | 3.7 s / 3.3 s (37) | 13 / 14 | 0.63 (max 11) |
+| Qwen3-1.7B Q4_K_M (baseline, JSON calls) | off | ✓ | 92% | 90% | 100% | 100% → 100% | 100% | 1.4 s / 1.6 s (28) | 26 / 23 | 0.34 (max 7) |
+| Qwen3.5-0.8B Q8_0 | off | – | 96% | 90% | 95% | 100% → 100% | 100% | 1.1 s / 1.1 s (39) | 43 / 41 | 0.64 (max 9) |
+| Qwen3.5-2B Q4_K_M | off | – | 96% | 90% | 95% | 95% → 95% | 100% | 1.9 s / 2.0 s (43) | 26 / 26 | 0.72 (max 13) |
+| Qwen3.5-4B Q4_K_M | off | – | 96% | 95% | 100% | 100% → 100% | 100% | 3.5 s / 3.8 s (37) | 13 / 13 | 0.74 (max 14) |
+| Qwen3-1.7B Q4_K_M | off | – | 79% | 76% | 100% | 100% → 100% | 100% | 1.3 s / 1.5 s (29) | 28 / 26 | 0.35 (max 4) |
+| Qwen3.5-0.8B Q8_0 | on | ✓ | 92% | 95% | 95% | 96% → **100%** | 33% | 2.8 s / 2.9 s (110) | 43 / 40 | 0.66 (max 14) |
+| Qwen3.5-2B Q4_K_M | on | ✓ | **100%** | **100%** | 100% | 100% → 100% | 100% | 4.9 s / 4.8 s (120) | 26 / 26 | 0.65 (max 14) |
+| Qwen3.5-4B Q4_K_M | on | ✓ | **100%** | **100%** | 100% | — → 100% | 100% | — / 11.8 s (115) | — / 11 | 0.76 (max 28) |
+
+- **Qwen3.5 decides much better whether to call a tool.** Qwen3.5-0.8B Q8_0 (96% / 95%) beats
+  Qwen3-1.7B Q4_K_M (92% / 90%) with fewer weight bytes (812 vs 1,107 MB), and Qwen3.5-2B gets every
+  argument right. Qwen3's typical miss — answering "Is it raining in London?" from memory — shows up
+  once (0.8B without the system prompt says it "cannot access external websites" instead of calling
+  `fetch_page_text`). Qwen3.5's misses mostly go the other way: it **over-calls** on the no-tool
+  prompts with the tool system prompt (a haiku request sent to `fetch_page_text` on Wikipedia,
+  "Thank you" in Spanish sent to the calculator). Without the system prompt, no-tool accuracy is 100%
+  and selection is unchanged for 0.8B, so Qwen3.5 does not need `TOOL_SYSTEM_PROMPT` the way Qwen3
+  does (Qwen3-1.7B: 79% without it). Qwen3.5-4B makes no mistakes with it.
+- Argument errors: "15% of 240" becomes `15 * 240` (0.8B); 0.8B Q4_K_M sent two weather questions to
+  `fetch_page_text`. Q4_K_M costs the 0.8B model 8 points of selection, for ~1.4× faster decode.
+- Thinking: about 3× the tokens per call. It brings 2B and 4B to 100% everywhere, but makes the 0.8B
+  over-call more (no-tool 33%). Unconstrained, 0.8B wrote `{"minutes": 1.5}` for an integer; the
+  constraint makes it `1`.
+- Every constrained call was schema-valid. The unconstrained Qwen3.5 calls were valid too (apart from
+  the 1.5-minute timer), so here the constraint is a guarantee rather than a fix. The 95% for 2B
+  without the system prompt is a call cut by the eval's 128-token cap after a long preamble.
+- Recommendation: Qwen3.5-2B Q4_K_M (100% args, ~2 s per call on wasm) or 4B when the device can hold
+  it (2.9 GiB of wasm memory at ctx 2048); Qwen3.5-0.8B for speed. All three beat Qwen3-1.7B.
+
+**Real-model tests**: `test/agent-real.test.js` runs both Qwen3-0.6B and Qwen3.5-0.8B (each skipped
+when not downloaded) through the MCP and add-tool runs and the prefix-reuse checks above.
+
+**Browser check, Qwen3.5-0.8B** (`node test/ui-tools-real.e2e.mjs --model Qwen3.5-0.8B-Q8_0.gguf`,
+headless Chromium, wasm, 4 threads; the MCP test server added through the Tools panel). All checks pass:
+- "What is 1234 * 5678?" → `calculator {"expression": "1234 * 5678"}` → "The result of 1234 * 5678 is
+  7,006,652." (2 steps, 60 tokens, 49 tok/s; step 2 prompt 824, 799 cached)
+- "What time is it right now in Tokyo?" → `current_time {"timezone": "Asia/Tokyo"}` → "…Tuesday, December
+  8, 2026 at 12:19:24 AM GMT+9."
+- "What is the weather in Tokyo right now?" → MCP `get_weather {"city": "Tokyo", "unit": "celsius"}` →
+  "…sunny with a temperature of 22°C and a humidity of 55%." (step 2: 1,067 of 1,107 tokens cached)
+- One MCP session for the whole chat. The tool-call cards stream `key: value` lines from the XML.
+
+![Qwen3.5-0.8B tool calls in the chat UI](docs/img/m5-qwen35-tools-chat.png)
 
 ## 4-bit weights (Q4_K_M, Q4_0, Q6_K)
 
@@ -758,8 +923,9 @@ dropped: RMSNorm fused into the matvec (each workgroup re-reducing x cost +0.9 m
 M5 step 1: **Qwen3.5-0.8B text inference** (GGUF arch `qwen35`, unsloth/Qwen3.5-0.8B-GGUF Q8_0 and
 Q4_K_M) on both backends. Qwen3.5 is a hybrid: of its 24 layers every 4th is full attention (6 layers,
 gated, 8 q / 2 kv heads of 256 dims, partial RoPE), the other 18 are **Gated DeltaNet** layers —
-linear attention with a fixed-size recurrent state instead of a KV cache. Vision (the mmproj file),
-the 2B / 4B models and 4-bit 4B come next; the design below is built to carry them (and M6).
+linear attention with a fixed-size recurrent state instead of a KV cache. Qwen3.5-2B and 4B (Q4_K_M) run
+on the same code ([below](#qwen35-2b-and-4b)); the design below is built to carry vision (the mmproj
+file) and M6.
 
 ```js
 const engine = await createEngine({ model: 'models/Qwen3.5-0.8B-Q8_0.gguf' });  // same API; arch from the GGUF
@@ -830,8 +996,8 @@ byte for byte against the JS layout spec. WebGPU uploads Q5_K super-blocks uncha
 vocabulary, special token ids from the GGUF; the Qwen3.5 chat template (contents trimmed, every
 assistant turn after the last user query keeps a `<think>` block, `<think>\n\n</think>\n\n` unless
 thinking is on). Both match the HF oracle (transformers.js, `Qwen/Qwen3.5-0.8B`) on 42 texts and 6
-chats (`test/fixtures/tokenizer-cases-qwen35.json`). Tool calling (`tools-template.js`, the agent's
-JSON tool-call grammar) is the Qwen3 format; Qwen3.5's XML-style tool calls are not wired up yet.
+chats (`test/fixtures/tokenizer-cases-qwen35.json`). Tool calling uses Qwen3.5's own XML-style format
+(template, parser, constrained decoding): see [Qwen3.5 tool calls](#qwen35-xml-tool-calls).
 
 **Correctness vs llama.cpp** (b13041, the same commit as the reference source):
 
@@ -919,19 +1085,60 @@ A 32K-token Qwen3.5 context costs less memory than a 4K-token Qwen3-0.6B one; 12
   tower needs LayerNorm with bias, GELU, bidirectional attention and the 2×2 patch merge — new
   kernels on the existing matmul / quant-dispatch machinery. The picker already lists mmproj files as
   "Vision — coming soon".
-- *2B / 4B*: same arch and code path; value heads may outnumber key heads (4B: 32 / 16) — the units
-  (key head j + value heads j, j + 16, …) and the GPU kernels already use llama.cpp's `h % n_k`
-  mapping. 4B at Q4_K_M is ~2.7 GB of weights: inside wasm32 (4 GiB) with a short context; states
-  ~50 MiB (the WebGPU state binding, 2 slots, stays under 128 MiB).
+- *2B / 4B* (done, [below](#qwen35-2b-and-4b)): same arch and code path; value heads may outnumber key
+  heads (4B: 32 / 16) — the units (key head j + value heads j, j + 16, …) and the GPU kernels already
+  use llama.cpp's `h % n_k` mapping. 4B at Q4_K_M is ~2.6 GiB of weights: inside wasm32 (4 GiB);
+  states 50 MiB (the WebGPU state binding, 2 slots, stays under 128 MiB).
 - *M6 (qwen4exp MoE + DeltaNet + sparse attention)*: the per-layer type field, the DeltaNet kernels
   (WAT + WGSL), the recurrent checkpoints in the engine, per-tensor quant dispatch (segments) and the
   arch dimension of the module composition (`ARCH_SETS`, `;;#if <arch>`) carry over unchanged; new:
   MoE routing / expert matmuls as another layer type, the IQ / UD quant kinds, and > 4 GB memory
   (multi-memory or WebGPU).
 
-**Known issues (Qwen3.5)**: tool calling uses the Qwen3 format (Qwen3.5's XML tool calls not wired up);
-no vision yet; prefill below llama.cpp CPU for Q4_K_M; MTP (multi-token prediction) heads are not used;
+**Known issues (Qwen3.5)**: no vision yet; prefill below llama.cpp CPU for Q4_K_M; MTP (multi-token prediction) heads are not used;
 checkpoints cost 19.3 MiB each (4 slots: 77 MiB of the memory plan).
+
+### Qwen3.5-2B and 4B
+
+The unsloth Qwen3.5-2B and 4B Q4_K_M files (the same Q4_K / Q5_K / Q6_K / Q8_0 mix as the 0.8B file, module
+`llm-qwen35-q4km5`) run with no engine changes:
+
+| model | layers (attention) | dim | q / kv heads | DeltaNet key / value heads | FFN | file | wasm memory, ctx 2048 / 4096 / 8192 | state (+ checkpoints) |
+|---|---|---:|---|---|---:|---:|---|---|
+| 0.8B | 24 (6) | 1024 | 8 / 2 | 16 / 16 | 3584 | 774 MiB (Q8_0) | — / 910 MiB / — | 19.3 MiB (+ 4 × 19.3) |
+| 2B | 24 (6) | 2048 | 8 / 2 | 16 / 16 | 6144 | 1,222 MiB | 1,435 / 1,460 / 1,446 MiB | 19.3 MiB (+ 4 × 19.3) |
+| 4B | 32 (8) | 2560 | 16 / 4 | 16 / **32** | 9216 | 2,614 MiB | 2,945 / 3,010 / 3,140 MiB | 50.3 MiB (+ 3 × 50.3) |
+
+- **4B fits wasm32**: 2.6 GiB of weights plus KV, state and checkpoints stay under the 4 GiB limit up to
+  ctx 8192 (3.1 GiB). In Chromium the renderer peaks at ~4.0 GiB while it loads (the File reads plus the
+  wasm memory). The 4B is the first model whose value heads outnumber its key heads (32 / 16). The
+  `h % n_k` mapping from M5 step 1 handled it unchanged.
+- **Greedy**: "The capital of France is" → " Paris.\nA. True\nB. False\n\n<think>…" (2B) and " Paris.\nA.
+  True\nB. False\nAnswer:\nA…" (4B): 24 / 24 tokens identical to `llama-completion --temp 0`. In the
+  speed run below, 64 / 64 tokens were identical across all four engines for 2B. For 4B, llm.wasm (both
+  backends) matches llama.cpp Vulkan for 64 / 64 tokens and llama.cpp CPU up to token 61.
+- **Perplexity** (Alice ch. I–II, n_ctx 512, 11 chunks; `results/quant-2026-12-07-qwen35-2b4b.md`):
+  2B 8.468 vs llama-perplexity 8.482 (−0.2%); 4B 1.932 vs 1.951 (−0.9%). The 4B has clearly memorized
+  this public-domain text. Both are within 1%, as for the 0.8B files.
+- **Speed** (`npm run bench:compare -- --models …2B…,…4B… --engines llmwasm,llmwasm-webgpu,llamacpp,llamacpp-vulkan
+  --threads auto --runs 3`, `results/compare-2026-12-07-qwen35-2b4b.md`; 128-token prompt, 128 greedy
+  tokens, median (min–max) of 3. Quick runs, and another agent was working on the machine):
+
+| model | engine | decode tok/s | prefill tok/s | TTFT ms | peak RSS MiB |
+|---|---|---:|---:|---:|---:|
+| 2B Q4_K_M | **llm.wasm WebGPU** | **41.8** (40.5–43.0) | 559 | 229 | 701 |
+| | llama.cpp Vulkan (native) | 47.6 (45.0–48.1) | 653 | 249 | 583 |
+| | **llm.wasm (CPU), auto** | **29.2** (27.4–32.1) | 197 | 652 | 2801 |
+| | llama.cpp CPU (native), auto (8) | 29.0 (27.3–29.5) | 327 | 405 | 1904 |
+| 4B Q4_K_M | **llm.wasm WebGPU** | **20.1** (18.2–20.8) | 230 | 558 | 749 |
+| | llama.cpp Vulkan (native) | 20.7 (20.0–20.8) | 330 | 439 | 690 |
+| | **llm.wasm (CPU), auto** | **14.8** (12.5–15.3) | 84 | 1520 | 4134 |
+| | llama.cpp CPU (native), auto (8) | 14.2 (12.3–14.4) | 144 | 936 | 4227 |
+
+  Decode matches native llama.cpp CPU on wasm (1.0–1.04×), and WebGPU reaches 0.88× (2B) and 0.97× (4B)
+  of llama.cpp Vulkan. Prefill is 0.6× llama.cpp CPU on wasm (as for the 0.8B Q4_K_M file: the Q5_K /
+  Q6_K matrices) and 0.7–0.86× Vulkan on WebGPU (no cooperative matrices). Tool calling with these models:
+  [eval](#qwen35-xml-tool-calls) (2B: 100% arguments; 4B: 100% on all 24 prompts).
 
 ## Build / test / bench
 

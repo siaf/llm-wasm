@@ -49,7 +49,16 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
      catalog entries. Greedy 32/32 vs llama.cpp (Q8_0), PPL within 0.1 % / 0.5 %. Results:
      `results/compare-2026-12-07-qwen35.md`, `results/regimes-2026-12-07-qwen35.json`, README "Qwen3.5 (M5)".
    - **Next: vision** (mmproj ViT encoder module, embedding injection at `<|image_pad|>`, per-token
-     M-RoPE rows), then 2B / 4B (download on approval), Qwen3.5 XML tool calls in the agent.
+     M-RoPE rows).
+   - ~~Qwen3.5 XML tool calls + 2B / 4B~~ — done (a40d2af, ab24e28, bfc4fd7, 64ae40d + docs commit): Qwen3.5
+     tools template (8 HF oracle cases, text + ids), XML call parser (schema-typed values), XML-call grammar
+     for constrained decoding (0.5–0.75 ms per constrained token on the 248k vocab), agent format by arch,
+     checkpoint pinning so follow-up turns / new conversations resume after tool runs, UI cards + Continue
+     with the model template. Eval (24 prompts, sys prompt, thinking off): 0.8B Q8_0 96% / 95%, 2B 96% / 100%,
+     4B 100% / 100% vs Qwen3-1.7B Q4_K_M 92% / 90%. 2B / 4B Q4_K_M load unchanged (4B: 2.9 GiB wasm memory at
+     ctx 2048), greedy = llama.cpp, PPL −0.2% / −0.9% vs llama-perplexity; decode wasm 29 / 15 tok/s, WebGPU
+     42 / 20 tok/s. Results: `results/tool-eval-*`, `results/quant-2026-12-07-qwen35-2b4b.md`,
+     `results/compare-2026-12-07-qwen35-2b4b.md`; README "Qwen3.5 XML tool calls", "Qwen3.5-2B and 4B".
 5. wasm multi-memory only for models > 4 GB.
 6. M6 large MoE models: primarily unsloth/Qwen4-35B-A3B-GGUF (arch qwen4exp: MoE ~3.8B active, Gated
    DeltaNet + Qwen Sparse Attention, n-gram embeddings, MTP) plus a few strong unsloth picks. Needs MoE
