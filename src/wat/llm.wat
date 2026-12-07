@@ -57,6 +57,7 @@
 ;;   matvec_q8_scalar / matvec_q8_simd / matvec_q8_relaxed / matvec_q8_relaxed_signed
 ;;     (q, s, xq, xs, y, cols, row_begin, row_end)
 ;;   kinds() -> bit mask of the matrix kinds this build has kernels for
+;;   kt: the kernel table (growable; multi-memory models append per-memory copies, see "matrix records")
 ;;   repack_q8_0 / repack_q4_0 / repack_q4_1 / repack_q4_k / repack_q6_k (src, rows, cols, q, s, tid, nt)
 ;;   barrier(ctl, nthreads)
 ;;   quantize_mt(x, xq, xs, n, tid, nthreads, ctl)    static block split + barrier
@@ -3594,7 +3595,8 @@
 
   (func $mm4_none (type $mmk) (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) unreachable)
 
-  (table 48 48 funcref)
+  ;; exported and growable: weight memories beyond memory 0 append a copy per memory (runtime.js addWeightMemories)
+  (table (export "kt") 48 funcref)
   (elem (i32.const 0) func
     $matvec_q8_scalar $matvec_q8_simd $matvec_q8_relaxed $matvec_q8_relaxed_signed $mm4_none $mm4_none $mm4_q8_relaxed $mm4_q8_relaxed_signed
     $mv_q4_0_scalar $mv_q4_0_simd $mv_q4_0_relaxed $mv_q4_0_relaxed $mm4_none $mm4_none $mm4_q4_0_relaxed $mm4_q4_0_relaxed
@@ -4788,6 +4790,10 @@
   ;; matrix; the last segment's end = the matrix's row count). A matrix whose parts share one quant
   ;; type is one segment; e.g. qkv = [Wq; Wk; Wv] with Wv in Q6_K and Wq, Wk in Q4_K is two.
   ;; Segment rows are multiples of 8. Kernel of a segment = table[kind*8 + variant] (see $range).
+  ;; Multi-memory (weights over one 4 GiB memory): a segment in weight memory m > 0 stores kind + m*K (K = the
+  ;; table's initial length / 8): JS appends one copy of the kernel table per weight memory to the exported table
+  ;; "kt", taken from an instance of dist/wmem.wasm (these kernels with their weight accesses in that memory;
+  ;; scripts/lib/wmem.mjs), so the same index math reaches them. Activations, records and the KV cache stay here.
   (func $mv (param $d i32) (param $m i32) (param $xq i32) (param $xs i32) (param $y i32) (param $rows i32) (param $cols i32)
     (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32)
     (call $matvec_mt (i32.load offset=36 (local.get $d)) (i32.const 0) (local.get $m) (local.get $xq) (local.get $xs) (local.get $y)

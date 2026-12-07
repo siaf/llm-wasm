@@ -48,10 +48,14 @@ const now = () => performance.now();
  *   later with engine.loadVision(mmproj). Chat messages may then contain {type: 'image', image} items (image:
  *   {width, height, data: RGB u8} or, in browsers, a Blob / ImageBitmap)
  * @param {{minTokens?: number, maxTokens?: number}} [o.vision]  image token budget (default 8..2116 tokens per image, as llama.cpp)
+ * @param {'auto'|number} [o.memories='auto']  wasm backend: 'auto' = one wasm memory, or - for models that don't fit
+ *   one 4 GiB wasm32 memory - the weights spread over extra memories (WebAssembly multi-memory); n = force n memories
+ *   (tests). info.memories / info.memorySizes report the layout
  */
 export async function createEngine({
   model, backend = 'auto', gpu = {}, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
   decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16, stateCheckpoints, mmproj, vision = {},
+  memories = 'auto',
 } = {}) {
   const tStart = now(), timings = {};
   const userProgress = onProgress;
@@ -95,20 +99,30 @@ export async function createEngine({
 
     // one memory, sized once for everything; shrink the context if it doesn't fit (unless ctxStrict). Models that
     // can take images (Qwen3.5) may grow it later by up to VISION_HEADROOM_MB for a vision projector (reserved
-    // address space only; dropped if the browser refuses the larger maximum)
-    let ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize, strict: ctxStrict, slots });
+    // address space only; dropped if the browser refuses the larger maximum). Models whose plan exceeds one wasm32
+    // memory (4 GiB) spread their weight matrices over extra memories (WebAssembly multi-memory; see planMemory and
+    // runtime.js addWeightMemories); memories: n forces n memories (tests).
+    const multi = features.multiMemory;
+    const memOpt = memories === 'auto' ? (multi ? 'auto' : 1) : Math.max(1, memories | 0);
+    if (memOpt !== 1 && !multi) throw Object.assign(new Error(`memories: ${memories} needs WebAssembly multi-memory, which this engine lacks`), { code: 'multi-memory' });
+    let ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize, strict: ctxStrict, slots, memories: memOpt });
     let headroom = cfg.arch === 'qwen35' && vision !== false ? VISION_HEADROOM_MB : 0;
+    let memPlan;
     onProgress({ phase: 'compile', loaded: 0, total: 1 });
     for (;;) {
-      const mb = Math.ceil(planMemory(cfg, { ctx: ctxLen, tmax, threads: poolSize, slots }).total / MiB) + 2;
+      memPlan = planMemory(cfg, { ctx: ctxLen, tmax, threads: poolSize, slots, memories: memOpt, reserve: headroom * MiB });
+      const mb = Math.ceil(memPlan.sizes[0] / MiB) + 2;
       try {
         rt = await createRuntime({ build: build ?? buildName, auto: !build, threads: poolSize, initialMB: mb, maxMB: Math.min(4095, mb + headroom), features, spin });
+        if (memPlan.sizes.length > 1) await rt.addWeightMemories(memPlan.sizes.slice(1));
         break;
       } catch (e) {
-        if (!(e instanceof RangeError)) throw e;
+        if (!(e instanceof RangeError) || e.code === 'multi-memory') throw e;
+        await rt?.close();
+        rt = null;
         if (headroom) { headroom = 0; continue; }
         if (ctxStrict || ctxLen <= 256) {
-          const err = memoryError(cfg, ctxLen, tmax, poolSize, (mb - 1) * MiB, slots);
+          const err = memoryError(cfg, ctxLen, tmax, poolSize, (mb - 1) * MiB, slots, memPlan.sizes.length > 1 ? memOpt : 1);
           err.message = `could not allocate ${mb} MiB of wasm memory (${e.message}); ${err.message}`;
           throw err;
         }
@@ -118,7 +132,7 @@ export async function createEngine({
     onProgress({ phase: 'compile', loaded: 1, total: 1 });
     Object.assign(timings, rt.timings); // compileMs, memoryMs, instantiateMs, workersMs
     t = now();
-    const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, slots, onProgress, signal });
+    const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, slots, assign: memPlan.assign, onProgress, signal });
     timings.loadMs = now() - t; // all tensors + RoPE table + descriptor
     Object.assign(timings, m.timings); // readMs, repackMs (overlapping sums), tensorsMs, ropeMs
     await src.close();
@@ -245,6 +259,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   const info = {
     backend: 'wasm', features, build: rt.buildName, variant: rt.variant, threads: thr.decode, prefillThreads: thr.prefill, poolSize,
     ctx: ctxLen, batch: tmax, chunk, prefillChunk, config: cfg, memoryBytes: m.memoryBytes, weightBytes: m.weightBytes, scratchBytes: m.scratchBytes,
+    memories: m.memorySizes.length, memorySizes: m.memorySizes,
     kvBytes: m.kvBytes, stateBytes: m.stateBytes, stateSlots: m.stateSlots, checkpointBytes: m.checkpointBytes, wasmBytes: rt.wasmBytes, tuning,
   };
   const be = { forward, prefill, logits, close: () => rt.close() };

@@ -801,7 +801,8 @@ const tableFns = [
 ];
 const flagsOf = [['q8', 1], ['q40', 6], ['q4k', 8], ['q6k', 16], ['q5k', 32]];
 const tail = `
-  (table ${8 * tableFns.length} ${8 * tableFns.length} funcref)
+  ;; exported and growable: weight memories beyond memory 0 append a copy per memory (runtime.js addWeightMemories)
+  (table (export "kt") ${8 * tableFns.length} funcref)
   (elem (i32.const 0) func
 ${tableFns.map((r) => '    ' + r.split(' ').map((f) => '$' + f).join(' ')).join('\n')})
 

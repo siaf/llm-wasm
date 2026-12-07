@@ -69,11 +69,42 @@ export async function createRuntime({ build, set, arch, auto = !build, threads, 
     linked[name] = await WebAssembly.instantiate(mod, { env: { mem: memory }, llm: instance.exports });
     if (pool) await pool.link(name, mod);
   };
+  // Multi-memory (models whose weights exceed one wasm32 memory): rt.memories[0] is the main memory (activations,
+  // KV cache, scratch, records, embeddings, norms, the first weights); addWeightMemories(sizes) creates memories
+  // 1..n of the given byte sizes, instantiates the weight-kernel module dist/wmem[-tier][-st].wasm once per memory
+  // (on this thread and in every worker; linked as 'w1'..'wn': their repack_* write into that memory) and appends
+  // each instance's kernel table to the main module's (exported growable table "kt"): a matrix record of kind
+  // k + rt.kindStride * mem (src/wat/llm.wat "matrix records") runs memory mem's kernel, so the forward pass is
+  // unchanged. Weight memories are allocated whole (initial = maximum), shared like memory 0.
+  rt.kindStride = instance.exports.kt.length / 8;
+  rt.memories = [memory];
+  rt.addWeightMemories = async (sizes) => {
+    if (rt.memories.length > 1) throw new Error('weight memories were already added');
+    if (!features.multiMemory) throw multiMemoryError(sizes, 'this engine lacks WebAssembly multi-memory');
+    const { tier } = parseBuildName(buildName);
+    const name = `wmem${tier === 'relaxed' ? '' : '-' + tier}${shared ? '' : '-st'}`;
+    const wmod = await WebAssembly.compile(await loadWasmBytes(name));
+    const mems = [];
+    for (const bytes of sizes) {
+      const pages = Math.ceil(bytes / 65536);
+      if (pages > 65536) throw new RangeError(`weight memory of ${bytes} bytes exceeds 4 GiB`);
+      try {
+        mems.push(new WebAssembly.Memory({ initial: pages, maximum: pages, shared }));
+      } catch (e) {
+        throw multiMemoryError(sizes, `allocating weight memory ${mems.length + 1} of ${sizes.length} (${(bytes / 2 ** 30).toFixed(2)} GiB) failed: ${e.message}`);
+      }
+    }
+    spliceWeightKernels(instance, wmod, memory, mems, linked);
+    if (pool) await pool.linkWeights(wmod, mems);
+    rt.memories = [memory, ...mems];
+    return rt.memories;
+  };
   // Terminate the workers and drop every reference this runtime holds to the module, instance
   // and memory, so the (up to GBs of) wasm memory can be garbage-collected. Idempotent.
   rt.close = async () => {
     const p = pool?.terminate();
-    for (const k of ['module', 'memory', 'instance', 'exports', 'pool']) rt[k] = null;
+    for (const k of ['module', 'memory', 'instance', 'exports', 'pool', 'memories']) rt[k] = null;
+    for (const k of Object.keys(linked)) delete linked[k];
     module = memory = instance = null; // closures share this scope: release it too
     arena.memory = null;
     rt.run = () => Promise.reject(new Error('runtime closed'));
@@ -83,3 +114,28 @@ export async function createRuntime({ build, set, arch, auto = !build, threads, 
 }
 
 export { VARIANTS };
+
+/**
+ * Instantiate the weight-kernel module once per weight memory (memory index k = 1..n) and append each instance's
+ * kernel table to `instance`'s table "kt" at k * (its original length). Shared by runtime.js (main thread) and
+ * worker.js (every worker; the table and instances are per thread). linked['w' + k] = memory k's instance.
+ */
+export function spliceWeightKernels(instance, wmod, memory, mems, linked) {
+  const kt = instance.exports.kt, stride = kt.length;
+  kt.grow(stride * mems.length);
+  mems.forEach((wmem, i) => {
+    const w = new WebAssembly.Instance(wmod, { env: { mem: memory, wmem } });
+    linked[`w${i + 1}`] = w;
+    for (let j = 0; j < stride; j++) kt.set((i + 1) * stride + j, w.exports.kt.get(j));
+  });
+}
+
+/** Error for a model that needs more than one wasm32 memory where that is not possible. */
+export function multiMemoryError(sizes, why) {
+  const gib = (b) => (b / 2 ** 30).toFixed(2);
+  const total = sizes.reduce((a, b) => a + b, 0);
+  const e = new RangeError(`this model needs ${sizes.length + 1} wasm memories (${gib(total)} GiB of weights beyond the first 4 GiB memory) `
+    + `and ${why}; use the WebGPU backend or a smaller quant (e.g. Q4_K_M)`);
+  e.code = 'multi-memory';
+  return e;
+}

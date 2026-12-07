@@ -14,6 +14,9 @@
 //   (ARCH_SETS lists the sets built per arch; qwen3 modules carry no qwen35 code.)
 //   llm-prof.wasm       llm + per-phase profiling timers (engine.raw.profile())
 //   vision[-simd][-st]  src/wat/vision.wat, the vision encoder (imports the matmul / quantizer / barrier of an llm module)
+//   wmem[-simd|-scalar][-st]  multi-memory weight kernels derived from llm.wat (scripts/lib/wmem.mjs): the kernel
+//                       table + repack_* with weights in a second memory, one instance per extra weight memory
+//                       (models > 4 GiB; runtime.js addWeightMemories)
 // The loader (features.js wasmBuildName) picks the smallest set that covers a file's tensor types.
 // Every module is also written as dist/*.wasm.br (brotli, quality 11; scripts/serve.mjs sends it with
 // Content-Encoding: br to clients that accept it). --no-br skips that.
@@ -26,6 +29,7 @@ import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 import { brotliCompressSync, constants } from 'node:zlib';
 import { QUANT_SETS, ARCH_SETS, ARCH_FLAGS, buildFileName } from '../src/js/quants.js';
+import { weightKernelModule } from './lib/wmem.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = join(root, 'src', 'wat');
@@ -56,6 +60,11 @@ const VISION_VARIANTS = TIERS.filter((t) => t.tier !== 'scalar').flatMap(({ tier
   name: `vision${tier === 'relaxed' ? '' : '-' + tier}${st ? '-st' : ''}`, defs: [...defs, ...(st ? [] : ['shared'])],
 })));
 VARIANTS.push({ name: 'llm-prof', defs: ['simd', 'relaxed', 'shared', 'prof', ...QUANT_SETS.all, ...Object.values(ARCH_FLAGS).flat()] }); // per-phase timers (thread 0)
+// wmem[-simd|-scalar][-st]: the kernel table + repack_* of llm.wasm (every kind) with the weight accesses in a second
+// memory (scripts/lib/wmem.mjs); loaded only for models whose weights exceed one wasm32 memory
+const WMEM_VARIANTS = TIERS.flatMap(({ tier, defs }) => [false, true].map((st) => ({
+  name: `wmem${tier === 'relaxed' ? '' : '-' + tier}${st ? '-st' : ''}`, defs: [...defs, ...(st ? [] : ['shared']), ...QUANT_SETS.all],
+})));
 
 // Keep/drop lines according to ;;#if/;;#else/;;#endif. Dropped lines become blank so
 // wat2wasm error line numbers still match the source.
@@ -127,6 +136,15 @@ for (const f of readdirSync(srcDir).filter((f) => f.endsWith('.wat'))) {
     }
     writeFileSync(gen, src);
     jobs.push(() => assemble(gen, join(outDir, out + '.wasm')));
+  }
+  if (name === 'llm') {
+    for (const v of WMEM_VARIANTS) {
+      let src = preprocess(text, v.defs);
+      if (!v.defs.includes('relaxed')) src = lowerMadd(src);
+      const gen = join(genDir, v.name + '.wat');
+      writeFileSync(gen, weightKernelModule(src).wat);
+      jobs.push(() => assemble(gen, join(outDir, v.name + '.wasm')));
+    }
   }
 }
 // wat2wasm runs as separate processes, a few at a time

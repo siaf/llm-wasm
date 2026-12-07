@@ -86,9 +86,11 @@ export function modelDims(cfg) {
   };
 }
 
-// All allocations of the model, in order. `alloc(bytes, align)` returns a pointer; run once
-// with a counting allocator (planMemory) and once with the real Arena (allocModel).
-function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, alloc) {
+// All allocations of the model, in order. `alloc(bytes, align)` returns a pointer in memory 0; run once
+// with a counting allocator (planMemory) and once with the real Arena (loadModel). Weight matrix segments
+// (q + s arrays, kept together) go through `walloc(bytes, align)` -> { mem, ptr }: memory 0 by default, any
+// weight memory in a multi-memory plan (planMemory memories != 1); everything else stays in memory 0.
+function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, alloc, walloc = (bytes, align) => ({ mem: 0, ptr: alloc(bytes, align) })) {
   const m = modelDims(cfg);
   // A matrix = segments of consecutive parts (GGUF tensors) that share a quant type; fused matrices
   // (qkv, gate|up) whose parts differ (e.g. Q4_K_M's Q6_K attn_v) get one segment per run. Each
@@ -108,11 +110,14 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
       end += rows;
     }
     for (const g of segs) {
-      const b = matBytes(g.kind, g.rows, cols);
-      g.q = alloc(b.q, 64); g.s = alloc(b.s, 64); g.end = g.start + g.rows;
+      const b = matBytes(g.kind, g.rows, cols), qb = Math.ceil(b.q / 64) * 64;
+      const w = walloc(qb + b.s, 64);
+      g.mem = w.mem; g.q = w.ptr; g.s = w.ptr + qb; g.end = g.start + g.rows;
+      if (w.mem) wOther += qb + b.s;
     }
     return { rows: end, cols, segs, at, kind: segs[0].kind, q: segs[0].q, s: segs[0].s };
   };
+  let wOther = 0; // matrix bytes outside memory 0
   const f32 = (n, align = 64) => alloc(n * 4, align);
   const p = { m, ctx, tmax, threads };
   p.desc = alloc(256, 64);
@@ -147,6 +152,7 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
     }
   }
   p.weightsEnd = alloc(0, 64);
+  p.weightBytes = p.weightsEnd - p.desc + wOther; // incl. descriptor, records and norms (memory 0)
   // Gated DeltaNet recurrent states (fixed size, independent of ctx), contiguous so a checkpoint is one copy
   p.stateBase = alloc(0, 64);
   for (const L of p.layers) if (L.type === 1) { L.convState = f32(3 * S.convDim); L.ssmState = f32(S.nV * S.headV * S.headK); }
@@ -190,12 +196,71 @@ export function stateBytesOf(cfg) {
 /** Default number of recurrent-state checkpoints: 4 (3 per prompt + 1 of the previous turn), 3 for big states (> 32 MiB). */
 export const defaultStateSlots = (cfg) => (stateBytesOf(cfg) > 32 * MiB ? 3 : 4);
 
-/** Bytes of wasm memory needed (from address 0) for a model with this context length. */
-export function planMemory(cfg, { ctx, tmax = 128, threads = 1, base = 8192, slots } = {}) {
-  let top = base;
-  const alloc = (bytes, align = 64) => { const p = Math.ceil(top / align) * align; top = p + bytes; return p; };
-  const p = layout(cfg, { ctx, tmax, threads, slots }, alloc);
-  return { total: p.end, weights: p.weightsEnd - p.desc, kv: 2 * p.kvBytes, state: p.stateBytes, checkpoints: p.slots * p.stateBytes, slots: p.slots, ctx, tmax, threads };
+/**
+ * Bytes of wasm memory needed for a model with this context length.
+ * memories: 1 (default) = one memory (from address 0; total = its size); n >= 2 = weight matrices spread over n
+ * memories in allocation order (layer groups), evenly by bytes (tests: forced multi-memory); 'auto' = one memory
+ * when the plan fits `limit`, else as few memories of at most `limit` bytes as needed. The token embedding,
+ * norms, records, recurrent states, KV cache and scratch always stay in memory 0.
+ * Returns { total (sum of all memories), sizes: bytes per memory, assign (memory of each weight segment, in
+ * allocation order; null for one memory), weights, kv, ... }. Throws a RangeError (code 'memory') when a
+ * multi-memory plan is impossible (memory 0's fixed part or one segment exceeds `limit`). reserve: bytes of memory 0
+ * kept free of weights in a multi-memory plan (room to grow it later, e.g. for a vision projector).
+ */
+export function planMemory(cfg, { ctx, tmax = 128, threads = 1, base = 8192, slots, memories = 1, limit = HARD_LIMIT, reserve = 0 } = {}) {
+  const run = (place) => {
+    let top = base;
+    const alloc = (bytes, align = 64) => { const p = Math.ceil(top / align) * align; top = p + bytes; return p; };
+    return layout(cfg, { ctx, tmax, threads, slots }, alloc, place && ((bytes, align) => place(bytes, align, alloc)));
+  };
+  const result = (p, sizes, assign) => ({
+    total: sizes.reduce((a, b) => a + b, 0), sizes, assign, weights: p.weightBytes, kv: 2 * p.kvBytes, state: p.stateBytes,
+    checkpoints: p.slots * p.stateBytes, slots: p.slots, ctx, tmax, threads,
+  });
+  const single = run();
+  if (memories === 1 || (memories === 'auto' && single.end <= limit)) return result(single, [single.end], null);
+  // memory 0 without any weight segment, and the segment sizes in allocation order
+  const segs = [];
+  const fixed = run((bytes) => { segs.push(bytes); return { mem: 1, ptr: 64 }; });
+  const assign = packSegments(segs, fixed.end + reserve, memories === 'auto' ? 0 : memories, limit);
+  const tops = [];
+  let i = 0;
+  const p = run((bytes, align, alloc) => {
+    const k = assign[i++];
+    if (!k) return { mem: 0, ptr: alloc(bytes, align) };
+    const ptr = Math.ceil((tops[k] ?? 64) / align) * align;
+    tops[k] = ptr + bytes;
+    return { mem: k, ptr };
+  });
+  const sizes = [p.end];
+  for (let k = 1; k < tops.length; k++) sizes.push(tops[k] ?? 64);
+  return result(p, sizes, assign);
+}
+
+// Memory of each weight segment: segment 0 (the token embedding, read by $embed) in memory 0; n = 0: fill memory 0
+// up to `limit` with its fixed part, then each further memory up to `limit`; n >= 2: n memories, even by bytes.
+function packSegments(segs, fixed0, n, limit) {
+  const slack = 1 << 20; // alignment padding
+  const cap = (k) => (k ? limit - 64 : limit - fixed0) - slack;
+  const err = (msg) => Object.assign(new RangeError(msg), { code: 'memory' });
+  const total = segs.reduce((a, b) => a + b, 0), target = n ? total / n : 0;
+  const used = [segs[0]], assign = [0];
+  if (used[0] > cap(0)) throw err(`memory 0 needs ${((fixed0 + segs[0]) / 2 ** 30).toFixed(2)} GiB (token embedding, KV cache, scratch), more than one wasm memory`);
+  let cur = 0, before = segs[0];
+  for (let i = 1; i < segs.length; i++) {
+    const b = segs[i];
+    const want = n ? Math.min(n - 1, Math.floor((before + b / 2) / target)) : cur;
+    if (want > cur) cur = want;
+    if ((used[cur] ?? 0) + b > cap(cur)) {
+      if (n && cur >= n - 1) throw err(`weights do not fit ${n} wasm memories`);
+      cur++;
+    }
+    if (b > cap(cur)) throw err(`a weight matrix of ${(b / 2 ** 30).toFixed(2)} GiB does not fit one wasm memory`);
+    used[cur] = (used[cur] ?? 0) + b;
+    assign.push(cur);
+    before += b;
+  }
+  return assign;
 }
 
 export const SOFT_LIMIT = 2048 * MiB; // prefer staying under 2 GiB (Safari, small devices)
@@ -203,34 +268,48 @@ export const HARD_LIMIT = 4096 * MiB - 65536; // wasm32: 65536 pages
 
 /**
  * Context length: `ctx` if given (capped by the model), else the largest of 4096, 2048, ... 256
- * whose memory plan stays under SOFT_LIMIT, or - for models too big for that - under `limit`.
+ * whose memory plan stays under SOFT_LIMIT (one memory), or - for models too big for that - under `limit`
+ * per memory (with `memories` 'auto' / n: weights spread over several memories, see planMemory).
  * Throws a clear error if nothing fits.
  */
-export function chooseCtx(cfg, { ctx, tmax, threads, limit = HARD_LIMIT, strict = false, slots } = {}) {
+export function chooseCtx(cfg, { ctx, tmax, threads, limit = HARD_LIMIT, strict = false, slots, memories = 1 } = {}) {
   const maxCtx = cfg.ctxLen || 32768;
-  const fits = (c, lim) => planMemory(cfg, { ctx: c, tmax, threads, slots }).total <= lim;
+  const fits = (c, lim, mems = memories) => {
+    try {
+      return planMemory(cfg, { ctx: c, tmax, threads, slots, memories: mems, limit: lim }).sizes.every((s) => s <= lim);
+    } catch (e) {
+      if (e.code === 'memory') return false;
+      throw e;
+    }
+  };
+  // 'auto' spreads weights over several memories only for models that don't fit one memory at all; a long
+  // context on a model that does fit is clamped as before
+  if (memories === 'auto' && fits(256, limit, 1)) memories = 1;
   if (ctx) {
     ctx = Math.min(ctx, maxCtx);
     if (fits(ctx, limit)) return ctx;
-    if (strict || !fits(256, limit)) throw memoryError(cfg, ctx, tmax, threads, limit, slots);
+    if (strict || !fits(256, limit)) throw memoryError(cfg, ctx, tmax, threads, limit, slots, memories);
     // largest multiple of 256 below the request that fits
     let lo = 1, hi = Math.floor(ctx / 256);
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fits(mid * 256, limit)) lo = mid; else hi = mid - 1; }
     return lo * 256;
   }
   const cands = [4096, 2048, 1024, 512, 256].map((c) => Math.min(c, maxCtx));
-  for (const lim of [Math.min(SOFT_LIMIT, limit), limit]) {
-    const c = cands.find((c) => fits(c, lim));
+  for (const [lim, mems] of [[Math.min(SOFT_LIMIT, limit), 1], [limit, memories]]) {
+    const c = cands.find((c) => fits(c, lim, mems));
     if (c) return c;
   }
-  throw memoryError(cfg, 256, tmax, threads, limit, slots);
+  throw memoryError(cfg, 256, tmax, threads, limit, slots, memories);
 }
 
-export function memoryError(cfg, ctx, tmax, threads, limit, slots) {
+export function memoryError(cfg, ctx, tmax, threads, limit, slots, memories = 1) {
   const p = planMemory(cfg, { ctx, tmax, threads, slots });
   const gb = (b) => (b / 2 ** 30).toFixed(2) + ' GiB';
+  const why = memories === 1 && p.total > HARD_LIMIT
+    ? ` (one wasm32 memory holds at most 4 GiB; larger models need WebAssembly multi-memory - use the WebGPU backend or a smaller quant, e.g. Q4_K_M)`
+    : memories !== 1 ? ` per memory, even with the weights spread over several memories` : '';
   const e = new RangeError(`model needs ${gb(p.total)} of wasm memory at ctx ${ctx} (weights ${gb(p.weights)}, `
-    + `KV cache ${gb(p.kv)}${p.state ? `, recurrent state ${gb(p.state)} + ${p.slots} checkpoints ${gb(p.checkpoints)}` : ''}), more than this engine can allocate (${gb(limit)})`);
+    + `KV cache ${gb(p.kv)}${p.state ? `, recurrent state ${gb(p.state)} + ${p.slots} checkpoints ${gb(p.checkpoints)}` : ''}), more than this engine can allocate (${gb(limit)}${why})`);
   e.code = 'memory';
   return e;
 }
@@ -239,18 +318,35 @@ export function memoryError(cfg, ctx, tmax, threads, limit, slots) {
 /**
  * Allocate everything in rt.arena, stream the weights in and write the descriptor.
  * onProgress({phase:'load', loaded, total}) with byte counts of tensor data.
+ * assign: planMemory(...).assign of a multi-memory plan (weight segment -> memory; rt.addWeightMemories(sizes.slice(1))
+ * must have been called), null / omitted for one memory.
  */
-export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, onProgress = () => {}, signal } = {}) {
+export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assign = null, onProgress = () => {}, signal } = {}) {
   const cfg = modelConfig(header.metadata, header.tensors);
   if (!ARCHS.includes(cfg.arch)) throw new Error(`unsupported architecture ${cfg.arch}`);
   if (cfg.arch === 'qwen35' && !rt.exports.qwen35) throw new Error(`wasm build ${rt.buildName} has no Qwen3.5 (Gated DeltaNet) layers`);
   if (cfg.ssm && (cfg.ssm.convKernel !== 4 || cfg.ssm.headK % 16 || cfg.ssm.headV % 32)) throw new Error(`unsupported Gated DeltaNet shape ${JSON.stringify(cfg.ssm)}`);
   const threads = rt.pool?.size ?? 1;
-  const p = layout(cfg, { ctx, tmax, threads, slots }, (bytes, align) => rt.arena.alloc(bytes, align));
+  const mems = rt.memories ?? [rt.memory];
+  // weight segments outside memory 0: bump-allocated per memory exactly as planMemory placed them
+  const tops = [];
+  let si = 0;
+  const walloc = assign && ((bytes, align) => {
+    const k = assign[si++];
+    if (k == null) throw new Error('memory plan does not match the model');
+    if (!k) return { mem: 0, ptr: rt.arena.alloc(bytes, align) };
+    if (k >= mems.length) throw new Error(`memory plan needs weight memory ${k}; the runtime has ${mems.length - 1} (rt.addWeightMemories)`);
+    const ptr = Math.ceil((tops[k] ?? 64) / align) * align;
+    tops[k] = ptr + bytes;
+    if (tops[k] > mems[k].buffer.byteLength) throw new RangeError(`weight memory ${k} is too small (${tops[k]} > ${mems[k].buffer.byteLength} bytes)`);
+    return { mem: k, ptr };
+  });
+  const p = layout(cfg, { ctx, tmax, threads, slots }, (bytes, align) => rt.arena.alloc(bytes, align), walloc || undefined);
+  if (p.tok.segs.some((g) => g.mem)) throw new Error('the token embedding must be in memory 0');
   const { m } = p;
   const mem = () => rt.memory.buffer;
   const u8 = (ptr, n) => new Uint8Array(mem(), ptr, n);
-  const run = (fn, args) => rt.run(fn, args, threads);
+  const run = (fn, args, mod) => rt.run(fn, args, threads, mod);
 
   const tensor = (name) => {
     const t = header.tensorMap.get(name);
@@ -278,7 +374,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, onPro
     const chunkRows = Math.max(8, Math.floor(p.stage / (rowBytes * 8)) * 8);
     for (let r0 = 0; r0 < rows; r0 += chunkRows) {
       const n = Math.min(chunkRows, rows - r0), o = rowOffsets(kind, row0 + r0, cols);
-      pieces.push({ off: t.offset + r0 * rowBytes, len: n * rowBytes, fn, repack: [n, cols, seg.q + o.q, seg.s + o.s] });
+      pieces.push({ off: t.offset + r0 * rowBytes, len: n * rowBytes, fn, mod: seg.mem ? `w${seg.mem}` : undefined, repack: [n, cols, seg.q + o.q, seg.s + o.s] });
     }
   }
   function f32(name, ptr, n) {
@@ -337,7 +433,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, onPro
       const reps = [];
       for (const pc of s.pieces) {
         const at = slot + (pc.off - s.off);
-        if (pc.repack) reps.push(timed('repackMs', run(pc.fn, [at, ...pc.repack, '$tid', '$n'])));
+        if (pc.repack) reps.push(timed('repackMs', run(pc.fn, [at, ...pc.repack, '$tid', '$n'], pc.mod)));
         else u8(pc.dst, pc.len).set(u8(at, pc.len));
       }
       await Promise.all(reps);
@@ -383,10 +479,14 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, onPro
   di.set([m.qstride, m.qkvRows, m.ropeDims], 52); // 208..
   if (m.ssm) di.set([m.ssm.nK, m.ssm.nV, m.ssm.headK, m.ssm.headV, m.ssm.convDim, m.inprojRows, p.snap], 55); // 220..
   if (p.snap) new Int32Array(mem(), p.snap, 1)[0] = 0;
-  // matrix records: one 16-byte {kind, q, s, end row} per segment, `slots` slots (see llm.wat)
+  // matrix records: one 16-byte {kind, q, s, end row} per segment, `slots` slots (see llm.wat); a segment in weight
+  // memory k > 0 has kind + k * rt.kindStride (its kernels are table copy k, see runtime.js addWeightMemories)
   const rec = (M, slots = 1) => {
     if (M.segs.length > slots) throw new Error('too many segments');
-    return Array.from({ length: slots }, (_, i) => (M.segs[i] ? [M.segs[i].kind, M.segs[i].q, M.segs[i].s, M.segs[i].end] : [0, 0, 0, 0])).flat();
+    return Array.from({ length: slots }, (_, i) => {
+      const g = M.segs[i];
+      return g ? [g.kind + g.mem * rt.kindStride, g.q, g.s, g.end] : [0, 0, 0, 0];
+    }).flat();
   };
   di.set(rec(p.tok), 44); // 176: token_embd
   di.set(rec(p.out), 48); // 192: lm_head
@@ -403,10 +503,11 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, onPro
     }
   });
 
-  const memoryBytes = mem().byteLength, weightBytes = p.weightsEnd - p.desc, kvBytes = 2 * p.kvBytes;
+  const memorySizes = mems.map((x) => x.buffer.byteLength), memoryBytes = memorySizes.reduce((a, b) => a + b, 0);
+  const weightBytes = p.weightBytes, kvBytes = 2 * p.kvBytes;
   return {
     cfg, plan: p, desc: p.desc, logits: p.logits, btok: p.btok, timings, bytesRead: loaded,
-    memoryBytes, weightBytes, kvBytes, stateBytes: p.stateBytes, checkpointBytes: p.slots * p.stateBytes, stateSlots: p.slots,
+    memoryBytes, memorySizes, weightBytes, kvBytes, stateBytes: p.stateBytes, checkpointBytes: p.slots * p.stateBytes, stateSlots: p.slots,
     scratchBytes: memoryBytes - weightBytes - kvBytes,
   };
 }

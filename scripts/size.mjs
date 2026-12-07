@@ -7,6 +7,7 @@
 //   (c) the full chat demo page (HTML, CSS, icon, all JS it can load incl. lazy chunks, (a))
 //   (d) the WebGPU backend (src/js/webgpu.js + WGSL kernels + the self-test's reference dequantization),
 //       fetched with a dynamic import() only when the GPU is used; not part of (b)
+//   (e) the vision input (lazy); (f) the multi-memory weight kernels dist/wmem.wasm (models > 4 GiB only)
 // Fails (exit 1) when (a), llm.wasm, (b) or (d) exceed the budgets in scripts/size-budget.json.
 // Flags: --json (machine-readable), --update-budget (set budgets = current + margin).
 import { build } from 'esbuild';
@@ -73,12 +74,16 @@ const d = sum(gpuBundle.files);
 const visBundle = await bundle(['src/js/vision-wasm.js', 'src/js/webgpu-vision.js'], { splitting: true, external: ['/gguf\\.js', '/quants\\.js', '/features\\.js', '/loader\\.js', '/webgpu-kernels\\.js'] });
 const e = sum([...visBundle.files, wasmVariants['vision.wasm'] ?? { raw: 0, gzip: 0, brotli: 0 }]);
 
-const report = { aName, a, a35Name, a35, all, js, b, c, d, e, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
+// (f): the multi-memory weight kernels (dist/wmem.wasm: relaxed SIMD + threads, every kind), fetched only for models whose
+// weights exceed one 4 GiB wasm memory
+const f = wasmVariants['wmem.wasm'] ?? { raw: 0, gzip: 0, brotli: 0 };
+
+const report = { aName, a, a35Name, a35, all, js, b, c, d, e, f, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
 const margin = (n) => Math.ceil(n * 1.1 / 256) * 256;
 if (args.includes('--update-budget')) {
   const prev = existsSync(budgetFile) ? JSON.parse(readFileSync(budgetFile, 'utf8')) : {};
   const budget = { note: prev.note ?? 'bytes; update with: npm run size -- --update-budget', justification: prev.justification,
-    wasmRaw: margin(a.raw), wasm35Raw: margin(a35.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli), visionBrotli: margin(e.brotli) };
+    wasmRaw: margin(a.raw), wasm35Raw: margin(a35.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli), visionBrotli: margin(e.brotli), wmemRaw: margin(f.raw) };
   writeFileSync(budgetFile, JSON.stringify(budget, null, 2) + '\n');
 }
 const budget = JSON.parse(readFileSync(budgetFile, 'utf8'));
@@ -96,10 +101,11 @@ if (args.includes('--json')) {
   row('(c) full chat demo page', c);
   row('(d) WebGPU backend JS (lazy, when used)', d);
   row('(e) vision input JS + vision.wasm (lazy)', e);
+  row('(f) multi-memory weight kernels wmem.wasm (> 4 GiB)', f);
   console.log('\nwasm build variants:');
   for (const [n, s] of Object.entries(wasmVariants)) row(`    ${n}`, s);
   console.log(`\nbaseline: llm.asm inference binary ~14.7 KB (reported upstream; to be measured under WSL2)`);
-  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B (Qwen3.5 <= ${budget.wasm35Raw} B), llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B, vision brotli <= ${budget.visionBrotli} B`);
+  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B (Qwen3.5 <= ${budget.wasm35Raw} B), llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B, vision brotli <= ${budget.visionBrotli} B, wmem.wasm raw <= ${budget.wmemRaw} B`);
 }
 
 const fails = [];
@@ -110,5 +116,6 @@ if (js.brotli > budget.jsBrotli) fails.push(`(b) runtime JS ${js.brotli} B brotl
 if (b.brotli > budget.totalBrotli) fails.push(`total ${b.brotli} B brotli > budget ${budget.totalBrotli} B`);
 if (d.brotli > budget.webgpuBrotli) fails.push(`(d) WebGPU backend ${d.brotli} B brotli > budget ${budget.webgpuBrotli} B`);
 if (e.brotli > (budget.visionBrotli ?? Infinity)) fails.push(`(e) vision ${e.brotli} B brotli > budget ${budget.visionBrotli} B`);
+if (f.raw > (budget.wmemRaw ?? Infinity)) fails.push(`(f) wmem.wasm ${f.raw} B > budget ${budget.wmemRaw} B`);
 if (forbidden.length) fails.push(`(b) runtime bundle pulls in non-core modules: ${forbidden.join(', ')}`);
 if (fails.length) { console.error('\nSIZE BUDGET EXCEEDED:\n  ' + fails.join('\n  ')); process.exit(1); }

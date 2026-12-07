@@ -55,11 +55,21 @@ export class Pool {
 
   // Instantiate `module` in every worker over the shared memory, importing the worker's main exports as "llm".
   link(name, module) {
+    return this._all({ type: 'link', name, module });
+  }
+
+  // Weight memories 1..n: every worker instantiates the weight-kernel module per memory and splices its kernel
+  // table into its main instance's (runtime.js addWeightMemories).
+  linkWeights(module, mems) {
+    return this._all({ type: 'wmem', module, mems });
+  }
+
+  _all(msg) {
     if (this.broken) return Promise.reject(new Error(`worker pool is broken: ${this.broken.message}`));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { left: this.size, results: new Array(this.size), resolve, reject });
-      for (const w of this.workers) w.postMessage({ type: 'link', id, name, module });
+      for (const w of this.workers) w.postMessage({ ...msg, id });
     });
   }
 

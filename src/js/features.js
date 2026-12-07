@@ -14,6 +14,8 @@ export const VARIANTS = { scalar: 0, simd: 1, relaxed: 2, relaxed_signed: 3 };
 export const isNode = typeof process !== 'undefined' && !!process.versions?.node;
 
 const validate = (bytes) => { try { return WebAssembly.validate(new Uint8Array(bytes)); } catch { return false; } };
+/** WebAssembly multi-memory (needed for models whose weights exceed one 4 GiB wasm32 memory). */
+export const hasMultiMemory = () => validate(PROBES.multiMemory);
 
 // Classify i32x4.relaxed_dot_i8x16_i7x16_add_s(a, b, c) when lanes of b have the high bit set:
 //   'signed'     a, b both signed (ARM SDOT-like) -> matvec_q8_relaxed_signed is usable
