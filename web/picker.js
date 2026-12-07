@@ -34,7 +34,7 @@ function relTime(t) {
 }
 
 /**
- * ui: { el, icon, fmtBytes, announce, backend, getCtx(), current() -> {url?, file?}, engineLoaded(),
+ * ui: { el, icon, fmtBytes, announce, backend, getCtx(url) -> ctx | undefined (Auto), current() -> {url?, file?}, engineLoaded(),
  *       choose(src, { download }) } where src = { kind:'url'|'file', url|file, name, size, cfg }.
  */
 export function createPicker(ui) {
@@ -45,9 +45,10 @@ export function createPicker(ui) {
   let queue = Promise.resolve();
   dlg.addEventListener('close', () => { ac?.abort(); });
 
-  const ramText = (cfg) => {
+  // RAM at the context length saved for that model (Auto = what the engine would pick)
+  const ramText = (cfg, url) => {
     if (!cfg) return null;
-    const est = estimateMemory(cfg, ui.getCtx());
+    const est = estimateMemory(cfg, ui.getCtx(url));
     return `~${ui.fmtBytes(est.bytes)} RAM at ${est.ctx.toLocaleString()} ctx`;
   };
 
@@ -127,7 +128,7 @@ export function createPicker(ui) {
       const needsDownload = !local && !hit;
       const cur = currentLabel(url);
       const actions = cur && ui.engineLoaded() ? [] : [actionButton(needsDownload ? 'Select' : 'Load', () => choose(src, needsDownload), { primary: !needsDownload, disabled: !status.ok, describedBy: e.name })];
-      return row({ title: e.name, tag: e.quant, meta: [fmtSize(e.size), ramText(e.cfg), where], note: e.blurb, status, current: cur, actions });
+      return row({ title: e.name, tag: e.quant, meta: [fmtSize(e.size), ramText(e.cfg, url), where], note: e.blurb, status, current: cur, actions });
     }));
   }
 
@@ -145,13 +146,13 @@ export function createPicker(ui) {
       const name = m.name.replace(/\.gguf$/i, '');
       const btn = actionButton('Load', () => choose({ kind: 'url', url: m.url, name, size: m.size, cfg: st.cfg }, false), { primary: true, describedBy: name });
       const cur = currentLabel(m.url);
-      const li = row({ title: name, tag: quickVerdict(m.name).quant, meta: [fmtSize(m.size), ramText(st.cfg), `models/${m.name}`], status: st, current: cur, actions: cur && ui.engineLoaded() ? [] : [btn] });
+      const li = row({ title: name, tag: quickVerdict(m.name).quant, meta: [fmtSize(m.size), ramText(st.cfg, m.url), `models/${m.name}`], status: st, current: cur, actions: cur && ui.engineLoaded() ? [] : [btn] });
       applyStatus(li, st, { button: btn });
       if (st.checking) {
         check(key, m.url, { size: m.size }).then((r) => {
           if (!r) return;
           st = r;
-          applyStatus(li, r, { button: btn, metaFor: (cfg) => [fmtSize(m.size), ramText(cfg), `models/${m.name}`].filter(Boolean).join(' · ') });
+          applyStatus(li, r, { button: btn, metaFor: (cfg) => [fmtSize(m.size), ramText(cfg, m.url), `models/${m.name}`].filter(Boolean).join(' · ') });
         });
       }
       return li;
@@ -171,7 +172,7 @@ export function createPicker(ui) {
       const cur = currentLabel(c.url);
       const meta = [
         c.complete ? fmtSize(c.size) : `Partial: ${fmtSize(c.downloaded)} of ${fmtSize(c.size)}`,
-        ramText(st?.cfg), sourceLabel(c.url), c.lastUsed ? `used ${relTime(c.lastUsed)}` : null,
+        ramText(st?.cfg, c.url), sourceLabel(c.url), c.lastUsed ? `used ${relTime(c.lastUsed)}` : null,
       ];
       const src = { kind: 'url', url: c.url, name, size: c.size, cfg: st?.cfg };
       const actions = [];
@@ -317,7 +318,7 @@ export function createPicker(ui) {
     let st = v.ok === false ? v : compatCache.get(key) || { checking: true };
     const title = f.name.replace(/\.gguf$/i, '');
     const btn = actionButton('Select', () => choose({ kind: 'url', url: f.url, name: title, size: f.size, cfg: st.cfg }, true), { describedBy: title });
-    const meta = (cfg) => [fmtSize(f.size), ramText(cfg)].filter(Boolean).join(' · ');
+    const meta = (cfg) => [fmtSize(f.size), ramText(cfg, f.url)].filter(Boolean).join(' · ');
     const li = row({ title, tag: v.quant, meta: [meta(st.cfg)], status: st, actions: [btn] });
     const settle = (r) => {
       applyStatus(li, r, { button: btn, metaFor: meta });

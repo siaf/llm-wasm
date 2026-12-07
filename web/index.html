@@ -56,6 +56,7 @@
 <div id="banner" class="banner" role="note" hidden></div>
 
 <main id="main">
+  <div id="notice" class="toast" role="status" hidden></div>
   <div id="scroller" class="scroller">
     <section id="onboard" class="onboard" aria-labelledby="onboard-title" hidden>
       <div class="card">
@@ -182,17 +183,9 @@
           <small id="threads-hint"></small>
         </div>
         <div class="field">
-          <label for="ctx">Context length</label>
-          <select id="ctx">
-            <option value="auto">Default</option>
-            <option value="1024">1,024 tokens</option>
-            <option value="2048">2,048 tokens</option>
-            <option value="4096">4,096 tokens</option>
-            <option value="8192">8,192 tokens</option>
-            <option value="16384">16,384 tokens</option>
-            <option value="32768">32,768 tokens</option>
-          </select>
-          <small>Longer contexts use more memory.</small>
+          <label for="ctx" id="ctx-label">Context length</label>
+          <select id="ctx" aria-describedby="ctx-hint"><option value="auto">Auto</option></select>
+          <small id="ctx-hint"></small>
         </div>
       </div>
       <div id="reload-note" class="callout" hidden>

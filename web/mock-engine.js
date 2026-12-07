@@ -61,7 +61,11 @@ export async function createEngine({ model, threads = 'auto', ctx, onProgress = 
 
   const hc = features.hardwareConcurrency || 1;
   const nThreads = !features.threads ? 1 : threads === 'auto' ? Math.min(4, hc) : Math.max(1, Math.min(hc, Number(threads)));
-  const nCtx = Number(ctx) || 4096;
+  // like the engine: Auto fits the context to memory; a requested ctx that doesn't fit is reduced
+  const { CATALOG, estimateMemory } = await import('./models.js');
+  const fname = typeof model === 'string' ? model.split(/[?#]/)[0].split('/').pop() : model?.name || '';
+  const est = estimateMemory((CATALOG.find((e) => e.file === fname) || CATALOG[0]).cfg, Number(ctx) || undefined);
+  const nCtx = est.ctx, requested = Number(ctx) || null;
   let disposed = false;
   let past = 0;
 
@@ -74,6 +78,8 @@ export async function createEngine({ model, threads = 'auto', ctx, onProgress = 
     prefillThreads: nThreads,
     poolSize: features.threads ? Math.min(16, hc) : 1,
     ctx: nCtx,
+    requestedCtx: requested,
+    ctxClamped: est.clamped,
     config: { arch: 'qwen3', n_layer: 28, n_embd: 1024, n_head: 16, n_head_kv: 8, n_ff: 3072, n_vocab: 151936 },
     memoryBytes: 812 * 2 ** 20,
     weightBytes: 604 * 2 ** 20,

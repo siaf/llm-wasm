@@ -19,7 +19,7 @@ const DEFAULTS = {
   maxTokens: 2048,
   seed: '',
   threads: 'auto',
-  ctx: 'auto',
+  ctxByModel: {}, // { [model key]: '1024' | ... }; missing = Auto (the engine fits it to memory)
   systemPrompt: '',
   modelUrl: DEFAULT_MODEL,
   modelInfo: null, // { name, size, cfg } of the selected URL model (for size / RAM before loading)
@@ -28,9 +28,11 @@ const DEFAULTS = {
 // ---------- settings ----------
 function loadSettings() {
   try {
-    const s = JSON.parse(localStorage.getItem(STORE) || '{}');
+    // `ctx` used to be one global value; it is now per model and the old value is treated as Auto
+    const { ctx: _legacyCtx, ...s } = JSON.parse(localStorage.getItem(STORE) || '{}');
     return {
       ...structuredClone(DEFAULTS), ...s,
+      ctxByModel: { ...(s.ctxByModel || {}) },
       sampling: { normal: { ...SAMPLING.normal, ...s.sampling?.normal }, thinking: { ...SAMPLING.thinking, ...s.sampling?.thinking } },
     };
   } catch { return structuredClone(DEFAULTS); }
@@ -244,14 +246,23 @@ function updateModelSummary() {
 }
 
 const lowMemDevice = () => navigator.deviceMemory > 0 && navigator.deviceMemory <= 4;
-const effectiveCtx = () => (settings.ctx !== 'auto' ? Number(settings.ctx) : lowMemDevice() ? 2048 : undefined);
+/** Key for per-model settings: absolute URL, or name + size for local files. */
+const modelKey = (src) => (src.kind === 'file' ? `file:${src.file.name}:${src.file.size}` : new URL(src.url, location.href).href);
+/** Saved context length for a model: a number string or 'auto'. */
+const ctxSetting = (src = source) => settings.ctxByModel[modelKey(src)] ?? 'auto';
+/** ctx to request from the engine (undefined = let it fit the context to memory). */
+const effectiveCtx = (src = source) => (ctxSetting(src) !== 'auto' ? Number(ctxSetting(src)) : lowMemDevice() ? 2048 : undefined);
+const ctxForUrl = (url) => effectiveCtx({ kind: 'url', url });
 
 /** Memory plan (weights + KV cache + scratch) for a source: { bytes, ctx } or null if dims are unknown. */
-function memoryFor(src) {
+function cfgFor(src) {
   if (!models) return null;
   const cat = models.CATALOG.find((e) => e.file === (src.kind === 'file' ? src.file.name : models.fileName(src.url || '')) && (!src.size || src.size === e.size));
-  const cfg = src.cfg || cat?.cfg;
-  return cfg ? models.estimateMemory(cfg, effectiveCtx()) : null;
+  return src.cfg || cat?.cfg || null;
+}
+function memoryFor(src) {
+  const cfg = cfgFor(src);
+  return cfg ? models.estimateMemory(cfg, effectiveCtx(src)) : null;
 }
 
 function updateRequirements() {
@@ -269,7 +280,8 @@ function updateRequirements() {
       items.push(el('li', { class: 'warn' }, `You seem to be on a cellular or data-saver connection — the download is ${sizeText(source)}.`));
     }
   }
-  if (lowMemDevice() && settings.ctx === 'auto') items.push(el('li', {}, 'This device reports 4 GB of memory or less, so a shorter 2,048-token context is used.'));
+  if (mem?.clamped) items.push(el('li', { class: 'warn' }, `The saved context (${nf(effectiveCtx())} tokens) doesn't fit in memory for this model; it will be reduced to ${nf(mem.ctx)}.`));
+  if (lowMemDevice() && ctxSetting() === 'auto') items.push(el('li', {}, 'This device reports 4 GB of memory or less, so a shorter 2,048-token context is used.'));
   $('requirements').replaceChildren(...items);
   $('requirements').hidden = !items.length;
 }
@@ -384,6 +396,18 @@ function drawProgress() {
   $('progress-hint').hidden = phase !== 'download' || p.cached || source.kind === 'file';
 }
 
+// non-blocking, dismissible notice at the top of the chat (role=status)
+let noticeTimer = 0;
+function showNotice(text) {
+  const n = $('notice');
+  const close = el('button', { type: 'button', class: 'btn ghost icon', title: 'Dismiss', 'aria-label': 'Dismiss notice', onclick: hideNotice }, icon('x'));
+  n.replaceChildren(icon('warn'), el('p', { text }), close);
+  n.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(hideNotice, 15000);
+}
+function hideNotice() { clearTimeout(noticeTimer); $('notice').hidden = true; }
+
 async function loadModel(src = source) {
   if (loading) return;
   if (gen) await stopGeneration();
@@ -404,7 +428,10 @@ async function loadModel(src = source) {
     if (effectiveCtx()) opts.ctx = effectiveCtx();
     if (src.kind === 'url') backend.requestPersistence?.().catch?.(() => {});
     engine = await backend.createEngine(opts);
-    loadedWith = { threads: settings.threads, ctx: settings.ctx, source: src };
+    loadedWith = { threads: settings.threads, ctx: ctxSetting(src), source: src };
+    if (engine.info?.ctxClamped) {
+      showNotice(`Context reduced to ${nf(engine.info.ctx)} tokens (from ${nf(engine.info.requestedCtx)}) so ${shortName(src)} fits in memory.`);
+    } else hideNotice();
     loading = false;
     announce(`Model loaded${engine.info?.threads ? `, ${engine.info.threads} thread${engine.info.threads > 1 ? 's' : ''}` : ''}. Ready to chat.`);
     showView();
@@ -887,7 +914,7 @@ function fillSettings() {
   $('seed').value = settings.seed;
   $('systemPrompt').value = settings.systemPrompt;
   $('threads').value = String(settings.threads);
-  $('ctx').value = String(settings.ctx);
+  buildCtxOptions();
   $('model-source').textContent = source.kind === 'file' ? `Local file: ${source.file.name} (${fmtBytes(source.file.size)})` : new URL(source.url, location.href).href;
   updateReloadNote();
 }
@@ -898,7 +925,6 @@ function buildThreadOptions() {
   const opts = [el('option', { value: 'auto', text: 'Auto' })];
   for (let n = 1; n <= hc; n++) opts.push(el('option', { value: String(n), text: `${n} thread${n > 1 ? 's' : ''}` }));
   sel.replaceChildren(...opts);
-  $('ctx').options[0].textContent = lowMemDevice() ? 'Default (2,048 on this device)' : 'Default (4,096 tokens)';
   const mt = features.threads !== false && features.crossOriginIsolated !== false;
   sel.disabled = !mt;
   $('threads-hint').textContent = mt
@@ -906,8 +932,33 @@ function buildThreadOptions() {
     : 'Unavailable: the page is not cross-origin isolated.';
 }
 
+/** Context options for the selected model with their memory use; options that can't fit are disabled. */
+function buildCtxOptions() {
+  const sel = $('ctx');
+  const cfg = cfgFor(source);
+  const name = shortName(source);
+  $('ctx-label').textContent = `Context length for ${name}`;
+  const opts = [];
+  const auto = cfg ? models.estimateMemory(cfg, lowMemDevice() ? 2048 : undefined) : null;
+  opts.push(el('option', { value: 'auto', text: auto ? `Auto (${nf(auto.ctx)} tokens · ${fmtBytes(auto.bytes)})` : 'Auto (fit to memory)' }));
+  const list = cfg ? models.ctxOptions(cfg) : [1024, 2048, 4096, 8192, 16384, 32768].map((ctx) => ({ ctx, fits: true }));
+  for (const o of list) {
+    const why = o.overMax ? ' · above the model\'s maximum' : !o.fits ? ' · too large for browser memory' : o.high ? ' · high memory' : '';
+    const opt = el('option', { value: String(o.ctx), text: `${nf(o.ctx)} tokens${o.bytes ? ` · ${fmtBytes(o.bytes)}` : ''}${why}` });
+    opt.disabled = !o.fits || o.overMax;
+    opts.push(opt);
+  }
+  sel.replaceChildren(...opts);
+  const cur = ctxSetting();
+  sel.value = [...sel.options].some((o) => o.value === cur && !o.disabled) ? cur : 'auto';
+  $('ctx-hint').textContent = cfg
+    ? 'Saved per model. "High memory" is above the ~2 GB target and may fail on devices with little RAM; larger options don\'t fit in browser memory (4 GB).'
+    : 'Saved per model. Memory estimates appear once the model\'s dimensions are known.';
+}
+
 function updateReloadNote() {
-  const need = !!engine && !!loadedWith && (String(loadedWith.threads) !== String(settings.threads) || String(loadedWith.ctx) !== String(settings.ctx));
+  const same = loadedWith && modelKey(loadedWith.source) === modelKey(source);
+  const need = !!engine && same && (String(loadedWith.threads) !== String(settings.threads) || String(loadedWith.ctx) !== String(ctxSetting()));
   $('reload-note').hidden = !need;
 }
 
@@ -929,9 +980,15 @@ $('seed').addEventListener('change', () => {
   saveSettings();
 });
 $('systemPrompt').addEventListener('input', () => { settings.systemPrompt = $('systemPrompt').value; saveSettings(); });
-for (const id of ['threads', 'ctx']) {
-  $(id).addEventListener('change', () => { settings[id] = $(id).value; saveSettings(); updateReloadNote(); updateRequirements(); });
-}
+$('threads').addEventListener('change', () => { settings.threads = $('threads').value; saveSettings(); updateReloadNote(); updateRequirements(); });
+$('ctx').addEventListener('change', () => {
+  const v = $('ctx').value;
+  if (v === 'auto') delete settings.ctxByModel[modelKey(source)]; else settings.ctxByModel[modelKey(source)] = v;
+  saveSettings();
+  updateReloadNote();
+  updateRequirements();
+  updateModelSummary();
+});
 document.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener('change', () => { editMode = r.value; fillSettings(); }));
 $('reset-sampling').addEventListener('click', () => {
   settings.sampling = structuredClone(SAMPLING);
@@ -985,7 +1042,7 @@ function openSystem() {
       ['Threads', info.prefillThreads && info.prefillThreads !== info.threads
         ? `${info.threads} decode · ${info.prefillThreads} prefill${info.poolSize ? ` (pool of ${info.poolSize})` : ''}`
         : `${info.threads ?? '—'}${info.poolSize && info.poolSize !== info.threads ? ` (pool of ${info.poolSize})` : ''}`],
-      ['Context length', info.ctx ? `${nf(info.ctx)} tokens` : '—'],
+      ['Context length', info.ctx ? `${nf(info.ctx)} tokens${info.ctxClamped ? ` (reduced from ${nf(info.requestedCtx)} to fit memory)` : ''}` : '—'],
       ['Memory', fmtBytes(info.memoryBytes) + (info.weightBytes ? ` (weights ${fmtBytes(info.weightBytes)}${info.kvBytes ? `, KV cache ${fmtBytes(info.kvBytes)}` : ''})` : '')],
       ['WebAssembly module', fmtBytes(info.wasmBytes) + (info.build ? ` (${info.build}.wasm)` : '')],
     );
@@ -1024,7 +1081,7 @@ async function boot() {
     const { createPicker } = await import('./picker.js');
     picker = createPicker({
       el, icon, fmtBytes, announce, backend,
-      getCtx: effectiveCtx,
+      getCtx: ctxForUrl,
       current: () => (source.kind === 'url' ? { url: source.url } : { file: source.file }),
       engineLoaded: () => !!engine && !loading,
       choose: chooseModel,

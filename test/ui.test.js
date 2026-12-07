@@ -179,7 +179,8 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
   assert.equal(await page.isVisible('#reload-note'), true);
   await page.screenshot({ path: join(shots, 'ui-desktop-light-settings.png') });
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('llmwasm.settings.v1')));
-  assert.equal(saved.ctx, '8192');
+  assert.equal(saved.ctxByModel[new URL('/models/Qwen3-0.6B-Q8_0.gguf', base).href], '8192');
+  assert.equal(saved.ctx, undefined);
   assert.equal(saved.thinking, true);
   await page.click('#apply-reload');
   await page.waitForSelector('#messages:not([hidden])', { timeout: 20000 });
@@ -541,6 +542,60 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   await page.check('#pk-f-supported');
   await page.uncheck('#pk-f-fits');
   assert.match(await page.textContent('#pk-hf-results'), /mid\/Qwen3-4B-GGUF.*memory budget/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('context length is per model; a too-large saved ctx is clamped on load with a notice', { timeout: 90000, skip: !localModel && 'needs the local models' }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
+  const k06 = new URL('/models/Qwen3-0.6B-Q8_0.gguf', base).href, k17 = new URL('/models/Qwen3-1.7B-Q8_0.gguf', base).href;
+  // old global setting (ctx 32768) is migrated to Auto; 0.6B is saved at 16384 and 1.7B at 32768 (the reported bug)
+  await page.evaluate(([a, b]) => {
+    localStorage.setItem('llmwasm.settings.v1', JSON.stringify({ ctx: '32768', ctxByModel: { [a]: '16384', [b]: '32768' } }));
+  }, [k06, k17]);
+  await page.reload();
+  await page.waitForSelector('body[data-ready="1"]');
+  await loadMock(page);
+  assert.equal(await page.evaluate(() => window.llmUI.engine.info.ctx), 16384);
+  assert.equal(await page.isVisible('#notice'), false);
+
+  // settings for 0.6B: 16K allowed but high memory; 32K needs ~4.4 GB and is disabled
+  await page.click('#open-settings');
+  assert.match(await page.textContent('#ctx-label'), /Qwen3-0\.6B/);
+  assert.equal(await page.inputValue('#ctx'), '16384');
+  const opts06 = await page.$$eval('#ctx option', (o) => o.map((x) => [x.value, x.textContent, x.disabled]));
+  assert.match(opts06.find((o) => o[0] === '16384')[1], /16,384 tokens · [\d.]+ GB · high memory/);
+  assert.equal(opts06.find((o) => o[0] === '16384')[2], false);
+  assert.equal(opts06.find((o) => o[0] === '32768')[2], true);
+  assert.equal(opts06.find((o) => o[0] === '4096')[1].includes('high'), false);
+  await page.keyboard.press('Escape');
+
+  // switch to 1.7B: loads with a reduced context and a notice instead of failing
+  await page.click('#model-chip');
+  await page.locator('#pk-local-list .model-row:has-text("Qwen3-1.7B-Q8_0") button:has-text("Load")').click();
+  await page.waitForSelector('#notice:not([hidden])', { timeout: 20000 });
+  const info = await page.evaluate(() => window.llmUI.engine.info);
+  assert.equal(info.ctxClamped, true);
+  assert.ok(info.ctx < 32768 && info.ctx % 256 === 0, String(info.ctx));
+  assert.match(await page.textContent('#notice'), new RegExp(`Context reduced to ${info.ctx.toLocaleString('en-US')} tokens \\(from 32,768\\) so Qwen3-1\\.7B fits in memory`));
+  await page.screenshot({ path: join(shots, 'ui-ctx-clamped-notice.png') });
+
+  // settings for 1.7B: options that can't fit are disabled, 16K is high memory, the saved 32768 shows as Auto
+  await page.click('#open-settings');
+  assert.match(await page.textContent('#ctx-label'), /Qwen3-1\.7B/);
+  const opts17 = await page.$$eval('#ctx option', (o) => o.map((x) => [x.value, x.textContent, x.disabled]));
+  assert.equal(opts17.find((o) => o[0] === '32768')[2], true);
+  assert.match(opts17.find((o) => o[0] === '32768')[1], /too large for browser memory/);
+  assert.match(opts17.find((o) => o[0] === '16384')[1], /high memory/);
+  assert.equal(opts17.find((o) => o[0] === '16384')[2], false);
+  assert.equal(await page.inputValue('#ctx'), 'auto');
+  assert.match(opts17[0][1], /^Auto \([\d,]+ tokens · [\d.]+ GB\)$/);
+  await page.screenshot({ path: join(shots, 'ui-ctx-settings-1.7b.png') });
+  await page.selectOption('#ctx', 'auto');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('llmwasm.settings.v1')));
+  assert.equal(saved.ctxByModel[k17], undefined);
+  assert.equal(saved.ctxByModel[k06], '16384', '0.6B keeps its own value');
   assert.deepEqual(errors, []);
   await ctx.close();
 });

@@ -91,12 +91,24 @@ export function checkCompat(header) {
   return { ok: true, name, cfg, quant: 'Q8_0' };
 }
 
-/** Wasm memory needed to run cfg: { bytes, ctx }. ctx = the requested one or the engine's default choice. */
+export { planMemory, SOFT_LIMIT, HARD_LIMIT };
+
+/**
+ * Wasm memory needed to run cfg: { bytes, ctx, clamped }. Like the engine: no ctx = its automatic
+ * choice; a requested ctx that can't fit is reduced to the largest multiple of 256 that does.
+ */
 export function estimateMemory(cfg, ctx, threads = 4) {
-  let c = ctx;
-  if (!c) { try { c = chooseCtx(cfg, { tmax: 128, threads }); } catch { c = 256; } }
-  c = Math.min(c, cfg.ctxLen || c);
-  return { bytes: planMemory(cfg, { ctx: c, threads }).total, ctx: c };
+  let c;
+  try { c = chooseCtx(cfg, { ctx, tmax: 128, threads }); } catch { c = 256; }
+  return { bytes: planMemory(cfg, { ctx: c, tmax: 128, threads }).total, ctx: c, clamped: !!ctx && c < Math.min(ctx, cfg.ctxLen || Infinity) };
+}
+
+/** Context-length choices for a model: [{ ctx, bytes, high (over the ~2 GiB target), fits (under the 4 GiB limit), overMax }]. */
+export function ctxOptions(cfg, values = [1024, 2048, 4096, 8192, 16384, 32768], threads = 4) {
+  return values.map((c) => {
+    const bytes = planMemory(cfg, { ctx: c, tmax: 128, threads }).total;
+    return { ctx: c, bytes, high: bytes > SOFT_LIMIT, fits: bytes <= HARD_LIMIT, overMax: !!cfg.ctxLen && c > cfg.ctxLen };
+  });
 }
 
 /** Compact, JSON-safe copy of a config (for caching compatibility results). */

@@ -347,6 +347,17 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 .yes { color: #1a7f3e; font-weight: 600; } .no { color: var(--danger); font-weight: 600; }
 @media (prefers-color-scheme: dark) { .yes { color: #5fd38a; } }
 
+/* non-blocking notice over the top of the chat */
+.toast {
+  position: absolute; z-index: 5; top: .75rem; left: 50%; transform: translateX(-50%); width: min(36rem, calc(100% - 1.5rem));
+  display: flex; align-items: center; gap: .6rem; padding: .5rem .5rem .5rem .8rem; font-size: .875rem;
+  background: var(--warn-bg); color: var(--warn-fg); border: 1px solid var(--warn-border); border-radius: 10px; box-shadow: var(--shadow);
+}
+.toast p { margin: 0; flex: 1; }
+.toast .btn.icon { color: inherit; width: 30px; min-height: 30px; }
+/* the settings grid is narrow: let the context select span the row */
+.field:has(#ctx) { grid-column: 1 / -1; }
+
 /* ---------- model picker ---------- */
 .sheet.wide { width: min(44rem, calc(100vw - 1.5rem)); max-height: min(52rem, calc(100dvh - 2rem)); }
 .picker-intro { margin: .9rem 0 0; }
