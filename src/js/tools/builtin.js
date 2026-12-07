@@ -1,8 +1,13 @@
 // Built-in demo tools in the registry format used by agent.js:
-//   {name, description, parameters /* JSON schema */, call(args, {signal}) -> string | object}
+//   {name, description, parameters /* JSON schema */, call(args, {signal, now?, timeZone?}) -> string | object}
+// (now / timeZone: an optional pinned clock and default zone for current_time and date_math, e.g. for evals)
 //
 // fetch_page_text: in browsers the fetch is subject to CORS (most sites don't allow cross-origin
 // reads; it works for CORS-enabled pages or through a proxy you control); in Node it works for any URL.
+
+import { runJs, createRunJs } from './run-js.js';
+
+export { runJs, createRunJs };
 
 // ---- calculator: a small recursive-descent parser (never eval) ----
 
@@ -99,24 +104,143 @@ export const calculator = {
   call: ({ expression }) => fmtNumber(evaluateExpression(expression)),
 };
 
+// ---- dates: calendar arithmetic on civil dates (no time of day, so DST never shifts a count) ----
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const pad = (n, w = 2) => String(n).padStart(w, '0');
+const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+const daysInMonth = (y, m) => [31, isLeap(y) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+/** Days since 1970-01-01 of a civil date (proleptic Gregorian). */
+export function dayNumber({ y, m, d }) {
+  const t = new Date(0);
+  t.setUTCFullYear(y, m - 1, d);
+  return Math.round(t.getTime() / 864e5);
+}
+function fromDayNumber(n) {
+  const t = new Date(n * 864e5);
+  return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
+}
+const isoDate = ({ y, m, d }) => (y < 0 ? '-' + pad(-y, 6) : y > 9999 ? '+' + pad(y, 6) : pad(y, 4)) + '-' + pad(m) + '-' + pad(d);
+const weekdayOf = (c) => WEEKDAYS[(((dayNumber(c) + 4) % 7) + 7) % 7];
+const dayOfYear = (c) => dayNumber(c) - dayNumber({ y: c.y, m: 1, d: 1 }) + 1;
+
+const nowOf = (ctx) => (typeof ctx?.now === 'function' ? ctx.now() : ctx?.now ?? new Date());
+function zoneOf(timezone, ctx) {
+  const tz = timezone || ctx?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch {
+    throw new Error(`unknown time zone "${timezone}" (use an IANA name such as "Europe/Paris")`);
+  }
+  return tz;
+}
+/** The civil date (and time) of instant `now` in time zone tz. */
+function civilIn(now, tz) {
+  const parts = {};
+  for (const p of new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' }).formatToParts(now)) parts[p.type] = p.value;
+  return { y: +parts.year, m: +parts.month, d: +parts.day, time: `${pad(+parts.hour)}:${pad(+parts.minute)}:${pad(+parts.second)}` };
+}
+
+/**
+ * Parse a date: `YYYY-MM-DD` (a time part is ignored; `/` also accepted), "today" / "tomorrow" /
+ * "yesterday" (in the time zone), or English month names ("January 1, 2027", "1 Jan 2027").
+ */
+export function parseDate(s, { now = new Date(), timeZone } = {}) {
+  const str = String(s ?? '').trim().toLowerCase();
+  const rel = { today: 0, now: 0, tomorrow: 1, yesterday: -1 }[str];
+  if (rel !== undefined) { const c = civilIn(now, timeZone); return fromDayNumber(dayNumber(c) + rel); }
+  let y, m, d, k;
+  if ((k = /^([+-]?\d{4,6})[-/](\d{1,2})[-/](\d{1,2})(?:[t\s].*)?$/.exec(str))) [y, m, d] = [+k[1], +k[2], +k[3]];
+  else {
+    const month = (w) => MONTHS.findIndex((n) => w.length >= 3 && n.startsWith(w.replace(/\.$/, ''))) + 1;
+    const noDay = str.replace(/^(sun|mon|tue|wed|thu|fri|sat)[a-z]*,?\s+/, '');
+    if ((k = /^([a-z.]+)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{1,6})$/.exec(noDay))) [y, m, d] = [+k[3], month(k[1]), +k[2]];
+    else if ((k = /^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z.]+),?\s+(\d{1,6})$/.exec(noDay))) [y, m, d] = [+k[3], month(k[2]), +k[1]];
+  }
+  if (y === undefined || !(m >= 1 && m <= 12) || !(d >= 1 && d <= daysInMonth(y, m))) {
+    throw new Error(`invalid date "${s}": use YYYY-MM-DD (e.g. "2027-01-01") or "today"`);
+  }
+  return { y, m, d };
+}
+
+function addToDate(c, amount, unit) {
+  const n = Math.trunc(Number(amount));
+  if (!Number.isFinite(n)) throw new Error(`amount must be a whole number, got ${JSON.stringify(amount)}`);
+  switch (unit) {
+    case 'days': case 'day': case undefined: case null: case '': return fromDayNumber(dayNumber(c) + n);
+    case 'weeks': case 'week': return fromDayNumber(dayNumber(c) + 7 * n);
+    case 'months': case 'month': case 'years': case 'year': {
+      const months = c.y * 12 + (c.m - 1) + (unit.startsWith('month') ? n : 12 * n);
+      const y = Math.floor(months / 12), m = months - 12 * y + 1;
+      return { y, m, d: Math.min(c.d, daysInMonth(y, m)) }; // Jan 31 + 1 month = Feb 28 / 29
+    }
+    default: throw new Error(`unknown unit "${unit}" (days, weeks, months or years)`);
+  }
+}
+
+export const dateMath = {
+  name: 'date_math',
+  description: 'Exact calendar arithmetic. operation "days_between": number of days from date to end_date. ' +
+    'operation "add": the date that is amount days / weeks / months / years after date (negative amount = before). ' +
+    'operation "weekday": the day of the week of date. Dates are YYYY-MM-DD or "today". ' +
+    'Use it instead of counting days yourself, e.g. days until New Year: {"operation": "days_between", "date": "today", "end_date": "2027-01-01"}.',
+  parameters: {
+    type: 'object',
+    properties: {
+      operation: { type: 'string', enum: ['days_between', 'add', 'weekday'] },
+      date: { type: 'string', description: 'The (start) date: YYYY-MM-DD or "today"' },
+      end_date: { type: 'string', description: 'days_between: the end date, YYYY-MM-DD or "today"' },
+      amount: { type: 'integer', description: 'add: how many units to add (negative to subtract)' },
+      unit: { type: 'string', enum: ['days', 'weeks', 'months', 'years'], description: 'add: the unit of amount (default days)' },
+      timezone: { type: 'string', description: 'IANA time zone that defines "today" (default: the local time zone)' },
+    },
+    required: ['operation', 'date'],
+  },
+  call({ operation, date, end_date: endDate, amount, unit, timezone } = {}, ctx = {}) {
+    const opts = { now: nowOf(ctx), timeZone: zoneOf(timezone, ctx) };
+    const a = parseDate(date, opts);
+    const label = (c) => `${weekdayOf(c)}, ${isoDate(c)}`;
+    switch (operation) {
+      case 'days_between': {
+        if (endDate == null || endDate === '') throw new Error('days_between needs end_date');
+        const b = parseDate(endDate, opts);
+        const days = dayNumber(b) - dayNumber(a);
+        const abs = Math.abs(days), w = Math.floor(abs / 7);
+        return {
+          from: isoDate(a), to: isoDate(b), days, weeks_and_days: `${w} weeks and ${abs - 7 * w} days`,
+          text: days >= 0 ? `${label(b)} is ${days} day${days === 1 ? '' : 's'} after ${label(a)}.` : `${label(b)} is ${abs} day${abs === 1 ? '' : 's'} before ${label(a)}.`,
+        };
+      }
+      case 'add': {
+        const u = unit || 'days', r = addToDate(a, amount ?? 0, u);
+        return { date: isoDate(a), amount: Math.trunc(Number(amount ?? 0)), unit: u, result: isoDate(r), weekday: weekdayOf(r), text: `${label(a)} ${Number(amount) < 0 ? '-' : '+'} ${Math.abs(Math.trunc(Number(amount ?? 0)))} ${u} = ${label(r)}.` };
+      }
+      case 'weekday':
+        return { date: isoDate(a), weekday: weekdayOf(a), day_of_year: dayOfYear(a), text: `${isoDate(a)} is a ${weekdayOf(a)}.` };
+      default: throw new Error(`unknown operation "${operation}" (days_between, add or weekday)`);
+    }
+  },
+};
+
 // ---- current_time ----
 
 export const currentTime = {
   name: 'current_time',
-  description: 'Get the current date and time, optionally in a given IANA time zone (e.g. "Europe/Paris").',
+  description: 'Get the current date and time, optionally in a given IANA time zone (e.g. "Europe/Paris"): the local date (YYYY-MM-DD), time, weekday, day of the year and the days left in the year.',
   parameters: {
     type: 'object',
     properties: { timezone: { type: 'string', description: 'IANA time zone name such as "America/New_York"; default: the local time zone' } },
   },
-  call({ timezone } = {}, { now = new Date() } = {}) {
-    const tz = timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-    let fmt;
-    try {
-      fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, dateStyle: 'full', timeStyle: 'long' });
-    } catch {
-      throw new Error(`unknown time zone "${timezone}" (use an IANA name such as "Europe/Paris")`);
-    }
-    return { timezone: tz, local: fmt.format(now), iso_utc: now.toISOString() };
+  call({ timezone } = {}, ctx = {}) {
+    const now = nowOf(ctx), tz = zoneOf(timezone, ctx);
+    const fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, dateStyle: 'full', timeStyle: 'long' });
+    const c = civilIn(now, tz), today = { y: c.y, m: c.m, d: c.d };
+    return {
+      timezone: tz, local: fmt.format(now), date: isoDate(today), time: c.time, weekday: weekdayOf(today),
+      day_of_year: dayOfYear(today),
+      // including today, i.e. the number of days until January 1 of next year
+      days_left_in_year: dayNumber({ y: c.y + 1, m: 1, d: 1 }) - dayNumber(today),
+      iso_utc: now.toISOString(), unix: Math.floor(now.getTime() / 1000),
+    };
   },
 };
 
@@ -180,4 +304,4 @@ export const fetchPageText = {
 };
 
 /** The built-in demo tools. */
-export const builtinTools = [calculator, currentTime, fetchPageText];
+export const builtinTools = [calculator, currentTime, dateMath, fetchPageText, runJs];

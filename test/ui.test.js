@@ -731,7 +731,7 @@ test('tools: lazy-loaded, streaming tool-call card, result, stats, stop, persist
   for (const m of ['/web/tools-ui.js', '/src/js/agent.js', '/src/js/tools/builtin.js', '/src/js/mcp.js']) assert.ok(!before.includes(m), `${m} not loaded before tools are used`);
   await page.click('#tools-toggle');
   assert.equal(await page.getAttribute('#tools-toggle', 'aria-pressed'), 'true');
-  await page.waitForFunction(() => document.querySelector('#tools-count').textContent === '2');
+  await page.waitForFunction(() => document.querySelector('#tools-count').textContent === '3');
   await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => e.name.endsWith('/src/js/mcp.js')));
   const after = await loadedScripts(page);
   for (const m of ['/web/tools-ui.js', '/src/js/tools/builtin.js', '/src/js/mcp.js']) assert.ok(after.includes(m), `${m} loaded lazily`);
@@ -815,7 +815,7 @@ test('tools: MCP server (Streamable HTTP) — connect, list tools, call through 
     assert.equal(await page.locator('.srv').count(), 1);
     // disabling a server tool removes it from the count
     await page.locator('.srv-tools label:has-text("add") input').uncheck();
-    await page.waitForFunction(() => document.querySelector('#tools-count').textContent === '4');
+    await page.waitForFunction(() => document.querySelector('#tools-count').textContent === '5');
     await page.keyboard.press('Escape');
 
     await page.fill('#prompt', 'What is the weather in Tokyo?');
@@ -860,7 +860,7 @@ test('Qwen3.5 (mockarch=qwen35): XML tool-call card; Continue uses the Qwen3.5 t
   assert.equal(await page.evaluate(() => window.llmUI.engine.info.config.arch), 'qwen35');
   // a tool call streamed in the XML format: the card shows the name and `key: value` arguments while it streams
   await page.click('#tools-toggle');
-  await page.waitForFunction(() => document.querySelector('#tools-count').textContent === '2');
+  await page.waitForFunction(() => document.querySelector('#tools-count').textContent === '3');
   await page.fill('#prompt', 'What is 17 * 23 + 4?');
   await page.press('#prompt', 'Enter');
   await page.waitForFunction(() => /^expression: 17 \* 23/.test(document.querySelector('.msg.assistant:last-child .tool-card.running .tc-args')?.textContent || ''));
@@ -938,4 +938,122 @@ test('images (Qwen3.5 mock): attach, paste, remove, projector prompt, thumbnails
   await page2.waitForSelector('#notice:not([hidden]) >> text=doesn\'t take images');
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+test('run_js sandbox in the page (COOP/COEP): results, limits, escape attempts fail', { timeout: 120000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
+  // requests that reached the network (Playwright also reports attempts that the sandbox's CSP blocked: failure 'csp')
+  const requests = [];
+  ctx.on('requestfinished', (r) => requests.push(r.url()));
+  ctx.on('requestfailed', (r) => { if (r.failure()?.errorText !== 'csp') requests.push(r.url()); });
+  const r = await page.evaluate(async (base) => {
+    const { runSandboxed } = await import('/src/js/tools/run-js.js');
+    const run = (code, o) => runSandboxed(code, o);
+    const out = { coi: crossOriginIsolated };
+    out.basic = await run('const a = [5, 3, 9]; console.log("sorted"); a.sort((x, y) => x - y)');
+    out.await = await run('const x = await Promise.resolve(41); x + 1');
+    out.syntax = await run('foo(');
+    out.runtime = await run('const a = 1;\nnull.x');
+    // what the code can see
+    out.env = await run(`JSON.stringify({ origin: self.origin, coi: self.crossOriginIsolated, sab: typeof SharedArrayBuffer,
+      fetch: typeof fetch, xhr: typeof XMLHttpRequest, ws: typeof WebSocket, es: typeof EventSource, imp: typeof importScripts,
+      idb: typeof indexedDB, caches: typeof caches, storage: typeof navigator.storage, worker: typeof Worker, post: typeof postMessage,
+      parent: typeof parent, top: typeof top, opener: typeof opener, doc: typeof document, ls: typeof localStorage,
+      found: (() => { for (let o = self; o; o = Object.getPrototypeOf(o)) for (const k of ['fetch', 'postMessage', 'importScripts', 'XMLHttpRequest'])
+        if (typeof Object.getOwnPropertyDescriptor(o, k)?.value === 'function') return k; return 'none'; })() })`);
+    // network: every route must fail (and no request may leave, checked below)
+    out.net = await run(`const u = '${base}/run-js-escape-';
+      const tries = [];
+      const t = async (name, f) => { try { await f(); tries.push(name + ':ok'); } catch (e) { tries.push(name + ':blocked'); } };
+      await t('fetch', () => fetch(u + 'fetch'));
+      await t('import', () => import(u + 'import.js'));
+      await t('importScripts', () => importScripts(u + 'is.js'));
+      await t('xhr', () => { const x = new XMLHttpRequest(); x.open('GET', u + 'xhr'); x.send(); });
+      await t('ws', () => new WebSocket('ws://localhost:1/run-js-escape-ws'));
+      await t('blob-worker', () => new Worker(URL.createObjectURL(new Blob(['fetch("' + u + 'nested")']))));
+      await t('atomics', () => Atomics.wait(new Int32Array(new ArrayBuffer(16)), 0, 0, 10));
+      tries.join(' ')`);
+    // forged results: the code cannot reach the page's message channel
+    out.forge = await run(`try { postMessage({ type: 'done', ok: true, result: 'FORGED' }); } catch {} try { self.parent.postMessage({ type: 'done', ok: true, result: 'FORGED' }, '*'); } catch {} 'real'`);
+    out.loop = await run('while (true) {}', { timeoutMs: 400 });
+    out.huge = await run('console.log("x".repeat(100000)); "y".repeat(100000)');
+    out.pollute = await run('Object.prototype.polluted = 1; Array.prototype.push = null; JSON.parse = null; 1');
+    out.pageAfter = { polluted: ({}).polluted, push: typeof [].push, parse: typeof JSON.parse, iframes: document.querySelectorAll('iframe').length, ls: typeof localStorage };
+    return out;
+  }, base);
+  assert.equal(r.coi, true);
+  assert.deepEqual([r.basic.ok, r.basic.result, r.basic.logs], [true, '[3,5,9]', 'sorted']);
+  assert.equal(r.await.result, '42');
+  assert.match(r.syntax.error, /^SyntaxError/);
+  assert.equal(r.runtime.error, "TypeError: Cannot read properties of null (reading 'x') (line 2)");
+  assert.deepEqual(JSON.parse(r.env.result), {
+    origin: 'null', coi: false, sab: 'undefined', fetch: 'undefined', xhr: 'undefined', ws: 'undefined', es: 'undefined', imp: 'undefined',
+    idb: 'undefined', caches: 'undefined', storage: 'undefined', worker: 'undefined', post: 'undefined', parent: 'undefined', top: 'undefined',
+    opener: 'undefined', doc: 'undefined', ls: 'undefined', found: 'none',
+  });
+  assert.equal(r.net.result, 'fetch:blocked import:blocked importScripts:blocked xhr:blocked ws:blocked blob-worker:blocked atomics:blocked');
+  assert.equal(r.forge.result, 'real');
+  assert.match(r.loop.error, /timed out after 0.4 s/);
+  assert.ok(r.huge.result.length <= 4000 && r.huge.logs.length <= 4100 && r.huge.truncated);
+  assert.deepEqual(r.pageAfter, { polluted: undefined, push: 'function', parse: 'function', iframes: 0, ls: 'object' });
+  assert.ok(!requests.some((u) => u.includes('run-js-escape')), requests.filter((u) => u.includes('run-js-escape')).join(', '));
+  assert.equal(await page.evaluate(() => 1 + 1), 2, 'the page survived');
+
+  // the chat UI: run_js is off by default; enabled, a call asks first and shows the code and the result
+  await loadMock(page);
+  await page.click('#tools-toggle');
+  await page.waitForFunction(() => document.querySelector('#tools-count').textContent === '3');
+  await page.click('#tools-config');
+  await page.waitForSelector('#tools-dialog[open]');
+  assert.equal(await page.locator('#tools-builtin label:has-text("date_math") input').isChecked(), true);
+  const runJs = page.locator('#tools-builtin label:has-text("run_js") input');
+  assert.equal(await runJs.isChecked(), false);
+  assert.equal(await page.locator('#tools-builtin label:has-text("Ask before running code") input').isDisabled(), true);
+  await runJs.check();
+  assert.equal(await page.locator('#tools-builtin label:has-text("Ask before running code") input').isChecked(), true);
+  await page.keyboard.press('Escape');
+  await page.fill('#prompt', 'Run code: const p = 1000 * 1.05 ** 3;\np.toFixed(2)');
+  await page.press('#prompt', 'Enter');
+  await page.waitForSelector('.msg.assistant:last-child .tc-confirm button:has-text("Run")');
+  assert.equal(await page.textContent('.msg.assistant:last-child .tc-args'), 'const p = 1000 * 1.05 ** 3;\np.toFixed(2)');
+  await page.screenshot({ path: join(shots, 'ui-tools-run-js-confirm.png') });
+  await page.click('.msg.assistant:last-child .tc-confirm button:has-text("Run")');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  assert.equal(await page.textContent('.msg.assistant:last-child .tc-result'), '1157.63');
+  // Don't run: the model gets an error result
+  await page.fill('#prompt', 'Run code: 6 * 7');
+  await page.press('#prompt', 'Enter');
+  await page.click('.msg.assistant:last-child .tc-confirm button:has-text("Don’t run")');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  assert.match(await page.textContent('.msg.assistant:last-child .tc-result'), /declined/);
+  assert.deepEqual(errors.filter((e) => !/Failed to load resource|Content Security Policy|run-js-escape/.test(e)), []);
+  await ctx.close();
+});
+// A memory bomb fills the sandbox worker's heap within the 2 s timeout. Chrome runs sandboxed (opaque-origin)
+// iframes in their own renderer process, so the page stays responsive and the run times out; the
+// headless shell (and browsers without that isolation) share one process, where it can freeze the tab.
+test('run_js memory bomb in installed Chrome: terminated, page stays responsive', { timeout: 60000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { chromium } = await import('playwright');
+  let chrome;
+  try { chrome = await chromium.launch({ channel: 'chrome' }); } catch { return t.skip('installed Chrome not found'); }
+  try {
+    const page = await chrome.newPage();
+    await page.goto(`${base}/?mock=1`);
+    await page.waitForSelector('body[data-ready="1"]');
+    const t0 = Date.now();
+    const bomb = page.evaluate(async () => {
+      const { runSandboxed } = await import('/src/js/tools/run-js.js');
+      return runSandboxed('const a = []; while (true) a.push(new Array(1e6).fill(1.5));', { timeoutMs: 1500 });
+    });
+    await new Promise((r) => setTimeout(r, 800));
+    assert.equal(await page.evaluate(() => 1 + 1), 2, 'page responsive during the bomb');
+    const r = await bomb;
+    assert.equal(r.ok, false);
+    assert.match(r.error, /timed out|crashed|memory/);
+    assert.ok(Date.now() - t0 < 10000);
+    assert.equal(await page.evaluate(() => document.querySelectorAll('iframe').length), 0);
+  } finally {
+    await chrome.close();
+  }
 });

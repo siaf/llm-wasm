@@ -206,6 +206,7 @@ function pickCall(question, tools) {
   const has = (n) => tools.find((t) => t.name === n || t.name.endsWith('_' + n));
   const q = question;
   let m;
+  if ((m = /^run (?:js|code):\s*([\s\S]+)$/i.exec(q.trim())) && has('run_js')) return { tool: has('run_js'), args: { code: m[1] } };
   if (/weather/i.test(q) && has('get_weather')) {
     const city = (/weather (?:in|for) ([A-Z][\w ]*?)(?:[?.!,]|$)/i.exec(q) || [, 'Paris'])[1];
     return { tool: has('get_weather'), args: { city } };
@@ -290,7 +291,8 @@ export async function* runAgent(engine, messages, { tools = [], maxSteps = 4, en
       let ok = false, output, error;
       try {
         const tool = tools.find((t) => t.name === c.name);
-        output = await Promise.race([tool.call(c.arguments, { signal }), new Promise((_, rej) => setTimeout(() => rej(new Error(`tool timed out after ${toolTimeoutMs} ms`)), toolTimeoutMs))]);
+        const ms = tool.callTimeoutMs ?? toolTimeoutMs;
+        output = await Promise.race([tool.call(c.arguments, { signal }), new Promise((_, rej) => setTimeout(() => rej(new Error(`tool timed out after ${ms} ms`)), ms))]);
         ok = true;
       } catch (e) { error = e?.message || String(e); }
       if (aborted()) { stopReason = 'abort'; break; }

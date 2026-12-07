@@ -28,6 +28,13 @@ const now = () => performance.now();
  * TOOL_SYSTEM_PROMPT})`; it is prepended only when the conversation has no system message.
  */
 export const TOOL_SYSTEM_PROMPT = 'You are a helpful assistant with access to tools. Call a tool whenever one can answer the request: ' +
+  'anything that depends on live or external data you cannot know (the current date or time, weather, web pages, records in other systems). ' +
+  'Never guess or make up such values. Never do arithmetic in your head: use a calculator, date or code tool for every calculation, ' +
+  'including percentages, totals, unit conversions and counting days or weekdays. You may call tools one after another, using one ' +
+  'result in the next call; base the answer on the tool results and do not recompute them. If no tool fits the request, answer directly.';
+
+/** The previous TOOL_SYSTEM_PROMPT (before the arithmetic / chaining rules), kept for before/after evals. */
+export const TOOL_SYSTEM_PROMPT_V1 = 'You are a helpful assistant with access to tools. Call a tool whenever one can answer the request: ' +
   'anything that depends on live or external data you cannot know (the current date or time, weather, web pages, records in other systems) ' +
   'or that needs an exact calculation. Never guess or make up such values. If no tool fits the request, answer directly.';
 
@@ -61,6 +68,7 @@ export const TOOL_SYSTEM_PROMPT = 'You are a helpful assistant with access to to
  * @param {number} [opts.maxTokens=512]  per generation
  * @param {number} [opts.toolTimeoutMs=30000]
  * @param {boolean} [opts.exactTemplate=false]
+ * @param {object} [opts.toolContext]  extra fields for every tool's call context (e.g. {now, timeZone}: a pinned clock for the built-in date tools)
  * @param {'qwen3'|'qwen35'} [opts.template]  chat / tool-call format; default from engine.info.config.arch (qwen35: XML calls)
  * @param {string} [opts.systemPrompt]  prepended as a system message if there is none (e.g. TOOL_SYSTEM_PROMPT)
  * @param {number} [opts.maxResultChars=8000]  longer tool results are truncated (with a note) before they go into the context; 0 = never
@@ -70,7 +78,7 @@ export const TOOL_SYSTEM_PROMPT = 'You are a helpful assistant with access to to
  */
 export async function* runAgent(engine, messages, {
   tools = [], maxSteps = 4, constrained = true, toolChoice = 'auto', enableThinking = false, maxTokens = 512,
-  toolTimeoutMs = 30000, exactTemplate = false, systemPrompt, maxResultChars = 8000, signal, onEvent, template, ...sampling
+  toolTimeoutMs = 30000, exactTemplate = false, systemPrompt, maxResultChars = 8000, signal, onEvent, template, toolContext, ...sampling
 } = {}) {
   const tok = engine.tokenizer;
   template ??= templateFor(engine.info?.config);
@@ -160,7 +168,8 @@ export async function* runAgent(engine, messages, {
       if (c.error) error = c.error;
       else {
         try {
-          output = await callWithTimeout(byName.get(c.name), c.arguments, signal, toolTimeoutMs);
+          const tool = byName.get(c.name);
+          output = await callWithTimeout(tool, c.arguments, signal, tool.callTimeoutMs ?? toolTimeoutMs, toolContext);
           ok = true;
         } catch (e) {
           if (signal?.aborted) { stopReason = 'abort'; break; }
@@ -193,14 +202,14 @@ export async function* runAgent(engine, messages, {
   yield emit({ type: 'done', stopReason, text: finalText, messages: transcript, steps, totals });
 }
 
-async function callWithTimeout(tool, args, signal, ms) {
+async function callWithTimeout(tool, args, signal, ms, context) {
   const ac = new AbortController();
   const onAbort = () => ac.abort(signal.reason);
   signal?.addEventListener('abort', onAbort, { once: true });
   let timer;
   try {
     return await Promise.race([
-      Promise.resolve().then(() => tool.call(args ?? {}, { signal: ac.signal })),
+      Promise.resolve().then(() => tool.call(args ?? {}, { ...context, signal: ac.signal })),
       new Promise((_, rej) => {
         timer = setTimeout(() => { ac.abort(); rej(new Error(`tool timed out after ${ms} ms`)); }, ms);
         signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')), { once: true });

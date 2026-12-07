@@ -6,7 +6,8 @@ import { renderMarkdown } from './markdown.js';
 
 export const DEFAULT_TOOL_SETTINGS = {
   enabled: false,
-  builtin: { calculator: true, current_time: true, fetch_page_text: false },
+  builtin: { calculator: true, current_time: true, date_math: true, fetch_page_text: false, run_js: false },
+  confirmCode: true, // run_js: ask before running model-written code
   constrained: true,
   maxSteps: 4,
   servers: [], // [{ url, enabled, tools: { [name]: false } }] (tools default to enabled)
@@ -14,6 +15,13 @@ export const DEFAULT_TOOL_SETTINGS = {
 
 const BUILTIN_NOTES = {
   fetch_page_text: 'Only works for pages that allow cross-origin reads (CORS).',
+  run_js: 'Runs code the model writes in an isolated sandbox: no network, no access to this page or your data, stopped after 2 s.',
+};
+// built-ins added after a user's settings were saved get their default
+const withDefaults = (c) => {
+  for (const [k, v] of Object.entries(DEFAULT_TOOL_SETTINGS.builtin)) if (c.builtin[k] === undefined) c.builtin[k] = v;
+  if (c.confirmCode === undefined) c.confirmCode = true;
+  return c;
 };
 
 /**
@@ -22,7 +30,7 @@ const BUILTIN_NOTES = {
  */
 export function createToolsUi(ui) {
   const { el, icon, $, announce } = ui;
-  const cfg = () => ui.settings.tools;
+  const cfg = () => withDefaults(ui.settings.tools);
   const save = () => { ui.saveSettings(); ui.onChange?.(); };
   const conns = new Map(); // url -> { status: 'connecting'|'connected'|'error', tools, serverInfo, client, error, promise }
   let mods = null;
@@ -36,7 +44,7 @@ export function createToolsUi(ui) {
       import('../src/js/tools/builtin.js'),
       import('../src/js/mcp.js'),
     ]);
-    mods = { runAgent: agent.runAgent, prepareConstraint: agent.prepareConstraint, systemPrompt: agent.TOOL_SYSTEM_PROMPT, builtinTools: builtin.builtinTools, connectMcp: mcp.connectMcp };
+    mods = { runAgent: agent.runAgent, prepareConstraint: agent.prepareConstraint, systemPrompt: agent.TOOL_SYSTEM_PROMPT, builtinTools: builtin.builtinTools, createRunJs: builtin.createRunJs, connectMcp: mcp.connectMcp };
     return mods;
   }
 
@@ -65,7 +73,7 @@ export function createToolsUi(ui) {
         announce(`Connected to ${r.serverInfo?.name || url}: ${r.tools.length} tools.`);
       } catch (e) {
         const msg = String(e?.message || e);
-        Object.assign(c, { status: 'error', error: /fetch|network|cors/i.test(msg) ? `${msg} — is the server running, and does it allow CORS?` : msg });
+        Object.assign(c, { status: 'error', error: mcpErrorText(msg) });
       }
       renderPanel();
       ui.onChange?.();
@@ -80,10 +88,21 @@ export function createToolsUi(ui) {
   }
 
   /** The tools the model gets: enabled built-ins + enabled tools of connected servers (first name wins). */
+  // run_js cards waiting for "Ask before running code", in call order (the agent runs calls in order)
+  const codeCards = [];
+  const confirmRun = (code, { signal } = {}) => {
+    const card = codeCards.shift();
+    return card ? card.confirm(signal) : Promise.resolve(false);
+  };
   async function activeTools() {
     await load();
     const out = [], seen = new Set();
-    for (const t of mods.builtinTools) if (cfg().builtin[t.name] && !seen.has(t.name)) { seen.add(t.name); out.push(t); }
+    for (const t of mods.builtinTools) {
+      if (!cfg().builtin[t.name] || seen.has(t.name)) continue;
+      seen.add(t.name);
+      // run_js asks before every run (in its tool-call card) unless the user turned that off
+      out.push(t.name === 'run_js' && cfg().confirmCode && mods.createRunJs ? mods.createRunJs({ confirm: confirmRun }) : t);
+    }
     for (const s of cfg().servers) {
       if (!s.enabled) continue;
       const c = conns.get(s.url) || (connect(s.url), conns.get(s.url));
@@ -126,8 +145,11 @@ export function createToolsUi(ui) {
     const c = cfg();
     // built-in tools
     const builtinList = $('tools-builtin');
-    builtinList.replaceChildren(...(mods?.builtinTools || [{ name: 'calculator' }, { name: 'current_time' }, { name: 'fetch_page_text' }]).map((t) =>
-      el('li', {}, check(t.name, c.builtin[t.name], (v) => { c.builtin[t.name] = v; save(); }, { hint: [t.description, BUILTIN_NOTES[t.name]].filter(Boolean).join(' ') }))));
+    builtinList.replaceChildren(...(mods?.builtinTools || Object.keys(DEFAULT_TOOL_SETTINGS.builtin).map((name) => ({ name }))).map((t) => el('li', {},
+      check(t.name, c.builtin[t.name], (v) => { c.builtin[t.name] = v; save(); renderPanel(); }, { hint: [t.name === 'run_js' ? null : t.description, BUILTIN_NOTES[t.name]].filter(Boolean).join(' ') }),
+      t.name === 'run_js' ? el('div', { class: 'tool-sub' }, check('Ask before running code', c.confirmCode, (v) => { c.confirmCode = v; save(); },
+        { disabled: !c.builtin.run_js, hint: 'Shows the code in the chat with Run / Don’t run buttons.' })) : null)));
+    for (const sub of builtinList.querySelectorAll('.tool-sub')) sub.style.cssText = 'margin:4px 0 0 28px';
     $('tools-constrained').checked = c.constrained;
     $('tools-max-steps').value = c.maxSteps;
     // MCP servers
@@ -141,7 +163,7 @@ export function createToolsUi(ui) {
     const status = !s.enabled ? { cls: 'muted', text: 'Disabled' }
       : !c || c.status === 'connecting' ? { cls: 'muted checking', text: 'Connecting…' }
         : c.status === 'connected' ? { cls: 'ok', text: 'Connected' } : { cls: 'bad', text: 'Error' };
-    const name = c?.serverInfo?.name ? `${c.serverInfo.name}${c.serverInfo.version ? ' ' + c.serverInfo.version : ''}` : s.url;
+    const name = c?.serverInfo?.name ? `${c.serverInfo.name}${c.serverInfo.version ? ' ' + c.serverInfo.version : ''}` : hostOf(s.url);
     const head = el('div', { class: 'srv-head' },
       check('', s.enabled, (v) => { s.enabled = v; save(); if (v) connect(s.url); else disconnect(s.url); renderPanel(); }, { ariaLabel: `Use server ${name}` }),
       el('div', { class: 'srv-main' }, el('div', { class: 'srv-name', text: name }), el('div', { class: 'srv-url', text: s.url })),
@@ -209,6 +231,7 @@ export function createToolsUi(ui) {
     let seg = null;
     const cards = new Map(); // index within step -> card
     const byId = new Map();
+    codeCards.length = 0;
     let thinkText = '';
     const newSeg = () => { seg = { el: el('div', { class: 'ag-seg' }), md: {}, raw: '' }; flow.append(seg.el); return seg; };
     const render = (final = false) => {
@@ -256,6 +279,7 @@ export function createToolsUi(ui) {
             const card = cards.get(ev.index) || (() => { const k = toolCard(ev); cards.set(ev.index, k); flow.append(k.el); return k; })();
             card.call(ev);
             byId.set(ev.id, card);
+            if (ev.name === 'run_js' && !ev.error) codeCards.push(card);
             announce(ev.error ? `Tool call to ${ev.name || 'unknown tool'} is invalid.` : `Calling ${ev.name}…`);
             break;
           }
@@ -334,11 +358,40 @@ export function createToolsUi(ui) {
       },
       call(c) {
         if (c.name) nameEl.textContent = c.name;
-        if (c.arguments != null) args.textContent = JSON.stringify(c.arguments, null, 2);
-        const flat = c.arguments && typeof c.arguments === 'object'
-          ? Object.entries(c.arguments).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ') : '';
-        preview.textContent = flat ? `(${flat.length > 60 ? flat.slice(0, 59) + '…' : flat})` : '';
+        const code = c.name === 'run_js' && typeof c.arguments?.code === 'string' ? c.arguments.code : null;
+        if (code != null) {
+          // show the code itself (monospace, as written), not its JSON-escaped form
+          details.classList.add('code-call');
+          args.previousElementSibling.textContent = 'Code';
+          args.textContent = code;
+          const first = code.trim().split('\n')[0];
+          preview.textContent = first.length > 60 ? first.slice(0, 59) + '…' : first;
+        } else {
+          if (c.arguments != null) args.textContent = JSON.stringify(c.arguments, null, 2);
+          const flat = c.arguments && typeof c.arguments === 'object'
+            ? Object.entries(c.arguments).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ') : '';
+          preview.textContent = flat ? `(${flat.length > 60 ? flat.slice(0, 59) + '…' : flat})` : '';
+        }
         if (c.error) { settled = true; setStatus('err', 'invalid call'); details.classList.add('has-error'); preview.textContent += ' — ' + c.error; }
+      },
+      /** run_js "Ask before running code": Run / Don't run in the card; resolves true to run. */
+      confirm(signal) {
+        details.open = true;
+        return new Promise((resolve) => {
+          const run = el('button', { type: 'button', class: 'btn primary', text: 'Run' });
+          const skip = el('button', { type: 'button', class: 'btn', text: 'Don’t run' });
+          const bar = el('div', { class: 'tc-confirm', role: 'group', 'aria-label': 'Run this code?' },
+            el('span', { text: 'Run this code in the sandbox? (no network, no access to this page)' }), run, skip);
+          bar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0';
+          const finish = (v) => { bar.remove(); signal?.removeEventListener('abort', onAbort); resolve(v); };
+          const onAbort = () => finish(false);
+          run.addEventListener('click', () => finish(true));
+          skip.addEventListener('click', () => finish(false));
+          signal?.addEventListener('abort', onAbort, { once: true });
+          args.after(bar);
+          announce('The model wants to run code. Review it, then choose Run or Don’t run.');
+          run.focus({ preventScroll: true });
+        });
       },
       result(r) {
         settled = true;
@@ -356,4 +409,17 @@ export function createToolsUi(ui) {
   }
 
   return { openPanel, prepare, activeTools, enabledCount, run, load, conns };
+}
+
+/** "127.0.0.1:8765" for a server URL (its row title until the server tells its name). */
+const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
+
+/** A connection error in words: what to check, and the origin a server has to allow (CORS). */
+export function mcpErrorText(msg, origin = globalThis.location?.origin) {
+  const code = /HTTP (\d{3})/i.exec(msg)?.[1];
+  if (code === '404') return 'Nothing found at this address (HTTP 404). Check the path; Streamable HTTP servers usually serve /mcp.';
+  if (code === '401' || code === '403') return `The server refused the connection (HTTP ${code}); servers that need sign-in aren't supported yet.`;
+  if (code) return `The server answered with an error (HTTP ${code}).`;
+  if (/fetch|network|cors|load failed/i.test(msg)) return `Couldn't connect. Is the server running, and does it allow cross-origin requests (CORS) from ${origin}?`;
+  return msg;
 }
