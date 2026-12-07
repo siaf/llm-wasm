@@ -72,7 +72,7 @@ export function adapterInfo(adapter) {
  */
 export async function createWebGPUBackend({
   src, header, cfg, ctx = 4096, batch = 256, onProgress = () => {}, signal, adapter, selfTest = true,
-  matvec: mvOpt = {}, maxBinding,
+  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding,
 } = {}) {
   const t0 = now(), timings = {};
   const userProgress = onProgress;
@@ -112,7 +112,10 @@ export async function createWebGPUBackend({
     if (HD % 8 || HD > 256 || (HD & (HD - 1))) throw new Error(`WebGPU: head dim ${HD} not supported`);
     const DL = device.limits;
     const maxChunk = Math.floor(Math.min(DL.maxStorageBufferBindingSize, DL.maxBufferSize, maxBinding ?? Infinity) / 256) * 256;
-    const small = DL.maxComputeWorkgroupStorageSize < 27 * 1024;
+    // prefill matmul tile: BM rows x BN tokens x BK columns (f32 in workgroup memory)
+    const mmCfg = { bm: mmOpt.bm ?? 64, bn: mmOpt.bn ?? 64, bk: mmOpt.bk ?? 32 };
+    const wgMem = (c) => (c.bm + c.bn) * (c.bk / 4 + 1) * 16;
+    if (wgMem(mmCfg) > DL.maxComputeWorkgroupStorageSize) Object.assign(mmCfg, { bm: 64, bn: 32, bk: 32 });
     const tensor = (name) => {
       const t = header.tensorMap.get(name);
       if (!t) throw new Error(`missing tensor ${name}`);
@@ -184,7 +187,7 @@ export async function createWebGPUBackend({
       const n = WG.KIND_NAMES[k];
       jobs.push(compile(`mv_${n}_set`, WG.matvec(k, { ...mvCfg, mode: 'set' })), compile(`mv_${n}_add`, WG.matvec(k, { ...mvCfg, mode: 'add' })),
         compile(`mv_${n}_swiglu`, WG.matvec(k, { ...mvCfg, mode: 'swiglu' })),
-        compile(`mm_${n}_set`, WG.matmul(k, { mode: 'set', small })), compile(`mm_${n}_add`, WG.matmul(k, { mode: 'add', small })));
+        compile(`mm_${n}_set`, WG.matmul(k, { mode: 'set', ...mmCfg })), compile(`mm_${n}_add`, WG.matmul(k, { mode: 'add', ...mmCfg })));
       if (k !== KIND.Q4_K) jobs.push(compile(`repack_${n}`, WG.repack(k)));
       if (tokKinds.has(k)) jobs.push(compile(`embed_${n}`, WG.embed(k)));
     }
@@ -275,7 +278,7 @@ export async function createWebGPUBackend({
     });
     const mmRecs = (name, M, Xb, Yb, mode, ldy, yoff = 0) => M.chunks.map((c) => ({
       name, pipe: pipes[`mm_${kn(c)}_${mode}`], bg: bg(pipes[`mm_${kn(c)}_${mode}`], { 0: pm(c, yoff, ldy), 1: c.buf, 2: Xb, 3: Yb, 4: STEP }),
-      size: (T) => [Math.ceil(c.rows / (small ? 32 : 64)), Math.ceil(T / (small ? 16 : 32)), 1],
+      size: (T) => [Math.ceil(c.rows / mmCfg.bm), Math.ceil(T / mmCfg.bn), 1],
     }));
     const norm = (name, off, Xb, Yb, last = 0) => ({
       name, pipe: pipes.rmsnorm,
@@ -437,7 +440,7 @@ export async function createWebGPUBackend({
       kernels: {
         weights: [...kindsUsed].map((k) => WG.KIND_NAMES[k]),
         matvec: `f32 dequant, ${mvCfg.wg} threads, ${mvCfg.tpr} per row, workgroup-memory reduction`,
-        matmul: `f32 dequant, ${small ? '32x16' : '64x32'} tiles, workgroup memory`,
+        matmul: `f32 dequant, ${mmCfg.bm}x${mmCfg.bn}x${mmCfg.bk} tiles in workgroup memory`,
         kv: 'f16 (packed)', attention: `online softmax; decode: split-K over up to ${maxSplit} workgroups per head`,
         greedy: 'on-device argmax, speculative next step',
       },
@@ -609,7 +612,7 @@ export async function createWebGPUBackend({
           pass.dispatchWorkgroups(Math.ceil(rows / (mvCfg.wg / mvCfg.tpr)));
           pass.setPipeline(p2);
           pass.setBindGroup(0, bg(p2, { 0: LP.slot([rows, cols, c.soff, 0, rows, 0, 0, 0]), 1: W, 2: XT, 3: Y2, 4: STT }));
-          pass.dispatchWorkgroups(Math.ceil(rows / (small ? 32 : 64)), 1);
+          pass.dispatchWorkgroups(Math.ceil(rows / mmCfg.bm), 1);
           pass.end();
           LP.flush();
           enc.copyBufferToBuffer(Y1, 0, RB, 0, rows * 4);

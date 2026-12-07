@@ -1,5 +1,6 @@
-// Native llama.cpp (CPU) adapter: llama-bench for pp/tg throughput, llama-completion for the
-// greedy text, TTFT, load time and peak memory of one real generation.
+// Native llama.cpp adapter (CPU build, or a GPU build with `ngl` layers offloaded, e.g. the Vulkan
+// build with -ngl 99): llama-bench for pp/tg throughput, llama-completion for the greedy text, TTFT,
+// load time and peak memory of one real generation.
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,11 +37,13 @@ function perf(log) {
 // started before the process is spawned (PowerShell takes ~0.5 s to start), so no sample is missed
 const watchNative = () => startMonitor({ names: ['llama-completion'], intervalMs: 100 });
 const backendOf = (log) => /loaded CPU backend from .*?([\w-]+\.(?:dll|so|dylib))/.exec(log)?.[1] ?? null;
+const gpuOf = (log) => /ggml_vulkan: 0 = (.+)/.exec(log)?.[1]?.trim() ?? /ggml_metal_device_init: GPU name:\s*(.+)/.exec(log)?.[1]?.trim() ?? /Device 0: (.+)/.exec(log)?.[1]?.trim() ?? null;
 
-export function createLlamaCpp({ dir = process.env.LLAMA_CPP_DIR || join(root, 'tools', 'llama.cpp') } = {}) {
-  let backend = null, cpuFeatures = null;
+export function createLlamaCpp({ dir = process.env.LLAMA_CPP_DIR || join(root, 'tools', 'llama.cpp'), name = 'llamacpp', label = 'llama.cpp (native CPU)', ngl = null } = {}) {
+  let backend = null, cpuFeatures = null, gpu = null;
+  const gArgs = ngl != null ? ['-ngl', String(ngl)] : [];
   return {
-    name: 'llamacpp', label: 'llama.cpp (native CPU)', kind: 'native',
+    name, label, kind: 'native', gpu: ngl != null && ngl > 0,
 
     async probe() {
       if (!existsSync(exe(dir, 'llama-bench')) || !existsSync(exe(dir, 'llama-completion'))) {
@@ -58,6 +61,7 @@ export function createLlamaCpp({ dir = process.env.LLAMA_CPP_DIR || join(root, '
       const all = readdirSync(dir).filter((f) => /\.(exe|dll|so|dylib)$/i.test(f));
       const want = ['llama-completion.exe', 'llama-completion-impl.dll', 'llama-common.dll', 'llama.dll', 'ggml.dll', 'ggml-base.dll', 'libomp.dll'];
       if (backend) want.push(backend);
+      if (ngl) want.push('ggml-vulkan.dll');
       const minimal = sumFiles(want.filter((f) => existsSync(join(dir, f))).map((f) => fileInfo(join(dir, f))));
       const total = all.reduce((a, f) => a + fileInfo(join(dir, f)).bytes, 0);
       return { ...minimal, folderBytes: total, note: `llama-completion + the DLLs it loads incl. the selected CPU backend (${backend}); the whole prebuilt folder is ${(total / 2 ** 20).toFixed(1)} MiB (all CPU backends + tools)` };
@@ -66,8 +70,8 @@ export function createLlamaCpp({ dir = process.env.LLAMA_CPP_DIR || join(root, '
     /** llama-bench pp/tg (its own -r repetitions, averaged) + one monitored llama-completion run. */
     async bench({ model, threads, promptFile, gen, ctx, benchReps = 3, nPrompt = 128 }) {
       const tArgs = threads === 'auto' ? [] : ['-t', String(threads)];
-      const res = { engine: 'llamacpp' };
-      const lb = await run(exe(dir, 'llama-bench'), ['-m', model, '-p', String(nPrompt), '-n', String(gen), ...tArgs, '-r', String(benchReps), '-o', 'json']);
+      const res = { engine: name };
+      const lb = await run(exe(dir, 'llama-bench'), ['-m', model, '-p', String(nPrompt), '-n', String(gen), ...tArgs, ...gArgs, '-r', String(benchReps), '-o', 'json']);
       try {
         const rows = JSON.parse(lb.stdout.slice(lb.stdout.indexOf('[')));
         const pp = rows.find((r) => r.n_prompt > 0 && r.n_gen === 0), tg = rows.find((r) => r.n_gen > 0 && r.n_prompt === 0);
@@ -83,11 +87,12 @@ export function createLlamaCpp({ dir = process.env.LLAMA_CPP_DIR || join(root, '
         return res;
       }
       backend ??= backendOf(lb.stderr);
+      gpu ??= gpuOf(lb.stderr);
 
       const mon = await watchNative();
       const lc = await run(exe(dir, 'llama-completion'), [
         '-m', model, '-f', promptFile, '-n', String(gen), '--temp', '0', '--top-k', '1', '-no-cnv', '--ignore-eos',
-        '--no-display-prompt', '-c', String(ctx), '--seed', '1', ...tArgs,
+        '--no-display-prompt', '-c', String(ctx), '--seed', '1', ...tArgs, ...gArgs,
       ]);
       const memSummary = await mon.stop();
       const log = lc.stderr;
@@ -110,7 +115,7 @@ export function createLlamaCpp({ dir = process.env.LLAMA_CPP_DIR || join(root, '
       const tArgs = threads === 'auto' ? [] : ['-t', String(threads)];
       const mon = await watchNative();
       const lc = await run(exe(dir, 'llama-completion'), [
-        '-m', model, '-f', promptFile, '-n', '1', '--temp', '0', '--top-k', '1', '-no-cnv', '--no-display-prompt', '-c', String(ctx), ...tArgs,
+        '-m', model, '-f', promptFile, '-n', '1', '--temp', '0', '--top-k', '1', '-no-cnv', '--no-display-prompt', '-c', String(ctx), ...tArgs, ...gArgs,
       ]);
       const m = await mon.stop();
       const p = perf(lc.stderr);
@@ -119,6 +124,6 @@ export function createLlamaCpp({ dir = process.env.LLAMA_CPP_DIR || join(root, '
         buffers: lc.stderr.split(/\r?\n/).filter((l) => /buffer size\s*=/.test(l)).map((l) => l.replace(/^[\d.]+ \w /, '').trim()),
       };
     },
-    info: () => ({ dir, backend, cpuFeatures }),
+    info: () => ({ dir, backend, cpuFeatures, gpu, ngl }),
   };
 }

@@ -42,7 +42,11 @@ const extra = {
   'models/README.txt':
     'Put Qwen3-0.6B-Q8_0.gguf here, e.g.:\n' +
     '  curl -L -C - -o models/Qwen3-0.6B-Q8_0.gguf https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf\n' +
-    'or paste that Hugging Face URL into the chat page\'s model URL field.\n',
+    'or paste that Hugging Face URL into the chat page\'s model URL field.\n' +
+    'Optional (bench kit "model URL" field, e.g. /models/Qwen3-1.7B-Q4_K_M.gguf; the WebGPU backend shines on bigger models):\n' +
+    '  curl -L -C - -o models/Qwen3-0.6B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf\n' +
+    '  curl -L -C - -o models/Qwen3-1.7B-Q8_0.gguf https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q8_0.gguf\n' +
+    '  curl -L -C - -o models/Qwen3-1.7B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf\n',
 };
 if (benchKit) {
   extra['version.json'] = JSON.stringify({ version, sha, packed: new Date().toISOString() });

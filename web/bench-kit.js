@@ -1,5 +1,6 @@
-// Portable benchmark kit, browser side (web/bench-kit.html). Runs llm.wasm and wllama in the
-// current browser through the same page API as the Playwright harness (web/compare-*.html, one
+// Portable benchmark kit, browser side (web/bench-kit.html). Runs llm.wasm (CPU / wasm backend),
+// llm.wasm's WebGPU backend (engine 'llmwasm-webgpu', when the browser has a hardware adapter) and
+// wllama in the current browser through the same page API as the Playwright harness (web/compare-*.html, one
 // fresh same-origin iframe per measurement), then POSTs the results to the kit server
 // (scripts/serve.mjs -> results/kit-browser-*.json) and offers them as a download.
 //
@@ -13,7 +14,10 @@ const logEl = $('log');
 const log = (s) => { logEl.textContent += s + '\n'; logEl.scrollTop = logEl.scrollHeight; console.log('[kit] ' + s); };
 const median = (xs) => { const a = xs.filter((x) => Number.isFinite(x)).sort((x, y) => x - y); if (!a.length) return null; const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
 const stat = (xs) => { const a = xs.filter((x) => Number.isFinite(x)); return a.length ? { median: median(a), min: Math.min(...a), max: Math.max(...a), n: a.length } : null; };
-const PAGES = { llmwasm: '/web/compare-llmwasm.html', wllama: '/web/compare-wllama.html' };
+const PAGES = { llmwasm: '/web/compare-llmwasm.html', 'llmwasm-webgpu': '/web/compare-llmwasm.html?backend=webgpu', wllama: '/web/compare-wllama.html' };
+// benchLoad options per engine: the CPU engine is pinned to the wasm backend even where WebGPU works
+const LOAD = { llmwasm: { backend: 'wasm' }, 'llmwasm-webgpu': { backend: 'webgpu' }, wllama: {} };
+const GPU_ENGINES = new Set(['llmwasm-webgpu']); // thread counts don't apply: measured once per run
 
 async function browserInfo() {
   const info = {
@@ -22,8 +26,16 @@ async function browserInfo() {
   };
   try { info.uaData = await navigator.userAgentData?.getHighEntropyValues(['architecture', 'bitness', 'model', 'platformVersion', 'fullVersionList']); } catch { /* not Chromium */ }
   try {
-    const ad = await navigator.gpu?.requestAdapter();
-    if (ad) { const i = ad.info ?? (await ad.requestAdapterInfo?.()); info.webgpu = { vendor: i?.vendor, architecture: i?.architecture, device: i?.device, description: i?.description }; }
+    const ad = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    if (ad) {
+      const i = ad.info ?? (await ad.requestAdapterInfo?.());
+      info.webgpu = {
+        vendor: i?.vendor, architecture: i?.architecture, device: i?.device, description: i?.description, isFallbackAdapter: !!i?.isFallbackAdapter,
+        subgroupMinSize: i?.subgroupMinSize, subgroupMaxSize: i?.subgroupMaxSize, features: [...ad.features].sort(),
+        wgslLanguageFeatures: [...(navigator.gpu.wgslLanguageFeatures ?? [])].sort(),
+        limits: { maxBufferSize: ad.limits.maxBufferSize, maxStorageBufferBindingSize: ad.limits.maxStorageBufferBindingSize, maxComputeWorkgroupStorageSize: ad.limits.maxComputeWorkgroupStorageSize },
+      };
+    }
   } catch { /* no WebGPU */ }
   return info;
 }
@@ -65,11 +77,17 @@ async function main() {
   log(`config: engines ${cfg.engines}, threads ${cfg.threads}, ${cfg.runs} runs, ${cfg.gen} tokens, model ${cfg.model}`);
 
   // 1. first visit: download into each engine's OPFS cache (not part of the timed runs)
+  if (cfg.engines.includes('llmwasm-webgpu') && (!out.browser.webgpu || out.browser.webgpu.isFallbackAdapter)) {
+    log('llmwasm-webgpu: skipped, no hardware WebGPU adapter in this browser');
+    out.engines['llmwasm-webgpu'] = { error: 'no hardware WebGPU adapter' };
+    cfg.engines = cfg.engines.filter((e) => e !== 'llmwasm-webgpu');
+  }
   for (const e of cfg.engines) {
     try {
       const p = await openEngine(e);
-      out.engines[e] = { version: e === 'llmwasm' && out.llmwasmVersion ? out.llmwasmVersion : p.w.benchEngine.version };
-      const l = await p.w.benchLoad({ source: cfg.model, threads: 'auto', ctx: 512 });
+      out.engines[e] = { version: e.startsWith('llmwasm') && out.llmwasmVersion ? out.llmwasmVersion : p.w.benchEngine.version };
+      const l = await p.w.benchLoad({ source: cfg.model, threads: 'auto', ctx: 512, ...LOAD[e] });
+      if (e === 'llmwasm-webgpu') out.engines[e].gpu = l.info?.gpu;
       out.engines[e].firstVisitMs = l.loadMs;
       log(`${e}: first load (download + OPFS) ${l.loadMs.toFixed(0)} ms`);
       await p.close();
@@ -78,14 +96,15 @@ async function main() {
   const engines = cfg.engines.filter((e) => !out.engines[e]?.error);
 
   // 2. interleaved generation runs (load from OPFS -> warm-up -> one measured 128-token generation)
+  const gpuThreads = cfg.threads.includes('auto') ? 'auto' : cfg.threads[0];
   for (let r = 0; r < cfg.runs; r++) {
     for (const t of cfg.threads) {
-      for (const e of engines.map((_, i) => engines[(i + r) % engines.length])) {
+      for (const e of engines.map((_, i) => engines[(i + r) % engines.length]).filter((x) => !GPU_ENGINES.has(x) || t === gpuThreads)) {
         $('status').textContent = `run ${r + 1}/${cfg.runs}, ${e}, threads ${t}`;
         let p;
         try {
           p = await openEngine(e);
-          const l = await p.w.benchLoad({ source: cfg.model, threads: t, ctx: cfg.ctx });
+          const l = await p.w.benchLoad({ source: cfg.model, threads: t, ctx: cfg.ctx, ...LOAD[e] });
           const g = await p.w.benchRun({ prompt, maxTokens: cfg.gen, warmupTokens: 8 });
           const row = { engine: e, threads: t, run: r, loadMs: l.loadMs, info: l.info, ttftMs: g.ttftMs, prefillTokS: g.prefillTokS, decodeTokS: g.decodeTokS, decodeTokSWall: g.decodeTokSWall, promptTokens: g.promptTokens, genTokens: g.genTokens, text: g.text, ids: g.ids };
           out.runs.push(row);
@@ -106,7 +125,7 @@ async function main() {
       try {
         p = await openEngine(e);
         if (e === 'llmwasm') row.kernel = await p.w.benchKernel({ threads: [1, Math.min(4, t), t].filter((x, i, a) => a.indexOf(x) === i) });
-        await p.w.benchLoad({ source: cfg.model, threads: t, ctx: Math.max(...cfg.depths, ...cfg.prefill) + 192 });
+        await p.w.benchLoad({ source: cfg.model, threads: t, ctx: Math.max(...cfg.depths, ...cfg.prefill) + 192, ...LOAD[e] });
         await p.w.benchPrefillIds({ ids: longIds.slice(0, 64) });
         for (const n of cfg.prefill) { const x = await p.w.benchPrefillIds({ ids: longIds.slice(0, n) }); row.prefill.push({ tokens: n, tokS: x.tokS }); }
         for (const d of cfg.depths) { const x = await p.w.benchDepthDecode({ ids: longIds.slice(0, d), steps: 32 }); row.depth.push({ depth: d, tokS: x.tokS }); }
@@ -121,6 +140,7 @@ async function main() {
   out.summary = [];
   for (const e of engines) {
     for (const t of cfg.threads) {
+      if (GPU_ENGINES.has(e) && t !== gpuThreads) continue;
       const rs = out.runs.filter((x) => x.engine === e && x.threads === t && !x.error);
       out.summary.push({ engine: e, threads: t, n: rs.length, decodeTokS: stat(rs.map((x) => x.decodeTokS)), prefillTokS: stat(rs.map((x) => x.prefillTokS)), ttftMs: stat(rs.map((x) => x.ttftMs)), loadMs: stat(rs.map((x) => x.loadMs)) });
     }

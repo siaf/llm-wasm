@@ -170,23 +170,30 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
 }
 
 /**
- * Prefill matmul: Y[t * ldy + yoff + r] (=, +=) W[r] . X[t] for r < rows, t < ntok. Tiles of
- * BM = 64 rows x BN = 32 tokens x 64 columns in workgroup memory (26 KiB; `small`: 32 x 16, 13 KiB
- * for devices with the 16 KiB minimum), 256 threads, 4 x 2 (small: 2 x 2) outputs per thread.
+ * Prefill matmul: Y[t * ldy + yoff + r] (=, +=) W[r] . X[t] for r < rows, t < ntok. 256 threads
+ * (16 x 16), tiles of BM rows x BN tokens x BK columns in workgroup memory (dequantized weights and
+ * activations as f32, one padding vec4 per row against bank conflicts), BM/16 x BN/16 outputs per
+ * thread. Default 64 x 64 x 32 (18 KiB of workgroup memory); `small` 64 x 32 x 32 (13.5 KiB) for
+ * devices at the 16 KiB minimum.
  */
-export function matmul(kind, { mode = 'set', small = false } = {}) {
-  const BM = small ? 32 : 64, BN = small ? 16 : 32, TM = BM / 16, TN = BN / 16, SW = 17;
-  const accs = Array.from({ length: TN }, (_, j) => `var a${j} = vec${TM}<f32>(0.0);`).join(' ');
+export function matmul(kind, { mode = 'set', small = false, bm = 64, bn = small ? 32 : 64, bk = 32 } = {}) {
+  const BM = bm, BN = bn, BK = bk, TM = BM / 16, TN = BN / 16, SW = BK / 4 + 1, C16 = BK / 16;
+  // accumulators: per token j and group g of up to 4 rows, a{j}_{g} (rows tr + 16 * (4g + i))
+  const G = Math.ceil(TM / 4), gw = (g) => Math.min(4, TM - 4 * g);
+  const vec = (n) => (n === 1 ? 'f32' : `vec${n}<f32>`);
+  const accs = Array.from({ length: TN }, (_, j) => Array.from({ length: G }, (_, g) => `var a${j}_${g} = ${vec(gw(g))}(0.0);`).join(' ')).join(' ');
   const xl = Array.from({ length: TN }, (_, j) => `let x${j} = Xs[(tc + ${16 * j}u) * ${SW}u + k4];`).join(' ');
   const wl = Array.from({ length: TM }, (_, i) => `let w${i} = Ws[(tr + ${16 * i}u) * ${SW}u + k4];`).join(' ');
-  const upd = Array.from({ length: TN }, (_, j) => `a${j} += vec${TM}<f32>(${Array.from({ length: TM }, (_, i) => `dot(w${i}, x${j})`).join(', ')});`).join('\n      ');
+  const upd = Array.from({ length: TN }, (_, j) => Array.from({ length: G }, (_, g) =>
+    `a${j}_${g} += ${vec(gw(g))}(${Array.from({ length: gw(g) }, (_, i) => `dot(w${4 * g + i}, x${j})`).join(', ')});`).join(' ')).join('\n      ');
   const op = mode === 'add' ? '+=' : '=';
   const wr = [];
   for (let j = 0; j < TN; j++) for (let i = 0; i < TM; i++) {
-    wr.push(`if (r0 + tr + ${16 * i}u < p.rows && t0 + tc + ${16 * j}u < st.ntok) { Y[(t0 + tc + ${16 * j}u) * p.ldy + p.yoff + r0 + tr + ${16 * i}u] ${op} a${j}[${i}]; }`);
+    const g = i >> 2, a = `a${j}_${g}${gw(g) > 1 ? `[${i & 3}]` : ''}`;
+    wr.push(`if (r0 + tr + ${16 * i}u < p.rows && t0 + tc + ${16 * j}u < st.ntok) { Y[(t0 + tc + ${16 * j}u) * p.ldy + p.yoff + r0 + tr + ${16 * i}u] ${op} ${a}; }`);
   }
-  const xloads = (BN * 16) / 256;
-  const wthreads = BM * 4; // one deq16 per (row, 16-column group) of the 64-column tile
+  const wjobs = BM * C16; // one deq16 per (row, 16-column group) of the tile
+  const xjobs = BN * (BK / 4); // one vec4 per (token, column quad)
   return /* wgsl */ `${PM}
 ${ST}
 @group(0) @binding(0) var<uniform> p: PM;
@@ -204,27 +211,26 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   let t0 = wid.y * ${BN}u;
   let tr = li & 15u;
   let tc = li >> 4u;
-  let lr = li >> 2u;
-  let ls = li & 3u;
   let n4 = p.cols >> 2u;
   ${accs}
-  for (var k0 = 0u; k0 < p.cols; k0 += 64u) {
-    if (li < ${wthreads}u) {
+  for (var k0 = 0u; k0 < p.cols; k0 += ${BK}u) {
+    for (var e = li; e < ${wjobs}u; e += 256u) {
+      let lr = e / ${C16}u;
+      let ls = e % ${C16}u;
       var m = mat4x4<f32>();
       if (r0 + lr < p.rows) { m = deq16(r0 + lr, (k0 >> 4u) + ls); }
       let wb = lr * ${SW}u + (ls << 2u);
       Ws[wb] = m[0]; Ws[wb + 1u] = m[1]; Ws[wb + 2u] = m[2]; Ws[wb + 3u] = m[3];
     }
-    for (var i = 0u; i < ${xloads}u; i++) {
-      let idx = li + i * 256u;
-      let tt = idx >> 4u;
-      let k4 = idx & 15u;
+    for (var e = li; e < ${xjobs}u; e += 256u) {
+      let tt = e / ${BK / 4}u;
+      let k4 = e % ${BK / 4}u;
       var xv = vec4<f32>(0.0);
       if (t0 + tt < st.ntok) { xv = X[(t0 + tt) * n4 + (k0 >> 2u) + k4]; }
       Xs[tt * ${SW}u + k4] = xv;
     }
     workgroupBarrier();
-    for (var k4 = 0u; k4 < 16u; k4++) {
+    for (var k4 = 0u; k4 < ${BK / 4}u; k4++) {
       ${xl}
       ${wl}
       ${upd}

@@ -1,7 +1,7 @@
 // M3: apples-to-apples engine comparison on the same GGUF file(s).
 //
 //   npm run bench:compare -- [--models models/Qwen3-0.6B-Q8_0.gguf,...] [--threads 1,4,8,auto] [--runs 3]
-//     [--engines llmwasm,wllama,llamacpp,llmasm,llamacppwsl] [--gen 128] [--ctx 4096] [--prompt-file bench/prompts/prompt-128.txt]
+//     [--engines llmwasm,llmwasm-webgpu,wllama,llamacpp,llamacpp-vulkan,llmasm,llamacppwsl] [--gen 128] [--ctx 4096] [--prompt-file bench/prompts/prompt-128.txt]
 //     [--compare-tokens 64] [--bench-reps 3] [--idle 0.1] [--out results/compare-<date>.json] [--headed]
 //
 // Every engine gets the same raw prompt (no chat template, no BOS: Qwen3 does not add one), greedy
@@ -9,6 +9,8 @@
 // count: every engine, rotating the engine order per run) and each browser run is a fresh
 // Chromium. Before every measurement the harness waits for the machine to be idle (< --idle CPU).
 // Engines are adapters (scripts/lib/engines/*.mjs): {name, label, kind, probe(), sizes(), bench()}.
+// GPU engines (llmwasm-webgpu: installed Chrome; llamacpp-vulkan: llama.cpp's Vulkan build, -ngl 99) run once
+// per run, at the 'auto' thread setting (or the first one listed): CPU thread counts don't apply to them.
 import { mkdirSync, readFileSync, writeFileSync, statSync, existsSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { root, parseArgs, list, stats, sleep, startServer, resolveModel, machineInfo, fmt, fmtStat, today, waitForIdle } from './lib/common.mjs';
@@ -42,6 +44,8 @@ const factories = {
   llmwasm: () => createBrowserEngine('llmwasm', { origin: server.origin, headed: opts.headed, onLog: (s) => a.verbose && log('    ' + s) }),
   wllama: () => createBrowserEngine('wllama', { origin: server.origin, headed: opts.headed, onLog: (s) => a.verbose && log('    ' + s) }),
   llamacpp: () => createLlamaCpp(),
+  'llmwasm-webgpu': () => createBrowserEngine('llmwasm-webgpu', { origin: server.origin, headed: opts.headed, onLog: (s) => a.verbose && log('    ' + s) }),
+  'llamacpp-vulkan': () => createLlamaCpp({ dir: process.env.LLAMA_CPP_VULKAN_DIR || join(root, 'tools', 'llama.cpp-b13041-vulkan'), name: 'llamacpp-vulkan', label: 'llama.cpp (native Vulkan, -ngl 99)', ngl: 99 }),
   llmasm: () => createLlmAsm(),
   llamacppwsl: () => createLlamaCppWsl(), // llama-bench inside WSL2: the VM overhead reference for llm.asm
 };
@@ -69,7 +73,8 @@ try {
     log(`\n== ${basename(model)} (${(M.bytes / 2 ** 20).toFixed(0)} MiB), prompt ${promptTokens} tokens, ${opts.gen} generated, threads ${opts.threads.join(',')}, ${opts.runs} runs`);
     for (let r = 0; r < opts.runs; r++) {
       for (const threads of opts.threads) {
-        const order = engines.map((_, i) => engines[(i + r) % engines.length]);
+        const gpuThreads = opts.threads.includes('auto') ? 'auto' : opts.threads[0];
+        const order = engines.map((_, i) => engines[(i + r) % engines.length]).filter((e) => !e.gpu || threads === gpuThreads);
         for (const e of order) {
           const idle = await waitForIdle({ threshold: opts.idle });
           const t0 = Date.now();
@@ -109,6 +114,7 @@ function summarize(M) {
   const rows = [];
   for (const e of engines) {
     for (const threads of opts.threads) {
+      if (e.gpu && !M.runs.some((x) => x.engine === e.name && x.threads === threads)) continue;
       const runs = M.runs.filter((x) => x.engine === e.name && x.threads === threads && !x.error);
       if (!runs.length) { rows.push({ engine: e.name, threads, error: M.runs.find((x) => x.engine === e.name && x.threads === threads)?.error ?? 'no runs' }); continue; }
       const pick = (f) => stats(runs.map(f));
@@ -176,7 +182,7 @@ function markdown(R) {
     L.push('|---|---|---:|---:|---:|---:|---:|---:|');
     for (const r of M.summary) {
       if (r.error) { L.push(`| ${label[r.engine]} | ${r.threads} | error: ${r.error.split('\n')[0].slice(0, 80)} |||||`); continue; }
-      const native = r.engine === 'llamacpp'; // llama-bench numbers + [the llama-completion generation run]
+      const native = r.engine.startsWith('llamacpp'); // llama-bench numbers + [the llama-completion generation run]
       L.push(`| ${label[r.engine]} | ${r.threads} (${r.threadsUsed}) | ${fmtStat(r.decodeTokS, 1)}${native ? ` [gen ${fmtStat(r.genDecodeTokS, 1)}]` : ''} | ${fmtStat(r.prefillTokS)}${native ? ` [gen ${fmtStat(r.genPrefillTokS)}]` : ''} | ${fmtStat(r.ttftMs)} | ${fmtStat(r.loadMs)} | ${fmtStat(r.peakWs, 0, MiB)} | ${fmtStat(r.peakPriv, 0, MiB)} |`);
     }
     for (const [n, p] of Object.entries(R.probes)) if (!p.available) L.push(`| ${n} | – | ${p.reason} | | | | | |`);

@@ -21,7 +21,7 @@ Close other apps and keep the laptop on AC. A full run takes ~15–30 min.</p>
 <div>
   <label>model URL <input type="text" id="model" value="/models/Qwen3-0.6B-Q8_0.gguf"></label>
   <label>label <input type="text" id="label" placeholder="e.g. m4-max-chrome" style="width:12rem"></label><br>
-  <label>engines <input type="text" id="engines" value="llmwasm,wllama" style="width:10rem"></label>
+  <label>engines <input type="text" id="engines" value="llmwasm,llmwasm-webgpu,wllama" style="width:15rem"></label>
   <label>threads <input type="text" id="threads" value="1,4,8,auto" style="width:8rem"></label>
   <label>runs <input type="number" id="runs" value="3" min="1" max="10" style="width:3rem"></label>
   <label><input type="checkbox" id="regimes" checked> prefill sweep / depth / kernel</label>

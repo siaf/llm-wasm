@@ -13,7 +13,7 @@
 <h1>llm.wasm — comparison harness</h1>
 <p>Driven by <code>npm run bench:compare</code> / <code>npm run bench:lifecycle</code> (same API as
 <a href="compare-wllama.html">compare-wllama.html</a>). Manual use: pick a <code>.gguf</code>, then Run
-(128-token prompt, 128 greedy tokens, auto threads).</p>
+(128-token prompt, 128 greedy tokens, auto threads; <code>?backend=webgpu</code> for the GPU).</p>
 <input type="file" id="file" accept=".gguf"> <button id="run">Run</button>
 <pre id="log"></pre>
 <script type="module">
@@ -24,12 +24,12 @@ let engine = null;
 installHarness({
   name: 'llm.wasm',
   version: 'workspace',
-  // o: {threads: number|'auto', ctx}
+  // o: {threads: number|'auto', ctx, backend: 'wasm' (default: the CPU engine, even where a GPU exists) | 'webgpu' | 'auto'}
   async load(source, o = {}) {
     if (engine) throw new Error('already loaded');
     const phases = {};
     engine = await createEngine({
-      model: source, threads: o.threads ?? 'auto', ctx: o.ctx,
+      model: source, backend: o.backend ?? 'wasm', threads: o.threads ?? 'auto', ctx: o.ctx,
       onProgress: (p) => { phases[p.phase] ??= p.elapsedMs; },
     });
     return { phaseStartMs: phases };
@@ -106,6 +106,8 @@ installHarness({
     if (!engine) return null;
     const i = engine.info;
     return {
+      backend: i.backend, gpu: i.gpu ? { adapter: i.gpu.adapter, deviceFeatures: i.gpu.deviceFeatures, kernels: i.gpu.kernels, chunks: i.gpu.chunks } : undefined,
+      gpuBytes: i.gpuBytes, gpuFallback: i.gpuFallback,
       build: i.build, variant: i.variant, threads: i.threads, prefillThreads: i.prefillThreads, poolSize: i.poolSize, ctx: i.ctx, batch: i.batch,
       memoryBytes: i.memoryBytes, weightBytes: i.weightBytes, kvBytes: i.kvBytes, scratchBytes: i.scratchBytes, wasmBytes: i.wasmBytes,
       timings: i.timings, tuning: i.tuning, wasmMemoryBytes: engine.raw.rt?.memory?.buffer?.byteLength ?? null,
@@ -116,7 +118,7 @@ installHarness({
 document.getElementById('run').onclick = async () => {
   try {
     const { DEFAULT_PROMPT } = await import('../src/js/bench-e2e.js');
-    await window.benchLoad({ source: 'file', threads: 'auto' });
+    await window.benchLoad({ source: 'file', threads: 'auto', backend: new URLSearchParams(location.search).get('backend') ?? 'wasm' });
     log(JSON.stringify(window.benchInfo()));
     const r = await window.benchRun({ prompt: DEFAULT_PROMPT, maxTokens: 128 });
     log(JSON.stringify(r.text));

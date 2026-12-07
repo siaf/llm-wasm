@@ -57,11 +57,13 @@ for (const m of machines.values()) {
       if (k) L.push('', `llm.wasm in-cache kernel (${k.kernel}): ` + k.results.map((x) => `${x.shape} ${x.threads}t GEMM ${x.gemmGmacs.toFixed(0)} / GEMV ${x.gemvGmacs.toFixed(0)} GMAC/s`).join('; '));
       L.push('');
     }
-    for (const e of ['llmwasm', 'wllama']) {
+    for (const e of ['llmwasm', 'llmwasm-webgpu', 'wllama']) {
       const s = best((b.summary ?? []).filter((x) => x.engine === e), 'decodeTokS');
       const p = best((b.summary ?? []).filter((x) => x.engine === e), 'prefillTokS');
       if (s) { row[`${e}Decode`] = s.decodeTokS.median; row[`${e}Prefill`] = p?.prefillTokS?.median; row.browser = browserName(b.browser?.userAgent); }
     }
+    const g = b.engines?.['llmwasm-webgpu']?.gpu?.adapter ?? b.browser?.webgpu;
+    if (g) row.webgpu = [g.vendor, g.architecture].filter(Boolean).join(' ') || g.description;
   }
   for (const n of m.native) {
     L.push(`### Native llama.cpp ${n.llamacpp.version} (${n.llamacpp.backend}, ${n.date.slice(0, 10)})`, '');
@@ -84,8 +86,8 @@ for (const m of machines.values()) {
   cross.push(row);
 }
 L.push('## All machines (best thread count per engine)', '');
-L.push('| machine | browser | llm.wasm decode | wllama decode | llama.cpp CPU decode | llama.cpp GPU decode | llm.wasm pp128 | wllama pp128 | llama.cpp CPU pp128 | llama.cpp GPU pp128 |', '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|');
-for (const r of cross) L.push(`| ${r.machine} | ${r.browser ?? '–'} | ${f(r.llmwasmDecode, 1)} | ${f(r.wllamaDecode, 1)} | ${f(r.cpuDecode, 1)} | ${r.gpuDecode ? `${f(r.gpuDecode, 1)} (${r.gpu})` : '–'} | ${f(r.llmwasmPrefill)} | ${f(r.wllamaPrefill)} | ${f(r.cpuPrefill)} | ${f(r.gpuPrefill)} |`);
+L.push('| machine | browser | WebGPU adapter | llm.wasm decode | llm.wasm WebGPU decode | wllama decode | llama.cpp CPU decode | llama.cpp GPU decode | llm.wasm pp128 | llm.wasm WebGPU pp128 | wllama pp128 | llama.cpp CPU pp128 | llama.cpp GPU pp128 |', '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
+for (const r of cross) L.push(`| ${r.machine} | ${r.browser ?? '–'} | ${r.webgpu ?? '–'} | ${f(r.llmwasmDecode, 1)} | ${f(r['llmwasm-webgpuDecode'], 1)} | ${f(r.wllamaDecode, 1)} | ${f(r.cpuDecode, 1)} | ${r.gpuDecode ? `${f(r.gpuDecode, 1)} (${r.gpu})` : '–'} | ${f(r.llmwasmPrefill)} | ${f(r['llmwasm-webgpuPrefill'])} | ${f(r.wllamaPrefill)} | ${f(r.cpuPrefill)} | ${f(r.gpuPrefill)} |`);
 writeFileSync(outFile, L.join('\n') + '\n');
 console.log(L.join('\n'));
 console.log(`\nwrote ${outFile}`);
