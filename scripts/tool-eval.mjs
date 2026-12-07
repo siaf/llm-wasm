@@ -38,7 +38,7 @@ const arithCases = subset === 'orig' ? [] : spec.arith_cases;
 // tool definitions as the model sees them; calculator / current_time / date_math / run_js really run (arith cases)
 const notRun = () => { throw new Error('not executed in the eval'); };
 const legacyTime = { ...currentTime, call: (a, c) => { const r = currentTime.call(a, c); return { timezone: r.timezone, local: r.local, iso_utc: r.iso_utc }; } };
-const run = { calculator, current_time: toolset === 'v1' ? legacyTime : currentTime, date_math: dateMath, run_js: createRunJs() };
+const run = { calculator, current_time: toolset === 'v1' ? legacyTime : currentTime, date_math: dateMath, run_js: createRunJs({ allowNodeBackend: true }) };
 const def = (t) => ({ name: t.name, description: t.description, parameters: t.parameters });
 const tools = [];
 for (const t of spec.tools) {

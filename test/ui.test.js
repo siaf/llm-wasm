@@ -1221,7 +1221,7 @@ test('run_js sandbox in the page (COOP/COEP): results, limits, escape attempts f
     out.env = await run(`JSON.stringify({ origin: self.origin, coi: self.crossOriginIsolated, sab: typeof SharedArrayBuffer,
       fetch: typeof fetch, xhr: typeof XMLHttpRequest, ws: typeof WebSocket, es: typeof EventSource, imp: typeof importScripts,
       idb: typeof indexedDB, caches: typeof caches, storage: typeof navigator.storage, worker: typeof Worker, post: typeof postMessage,
-      parent: typeof parent, top: typeof top, opener: typeof opener, doc: typeof document, ls: typeof localStorage,
+      parent: typeof parent, top: typeof top, opener: typeof opener, doc: typeof document, ls: typeof localStorage, wasm: typeof WebAssembly,
       found: (() => { for (let o = self; o; o = Object.getPrototypeOf(o)) for (const k of ['fetch', 'postMessage', 'importScripts', 'XMLHttpRequest'])
         if (typeof Object.getOwnPropertyDescriptor(o, k)?.value === 'function') return k; return 'none'; })() })`);
     // network: every route must fail (and no request may leave, checked below)
@@ -1252,7 +1252,7 @@ test('run_js sandbox in the page (COOP/COEP): results, limits, escape attempts f
   assert.deepEqual(JSON.parse(r.env.result), {
     origin: 'null', coi: false, sab: 'undefined', fetch: 'undefined', xhr: 'undefined', ws: 'undefined', es: 'undefined', imp: 'undefined',
     idb: 'undefined', caches: 'undefined', storage: 'undefined', worker: 'undefined', post: 'undefined', parent: 'undefined', top: 'undefined',
-    opener: 'undefined', doc: 'undefined', ls: 'undefined', found: 'none',
+    opener: 'undefined', doc: 'undefined', ls: 'undefined', wasm: 'undefined', found: 'none',
   });
   assert.equal(r.net.result, 'fetch:blocked import:blocked importScripts:blocked xhr:blocked ws:blocked blob-worker:blocked atomics:blocked');
   assert.equal(r.forge.result, 'real');
@@ -1278,6 +1278,12 @@ test('run_js sandbox in the page (COOP/COEP): results, limits, escape attempts f
   await page.fill('#prompt', 'Run code: const p = 1000 * 1.05 ** 3;\np.toFixed(2)');
   await page.press('#prompt', 'Enter');
   await page.waitForSelector('.msg.assistant:last-child .tc-confirm button:has-text("Run")');
+  // a key typed as the prompt appears can't approve: Run starts disabled and focus is on the group, not on Run
+  assert.equal(await page.isDisabled('.msg.assistant:last-child .tc-confirm button:has-text("Run")'), true);
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('tc-confirm')), true);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  assert.equal(await page.locator('.msg.assistant:last-child .tc-confirm').count(), 1);
   assert.equal(await page.textContent('.msg.assistant:last-child .tc-args'), 'const p = 1000 * 1.05 ** 3;\np.toFixed(2)');
   await page.screenshot({ path: join(shots, 'ui-tools-run-js-confirm.png') });
   await page.click('.msg.assistant:last-child .tc-confirm button:has-text("Run")');

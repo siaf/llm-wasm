@@ -10,23 +10,21 @@
 // parent's DOM or globals) whose srcdoc carries a CSP (`default-src 'none'`, `connect-src 'none'`:
 // no fetch / XHR / WebSocket / EventSource / images / imports to any URL; scripts only inline, blob:
 // and eval). The iframe is not cross-origin isolated (the permissions policy keeps that to same-origin
-// frames), so SharedArrayBuffer does not exist there. The iframe starts a dedicated Worker from a
+// frames), so there is no SharedArrayBuffer constructor, and the worker deletes WebAssembly (whose
+// Memory({shared: true}) would still hand out one; nothing could share it). The iframe starts a dedicated Worker from a
 // blob URL (inherits the CSP) and the code runs in that worker's global scope, off the page's thread.
 // Before the code runs, the worker removes its own I/O and messaging (fetch, XMLHttpRequest,
 // WebSocket, EventSource, importScripts, indexedDB, caches, navigator.storage, BroadcastChannel,
-// Worker, postMessage, close; defense in depth on top of the opaque origin and the CSP). Results
+// Worker, postMessage, close, WebAssembly; defense in depth on top of the opaque origin and the CSP). Results
 // travel back as strings only (worker -> iframe -> page via postMessage; the page accepts messages
 // only from that iframe's window and only the first result), capped at `maxChars`. The page removes
 // the iframe after every run, which also kills the worker: on a result, on timeout (default 2 s,
 // started when the code is sent), on abort.
 //
-// Node (tests, evals): a worker_threads Worker with V8 heap limits runs the code in a fresh `vm`
-// context (only the JS built-ins: no require, process, fetch, timers or host objects), with the vm
-// timeout for synchronous code and worker.terminate() for everything else. Differences: Node's vm is
-// not a security boundary against hostile code the way a separate origin is (it is used here for the
-// app's own tests and evals); there are no timers in the context; the memory cap is enforced
-// (resourceLimits), while in browsers a memory bomb is only stopped by the timeout or V8's per-worker
-// heap limit.
+// Node (tests, evals; only with `allowNodeBackend: true`): a child process with Node's permission model
+// (no file system, child processes, workers or addons; empty environment; 64 MB heap; killed on timeout)
+// runs the code in a bare `vm` context through a runner that captured its intrinsics first. See
+// run-js-node.js for the layers and what they don't cover (network sockets after a vm escape).
 
 export const RUN_JS_DEFAULTS = { timeoutMs: 2000, maxChars: 4000, memoryMb: 64 };
 
@@ -87,7 +85,7 @@ function workerSource(maxChars) {
   };
   const names = ['fetch', 'XMLHttpRequest', 'WebSocket', 'WebSocketStream', 'EventSource', 'WebTransport', 'importScripts', 'indexedDB',
     'caches', 'BroadcastChannel', 'Worker', 'SharedWorker', 'postMessage', 'close', 'onmessage', 'onmessageerror', 'Request', 'Response',
-    'FileReaderSync', 'requestFileSystemSync', 'webkitRequestFileSystemSync', 'storage'];
+    'FileReaderSync', 'requestFileSystemSync', 'webkitRequestFileSystemSync', 'storage', 'WebAssembly'];
   for (let o = self; o; o = Object.getPrototypeOf(o)) for (const k of names) if (Object.prototype.hasOwnProperty.call(o, k)) kill(o, k);
   for (const k of names) kill(self, k);
   try { for (let o = navigator; o; o = Object.getPrototypeOf(o)) for (const k of ['storage', 'locks', 'serviceWorker', 'sendBeacon']) if (Object.prototype.hasOwnProperty.call(o, k)) kill(o, k); } catch {}
@@ -192,12 +190,16 @@ function runInIframe(code, { timeoutMs, maxChars, signal }) {
  * Run untrusted JavaScript in the sandbox of the current environment (browser: iframe + worker; Node:
  * worker_threads + vm). Never throws for errors of the code; resolves {ok, result, logs, error, truncated}.
  */
-export async function runSandboxed(code, { timeoutMs = RUN_JS_DEFAULTS.timeoutMs, maxChars = RUN_JS_DEFAULTS.maxChars, memoryMb = RUN_JS_DEFAULTS.memoryMb, signal } = {}) {
+export async function runSandboxed(code, {
+  timeoutMs = RUN_JS_DEFAULTS.timeoutMs, maxChars = RUN_JS_DEFAULTS.maxChars, memoryMb = RUN_JS_DEFAULTS.memoryMb, signal, allowNodeBackend = false,
+} = {}) {
   if (typeof code !== 'string' || !code.trim()) return { ok: false, error: 'no code given', result: '', logs: '' };
   if (typeof document !== 'undefined' && typeof window !== 'undefined') return runInIframe(code, { timeoutMs, maxChars, signal });
   if (typeof process !== 'undefined' && process.versions?.node) {
     const { runInNode } = await import('./run-js-node.js');
-    return runInNode(code, { timeoutMs, maxChars, memoryMb, signal });
+    // the Node backend is weaker than a browser origin (see run-js-node.js): callers opt in (tests, evals)
+    if (!allowNodeBackend) return { ok: false, error: 'run_js in Node is disabled (pass allowNodeBackend: true for trusted tests / evals)', result: '', logs: '' };
+    return runInNode(code, { timeoutMs, maxChars, memoryMb, signal, bodies: asyncBodies(code) });
   }
   return { ok: false, error: 'run_js needs a page (iframe sandbox) or Node', result: '', logs: '' };
 }
@@ -214,7 +216,7 @@ export function formatRun(r) {
  * The run_js tool. `confirm(code, {signal})` (optional, async -> boolean) is asked before every run
  * (the UI's "Ask before running code").
  */
-export function createRunJs({ timeoutMs = RUN_JS_DEFAULTS.timeoutMs, maxChars = RUN_JS_DEFAULTS.maxChars, confirm } = {}) {
+export function createRunJs({ timeoutMs = RUN_JS_DEFAULTS.timeoutMs, maxChars = RUN_JS_DEFAULTS.maxChars, confirm, allowNodeBackend = false } = {}) {
   return {
     name: 'run_js',
     description: 'Run JavaScript in an isolated sandbox (no network, no page access, 2 s limit) and return the value of the last expression ' +
@@ -234,7 +236,7 @@ export function createRunJs({ timeoutMs = RUN_JS_DEFAULTS.timeoutMs, maxChars = 
       // a pinned clock (evals): the sandbox's Date starts at that instant
       const pinned = now ? (typeof now === 'function' ? now() : now) : null;
       const src = pinned ? `{ const __t = ${pinned.getTime()}, __D = Date; Date = class extends __D { constructor(...a) { a.length ? super(...a) : super(__t); } static now() { return __t; } }; }\n${code}` : code;
-      return formatRun(await runSandboxed(src, { timeoutMs, maxChars, signal }));
+      return formatRun(await runSandboxed(src, { timeoutMs, maxChars, signal, allowNodeBackend }));
     },
   };
 }

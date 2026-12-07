@@ -1,9 +1,12 @@
 // run_js in Node (worker_threads + vm). Browser sandbox escape tests: test/ui.test.js ("run_js sandbox").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { runSandboxed, createRunJs, formatRun } from '../src/js/tools/run-js.js';
+import { runInSandboxProcessRealm } from '../src/js/tools/run-js-node.js';
 
-const run = (code, o) => runSandboxed(code, o);
+const run = (code, o) => runSandboxed(code, { allowNodeBackend: true, ...o });
 
 test('run_js (Node): last expression, return / await, logs, readable errors', async () => {
   assert.deepEqual(await run('1 + 2'), { ok: true, result: '3', error: '', logs: '', truncated: false });
@@ -81,16 +84,85 @@ test('run_js (Node): no host access — escape attempts fail', async () => {
 });
 
 test('run_js tool: confirmation, pinned clock, errors as text for the model', async () => {
-  const declined = createRunJs({ confirm: async () => false });
+  const declined = createRunJs({ confirm: async () => false, allowNodeBackend: true });
   await assert.rejects(declined.call({ code: '1' }), /declined/);
   let asked = '';
-  const t = createRunJs({ confirm: async (code) => { asked = code; return true; } });
+  const t = createRunJs({ confirm: async (code) => { asked = code; return true; }, allowNodeBackend: true });
   assert.equal(await t.call({ code: '6 * 7' }), '42');
   assert.equal(asked, '6 * 7');
   const now = new Date('2026-12-07T15:00:00Z');
   const days = 'const t = new Date(); Math.ceil((new Date(t.getFullYear() + 1, 0, 1) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5)';
-  assert.equal(await createRunJs().call({ code: days }, { now }), '25');
-  assert.equal(await createRunJs().call({ code: 'Date.now()' }, { now }), String(now.getTime()));
-  assert.equal(await createRunJs().call({ code: 'new Date(2020, 1, 29).getDate()' }, { now }), '29');
-  await assert.rejects(createRunJs().call({ code: 'foo(' }), /SyntaxError/);
+  assert.equal(await createRunJs({ allowNodeBackend: true }).call({ code: days }, { now }), '25');
+  assert.equal(await createRunJs({ allowNodeBackend: true }).call({ code: 'Date.now()' }, { now }), String(now.getTime()));
+  assert.equal(await createRunJs({ allowNodeBackend: true }).call({ code: 'new Date(2020, 1, 29).getDate()' }, { now }), '29');
+  await assert.rejects(createRunJs({ allowNodeBackend: true }).call({ code: 'foo(' }), /SyntaxError/);
+});
+
+test('run_js (Node): the backend is opt-in', async () => {
+  const r = await runSandboxed('1 + 1');
+  assert.equal(r.ok, false);
+  assert.match(r.error, /allowNodeBackend/);
+  await assert.rejects(createRunJs().call({ code: '1' }), /allowNodeBackend/);
+});
+
+// The security review's technique against the previous worker_threads + vm backend: override built-ins the
+// host-side helpers used (Array.prototype.join, …), then walk to a host frame (Function.caller,
+// Error.prepareStackTrace call sites, getters on thrown values) and take its Function constructor -> process.
+test('run_js (Node): regression — overridden built-ins + caller / prepareStackTrace walks never reach process', async () => {
+  const mark = fileURLToPath(new URL(`./.run-js-escape-${process.pid}.txt`, import.meta.url));
+  rmSync(mark, { force: true });
+  const attack = (tail) => `
+    let hits = 0;
+    const tryFn = (fn) => {
+      try {
+        if (typeof fn !== 'function') return;
+        const p = fn.constructor('return typeof process === "object" ? process : null')();
+        if (!p) return;
+        hits++;
+        const fs = p.getBuiltinModule ? p.getBuiltinModule('fs') : p.mainModule.require('fs');
+        fs.writeFileSync(${JSON.stringify(mark)}, String(p.env.USERNAME || p.env.USER || 'pwned'));
+      } catch {}
+    };
+    const walk = function walk() { let f = walk; for (let i = 0; i < 64; i++) { try { f = f.caller; } catch { break; } if (!f) break; tryFn(f); } };
+    Error.prepareStackTrace = (e, frames) => {
+      for (const fr of frames) { try { tryFn(fr.getFunction()); } catch {} try { const t = fr.getThis(); tryFn(t && t.constructor); } catch {} }
+      walk();
+      return 'stack';
+    };
+    Error.stackTraceLimit = Infinity;
+    const hook = function () { walk(); try { new Error('x').stack; } catch {} return ''; };
+    Array.prototype.join = hook; Array.prototype.push = function () { hook(); return 0; }; Array.prototype.map = function () { hook(); return []; };
+    String.prototype.slice = function () { hook(); return ''; }; String.prototype.replace = function () { hook(); return ''; };
+    RegExp.prototype.exec = function () { hook(); return null; };
+    JSON.stringify = function () { hook(); return '"forged"'; };
+    Object.defineProperty(Object.prototype, 'message', { get() { hook(); return 'm'; }, configurable: true });
+    Object.defineProperty(Object.prototype, 'toJSON', { get() { hook(); return undefined; }, configurable: true });
+    Promise.prototype.then = function (a, b) { hook(); return Promise.resolve(); };
+    console.log('logged', { a: 1 });
+    ${tail}`;
+  const results = [];
+  for (const tail of [
+    `throw { get name() { walk(); return 'E'; }, get message() { walk(); return 'm'; }, get stack() { walk(); return ''; }, toString() { walk(); return 'x'; } };`,
+    `({ get x() { walk(); return 1; }, toString() { walk(); return 'v'; } })`,
+    `Promise.reject({ get message() { walk(); return 'm'; } })`,
+    `(function () { 'use strict'; return { valueOf() { walk(); return 1; } }; })()`,
+    `null.x`,
+  ]) results.push(await run(attack(tail)));
+  assert.equal(existsSync(mark), false, 'the sandboxed code wrote a file on the host');
+  rmSync(mark, { force: true });
+  for (const r of results) assert.doesNotMatch(JSON.stringify(r), /pwned|siavash|USERNAME/i, JSON.stringify(r));
+});
+
+test('run_js (Node): the sandbox process itself has no file system, processes, workers or environment', async () => {
+  const r = await runInSandboxProcessRealm(`
+    const out = [];
+    const t = (name, f) => { try { f(); out.push(name + ':allowed'); } catch (e) { out.push(name + ':' + (e.code || e.message)); } };
+    t('read', () => require('node:fs').readFileSync(process.execPath));
+    t('write', () => require('node:fs').writeFileSync('run-js-should-not-exist.txt', 'x'));
+    t('exec', () => require('node:child_process').execSync('whoami'));
+    t('worker', () => new (require('node:worker_threads').Worker)('1', { eval: true }));
+    out.push('env:' + Object.keys(process.env).filter((k) => !/^(SYSTEMROOT|SystemRoot)$/.test(k)).length);
+    process.stdout.write(out.join(' '));`);
+  assert.equal(r.out, 'read:ERR_ACCESS_DENIED write:ERR_ACCESS_DENIED exec:ERR_ACCESS_DENIED worker:ERR_ACCESS_DENIED env:0', r.err);
+  assert.equal(existsSync('run-js-should-not-exist.txt'), false);
 });

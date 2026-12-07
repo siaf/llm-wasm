@@ -385,12 +385,18 @@ export function createToolsUi(ui) {
           bar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0';
           const finish = (v) => { bar.remove(); signal?.removeEventListener('abort', onAbort); resolve(v); };
           const onAbort = () => finish(false);
-          run.addEventListener('click', () => finish(true));
+          // Run starts disabled and ignores activation for 500 ms, and focus goes to the group (not to Run), so
+          // a key typed at the moment the prompt appears can't approve the code
+          const shownAt = performance.now();
+          run.disabled = true;
+          setTimeout(() => { run.disabled = false; }, 500);
+          run.addEventListener('click', () => { if (performance.now() - shownAt >= 500) finish(true); });
           skip.addEventListener('click', () => finish(false));
           signal?.addEventListener('abort', onAbort, { once: true });
+          bar.tabIndex = -1;
           args.after(bar);
           announce('The model wants to run code. Review it, then choose Run or Don’t run.');
-          run.focus({ preventScroll: true });
+          bar.focus({ preventScroll: true });
         });
       },
       result(r) {
