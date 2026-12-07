@@ -1,0 +1,238 @@
+// High-level engine: model download/cache -> load -> generate (streaming), on top of the WAT
+// forward pass. The main thread only orchestrates: all compute runs in the worker pool and
+// logits are read straight from shared wasm memory. Works in browsers and in Node
+// (worker_threads; pass a file path as `model`).
+//
+//   const engine = await createEngine({ model, threads: 'auto', ctx, onProgress });
+//   for await (const ev of engine.generate(messagesOrPrompt, { maxTokens, temperature, ... })) ...
+//   engine.reset(); await engine.dispose();
+import { detectFeatures, isNode, wasmBuildName } from './features.js';
+import { createRuntime } from './runtime.js';
+import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError } from './model.js';
+import { qwen3Config } from './gguf.js';
+import { Tokenizer } from './tokenizer.js';
+import { formatChat } from './chat-template.js';
+import { sample, createRng } from './sampler.js';
+
+const MiB = 1 << 20;
+const now = () => performance.now();
+
+/**
+ * @param {object} o
+ * @param {string|URL|Blob} o.model  URL (browser: fetched + cached in OPFS), file path (Node), Blob/File
+ * @param {number|'auto'} [o.threads='auto']  worker count; 'auto' = hardwareConcurrency and the
+ *   decode / prefill thread counts are auto-tuned at load (override with decodeThreads / prefillThreads)
+ * @param {number} [o.ctx]  context length (default 4096, or less if memory would exceed ~2 GiB)
+ * @param {(p:{phase:'download'|'load'|'compile'|'tune', loaded:number, total:number, cached?:boolean}) => void} [o.onProgress]
+ * @param {number} [o.batch=128]  max tokens per prefill batch (forward_batch)
+ * @param {number} [o.chunk=0]  row split: 0 = static, >0 = dynamic chunks of this many rows
+ * @param {string} [o.build]  force a wasm build (llm, llm-simd, llm-scalar, *-st)
+ * @param {AbortSignal} [o.signal]  aborts download/load
+ */
+export async function createEngine({
+  model, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, build,
+  decodeThreads, prefillThreads, spin, signal,
+} = {}) {
+  const features = detectFeatures();
+  let input = model;
+  if ((typeof model === 'string' || model instanceof URL) && !(isNode && !/^https?:/i.test(String(model)))) {
+    const { fetchModel } = await import('./model-cache.js');
+    input = await fetchModel(String(model), { signal, onProgress: (p) => onProgress({ phase: 'download', ...p }) });
+  }
+  const src = await openSource(input);
+  let rt;
+  try {
+    const header = await readHeader(src);
+    const cfg = qwen3Config(header.metadata, header.tensors);
+    const tokenizer = Tokenizer.fromGGUF(header.metadata);
+    const buildName = build ?? wasmBuildName(features);
+    const shared = !buildName.endsWith('-st');
+    const hc = features.hardwareConcurrency || 1;
+    const poolSize = !shared ? 1 : threads === 'auto' ? Math.max(1, Math.min(hc, 16)) : Math.max(1, threads | 0);
+    const tmax = Math.max(1, batch | 0);
+
+    // one memory, sized once for everything; shrink the context if the allocation fails
+    let ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize });
+    onProgress({ phase: 'compile', loaded: 0, total: 1 });
+    for (;;) {
+      const mb = Math.ceil(planMemory(cfg, { ctx: ctxLen, tmax, threads: poolSize }).total / MiB) + 2;
+      try {
+        rt = await createRuntime({ build, threads: poolSize, initialMB: mb, maxMB: mb, features, spin });
+        break;
+      } catch (e) {
+        if (!(e instanceof RangeError)) throw e;
+        if (ctx || ctxLen <= 256) {
+          const err = memoryError(cfg, ctxLen, tmax, poolSize, (mb - 1) * MiB);
+          err.message = `could not allocate ${mb} MiB of wasm memory (${e.message}); ${err.message}`;
+          throw err;
+        }
+        ctxLen >>= 1; // auto-shrink the KV cache until the allocation succeeds
+      }
+    }
+    onProgress({ phase: 'compile', loaded: 1, total: 1 });
+    const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, onProgress, signal });
+    await src.close();
+    return await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, threads, decodeThreads, prefillThreads, onProgress });
+  } catch (e) {
+    rt?.close();
+    await src.close();
+    throw e;
+  }
+}
+
+async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, threads, decodeThreads, prefillThreads, onProgress }) {
+  const V = cfg.vocabSize, poolSize = rt.pool?.size ?? 1;
+  const thr = { decode: 1, prefill: 1 };
+  let kvTokens = []; // tokens whose K/V are in the cache at positions 0..length-1
+  let busy = null;
+
+  const logits = () => new Float32Array(rt.memory.buffer, m.logits, V);
+  const forward = (token, pos) => rt.run('forward', [m.desc, token, pos, '$tid', '$n', rt.ctl, chunk], thr.decode);
+  const forwardBatch = (tokens, pos0, want) => {
+    new Int32Array(rt.memory.buffer, m.btok, tokens.length).set(tokens);
+    return rt.run('forward_batch', [m.desc, tokens.length, pos0, '$tid', '$n', rt.ctl, chunk, want ? 1 : 0], thr.prefill);
+  };
+  // K/V for tokens at pos0.. ; logits of the last one end up in logits()
+  async function prefill(tokens, pos0) {
+    for (let i = 0; i < tokens.length; i += tmax) {
+      const part = tokens.slice(i, i + tmax), last = i + tmax >= tokens.length;
+      if (part.length === 1) await forward(part[0], pos0 + i);
+      else await forwardBatch(part, pos0 + i, last);
+    }
+  }
+
+  // thread counts
+  const fixed = threads === 'auto' ? null : poolSize;
+  thr.decode = Math.min(poolSize, decodeThreads ?? fixed ?? poolSize);
+  thr.prefill = Math.min(poolSize, prefillThreads ?? fixed ?? poolSize);
+  let tuning = null;
+  if (poolSize > 1 && threads === 'auto' && (decodeThreads == null || prefillThreads == null)) {
+    tuning = await autotune();
+    kvTokens = [];
+  }
+
+  async function autotune() {
+    const res = { decode: [], prefill: [] };
+    const time = async (fn, reps) => {
+      let best = Infinity;
+      for (let r = 0; r < reps; r++) { const t = now(); await fn(); best = Math.min(best, now() - t); }
+      return best;
+    };
+    const cands = [...new Set([1, 2, 3, 4, 6, 8, 12, 16, poolSize])].filter((n) => n <= poolSize);
+    onProgress({ phase: 'tune', loaded: 0, total: 2 });
+    if (decodeThreads == null) {
+      for (const n of cands) {
+        thr.decode = n;
+        await forward(0, 0);
+        res.decode.push({ threads: n, ms: await time(() => forward(0, 1), 3) });
+      }
+      thr.decode = res.decode.reduce((a, b) => (b.ms < a.ms ? b : a)).threads;
+    }
+    onProgress({ phase: 'tune', loaded: 1, total: 2 });
+    if (prefillThreads == null) {
+      const toks = Array.from({ length: Math.min(32, tmax) }, (_, i) => 1000 + i);
+      for (const n of cands.filter((c) => c >= 2 || poolSize === 1)) {
+        thr.prefill = n;
+        res.prefill.push({ threads: n, ms: await time(() => forwardBatch(toks, 0, false), 2) });
+      }
+      thr.prefill = res.prefill.reduce((a, b) => (b.ms < a.ms ? b : a)).threads;
+    }
+    onProgress({ phase: 'tune', loaded: 2, total: 2 });
+    return res;
+  }
+
+  const stopIds = new Set([tokenizer.tokenToId('<|im_end|>'), tokenizer.tokenToId('<|endoftext|>'), tokenizer.eosId].filter((x) => x != null));
+
+  async function* run(input, {
+    maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
+    seed, enableThinking = false, signal, raw = false, stopTokens = [],
+  } = {}) {
+    while (busy) await busy;
+    let release;
+    busy = new Promise((r) => { release = r; });
+    try {
+      const text = typeof input !== 'string' ? formatChat(input, { enableThinking })
+        : raw ? input : formatChat([{ role: 'user', content: input }], { enableThinking });
+      const tokens = tokenizer.encode(text);
+      const stats = { promptTokens: tokens.length, cachedTokens: 0, genTokens: 0, prefillMs: 0, decodeMs: 0, prefillTokS: 0, decodeTokS: 0, stopReason: '' };
+      if (!tokens.length) throw new Error('empty prompt');
+      if (tokens.length >= ctxLen) {
+        stats.stopReason = 'ctx';
+        yield { type: 'done', stats };
+        return;
+      }
+      // reuse the cached prefix (multi-turn); the last prompt token is always re-run for its logits
+      let p = 0;
+      const lim = Math.min(kvTokens.length, tokens.length - 1);
+      while (p < lim && kvTokens[p] === tokens[p]) p++;
+      kvTokens.length = p;
+      stats.cachedTokens = p;
+      let t0 = now();
+      await prefill(tokens.slice(p), p);
+      kvTokens.push(...tokens.slice(p));
+      stats.prefillMs = now() - t0;
+      stats.prefillTokS = ((tokens.length - p) * 1000) / stats.prefillMs;
+
+      const rng = createRng(seed);
+      const stops = new Set([...stopIds, ...stopTokens]);
+      const recent = tokens.slice(-64);
+      const decoder = tokenizer.createDecoder();
+      let pos = tokens.length, forwards = 0;
+      for (;;) {
+        if (signal?.aborted) { stats.stopReason = 'abort'; break; }
+        t0 = now();
+        const id = sample(logits(), { temperature, topK, topP, minP, repetitionPenalty, recent, rng });
+        stats.decodeMs += now() - t0;
+        if (stops.has(id)) { stats.stopReason = 'eos'; break; }
+        stats.genTokens++;
+        recent.push(id);
+        if (recent.length > 64) recent.shift();
+        yield { type: 'token', text: decoder.push(id), id };
+        if (stats.genTokens >= maxTokens) { stats.stopReason = 'length'; break; }
+        if (pos >= ctxLen) { stats.stopReason = 'ctx'; break; }
+        if (signal?.aborted) { stats.stopReason = 'abort'; break; }
+        t0 = now();
+        await forward(id, pos);
+        stats.decodeMs += now() - t0;
+        kvTokens.push(id);
+        pos++;
+        forwards++;
+      }
+      const tail = decoder.flush();
+      if (tail) yield { type: 'token', text: tail, id: -1 };
+      stats.decodeTokS = forwards ? (forwards * 1000) / stats.decodeMs : 0;
+      yield { type: 'done', stats };
+    } finally {
+      busy = null;
+      release();
+    }
+  }
+
+  const engine = {
+    info: {
+      features, build: rt.buildName, variant: rt.variant, threads: thr.decode, prefillThreads: thr.prefill, poolSize,
+      ctx: ctxLen, batch: tmax, chunk, config: cfg, memoryBytes: m.memoryBytes, weightBytes: m.weightBytes,
+      kvBytes: m.kvBytes, wasmBytes: rt.wasmBytes, tuning,
+    },
+    tokenizer,
+    /** Async iterator of {type:'token', text, id} ... {type:'done', stats}. */
+    generate: (input, opts) => run(input, opts),
+    /** Forget the KV cache (next generate re-prefills everything). */
+    reset() { kvTokens = []; },
+    async dispose() { rt.close(); },
+    /** Low-level access (tests, benchmarks). forward/prefill invalidate the generate() prefix cache. */
+    raw: {
+      rt, desc: m.desc, plan: m.plan,
+      forward: (token, pos) => { kvTokens = []; return forward(token, pos); },
+      forwardBatch: (tokens, pos0, want = true) => { kvTokens = []; return forwardBatch(tokens, pos0, want); },
+      prefill: (tokens, pos0 = 0) => { kvTokens = []; return prefill(tokens, pos0); },
+      logits,
+      setThreads({ decode, prefill: pf } = {}) {
+        if (decode) engine.info.threads = thr.decode = Math.min(decode, poolSize);
+        if (pf) engine.info.prefillThreads = thr.prefill = Math.min(pf, poolSize);
+      },
+      setChunk(c) { chunk = c; engine.info.chunk = c; },
+    },
+  };
+  return engine;
+}

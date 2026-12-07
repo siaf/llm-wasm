@@ -255,11 +255,12 @@ export function f16ArrayToF32(src, out) {
 }
 
 /**
- * Repack GGUF Q8_0 blocks (per block: f16 scale + 32 int8) of a [rows][cols]
- * matrix (GGUF dims [ne0=cols, ne1=rows]) into the kernel layout:
- * dstQ: rows*cols int8 row-major; dstS: rows*(cols/32) f32 scales.
+ * Split GGUF Q8_0 blocks (per block: f16 scale + 32 int8) of a [rows][cols] matrix
+ * (GGUF dims [ne0=cols, ne1=rows]) into plain ROW-MAJOR arrays (tests / tools):
+ * dstQ: rows*cols int8; dstS: rows*(cols/32) f32 scales. NOT the kernel layout: the WAT
+ * kernels use the interleaved Q8_0x4 layout (q8.js repackQ8_0, WAT repack_q8_0).
  */
-export function repackQ8_0(src, rows, cols, dstQ, dstS) {
+export function splitQ8_0RowMajor(src, rows, cols, dstQ, dstS) {
   if (cols % 32 !== 0) throw new Error('Q8_0 cols must be a multiple of 32');
   const nb = (rows * cols) / 32;
   if (src.length < nb * 34) throw new Error('Q8_0 source too short');

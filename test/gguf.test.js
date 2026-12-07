@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, openSync, readSync, closeSync, statSync } from 'node:fs';
 import {
-  parseGGUFHeader, NeedMoreDataError, qwen3Config, repackQ8_0, dequantRowQ8_0, f16ToF32, f16ArrayToF32,
+  parseGGUFHeader, NeedMoreDataError, qwen3Config, splitQ8_0RowMajor, dequantRowQ8_0, f16ToF32, f16ArrayToF32,
   readF32Tensor, ggufFileSize, GGML_TYPE,
 } from '../src/js/gguf.js';
 
@@ -134,10 +134,10 @@ test('parses synthetic GGUF with all value types, alignment and tensors', () => 
   assert.throws(() => parseGGUFHeader(new Uint8Array(16)), /bad magic/);
 });
 
-test('repackQ8_0 and dequantRowQ8_0 match reference dequantization', () => {
+test('splitQ8_0RowMajor and dequantRowQ8_0 match reference dequantization', () => {
   const rows = 3, cols = 96;
   const { data, ref } = makeQ8_0(rows, cols, 7);
-  const { q, s } = repackQ8_0(data, rows, cols);
+  const { q, s } = splitQ8_0RowMajor(data, rows, cols);
   assert.equal(q.length, rows * cols);
   assert.equal(s.length, rows * (cols / 32));
   for (let r = 0; r < rows; r++) {
@@ -149,7 +149,7 @@ test('repackQ8_0 and dequantRowQ8_0 match reference dequantization', () => {
   const shifted = new Uint8Array(data.length + 1);
   shifted.set(data, 1);
   const dq = new Int8Array(rows * cols), ds = new Float32Array(rows * 3);
-  repackQ8_0(shifted.subarray(1), rows, cols, dq, ds);
+  splitQ8_0RowMajor(shifted.subarray(1), rows, cols, dq, ds);
   assert.deepEqual(dq, q);
   assert.deepEqual(ds, s);
 });

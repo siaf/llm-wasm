@@ -61,7 +61,14 @@ for (const f of readdirSync(srcDir).filter((f) => f.endsWith('.wat'))) {
   if (!/^\s*;;#if\b/m.test(text)) { assemble(join(srcDir, f), join(outDir, name + '.wasm')); continue; }
   for (const v of VARIANTS) {
     const gen = join(genDir, name + v.suffix + '.wat');
-    writeFileSync(gen, preprocess(text, v.defs));
+    const src = preprocess(text, v.defs);
+    // Non-shared builds must not contain any atomic opcode (0xFE prefix): Firefox rejects them
+    // on pages that are not crossOriginIsolated, exactly where the -st fallback is needed.
+    if (!v.defs.includes('shared')) {
+      const bad = src.split('\n').map((l, i) => [i + 1, l.replace(/;;.*/, '')]).filter(([, l]) => /\batomic\b|\.atomic\./.test(l));
+      if (bad.length) throw new Error(`${name}${v.suffix}: atomic ops in a non-shared build at line(s) ${bad.map(([i]) => i).join(', ')}`);
+    }
+    writeFileSync(gen, src);
     assemble(gen, join(outDir, name + v.suffix + '.wasm'));
   }
 }

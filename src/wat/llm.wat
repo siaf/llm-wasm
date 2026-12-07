@@ -471,8 +471,23 @@
             (br $sleep)))
         (drop (i32.atomic.rmw.sub offset=192 (local.get $ctl) (i32.const 1)))
         (return)))
+    (i32.atomic.store offset=128 (local.get $ctl) (i32.const 0))
+    ;;#else
+    ;; -st builds must not contain ANY atomic opcode (Firefox rejects them unless the page is
+    ;; crossOriginIsolated, even on non-shared memory): plain ops, single thread.
+    (i32.store offset=128 (local.get $ctl) (i32.const 0))
     ;;#endif
-    (i32.atomic.store offset=128 (local.get $ctl) (i32.const 0)))
+    )
+
+  ;; Dynamic work counter: returns ctl+128 and adds n (atomic in shared builds).
+  (func $grab (param $ctl i32) (param $n i32) (result i32)
+    ;;#if shared
+    (i32.atomic.rmw.add offset=128 (local.get $ctl) (local.get $n))
+    ;;#else
+    (i32.load offset=128 (local.get $ctl))
+    (i32.store offset=128 (local.get $ctl) (i32.add (i32.load offset=128 (local.get $ctl)) (local.get $n)))
+    ;;#endif
+    )
 
   (func $quantize_mt (export "quantize_mt")
     (param $x i32) (param $xq i32) (param $xs i32) (param $n i32)
@@ -509,7 +524,7 @@
         (local.set $chunk (i32.and (i32.add (local.get $chunk) (i32.const 3)) (i32.const -4)))
         (block $done
           (loop $grab
-            (local.set $rb (i32.atomic.rmw.add offset=128 (local.get $ctl) (local.get $chunk)))
+            (local.set $rb (call $grab (local.get $ctl) (local.get $chunk)))
             (br_if $done (i32.ge_u (local.get $rb) (local.get $rows)))
             (local.set $re (i32.add (local.get $rb) (local.get $chunk)))
             (if (i32.gt_u (local.get $re) (local.get $rows)) (then (local.set $re (local.get $rows))))
@@ -530,12 +545,17 @@
         (br_if $done (i32.ge_u (local.get $i) (local.get $iters)))
         (block $claimed
           (loop $grab
-            (local.set $rb (i32.atomic.rmw.add offset=128 (local.get $ctl) (local.get $chunk)))
+            (local.set $rb (call $grab (local.get $ctl) (local.get $chunk)))
             (br_if $claimed (i32.ge_u (local.get $rb) (local.get $rows)))
             (local.set $re (i32.add (local.get $rb) (local.get $chunk)))
             (if (i32.gt_u (local.get $re) (local.get $rows)) (then (local.set $re (local.get $rows))))
             (loop $bump
+              ;;#if shared
               (drop (i32.atomic.rmw.add (i32.add (local.get $cnt) (i32.shl (local.get $rb) (i32.const 2))) (i32.const 1)))
+              ;;#else
+              (i32.store (i32.add (local.get $cnt) (i32.shl (local.get $rb) (i32.const 2)))
+                (i32.add (i32.load (i32.add (local.get $cnt) (i32.shl (local.get $rb) (i32.const 2)))) (i32.const 1)))
+              ;;#endif
               (local.set $rb (i32.add (local.get $rb) (i32.const 1)))
               (br_if $bump (i32.lt_u (local.get $rb) (local.get $re))))
             (br $grab)))
@@ -545,8 +565,13 @@
         (block $checked
           (loop $chk
             (br_if $checked (i32.ge_u (local.get $rb) (local.get $rows)))
+            ;;#if shared
             (if (i32.ne (i32.atomic.load (i32.add (local.get $cnt) (i32.shl (local.get $rb) (i32.const 2)))) (local.get $i))
               (then (local.set $err (i32.add (local.get $err) (i32.const 1)))))
+            ;;#else
+            (if (i32.ne (i32.load (i32.add (local.get $cnt) (i32.shl (local.get $rb) (i32.const 2)))) (local.get $i))
+              (then (local.set $err (i32.add (local.get $err) (i32.const 1)))))
+            ;;#endif
             (local.set $rb (i32.add (local.get $rb) (local.get $nt)))
             (br $chk)))
         (call $barrier (local.get $ctl) (local.get $nt))
@@ -577,7 +602,11 @@
         (call $barrier (local.get $ctl) (local.get $nt))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
         (br $it)))
+    ;;#if shared
     (i32.atomic.store offset=320 (local.get $ctl) (i32x4.extract_lane 0 (local.get $acc)))
+    ;;#else
+    (i32.store offset=320 (local.get $ctl) (i32x4.extract_lane 0 (local.get $acc)))
+    ;;#endif
     (f64.sub (call $now) (local.get $t0)))
   ;;#else
   (func $bench_read (export "bench_read")
@@ -606,4 +635,782 @@
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
         (br $it)))
     (f64.sub (call $now) (local.get $t0)))
+
+  ;; ================================================================== forward pass (M2)
+  ;; Qwen3 forward in the llm.asm style: every worker calls forward / forward_batch with the
+  ;; same arguments and its tid; they split matrix rows (matvec_mt / matmul_mt) and heads,
+  ;; and meet at barriers. Small serial ops (residual add, RMSNorm, activation quantization,
+  ;; SwiGLU) run REDUNDANTLY in every thread on a per-thread copy of the residual stream
+  ;; (bit-identical, same code + same inputs), which saves a barrier per op.
+  ;; Decode = 5 barriers per layer (after qkv, attention, o, gate|up, down) + 1 (lm_head).
+  ;;
+  ;; Model descriptor `d` (written by src/js/model.js; byte offsets, i32 unless noted):
+  ;;   0 n_layers  4 dim  8 n_heads  12 n_kv_heads  16 head_dim  20 hidden  24 vocab  28 ctx
+  ;;   32 rms eps (f32)  36 kernel variant  40 token_embd q  44 token_embd s  48 output_norm
+  ;;   52 rope table [ctx][cos hd/2 | sin hd/2] f32   56 K cache  60 V cache ([layer][pos][kv_dim] f32)
+  ;;   64 qkv  68 att  72 proj  76 gu  80 logits   (shared decode buffers, f32)
+  ;;   84 per-thread base  88 per-thread stride  92 layer records  96 attn scale (f32)
+  ;;   100 bx  104 bxq  108 bxs  112 bqkv  116 batt  120 bproj  124 bgu  128 tmax  (batch buffers)
+  ;;   132 t_xb  136 t_xq  140 t_xs  144 t_sc  (offsets inside a thread's region; x is at +0)
+  ;;   148 btok (i32 token ids for forward_batch)  152 lm_head q  156 lm_head s (= token_embd if tied)
+  ;; Layer record (64 B): 0 attn_norm  4 qkv q  8 qkv s  12 q_norm  16 k_norm  20 o q  24 o s
+  ;;   28 ffn_norm  32 gate|up q  36 gate|up s  40 down q  44 down s
+  ;; Fused matrices (load time): qkv = [Wq; Wk; Wv] (q_dim + 2 kv_dim rows), gu = [Wgate; Wup].
+
+  ;; ---- load time: GGUF Q8_0 -> Q8_0x4 ----
+  ;; f16 -> f32 (exact for normals and subnormals; scales are never inf/nan)
+  (func $f16 (param $h i32) (result f32)
+    (f32.reinterpret_i32 (i32.or
+      (i32.shl (i32.and (local.get $h) (i32.const 0x8000)) (i32.const 16))
+      (i32.reinterpret_f32 (f32.mul
+        (f32.reinterpret_i32 (i32.shl (i32.and (local.get $h) (i32.const 0x7fff)) (i32.const 13)))
+        (f32.const 0x1p+112))))))
+
+  ;; GGUF Q8_0 rows [0, rows) at src (34-byte blocks: f16 scale + 32 int8) -> Q8_0x4 matrix at
+  ;; (q, s); this thread converts 4-row groups [tid*G/nt, (tid+1)*G/nt). -128 is clamped to -127
+  ;; (sign trick). Padding rows are left as is (fresh memory is zero).
+  (func $repack_q8_0 (export "repack_q8_0")
+    (param $src i32) (param $rows i32) (param $cols i32) (param $q i32) (param $s i32) (param $tid i32) (param $nt i32)
+    (local $nb i32) (local $g i32) (local $ge i32) (local $b i32) (local $r i32) (local $row i32)
+    (local $sp i32) (local $blk i32) (local $qd i32) (local $k i32) (local $v i32)
+    (local.set $nb (i32.shr_u (local.get $cols) (i32.const 5)))
+    (local.set $ge (i32.shr_u (i32.add (local.get $rows) (i32.const 3)) (i32.const 2)))
+    (local.set $g (i32.div_u (i32.mul (local.get $ge) (local.get $tid)) (local.get $nt)))
+    (local.set $ge (i32.div_u (i32.mul (local.get $ge) (i32.add (local.get $tid) (i32.const 1))) (local.get $nt)))
+    (block $done
+      (loop $groups
+        (br_if $done (i32.ge_u (local.get $g) (local.get $ge)))
+        (local.set $b (i32.const 0))
+        (loop $blocks
+          (local.set $blk (i32.shl (i32.add (i32.mul (local.get $g) (local.get $nb)) (local.get $b)) (i32.const 2)))
+          (local.set $r (i32.const 0))
+          (loop $rr
+            (local.set $row (i32.add (i32.shl (local.get $g) (i32.const 2)) (local.get $r)))
+            (if (i32.lt_u (local.get $row) (local.get $rows))
+              (then
+                (local.set $sp (i32.add (local.get $src)
+                  (i32.mul (i32.add (i32.mul (local.get $row) (local.get $nb)) (local.get $b)) (i32.const 34))))
+                (f32.store (i32.add (local.get $s) (i32.shl (i32.add (local.get $blk) (local.get $r)) (i32.const 2)))
+                  (call $f16 (i32.load16_u (local.get $sp))))
+                (local.set $qd (i32.add (local.get $q) (i32.shl (i32.add (local.get $blk) (local.get $r)) (i32.const 5))))
+                ;;#if simd
+                (v128.store (local.get $qd) (i8x16.max_s (v128.load offset=2 (local.get $sp)) (i8x16.splat (i32.const -127))))
+                (v128.store offset=16 (local.get $qd) (i8x16.max_s (v128.load offset=18 (local.get $sp)) (i8x16.splat (i32.const -127))))
+                ;;#else
+                (local.set $k (i32.const 0))
+                (loop $kk
+                  (local.set $v (i32.load8_s offset=2 (i32.add (local.get $sp) (local.get $k))))
+                  (i32.store8 (i32.add (local.get $qd) (local.get $k))
+                    (select (i32.const -127) (local.get $v) (i32.eq (local.get $v) (i32.const -128))))
+                  (local.set $k (i32.add (local.get $k) (i32.const 1)))
+                  (br_if $kk (i32.lt_u (local.get $k) (i32.const 32))))
+                ;;#endif
+                ))
+            (local.set $r (i32.add (local.get $r) (i32.const 1)))
+            (br_if $rr (i32.lt_u (local.get $r) (i32.const 4))))
+          (local.set $b (i32.add (local.get $b) (i32.const 1)))
+          (br_if $blocks (i32.lt_u (local.get $b) (local.get $nb))))
+        (local.set $g (i32.add (local.get $g) (i32.const 1)))
+        (br $groups))))
+
+  ;; ---- f32 vector helpers (n multiple of 32 unless noted) ----
+  ;;#if simd
+  (func $hsum (param $v v128) (result f32)
+    (local.set $v (f32x4.add (local.get $v)
+      (i8x16.shuffle 8 9 10 11 12 13 14 15 0 1 2 3 4 5 6 7 (local.get $v) (local.get $v))))
+    (f32.add (f32x4.extract_lane 0 (local.get $v)) (f32x4.extract_lane 1 (local.get $v))))
+
+  ;; out = x * w / rms(x)   (out may alias x; n multiple of 8)
+  (func $rmsnorm (param $out i32) (param $x i32) (param $w i32) (param $n i32) (param $eps f32)
+    (local $i i32) (local $nb i32) (local $a0 v128) (local $a1 v128) (local $v v128) (local $sc v128)
+    (local.set $nb (i32.shl (local.get $n) (i32.const 2)))
+    (loop $l
+      (local.set $v (v128.load (i32.add (local.get $x) (local.get $i))))
+      (local.set $a0 (f32x4.add (local.get $a0) (f32x4.mul (local.get $v) (local.get $v))))
+      (local.set $v (v128.load offset=16 (i32.add (local.get $x) (local.get $i))))
+      (local.set $a1 (f32x4.add (local.get $a1) (f32x4.mul (local.get $v) (local.get $v))))
+      (local.set $i (i32.add (local.get $i) (i32.const 32)))
+      (br_if $l (i32.lt_u (local.get $i) (local.get $nb))))
+    (local.set $sc (f32x4.splat (f32.div (f32.const 1) (f32.sqrt (f32.add
+      (f32.div (call $hsum (f32x4.add (local.get $a0) (local.get $a1))) (f32.convert_i32_u (local.get $n)))
+      (local.get $eps))))))
+    (local.set $i (i32.const 0))
+    (loop $m
+      (v128.store (i32.add (local.get $out) (local.get $i))
+        (f32x4.mul (f32x4.mul (v128.load (i32.add (local.get $x) (local.get $i))) (local.get $sc))
+                   (v128.load (i32.add (local.get $w) (local.get $i)))))
+      (local.set $i (i32.add (local.get $i) (i32.const 16)))
+      (br_if $m (i32.lt_u (local.get $i) (local.get $nb)))))
+
+  ;; x += y
+  (func $vadd (param $x i32) (param $y i32) (param $n i32)
+    (local $i i32) (local $nb i32)
+    (local.set $nb (i32.shl (local.get $n) (i32.const 2)))
+    (loop $l
+      (v128.store (i32.add (local.get $x) (local.get $i))
+        (f32x4.add (v128.load (i32.add (local.get $x) (local.get $i))) (v128.load (i32.add (local.get $y) (local.get $i)))))
+      (local.set $i (i32.add (local.get $i) (i32.const 16)))
+      (br_if $l (i32.lt_u (local.get $i) (local.get $nb)))))
+
+  ;; exp(x), 4 lanes: 2^n * e^r, n = nearest(x*log2 e), Cody-Waite r in [-ln2/2, ln2/2],
+  ;; degree-6 Taylor polynomial (rel. error < 2e-7). x clamped to [-87, 88].
+  (func $exp4 (param $x v128) (result v128)
+    (local $n v128) (local $r v128) (local $p v128)
+    (local.set $x (f32x4.pmax (f32x4.pmin (local.get $x) (v128.const f32x4 88 88 88 88))
+                              (v128.const f32x4 -87 -87 -87 -87)))
+    (local.set $n (f32x4.nearest (f32x4.mul (local.get $x)
+      (v128.const f32x4 1.44269504089 1.44269504089 1.44269504089 1.44269504089))))
+    (local.set $r (f32x4.sub
+      (f32x4.sub (local.get $x) (f32x4.mul (local.get $n) (v128.const f32x4 0.693359375 0.693359375 0.693359375 0.693359375)))
+      (f32x4.mul (local.get $n) (v128.const f32x4 -2.12194440e-4 -2.12194440e-4 -2.12194440e-4 -2.12194440e-4))))
+    (local.set $p (f32x4.add (f32x4.mul (v128.const f32x4 1.38888889e-3 1.38888889e-3 1.38888889e-3 1.38888889e-3) (local.get $r))
+                             (v128.const f32x4 8.33333333e-3 8.33333333e-3 8.33333333e-3 8.33333333e-3)))
+    (local.set $p (f32x4.add (f32x4.mul (local.get $p) (local.get $r))
+                             (v128.const f32x4 4.16666667e-2 4.16666667e-2 4.16666667e-2 4.16666667e-2)))
+    (local.set $p (f32x4.add (f32x4.mul (local.get $p) (local.get $r))
+                             (v128.const f32x4 1.66666667e-1 1.66666667e-1 1.66666667e-1 1.66666667e-1)))
+    (local.set $p (f32x4.add (f32x4.mul (local.get $p) (local.get $r)) (v128.const f32x4 0.5 0.5 0.5 0.5)))
+    (local.set $p (f32x4.add (f32x4.mul (local.get $p) (local.get $r)) (v128.const f32x4 1 1 1 1)))
+    (local.set $p (f32x4.add (f32x4.mul (local.get $p) (local.get $r)) (v128.const f32x4 1 1 1 1)))
+    (f32x4.mul (local.get $p)
+      (i32x4.shl (i32x4.add (i32x4.trunc_sat_f32x4_s (local.get $n)) (v128.const i32x4 127 127 127 127)) (i32.const 23))))
+
+  ;; out = silu(g) * u = g * u / (1 + exp(-g))   (n multiple of 4)
+  (func $silu_mul (param $out i32) (param $g i32) (param $u i32) (param $n i32)
+    (local $i i32) (local $nb i32) (local $v v128)
+    (local.set $nb (i32.shl (local.get $n) (i32.const 2)))
+    (loop $l
+      (local.set $v (v128.load (i32.add (local.get $g) (local.get $i))))
+      (v128.store (i32.add (local.get $out) (local.get $i))
+        (f32x4.div (f32x4.mul (local.get $v) (v128.load (i32.add (local.get $u) (local.get $i))))
+                   (f32x4.add (v128.const f32x4 1 1 1 1) (call $exp4 (f32x4.neg (local.get $v))))))
+      (local.set $i (i32.add (local.get $i) (i32.const 16)))
+      (br_if $l (i32.lt_u (local.get $i) (local.get $nb)))))
+
+  ;; sum a[i]*b[i]  (n multiple of 16)
+  (func $dot (param $a i32) (param $b i32) (param $n i32) (result f32)
+    (local $e i32) (local $a0 v128) (local $a1 v128) (local $a2 v128) (local $a3 v128)
+    (local.set $e (i32.add (local.get $a) (i32.shl (local.get $n) (i32.const 2))))
+    (loop $l
+      (local.set $a0 (f32x4.add (local.get $a0) (f32x4.mul (v128.load (local.get $a)) (v128.load (local.get $b)))))
+      (local.set $a1 (f32x4.add (local.get $a1) (f32x4.mul (v128.load offset=16 (local.get $a)) (v128.load offset=16 (local.get $b)))))
+      (local.set $a2 (f32x4.add (local.get $a2) (f32x4.mul (v128.load offset=32 (local.get $a)) (v128.load offset=32 (local.get $b)))))
+      (local.set $a3 (f32x4.add (local.get $a3) (f32x4.mul (v128.load offset=48 (local.get $a)) (v128.load offset=48 (local.get $b)))))
+      (local.set $a (i32.add (local.get $a) (i32.const 64)))
+      (local.set $b (i32.add (local.get $b) (i32.const 64)))
+      (br_if $l (i32.lt_u (local.get $a) (local.get $e))))
+    (call $hsum (f32x4.add (f32x4.add (local.get $a0) (local.get $a1)) (f32x4.add (local.get $a2) (local.get $a3)))))
+
+  ;; In-place head RMSNorm (weight w) then NeoX RoPE: pairs (i, i+hd/2) rotated by the table
+  ;; row r = [cos(pos*f_i) | sin(pos*f_i)], i < hd/2. dst may alias src.
+  (func $norm_rope (param $dst i32) (param $src i32) (param $w i32) (param $r i32) (param $hd i32) (param $eps f32)
+    (local $i i32) (local $h i32) (local $x0 v128) (local $x1 v128) (local $c v128) (local $s v128)
+    (call $rmsnorm (local.get $dst) (local.get $src) (local.get $w) (local.get $hd) (local.get $eps))
+    (local.set $h (i32.shl (local.get $hd) (i32.const 1)))
+    (loop $l
+      (local.set $x0 (v128.load (i32.add (local.get $dst) (local.get $i))))
+      (local.set $x1 (v128.load (i32.add (i32.add (local.get $dst) (local.get $h)) (local.get $i))))
+      (local.set $c (v128.load (i32.add (local.get $r) (local.get $i))))
+      (local.set $s (v128.load (i32.add (i32.add (local.get $r) (local.get $h)) (local.get $i))))
+      (v128.store (i32.add (local.get $dst) (local.get $i))
+        (f32x4.sub (f32x4.mul (local.get $x0) (local.get $c)) (f32x4.mul (local.get $x1) (local.get $s))))
+      (v128.store (i32.add (i32.add (local.get $dst) (local.get $h)) (local.get $i))
+        (f32x4.add (f32x4.mul (local.get $x0) (local.get $s)) (f32x4.mul (local.get $x1) (local.get $c))))
+      (local.set $i (i32.add (local.get $i) (i32.const 16)))
+      (br_if $l (i32.lt_u (local.get $i) (local.get $h)))))
+
+  ;; One attention head over positions [0, npos): K/V rows of this kv head start at kb/vb and
+  ;; are `stride` bytes apart. sc: scratch for npos+3 scores. out[hd] = softmax(q.K*scale) V.
+  (func $attend (param $q i32) (param $kb i32) (param $vb i32) (param $stride i32) (param $npos i32)
+    (param $hd i32) (param $scale f32) (param $sc i32) (param $out i32)
+    (local $t i32) (local $p i32) (local $s f32) (local $mx f32) (local $m4 v128) (local $e v128)
+    (local $sum v128) (local $inv v128) (local $w v128) (local $o i32) (local $hb i32)
+    (local $a0 v128) (local $a1 v128) (local $a2 v128) (local $a3 v128)
+    (local $a4 v128) (local $a5 v128) (local $a6 v128) (local $a7 v128)
+    (local.set $mx (f32.const -inf))
+    (local.set $p (local.get $kb))
+    (loop $sl
+      (local.set $s (f32.mul (call $dot (local.get $q) (local.get $p) (local.get $hd)) (local.get $scale)))
+      (f32.store (i32.add (local.get $sc) (i32.shl (local.get $t) (i32.const 2))) (local.get $s))
+      (local.set $mx (f32.max (local.get $mx) (local.get $s)))
+      (local.set $p (i32.add (local.get $p) (local.get $stride)))
+      (local.set $t (i32.add (local.get $t) (i32.const 1)))
+      (br_if $sl (i32.lt_u (local.get $t) (local.get $npos))))
+    ;; exp(s - max), lanes >= npos masked to 0
+    (local.set $m4 (f32x4.splat (local.get $mx)))
+    (local.set $t (i32.const 0))
+    (loop $el
+      (local.set $p (i32.add (local.get $sc) (i32.shl (local.get $t) (i32.const 2))))
+      (local.set $e (v128.and
+        (call $exp4 (f32x4.sub (v128.load (local.get $p)) (local.get $m4)))
+        (i32x4.lt_s (i32x4.add (i32x4.splat (local.get $t)) (v128.const i32x4 0 1 2 3)) (i32x4.splat (local.get $npos)))))
+      (v128.store (local.get $p) (local.get $e))
+      (local.set $sum (f32x4.add (local.get $sum) (local.get $e)))
+      (local.set $t (i32.add (local.get $t) (i32.const 4)))
+      (br_if $el (i32.lt_u (local.get $t) (local.get $npos))))
+    (local.set $inv (f32x4.splat (f32.div (f32.const 1) (call $hsum (local.get $sum)))))
+    ;; out = sum_t p_t V_t, in strips of 32 floats held in 8 registers
+    (local.set $hb (i32.shl (local.get $hd) (i32.const 2)))
+    (loop $strip
+      (local.set $a0 (v128.const i64x2 0 0)) (local.set $a1 (v128.const i64x2 0 0))
+      (local.set $a2 (v128.const i64x2 0 0)) (local.set $a3 (v128.const i64x2 0 0))
+      (local.set $a4 (v128.const i64x2 0 0)) (local.set $a5 (v128.const i64x2 0 0))
+      (local.set $a6 (v128.const i64x2 0 0)) (local.set $a7 (v128.const i64x2 0 0))
+      (local.set $p (i32.add (local.get $vb) (local.get $o)))
+      (local.set $t (i32.const 0))
+      (loop $vl
+        (local.set $w (v128.load32_splat (i32.add (local.get $sc) (i32.shl (local.get $t) (i32.const 2)))))
+        (local.set $a0 (f32x4.add (local.get $a0) (f32x4.mul (local.get $w) (v128.load (local.get $p)))))
+        (local.set $a1 (f32x4.add (local.get $a1) (f32x4.mul (local.get $w) (v128.load offset=16 (local.get $p)))))
+        (local.set $a2 (f32x4.add (local.get $a2) (f32x4.mul (local.get $w) (v128.load offset=32 (local.get $p)))))
+        (local.set $a3 (f32x4.add (local.get $a3) (f32x4.mul (local.get $w) (v128.load offset=48 (local.get $p)))))
+        (local.set $a4 (f32x4.add (local.get $a4) (f32x4.mul (local.get $w) (v128.load offset=64 (local.get $p)))))
+        (local.set $a5 (f32x4.add (local.get $a5) (f32x4.mul (local.get $w) (v128.load offset=80 (local.get $p)))))
+        (local.set $a6 (f32x4.add (local.get $a6) (f32x4.mul (local.get $w) (v128.load offset=96 (local.get $p)))))
+        (local.set $a7 (f32x4.add (local.get $a7) (f32x4.mul (local.get $w) (v128.load offset=112 (local.get $p)))))
+        (local.set $p (i32.add (local.get $p) (local.get $stride)))
+        (local.set $t (i32.add (local.get $t) (i32.const 1)))
+        (br_if $vl (i32.lt_u (local.get $t) (local.get $npos))))
+      (local.set $p (i32.add (local.get $out) (local.get $o)))
+      (v128.store (local.get $p) (f32x4.mul (local.get $a0) (local.get $inv)))
+      (v128.store offset=16 (local.get $p) (f32x4.mul (local.get $a1) (local.get $inv)))
+      (v128.store offset=32 (local.get $p) (f32x4.mul (local.get $a2) (local.get $inv)))
+      (v128.store offset=48 (local.get $p) (f32x4.mul (local.get $a3) (local.get $inv)))
+      (v128.store offset=64 (local.get $p) (f32x4.mul (local.get $a4) (local.get $inv)))
+      (v128.store offset=80 (local.get $p) (f32x4.mul (local.get $a5) (local.get $inv)))
+      (v128.store offset=96 (local.get $p) (f32x4.mul (local.get $a6) (local.get $inv)))
+      (v128.store offset=112 (local.get $p) (f32x4.mul (local.get $a7) (local.get $inv)))
+      (local.set $o (i32.add (local.get $o) (i32.const 128)))
+      (br_if $strip (i32.lt_u (local.get $o) (local.get $hb)))))
+  ;;#else
+  (func $rmsnorm (param $out i32) (param $x i32) (param $w i32) (param $n i32) (param $eps f32)
+    (local $i i32) (local $nb i32) (local $ss f32) (local $v f32) (local $sc f32)
+    (local.set $nb (i32.shl (local.get $n) (i32.const 2)))
+    (loop $l
+      (local.set $v (f32.load (i32.add (local.get $x) (local.get $i))))
+      (local.set $ss (f32.add (local.get $ss) (f32.mul (local.get $v) (local.get $v))))
+      (local.set $i (i32.add (local.get $i) (i32.const 4)))
+      (br_if $l (i32.lt_u (local.get $i) (local.get $nb))))
+    (local.set $sc (f32.div (f32.const 1) (f32.sqrt (f32.add
+      (f32.div (local.get $ss) (f32.convert_i32_u (local.get $n))) (local.get $eps)))))
+    (local.set $i (i32.const 0))
+    (loop $m
+      (f32.store (i32.add (local.get $out) (local.get $i))
+        (f32.mul (f32.mul (f32.load (i32.add (local.get $x) (local.get $i))) (local.get $sc))
+                 (f32.load (i32.add (local.get $w) (local.get $i)))))
+      (local.set $i (i32.add (local.get $i) (i32.const 4)))
+      (br_if $m (i32.lt_u (local.get $i) (local.get $nb)))))
+
+  (func $vadd (param $x i32) (param $y i32) (param $n i32)
+    (local $i i32) (local $nb i32)
+    (local.set $nb (i32.shl (local.get $n) (i32.const 2)))
+    (loop $l
+      (f32.store (i32.add (local.get $x) (local.get $i))
+        (f32.add (f32.load (i32.add (local.get $x) (local.get $i))) (f32.load (i32.add (local.get $y) (local.get $i)))))
+      (local.set $i (i32.add (local.get $i) (i32.const 4)))
+      (br_if $l (i32.lt_u (local.get $i) (local.get $nb)))))
+
+  (func $expf (param $x f32) (result f32)
+    (local $n f32) (local $r f32) (local $p f32)
+    (local.set $x (f32.max (f32.min (local.get $x) (f32.const 88)) (f32.const -87)))
+    (local.set $n (f32.nearest (f32.mul (local.get $x) (f32.const 1.44269504089))))
+    (local.set $r (f32.sub (f32.sub (local.get $x) (f32.mul (local.get $n) (f32.const 0.693359375)))
+                           (f32.mul (local.get $n) (f32.const -2.12194440e-4))))
+    (local.set $p (f32.add (f32.mul (f32.const 1.38888889e-3) (local.get $r)) (f32.const 8.33333333e-3)))
+    (local.set $p (f32.add (f32.mul (local.get $p) (local.get $r)) (f32.const 4.16666667e-2)))
+    (local.set $p (f32.add (f32.mul (local.get $p) (local.get $r)) (f32.const 1.66666667e-1)))
+    (local.set $p (f32.add (f32.mul (local.get $p) (local.get $r)) (f32.const 0.5)))
+    (local.set $p (f32.add (f32.mul (local.get $p) (local.get $r)) (f32.const 1)))
+    (local.set $p (f32.add (f32.mul (local.get $p) (local.get $r)) (f32.const 1)))
+    (f32.mul (local.get $p) (f32.reinterpret_i32
+      (i32.shl (i32.add (i32.trunc_sat_f32_s (local.get $n)) (i32.const 127)) (i32.const 23)))))
+
+  (func $silu_mul (param $out i32) (param $g i32) (param $u i32) (param $n i32)
+    (local $i i32) (local $nb i32) (local $v f32)
+    (local.set $nb (i32.shl (local.get $n) (i32.const 2)))
+    (loop $l
+      (local.set $v (f32.load (i32.add (local.get $g) (local.get $i))))
+      (f32.store (i32.add (local.get $out) (local.get $i))
+        (f32.div (f32.mul (local.get $v) (f32.load (i32.add (local.get $u) (local.get $i))))
+                 (f32.add (f32.const 1) (call $expf (f32.neg (local.get $v))))))
+      (local.set $i (i32.add (local.get $i) (i32.const 4)))
+      (br_if $l (i32.lt_u (local.get $i) (local.get $nb)))))
+
+  (func $dot (param $a i32) (param $b i32) (param $n i32) (result f32)
+    (local $e i32) (local $acc f32)
+    (local.set $e (i32.add (local.get $a) (i32.shl (local.get $n) (i32.const 2))))
+    (loop $l
+      (local.set $acc (f32.add (local.get $acc) (f32.mul (f32.load (local.get $a)) (f32.load (local.get $b)))))
+      (local.set $a (i32.add (local.get $a) (i32.const 4)))
+      (local.set $b (i32.add (local.get $b) (i32.const 4)))
+      (br_if $l (i32.lt_u (local.get $a) (local.get $e))))
+    (local.get $acc))
+
+  (func $norm_rope (param $dst i32) (param $src i32) (param $w i32) (param $r i32) (param $hd i32) (param $eps f32)
+    (local $i i32) (local $h i32) (local $x0 f32) (local $x1 f32) (local $c f32) (local $s f32) (local $p i32)
+    (call $rmsnorm (local.get $dst) (local.get $src) (local.get $w) (local.get $hd) (local.get $eps))
+    (local.set $h (i32.shl (local.get $hd) (i32.const 1)))
+    (loop $l
+      (local.set $p (i32.add (local.get $dst) (local.get $i)))
+      (local.set $x0 (f32.load (local.get $p)))
+      (local.set $x1 (f32.load (i32.add (local.get $p) (local.get $h))))
+      (local.set $c (f32.load (i32.add (local.get $r) (local.get $i))))
+      (local.set $s (f32.load (i32.add (i32.add (local.get $r) (local.get $h)) (local.get $i))))
+      (f32.store (local.get $p) (f32.sub (f32.mul (local.get $x0) (local.get $c)) (f32.mul (local.get $x1) (local.get $s))))
+      (f32.store (i32.add (local.get $p) (local.get $h))
+        (f32.add (f32.mul (local.get $x0) (local.get $s)) (f32.mul (local.get $x1) (local.get $c))))
+      (local.set $i (i32.add (local.get $i) (i32.const 4)))
+      (br_if $l (i32.lt_u (local.get $i) (local.get $h)))))
+
+  (func $attend (param $q i32) (param $kb i32) (param $vb i32) (param $stride i32) (param $npos i32)
+    (param $hd i32) (param $scale f32) (param $sc i32) (param $out i32)
+    (local $t i32) (local $p i32) (local $i i32) (local $hb i32) (local $s f32) (local $mx f32) (local $sum f32) (local $w f32)
+    (local.set $mx (f32.const -inf))
+    (local.set $hb (i32.shl (local.get $hd) (i32.const 2)))
+    (local.set $p (local.get $kb))
+    (loop $sl
+      (local.set $s (f32.mul (call $dot (local.get $q) (local.get $p) (local.get $hd)) (local.get $scale)))
+      (f32.store (i32.add (local.get $sc) (i32.shl (local.get $t) (i32.const 2))) (local.get $s))
+      (local.set $mx (f32.max (local.get $mx) (local.get $s)))
+      (local.set $p (i32.add (local.get $p) (local.get $stride)))
+      (local.set $t (i32.add (local.get $t) (i32.const 1)))
+      (br_if $sl (i32.lt_u (local.get $t) (local.get $npos))))
+    (local.set $t (i32.const 0))
+    (loop $el
+      (local.set $p (i32.add (local.get $sc) (i32.shl (local.get $t) (i32.const 2))))
+      (local.set $s (call $expf (f32.sub (f32.load (local.get $p)) (local.get $mx))))
+      (f32.store (local.get $p) (local.get $s))
+      (local.set $sum (f32.add (local.get $sum) (local.get $s)))
+      (local.set $t (i32.add (local.get $t) (i32.const 1)))
+      (br_if $el (i32.lt_u (local.get $t) (local.get $npos))))
+    (memory.fill (local.get $out) (i32.const 0) (local.get $hb))
+    (local.set $p (local.get $vb))
+    (local.set $t (i32.const 0))
+    (loop $vl
+      (local.set $w (f32.load (i32.add (local.get $sc) (i32.shl (local.get $t) (i32.const 2)))))
+      (local.set $i (i32.const 0))
+      (loop $il
+        (f32.store (i32.add (local.get $out) (local.get $i))
+          (f32.add (f32.load (i32.add (local.get $out) (local.get $i)))
+                   (f32.mul (local.get $w) (f32.load (i32.add (local.get $p) (local.get $i))))))
+        (local.set $i (i32.add (local.get $i) (i32.const 4)))
+        (br_if $il (i32.lt_u (local.get $i) (local.get $hb))))
+      (local.set $p (i32.add (local.get $p) (local.get $stride)))
+      (local.set $t (i32.add (local.get $t) (i32.const 1)))
+      (br_if $vl (i32.lt_u (local.get $t) (local.get $npos))))
+    (local.set $w (f32.div (f32.const 1) (local.get $sum)))
+    (local.set $i (i32.const 0))
+    (loop $nl
+      (f32.store (i32.add (local.get $out) (local.get $i))
+        (f32.mul (f32.load (i32.add (local.get $out) (local.get $i))) (local.get $w)))
+      (local.set $i (i32.add (local.get $i) (i32.const 4)))
+      (br_if $nl (i32.lt_u (local.get $i) (local.get $hb)))))
+  ;;#endif
+
+  ;; ---- model pieces ----
+  ;; out[dim] = row `tok` of the Q8_0x4 token embedding, dequantized
+  (func $embed (param $d i32) (param $tok i32) (param $out i32)
+    (local $nb i32) (local $b i32) (local $qp i32) (local $sp i32) (local $k i32) (local $sc f32)
+    (local.set $nb (i32.shr_u (i32.load offset=4 (local.get $d)) (i32.const 5)))
+    (local.set $qp (i32.add (i32.load offset=40 (local.get $d))
+      (i32.add (i32.shl (i32.mul (i32.shr_u (local.get $tok) (i32.const 2)) (local.get $nb)) (i32.const 7))
+               (i32.shl (i32.and (local.get $tok) (i32.const 3)) (i32.const 5)))))
+    (local.set $sp (i32.add (i32.load offset=44 (local.get $d))
+      (i32.add (i32.shl (i32.mul (i32.shr_u (local.get $tok) (i32.const 2)) (local.get $nb)) (i32.const 4))
+               (i32.shl (i32.and (local.get $tok) (i32.const 3)) (i32.const 2)))))
+    (loop $bl
+      (local.set $sc (f32.load (local.get $sp)))
+      (local.set $k (i32.const 0))
+      (loop $kl
+        (f32.store (local.get $out)
+          (f32.mul (local.get $sc) (f32.convert_i32_s (i32.load8_s (i32.add (local.get $qp) (local.get $k))))))
+        (local.set $out (i32.add (local.get $out) (i32.const 4)))
+        (local.set $k (i32.add (local.get $k) (i32.const 1)))
+        (br_if $kl (i32.lt_u (local.get $k) (i32.const 32))))
+      (local.set $qp (i32.add (local.get $qp) (i32.const 128)))
+      (local.set $sp (i32.add (local.get $sp) (i32.const 16)))
+      (local.set $b (i32.add (local.get $b) (i32.const 1)))
+      (br_if $bl (i32.lt_u (local.get $b) (local.get $nb)))))
+
+  ;; q head h of the qkv row at `row`: QK-norm + RoPE in place
+  (func $prep_q (param $d i32) (param $L i32) (param $row i32) (param $pos i32) (param $h i32)
+    (local $hd i32) (local $p i32)
+    (local.set $hd (i32.load offset=16 (local.get $d)))
+    (local.set $p (i32.add (local.get $row) (i32.shl (i32.mul (local.get $h) (local.get $hd)) (i32.const 2))))
+    (call $norm_rope (local.get $p) (local.get $p) (i32.load offset=12 (local.get $L))
+      (i32.add (i32.load offset=52 (local.get $d)) (i32.shl (i32.mul (local.get $pos) (local.get $hd)) (i32.const 2)))
+      (local.get $hd) (f32.load offset=32 (local.get $d))))
+
+  ;; kv head g of the qkv row: K = rope(norm(k)) and V -> caches at (layer l, pos)
+  (func $prep_kv (param $d i32) (param $L i32) (param $l i32) (param $row i32) (param $pos i32) (param $g i32)
+    (local $hd i32) (local $kvdim i32) (local $off i32) (local $src i32)
+    (local.set $hd (i32.load offset=16 (local.get $d)))
+    (local.set $kvdim (i32.mul (i32.load offset=12 (local.get $d)) (local.get $hd)))
+    (local.set $off (i32.shl (i32.add
+      (i32.mul (i32.add (i32.mul (local.get $l) (i32.load offset=28 (local.get $d))) (local.get $pos)) (local.get $kvdim))
+      (i32.mul (local.get $g) (local.get $hd))) (i32.const 2)))
+    (local.set $src (i32.add (local.get $row) (i32.shl (i32.add
+      (i32.mul (i32.load offset=8 (local.get $d)) (local.get $hd)) (i32.mul (local.get $g) (local.get $hd))) (i32.const 2))))
+    (call $norm_rope (i32.add (i32.load offset=56 (local.get $d)) (local.get $off)) (local.get $src)
+      (i32.load offset=16 (local.get $L))
+      (i32.add (i32.load offset=52 (local.get $d)) (i32.shl (i32.mul (local.get $pos) (local.get $hd)) (i32.const 2)))
+      (local.get $hd) (f32.load offset=32 (local.get $d)))
+    (memory.copy (i32.add (i32.load offset=60 (local.get $d)) (local.get $off))
+      (i32.add (local.get $src) (i32.shl (local.get $kvdim) (i32.const 2)))
+      (i32.shl (local.get $hd) (i32.const 2))))
+
+  ;; attention of q head h (prepared q at `q`) over cached positions [0, npos) of layer l
+  (func $head_attend (param $d i32) (param $l i32) (param $q i32) (param $npos i32) (param $h i32) (param $sc i32) (param $out i32)
+    (local $hd i32) (local $kvdim i32) (local $base i32)
+    (local.set $hd (i32.load offset=16 (local.get $d)))
+    (local.set $kvdim (i32.mul (i32.load offset=12 (local.get $d)) (local.get $hd)))
+    (local.set $base (i32.shl (i32.add
+      (i32.mul (i32.mul (local.get $l) (i32.load offset=28 (local.get $d))) (local.get $kvdim))
+      (i32.mul (i32.div_u (local.get $h) (i32.div_u (i32.load offset=8 (local.get $d)) (i32.load offset=12 (local.get $d))))
+               (local.get $hd))) (i32.const 2)))
+    (call $attend (local.get $q)
+      (i32.add (i32.load offset=56 (local.get $d)) (local.get $base))
+      (i32.add (i32.load offset=60 (local.get $d)) (local.get $base))
+      (i32.shl (local.get $kvdim) (i32.const 2)) (local.get $npos) (local.get $hd)
+      (f32.load offset=96 (local.get $d)) (local.get $sc) (local.get $out)))
+
+  ;; decode attention unit = one kv head g: K/V of g -> cache (single writer: norm_rope works in
+  ;; place on the cache row, so a second writer could expose a half-rotated row), then the
+  ;; n_heads/n_kv_heads q heads that share it (their K/V rows stay hot in L1/L2).
+  (func $attn_unit (param $d i32) (param $L i32) (param $l i32) (param $pos i32) (param $g i32) (param $sc i32)
+    (local $qkv i32) (local $hoff i32) (local $h i32) (local $he i32) (local $grp i32)
+    (local.set $qkv (i32.load offset=64 (local.get $d)))
+    (local.set $grp (i32.div_u (i32.load offset=8 (local.get $d)) (i32.load offset=12 (local.get $d))))
+    (call $prep_kv (local.get $d) (local.get $L) (local.get $l) (local.get $qkv) (local.get $pos) (local.get $g))
+    (local.set $h (i32.mul (local.get $g) (local.get $grp)))
+    (local.set $he (i32.add (local.get $h) (local.get $grp)))
+    (loop $hl
+      (local.set $hoff (i32.shl (i32.mul (local.get $h) (i32.load offset=16 (local.get $d))) (i32.const 2)))
+      (call $prep_q (local.get $d) (local.get $L) (local.get $qkv) (local.get $pos) (local.get $h))
+      (call $head_attend (local.get $d) (local.get $l) (i32.add (local.get $qkv) (local.get $hoff))
+        (i32.add (local.get $pos) (i32.const 1)) (local.get $h) (local.get $sc)
+        (i32.add (i32.load offset=68 (local.get $d)) (local.get $hoff)))
+      (local.set $h (i32.add (local.get $h) (i32.const 1)))
+      (br_if $hl (i32.lt_u (local.get $h) (local.get $he)))))
+
+  (func $attn_decode (param $d i32) (param $L i32) (param $l i32) (param $pos i32) (param $sc i32)
+    (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32)
+    (local $nh i32) (local $h i32) (local $he i32)
+    (local.set $nh (i32.load offset=12 (local.get $d)))
+    (if (i32.eqz (local.get $chunk))
+      (then
+        (local.set $h (i32.div_u (i32.mul (local.get $nh) (local.get $tid)) (local.get $nt)))
+        (local.set $he (i32.div_u (i32.mul (local.get $nh) (i32.add (local.get $tid) (i32.const 1))) (local.get $nt)))
+        (block $done
+          (loop $hl
+            (br_if $done (i32.ge_u (local.get $h) (local.get $he)))
+            (call $attn_unit (local.get $d) (local.get $L) (local.get $l) (local.get $pos) (local.get $h) (local.get $sc))
+            (local.set $h (i32.add (local.get $h) (i32.const 1)))
+            (br $hl))))
+      (else
+        (block $done2
+          (loop $grab
+            (local.set $h (call $grab (local.get $ctl) (i32.const 1)))
+            (br_if $done2 (i32.ge_u (local.get $h) (local.get $nh)))
+            (call $attn_unit (local.get $d) (local.get $L) (local.get $l) (local.get $pos) (local.get $h) (local.get $sc))
+            (br $grab)))))
+    (call $barrier (local.get $ctl) (local.get $nt)))
+
+  ;; final RMSNorm + tied lm_head (token_embd) -> logits
+  (func $lm_head (param $d i32) (param $x i32) (param $xb i32) (param $xq i32) (param $xs i32)
+    (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32)
+    (local $dim i32)
+    (local.set $dim (i32.load offset=4 (local.get $d)))
+    (call $rmsnorm (local.get $xb) (local.get $x) (i32.load offset=48 (local.get $d)) (local.get $dim) (f32.load offset=32 (local.get $d)))
+    (call $quantize_q8 (local.get $xb) (local.get $xq) (local.get $xs) (local.get $dim))
+    (call $matvec_mt (i32.load offset=36 (local.get $d)) (i32.load offset=152 (local.get $d)) (i32.load offset=156 (local.get $d))
+      (local.get $xq) (local.get $xs) (i32.load offset=80 (local.get $d)) (i32.load offset=24 (local.get $d)) (local.get $dim)
+      (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk)))
+
+  ;; One token at position pos (KV cache holds positions < pos). Logits -> d.logits.
+  (func $forward (export "forward")
+    (param $d i32) (param $token i32) (param $pos i32) (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32)
+    (local $l i32) (local $L i32) (local $nl i32) (local $dim i32) (local $qdim i32) (local $kvdim i32) (local $hidden i32)
+    (local $var i32) (local $eps f32) (local $tb i32) (local $x i32) (local $xb i32) (local $xq i32) (local $xs i32) (local $sc i32)
+    (local $qkv i32) (local $att i32) (local $proj i32) (local $gu i32)
+    (local.set $nl (i32.load (local.get $d)))
+    (local.set $dim (i32.load offset=4 (local.get $d)))
+    (local.set $qdim (i32.mul (i32.load offset=8 (local.get $d)) (i32.load offset=16 (local.get $d))))
+    (local.set $kvdim (i32.mul (i32.load offset=12 (local.get $d)) (i32.load offset=16 (local.get $d))))
+    (local.set $hidden (i32.load offset=20 (local.get $d)))
+    (local.set $eps (f32.load offset=32 (local.get $d)))
+    (local.set $var (i32.load offset=36 (local.get $d)))
+    (local.set $qkv (i32.load offset=64 (local.get $d)))
+    (local.set $att (i32.load offset=68 (local.get $d)))
+    (local.set $proj (i32.load offset=72 (local.get $d)))
+    (local.set $gu (i32.load offset=76 (local.get $d)))
+    (local.set $tb (i32.add (i32.load offset=84 (local.get $d)) (i32.mul (local.get $tid) (i32.load offset=88 (local.get $d)))))
+    (local.set $x (local.get $tb))
+    (local.set $xb (i32.add (local.get $tb) (i32.load offset=132 (local.get $d))))
+    (local.set $xq (i32.add (local.get $tb) (i32.load offset=136 (local.get $d))))
+    (local.set $xs (i32.add (local.get $tb) (i32.load offset=140 (local.get $d))))
+    (local.set $sc (i32.add (local.get $tb) (i32.load offset=144 (local.get $d))))
+    (call $embed (local.get $d) (local.get $token) (local.get $x))
+    (block $done
+      (loop $layer
+        (br_if $done (i32.ge_u (local.get $l) (local.get $nl)))
+        (local.set $L (i32.add (i32.load offset=92 (local.get $d)) (i32.shl (local.get $l) (i32.const 6))))
+        ;; attention
+        (call $rmsnorm (local.get $xb) (local.get $x) (i32.load (local.get $L)) (local.get $dim) (local.get $eps))
+        (call $quantize_q8 (local.get $xb) (local.get $xq) (local.get $xs) (local.get $dim))
+        (call $matvec_mt (local.get $var) (i32.load offset=4 (local.get $L)) (i32.load offset=8 (local.get $L))
+          (local.get $xq) (local.get $xs) (local.get $qkv) (i32.add (local.get $qdim) (i32.shl (local.get $kvdim) (i32.const 1)))
+          (local.get $dim) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
+        (call $attn_decode (local.get $d) (local.get $L) (local.get $l) (local.get $pos) (local.get $sc)
+          (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
+        (call $quantize_q8 (local.get $att) (local.get $xq) (local.get $xs) (local.get $qdim))
+        (call $matvec_mt (local.get $var) (i32.load offset=20 (local.get $L)) (i32.load offset=24 (local.get $L))
+          (local.get $xq) (local.get $xs) (local.get $proj) (local.get $dim) (local.get $qdim)
+          (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
+        (call $vadd (local.get $x) (local.get $proj) (local.get $dim))
+        ;; feed-forward
+        (call $rmsnorm (local.get $xb) (local.get $x) (i32.load offset=28 (local.get $L)) (local.get $dim) (local.get $eps))
+        (call $quantize_q8 (local.get $xb) (local.get $xq) (local.get $xs) (local.get $dim))
+        (call $matvec_mt (local.get $var) (i32.load offset=32 (local.get $L)) (i32.load offset=36 (local.get $L))
+          (local.get $xq) (local.get $xs) (local.get $gu) (i32.shl (local.get $hidden) (i32.const 1)) (local.get $dim)
+          (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
+        (call $silu_mul (local.get $xb) (local.get $gu) (i32.add (local.get $gu) (i32.shl (local.get $hidden) (i32.const 2))) (local.get $hidden))
+        (call $quantize_q8 (local.get $xb) (local.get $xq) (local.get $xs) (local.get $hidden))
+        (call $matvec_mt (local.get $var) (i32.load offset=40 (local.get $L)) (i32.load offset=44 (local.get $L))
+          (local.get $xq) (local.get $xs) (local.get $proj) (local.get $dim) (local.get $hidden)
+          (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
+        (call $vadd (local.get $x) (local.get $proj) (local.get $dim))
+        (local.set $l (i32.add (local.get $l) (i32.const 1)))
+        (br $layer)))
+    (call $lm_head (local.get $d) (local.get $x) (local.get $xb) (local.get $xq) (local.get $xs)
+      (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk)))
+
+  ;; ---- batched prefill ----
+  ;; Y[t] = W X[t] for n tokens: rows are cut into L1-sized tiles (~16 KB of weights); each
+  ;; tile is applied to all n activations before moving on, so every weight byte is read
+  ;; from DRAM once per batch instead of once per token. Ends with a barrier.
+  (func $mm_tile (param $var i32) (param $q i32) (param $s i32) (param $xq i32) (param $xs i32) (param $y i32)
+    (param $cols i32) (param $ys i32) (param $n i32) (param $rb i32) (param $re i32)
+    (local $t i32)
+    (loop $tl
+      (call $matvec (local.get $var) (local.get $q) (local.get $s)
+        (i32.add (local.get $xq) (i32.mul (local.get $t) (local.get $cols)))
+        (i32.add (local.get $xs) (i32.mul (local.get $t) (i32.shr_u (local.get $cols) (i32.const 3))))
+        (i32.add (local.get $y) (i32.mul (local.get $t) (local.get $ys)))
+        (local.get $cols) (local.get $rb) (local.get $re))
+      (local.set $t (i32.add (local.get $t) (i32.const 1)))
+      (br_if $tl (i32.lt_u (local.get $t) (local.get $n)))))
+
+  (func $matmul_mt (export "matmul_mt")
+    (param $var i32) (param $q i32) (param $s i32) (param $xq i32) (param $xs i32) (param $y i32)
+    (param $rows i32) (param $cols i32) (param $ys i32) (param $n i32)
+    (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32)
+    (local $tile i32) (local $rb i32) (local $re i32) (local $end i32) (local $g i32)
+    (local.set $tile (i32.and (i32.div_u (i32.const 16384) (local.get $cols)) (i32.const -4)))
+    (if (i32.lt_u (local.get $tile) (i32.const 4)) (then (local.set $tile (i32.const 4))))
+    (if (i32.gt_u (local.get $tile) (i32.const 64)) (then (local.set $tile (i32.const 64))))
+    (if (i32.eqz (local.get $chunk))
+      (then
+        (local.set $g (i32.shr_u (i32.add (local.get $rows) (i32.const 3)) (i32.const 2)))
+        (local.set $rb (i32.shl (i32.div_u (i32.mul (local.get $g) (local.get $tid)) (local.get $nt)) (i32.const 2)))
+        (local.set $end (i32.shl (i32.div_u (i32.mul (local.get $g) (i32.add (local.get $tid) (i32.const 1))) (local.get $nt)) (i32.const 2)))
+        (if (i32.gt_u (local.get $end) (local.get $rows)) (then (local.set $end (local.get $rows))))
+        (block $done
+          (loop $tiles
+            (br_if $done (i32.ge_u (local.get $rb) (local.get $end)))
+            (local.set $re (i32.add (local.get $rb) (local.get $tile)))
+            (if (i32.gt_u (local.get $re) (local.get $end)) (then (local.set $re (local.get $end))))
+            (call $mm_tile (local.get $var) (local.get $q) (local.get $s) (local.get $xq) (local.get $xs) (local.get $y)
+              (local.get $cols) (local.get $ys) (local.get $n) (local.get $rb) (local.get $re))
+            (local.set $rb (local.get $re))
+            (br $tiles))))
+      (else
+        (block $done2
+          (loop $grab
+            (local.set $rb (call $grab (local.get $ctl) (local.get $tile)))
+            (br_if $done2 (i32.ge_u (local.get $rb) (local.get $rows)))
+            (local.set $re (i32.add (local.get $rb) (local.get $tile)))
+            (if (i32.gt_u (local.get $re) (local.get $rows)) (then (local.set $re (local.get $rows))))
+            (call $mm_tile (local.get $var) (local.get $q) (local.get $s) (local.get $xq) (local.get $xs) (local.get $y)
+              (local.get $cols) (local.get $ys) (local.get $n) (local.get $rb) (local.get $re))
+            (br $grab)))))
+    (call $barrier (local.get $ctl) (local.get $nt)))
+
+  ;; attention for batch token t (all heads) + quantize its output for the o projection
+  (func $batch_attn (param $d i32) (param $l i32) (param $t i32) (param $pos0 i32) (param $sc i32)
+    (local $hd i32) (local $qdim i32) (local $nh i32) (local $h i32) (local $row i32) (local $out i32)
+    (local.set $hd (i32.load offset=16 (local.get $d)))
+    (local.set $nh (i32.load offset=8 (local.get $d)))
+    (local.set $qdim (i32.mul (local.get $nh) (local.get $hd)))
+    (local.set $row (i32.add (i32.load offset=112 (local.get $d)) (i32.shl (i32.mul (local.get $t)
+      (i32.add (local.get $qdim) (i32.shl (i32.mul (i32.load offset=12 (local.get $d)) (local.get $hd)) (i32.const 1)))) (i32.const 2))))
+    (local.set $out (i32.add (i32.load offset=116 (local.get $d)) (i32.shl (i32.mul (local.get $t) (local.get $qdim)) (i32.const 2))))
+    (loop $hl
+      (call $head_attend (local.get $d) (local.get $l)
+        (i32.add (local.get $row) (i32.shl (i32.mul (local.get $h) (local.get $hd)) (i32.const 2)))
+        (i32.add (i32.add (local.get $pos0) (local.get $t)) (i32.const 1)) (local.get $h) (local.get $sc)
+        (i32.add (local.get $out) (i32.shl (i32.mul (local.get $h) (local.get $hd)) (i32.const 2))))
+      (local.set $h (i32.add (local.get $h) (i32.const 1)))
+      (br_if $hl (i32.lt_u (local.get $h) (local.get $nh))))
+    (call $quantize_q8 (local.get $out)
+      (i32.add (i32.load offset=104 (local.get $d)) (i32.mul (local.get $t) (local.get $qdim)))
+      (i32.add (i32.load offset=108 (local.get $d)) (i32.mul (local.get $t) (i32.shr_u (local.get $qdim) (i32.const 3))))
+      (local.get $qdim)))
+
+  ;; Prefill n tokens (ids at d.btok) at positions pos0.. ; logits of the last one if `want`.
+  ;; Token-parallel phases use a static split [t0, t1) that is the same in every phase, so
+  ;; each residual row bx[t] is only ever touched by one thread. Results are bit-identical
+  ;; to n calls of forward (same per-row code everywhere).
+  (func $forward_batch (export "forward_batch")
+    (param $d i32) (param $n i32) (param $pos0 i32) (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32) (param $want i32)
+    (local $l i32) (local $L i32) (local $nl i32) (local $dim i32) (local $qdim i32) (local $kvdim i32) (local $hidden i32)
+    (local $nh i32) (local $nkv i32) (local $qkvr i32) (local $var i32) (local $eps f32)
+    (local $tb i32) (local $xb i32) (local $sc i32)
+    (local $bx i32) (local $bxq i32) (local $bxs i32) (local $bqkv i32) (local $bproj i32) (local $bgu i32)
+    (local $t i32) (local $t0 i32) (local $t1 i32) (local $h i32) (local $row i32) (local $xr i32)
+    (local.set $nl (i32.load (local.get $d)))
+    (local.set $dim (i32.load offset=4 (local.get $d)))
+    (local.set $nh (i32.load offset=8 (local.get $d)))
+    (local.set $nkv (i32.load offset=12 (local.get $d)))
+    (local.set $qdim (i32.mul (local.get $nh) (i32.load offset=16 (local.get $d))))
+    (local.set $kvdim (i32.mul (local.get $nkv) (i32.load offset=16 (local.get $d))))
+    (local.set $qkvr (i32.add (local.get $qdim) (i32.shl (local.get $kvdim) (i32.const 1))))
+    (local.set $hidden (i32.load offset=20 (local.get $d)))
+    (local.set $eps (f32.load offset=32 (local.get $d)))
+    (local.set $var (i32.load offset=36 (local.get $d)))
+    (local.set $bx (i32.load offset=100 (local.get $d)))
+    (local.set $bxq (i32.load offset=104 (local.get $d)))
+    (local.set $bxs (i32.load offset=108 (local.get $d)))
+    (local.set $bqkv (i32.load offset=112 (local.get $d)))
+    (local.set $bproj (i32.load offset=120 (local.get $d)))
+    (local.set $bgu (i32.load offset=124 (local.get $d)))
+    (local.set $tb (i32.add (i32.load offset=84 (local.get $d)) (i32.mul (local.get $tid) (i32.load offset=88 (local.get $d)))))
+    (local.set $xb (i32.add (local.get $tb) (i32.load offset=132 (local.get $d))))
+    (local.set $sc (i32.add (local.get $tb) (i32.load offset=144 (local.get $d))))
+    (local.set $t0 (i32.div_u (i32.mul (local.get $n) (local.get $tid)) (local.get $nt)))
+    (local.set $t1 (i32.div_u (i32.mul (local.get $n) (i32.add (local.get $tid) (i32.const 1))) (local.get $nt)))
+    (local.set $t (local.get $t0))
+    (block $e
+      (loop $el
+        (br_if $e (i32.ge_u (local.get $t) (local.get $t1)))
+        (call $embed (local.get $d)
+          (i32.load (i32.add (i32.load offset=148 (local.get $d)) (i32.shl (local.get $t) (i32.const 2))))
+          (i32.add (local.get $bx) (i32.shl (i32.mul (local.get $t) (local.get $dim)) (i32.const 2))))
+        (local.set $t (i32.add (local.get $t) (i32.const 1)))
+        (br $el)))
+    (block $done
+      (loop $layer
+        (br_if $done (i32.ge_u (local.get $l) (local.get $nl)))
+        (local.set $L (i32.add (i32.load offset=92 (local.get $d)) (i32.shl (local.get $l) (i32.const 6))))
+        ;; 1. residual (down output of the previous layer) + attn_norm + quantize
+        (local.set $t (local.get $t0))
+        (block $p1
+          (loop $p1l
+            (br_if $p1 (i32.ge_u (local.get $t) (local.get $t1)))
+            (local.set $xr (i32.add (local.get $bx) (i32.shl (i32.mul (local.get $t) (local.get $dim)) (i32.const 2))))
+            (if (local.get $l)
+              (then (call $vadd (local.get $xr)
+                (i32.add (local.get $bproj) (i32.shl (i32.mul (local.get $t) (local.get $dim)) (i32.const 2))) (local.get $dim))))
+            (call $rmsnorm (local.get $xb) (local.get $xr) (i32.load (local.get $L)) (local.get $dim) (local.get $eps))
+            (call $quantize_q8 (local.get $xb)
+              (i32.add (local.get $bxq) (i32.mul (local.get $t) (local.get $dim)))
+              (i32.add (local.get $bxs) (i32.mul (local.get $t) (i32.shr_u (local.get $dim) (i32.const 3))))
+              (local.get $dim))
+            (local.set $t (i32.add (local.get $t) (i32.const 1)))
+            (br $p1l)))
+        (call $barrier (local.get $ctl) (local.get $nt))
+        ;; 2. qkv
+        (call $matmul_mt (local.get $var) (i32.load offset=4 (local.get $L)) (i32.load offset=8 (local.get $L))
+          (local.get $bxq) (local.get $bxs) (local.get $bqkv) (local.get $qkvr) (local.get $dim)
+          (i32.shl (local.get $qkvr) (i32.const 2)) (local.get $n) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
+        ;; 3. QK-norm + RoPE, K/V -> cache
+        (local.set $t (local.get $t0))
+        (block $p3
+          (loop $p3l
+            (br_if $p3 (i32.ge_u (local.get $t) (local.get $t1)))
+            (local.set $row (i32.add (local.get $bqkv) (i32.shl (i32.mul (local.get $t) (local.get $qkvr)) (i32.const 2))))
+            (local.set $h (i32.const 0))
+            (loop $qh
+              (call $prep_q (local.get $d) (local.get $L) (local.get $row) (i32.add (local.get $pos0) (local.get $t)) (local.get $h))
+              (local.set $h (i32.add (local.get $h) (i32.const 1)))
+              (br_if $qh (i32.lt_u (local.get $h) (local.get $nh))))
+            (local.set $h (i32.const 0))
+            (loop $kh
+              (call $prep_kv (local.get $d) (local.get $L) (local.get $l) (local.get $row) (i32.add (local.get $pos0) (local.get $t)) (local.get $h))
+              (local.set $h (i32.add (local.get $h) (i32.const 1)))
+              (br_if $kh (i32.lt_u (local.get $h) (local.get $nkv))))
+            (local.set $t (i32.add (local.get $t) (i32.const 1)))
+            (br $p3l)))
+        (call $barrier (local.get $ctl) (local.get $nt))
+        ;; 4. attention (+ quantize) per token; causal lengths differ -> dynamic when chunk > 0
+        (if (i32.eqz (local.get $chunk))
+          (then
+            (local.set $t (local.get $t0))
+            (block $p4
+              (loop $p4l
+                (br_if $p4 (i32.ge_u (local.get $t) (local.get $t1)))
+                (call $batch_attn (local.get $d) (local.get $l) (local.get $t) (local.get $pos0) (local.get $sc))
+                (local.set $t (i32.add (local.get $t) (i32.const 1)))
+                (br $p4l))))
+          (else
+            (block $p4d
+              (loop $p4g
+                (local.set $t (call $grab (local.get $ctl) (i32.const 1)))
+                (br_if $p4d (i32.ge_u (local.get $t) (local.get $n)))
+                (call $batch_attn (local.get $d) (local.get $l) (local.get $t) (local.get $pos0) (local.get $sc))
+                (br $p4g)))))
+        (call $barrier (local.get $ctl) (local.get $nt))
+        ;; 5. o projection
+        (call $matmul_mt (local.get $var) (i32.load offset=20 (local.get $L)) (i32.load offset=24 (local.get $L))
+          (local.get $bxq) (local.get $bxs) (local.get $bproj) (local.get $dim) (local.get $qdim)
+          (i32.shl (local.get $dim) (i32.const 2)) (local.get $n) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
+        ;; 6. residual + ffn_norm + quantize
+        (local.set $t (local.get $t0))
+        (block $p6
+          (loop $p6l
+            (br_if $p6 (i32.ge_u (local.get $t) (local.get $t1)))
+            (local.set $xr (i32.add (local.get $bx) (i32.shl (i32.mul (local.get $t) (local.get $dim)) (i32.const 2))))
+            (call $vadd (local.get $xr)
+              (i32.add (local.get $bproj) (i32.shl (i32.mul (local.get $t) (local.get $dim)) (i32.const 2))) (local.get $dim))
+            (call $rmsnorm (local.get $xb) (local.get $xr) (i32.load offset=28 (local.get $L)) (local.get $dim) (local.get $eps))
+            (call $quantize_q8 (local.get $xb)
+              (i32.add (local.get $bxq) (i32.mul (local.get $t) (local.get $dim)))
+              (i32.add (local.get $bxs) (i32.mul (local.get $t) (i32.shr_u (local.get $dim) (i32.const 3))))
+              (local.get $dim))
+            (local.set $t (i32.add (local.get $t) (i32.const 1)))
+            (br $p6l)))
+        (call $barrier (local.get $ctl) (local.get $nt))
+        ;; 7. gate|up
+        (call $matmul_mt (local.get $var) (i32.load offset=32 (local.get $L)) (i32.load offset=36 (local.get $L))
+          (local.get $bxq) (local.get $bxs) (local.get $bgu) (i32.shl (local.get $hidden) (i32.const 1)) (local.get $dim)
+          (i32.shl (local.get $hidden) (i32.const 3)) (local.get $n) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
+        ;; 8. SwiGLU + quantize
+        (local.set $t (local.get $t0))
+        (block $p8
+          (loop $p8l
+            (br_if $p8 (i32.ge_u (local.get $t) (local.get $t1)))
+            (local.set $row (i32.add (local.get $bgu) (i32.shl (i32.mul (local.get $t) (local.get $hidden)) (i32.const 3))))
+            (call $silu_mul (local.get $xb) (local.get $row) (i32.add (local.get $row) (i32.shl (local.get $hidden) (i32.const 2))) (local.get $hidden))
+            (call $quantize_q8 (local.get $xb)
+              (i32.add (local.get $bxq) (i32.mul (local.get $t) (local.get $hidden)))
+              (i32.add (local.get $bxs) (i32.mul (local.get $t) (i32.shr_u (local.get $hidden) (i32.const 3))))
+              (local.get $hidden))
+            (local.set $t (i32.add (local.get $t) (i32.const 1)))
+            (br $p8l)))
+        (call $barrier (local.get $ctl) (local.get $nt))
+        ;; 9. down
+        (call $matmul_mt (local.get $var) (i32.load offset=40 (local.get $L)) (i32.load offset=44 (local.get $L))
+          (local.get $bxq) (local.get $bxs) (local.get $bproj) (local.get $dim) (local.get $hidden)
+          (i32.shl (local.get $dim) (i32.const 2)) (local.get $n) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
+        (local.set $l (i32.add (local.get $l) (i32.const 1)))
+        (br $layer)))
+    (if (local.get $want)
+      (then
+        (local.set $t (i32.shl (i32.mul (i32.sub (local.get $n) (i32.const 1)) (local.get $dim)) (i32.const 2)))
+        (memory.copy (local.get $tb) (i32.add (local.get $bx) (local.get $t)) (i32.shl (local.get $dim) (i32.const 2)))
+        (call $vadd (local.get $tb) (i32.add (local.get $bproj) (local.get $t)) (local.get $dim))
+        (call $lm_head (local.get $d) (local.get $tb) (local.get $xb)
+          (i32.add (local.get $tb) (i32.load offset=136 (local.get $d)))
+          (i32.add (local.get $tb) (i32.load offset=140 (local.get $d)))
+          (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk)))))
 )

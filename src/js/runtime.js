@@ -1,7 +1,7 @@
 // One-stop setup: detect features, load the right wasm build, create the (shared) memory,
 // a main-thread instance, the control block and the worker pool.
 import { detectFeatures, wasmBuildName, pickVariant, qualifySignedKernel, VARIANTS } from './features.js';
-import { loadWasm } from './loader.js';
+import { loadWasmBytes } from './loader.js';
 import { Arena, createMemory } from './alloc.js';
 import { Pool } from './pool.js';
 
@@ -13,9 +13,24 @@ export const CTL_SPIN = 256;
 
 export async function createRuntime({ build, threads, initialMB = 64, maxMB = 2048, spin = 1 << 22, features } = {}) {
   features ??= detectFeatures();
-  const buildName = build ?? wasmBuildName(features);
+  // Compile the preferred build; if the engine rejects it (e.g. a SIMD/relaxed/threads opcode
+  // it does not support despite the probes), fall back along llm -> llm-simd -> llm-scalar.
+  let buildName = build ?? wasmBuildName(features), module, wasmBytes;
+  const st = buildName.endsWith('-st') ? '-st' : '';
+  const chain = ['llm', 'llm-simd', 'llm-scalar'].map((b) => b + st);
+  for (let i = Math.max(0, chain.indexOf(buildName)); ; i++) {
+    try {
+      const bytes = await loadWasmBytes(buildName);
+      module = await WebAssembly.compile(bytes);
+      wasmBytes = bytes.byteLength;
+      break;
+    } catch (e) {
+      if (build || i + 1 >= chain.length) throw e;
+      console.warn(`llm.wasm: ${buildName}.wasm failed to compile (${e.message}); trying ${chain[i + 1]}`);
+      buildName = chain[i + 1];
+    }
+  }
   const shared = !buildName.endsWith('-st');
-  const module = await loadWasm(buildName);
   const memory = createMemory({ shared, initialMB, maxMB });
   const instance = await WebAssembly.instantiate(module, { env: { mem: memory, now: () => performance.now() } });
   const arena = new Arena(memory);
@@ -24,7 +39,7 @@ export async function createRuntime({ build, threads, initialMB = 64, maxMB = 20
   arena.i32(ctl + CTL_SPIN, 1)[0] = spin;
   const maxThreads = shared ? Math.max(1, threads ?? features.hardwareConcurrency) : 1;
   const pool = shared ? await Pool.create({ module, memory, size: maxThreads }) : null;
-  const rt = { features, buildName, shared, module, memory, instance, exports: instance.exports, arena, ctl, pool, maxThreads };
+  const rt = { features, buildName, shared, module, wasmBytes, memory, instance, exports: instance.exports, arena, ctl, pool, maxThreads };
   rt.signed = buildName === 'llm' ? qualifySignedKernel(features, rt) : { ok: false, reason: 'build has no relaxed SIMD' };
   rt.variant = pickVariant(buildName, { signedQualified: rt.signed.ok });
   // Run an export on n threads ('$tid'/'$n' placeholders); falls back to the main thread

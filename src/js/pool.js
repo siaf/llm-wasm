@@ -12,32 +12,39 @@ export class Pool {
     pool.workers = [];
     pool.pending = new Map();
     pool.nextId = 1;
+    pool.broken = null;
     const url = new URL('./worker.js', import.meta.url);
     const NodeWorker = isNode ? (await import('node:worker_threads')).Worker : null;
-    await Promise.all(Array.from({ length: size }, (_, tid) => new Promise((resolve, reject) => {
-      const w = isNode ? new NodeWorker(url) : new Worker(url, { type: 'module' });
-      const onMessage = (msg) => {
-        if (msg.type === 'boot') w.postMessage({ type: 'init', module, memory, tid });
-        else if (msg.type === 'ready') resolve();
-        else if (msg.type === 'done') pool._done(msg);
-      };
-      const onError = (e) => {
-        const err = e instanceof Error ? e : new Error(e?.message || 'worker error');
-        reject(err);
-        for (const p of pool.pending.values()) p.reject(err);
-        pool.pending.clear();
-      };
-      if (isNode) { w.on('message', onMessage); w.on('error', onError); }
-      else { w.onmessage = (e) => onMessage(e.data); w.onerror = onError; }
-      pool.workers[tid] = w;
-    })));
+    try {
+      await Promise.all(Array.from({ length: size }, (_, tid) => new Promise((resolve, reject) => {
+        const w = isNode ? new NodeWorker(url) : new Worker(url, { type: 'module' });
+        const onMessage = (msg) => {
+          if (msg.type === 'boot') w.postMessage({ type: 'init', module, memory, tid });
+          else if (msg.type === 'ready') resolve();
+          else if (msg.type === 'done') pool._done(msg);
+        };
+        const onError = (e) => {
+          const err = e instanceof Error ? e : new Error(e?.message || 'worker error');
+          reject(err);
+          pool._fail(err);
+        };
+        if (isNode) { w.on('message', onMessage); w.on('error', onError); }
+        else { w.onmessage = (e) => onMessage(e.data); w.onerror = onError; }
+        pool.workers[tid] = w;
+      })));
+    } catch (e) {
+      pool.terminate();
+      throw e;
+    }
     return pool;
   }
 
   // Run exports[fn](...args) on workers 0..n-1 ('$tid'/'$n' placeholders are substituted).
-  // Resolves with the per-thread return values. A trap in one worker rejects immediately
-  // (the others may then be stuck in a barrier: the pool should be discarded).
+  // Resolves with the per-thread return values. A trap or error in one worker rejects
+  // immediately and breaks the pool: the other workers may be stuck in a barrier
+  // (memory.atomic.wait32) forever, so all workers are terminated and later runs reject.
   run(fn, args, n = this.threads) {
+    if (this.broken) return Promise.reject(new Error(`worker pool is broken: ${this.broken.message}`));
     if (n < 1 || n > this.size) throw new RangeError(`threads ${n} not in 1..${this.size}`);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
@@ -49,9 +56,16 @@ export class Pool {
   _done(msg) {
     const p = this.pending.get(msg.id);
     if (!p) return;
-    if (msg.error) { this.pending.delete(msg.id); p.reject(new Error(`worker ${msg.tid}: ${msg.error}`)); return; }
+    if (msg.error) { this._fail(new Error(`worker ${msg.tid}: ${msg.error}`)); return; }
     p.results[msg.tid] = msg.result;
     if (--p.left === 0) { this.pending.delete(msg.id); p.resolve(p.results); }
+  }
+
+  _fail(err) {
+    if (!this.broken) this.broken = err;
+    for (const p of this.pending.values()) p.reject(err);
+    this.pending.clear();
+    this.terminate();
   }
 
   // Thread-count auto-tune: measure(n) -> ms (lower is better) for each candidate; the
@@ -65,8 +79,9 @@ export class Pool {
   }
 
   terminate() {
-    for (const w of this.workers) w.terminate();
+    for (const w of this.workers) w?.terminate();
     this.workers = [];
+    this.broken ??= new Error('pool terminated');
   }
 }
 
