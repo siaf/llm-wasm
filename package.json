@@ -1,0 +1,17 @@
+{
+  "name": "llm-wasm",
+  "version": "1.0.0",
+  "description": "Hand-written WAT kernels for Q8_0 LLM inference (Qwen3-0.6B) in the browser",
+  "scripts": {
+    "test": "node scripts/build.mjs && node --test test/",
+    "build": "node scripts/build.mjs",
+    "serve": "node scripts/serve.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "playwright": "^1.66.0-alpha-2026-11-29",
+    "wabt": "^1.0.39"
+  },
+  "type": "module",
+  "private": true
+}

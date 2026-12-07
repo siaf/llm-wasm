@@ -3,3 +3,6 @@ models/
 *.gguf
 dist/
 
+tools/
+test-results/
+playwright-report/
