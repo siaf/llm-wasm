@@ -1320,6 +1320,114 @@ ${down ? `  if (lane == 0u && r < p.n) {
 }
 
 /**
+ * MoE prefill grouping (one workgroup of ne <= 256 threads): the T * k (token, slot) pairs of SEL by expert.
+ * GRP[0 ..= ne] = start offsets (exclusive prefix sum of the counts), GRP[ne + 1 + o] = the pair indices t * k + slot.
+ */
+export const moeGroup = (ne) => /* wgsl */ `
+${ST}
+struct PG { ne: u32, k: u32, p2: u32, p3: u32 }
+@group(0) @binding(0) var<uniform> p: PG;
+@group(0) @binding(1) var<storage, read> SEL: array<u32>;
+@group(0) @binding(2) var<storage, read_write> GRP: array<u32>;
+@group(0) @binding(4) var<uniform> st: St;
+var<workgroup> cnt: array<atomic<u32>, ${ne}>;
+var<workgroup> off: array<u32, ${ne}>;
+@compute @workgroup_size(${ne})
+fn main(@builtin(local_invocation_index) li: u32) {
+  atomicStore(&cnt[li], 0u);
+  workgroupBarrier();
+  let n = st.ntok * p.k;
+  for (var i = li; i < n; i += ${ne}u) { atomicAdd(&cnt[SEL[i]], 1u); }
+  workgroupBarrier();
+  var s = 0u;
+  for (var j = 0u; j < li; j++) { s += atomicLoad(&cnt[j]); }
+  off[li] = s;
+  GRP[li] = s;
+  if (li == ${ne - 1}u) { GRP[${ne}u] = s + atomicLoad(&cnt[li]); }
+  workgroupBarrier();
+  atomicStore(&cnt[li], 0u);
+  workgroupBarrier();
+  for (var i = li; i < n; i += ${ne}u) {
+    let e = SEL[i];
+    GRP[${ne + 1}u + off[e] + atomicAdd(&cnt[e], 1u)] = i;
+  }
+}`;
+
+/**
+ * MoE prefill, expert-major (grid [rows / (wg / tpr), experts of the chunk]): each workgroup takes the pairs routed to
+ * one expert (GRP, see moeGroup) in groups of `nt` and dequantizes each weight block once per group instead of once
+ * per token. W = a chunk of a stacked expert tensor holding experts [e0, e0 + ne), n rows each. Pair q = t * k + slot.
+ * mode 'gate': Y[q][r] = W_e[r] . X[t]; 'up': Y[q][r] = silu(Y[q][r]) * (W_e[r] . X[t]); 'down' (X = H):
+ * Y[q][r] = W_e[r] . X[q] (unweighted; moeCombine sums the slots).
+ */
+export function moeGroupMv(kind, { wg = 128, tpr = 4, mode = 'gate', nt = 8 } = {}) {
+  const rpw = wg / tpr, down = mode === 'down';
+  const unroll = (f) => Array.from({ length: nt }, (_, j) => f(j)).join('\n');
+  return /* wgsl */ `${ST}
+struct PE { n: u32, cols: u32, soff: u32, e0: u32, ne: u32, k: u32, lb: u32, p7: u32 }
+@group(0) @binding(0) var<uniform> p: PE;
+@group(0) @binding(1) var<storage, read> W: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> X: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> Y: array<f32>;
+@group(0) @binding(5) var<storage, read> GRP: array<u32>;
+${COMMON}
+${kindFns(kind, 'W', '')}
+var<workgroup> red: array<f32, ${wg * nt}>;
+var<workgroup> wo: vec2<u32>;
+@compute @workgroup_size(${wg})
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
+  let lane = li % ${tpr}u;
+  let r = wid.x * ${rpw}u + li / ${tpr}u;
+  let e = wid.y;
+  if (li == 0u) { wo = vec2<u32>(GRP[p.e0 + e], GRP[p.e0 + e + 1u]); }
+  let o = workgroupUniformLoad(&wo);
+  let n16 = p.cols >> 4u;
+  for (var b = o.x; b < o.y; b += ${nt}u) {
+${unroll((j) => `    var a${j} = 0.0;
+    let q${j} = GRP[p.lb + min(b + ${j}u, o.y - 1u)];
+    let x${j} = ${down ? `q${j}` : `q${j} / p.k`} * (p.cols >> 2u);`)}
+    if (r < p.n) {
+      for (var c = lane; c < n16; c += ${tpr}u) {
+        let w = deq16(e * p.n + r, c);
+        let cb = c << 2u;
+${unroll((j) => `        ${j ? `if (b + ${j}u < o.y) { ` : ''}a${j} += dot(w[0], X[x${j} + cb]) + dot(w[1], X[x${j} + cb + 1u]) + dot(w[2], X[x${j} + cb + 2u]) + dot(w[3], X[x${j} + cb + 3u]);${j ? ' }' : ''}`)}
+      }
+    }
+${unroll((j) => `    red[${j * wg}u + li] = a${j};`)}
+    for (var s = ${tpr >> 1}u; s > 0u; s >>= 1u) {
+      workgroupBarrier();
+      if (lane < s) {
+${unroll((j) => `        red[${j * wg}u + li] += red[${j * wg}u + li + s];`)}
+      }
+    }
+    if (lane == 0u && r < p.n) {
+${unroll((j) => `      if (b + ${j}u < o.y) { let y = q${j} * p.n + r; ${mode === 'up' ? `let g = Y[y]; Y[y] = g / (1.0 + exp(-g)) * red[${j * wg}u + li];` : `Y[y] = red[${j * wg}u + li];`} }`)}
+    }
+    workgroupBarrier();
+  }
+}`;
+}
+
+/** MoE prefill: Y[t][i] = sum_slot WTS[t][slot] * D[t * k + slot][i] (the expert-major down outputs). */
+export const moeCombine = () => /* wgsl */ `
+${ST}
+struct PC { dim: u32, k: u32, p2: u32, p3: u32 }
+@group(0) @binding(0) var<uniform> p: PC;
+@group(0) @binding(1) var<storage, read> D: array<f32>;
+@group(0) @binding(3) var<storage, read_write> Y: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@group(0) @binding(6) var<storage, read> WTS: array<f32>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
+  let i = gid.x;
+  let t = wid.y;
+  if (i >= p.dim || t >= st.ntok) { return; }
+  var y = 0.0;
+  for (var s = 0u; s < p.k; s++) { y += WTS[t * p.k + s] * D[(t * p.k + s) * p.dim + i]; }
+  Y[t * p.dim + i] = y;
+}`;
+
+/**
  * PLE gate per (stream s, token t): k = rmsnorm(PK[t][s]) * nk[s], q = rmsnorm(RES[t][s]) * nq[s],
  * d = k.q / sqrt(dim), g = sigmoid(sign(d) * sqrt(max(|d|, 1e-6))); PG[t][s] = PV[t] * g;
  * PN[t][s] = rmsnorm(PG[t][s]) * nc[s] (the conv input).

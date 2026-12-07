@@ -238,6 +238,9 @@ export async function createWebGPUBackend({
     const moeKinds = new Set(Q4X ? layers.flatMap((L) => [L.ge, L.ue, L.de]).flatMap((M) => M.chunks.map((c) => c.kind)) : []);
     const moeKey = (k, mode, c) => `moe_${WG.KIND_NAMES[k]}_${mode}_${c.wg}x${c.tpr}`;
     const moePipes = (c) => Promise.all([...moeKinds].flatMap((k) => ['gate', 'up', 'down'].map((mode) => compile(moeKey(k, mode, c), () => WG.moeMatvec(k, { ...c, mode })))));
+    // prefill: expert-major (the pairs routed to an expert share each dequantized weight block)
+    const MG = { wg: 128, tpr: 4, nt: 8 }, moeGKey = (k, mode) => `moeg_${WG.KIND_NAMES[k]}_${mode}`;
+    const moeGPipes = () => Promise.all([...moeKinds].flatMap((k) => ['gate', 'up', 'down'].map((mode) => compile(moeGKey(k, mode), () => WG.moeGroupMv(k, { ...MG, mode })))));
     let mvCfg = { wg: mvOpt.wg ?? 256, tpr: mvOpt.tpr ?? 64 };
     const jobs = [
       compile('rmsnorm', WG.rmsnorm), compile('rope', () => WG.rope(HD, RD, QS)), compile('attn', () => WG.attnDecode(HD, AG, ACH)), compile('attnp', () => WG.attnPrefill(HD)),
@@ -247,7 +250,7 @@ export async function createWebGPUBackend({
       ...(SS ? [compile('dnConv', WG.dnConv), compile('dnNorm', () => WG.dnNorm(SS.headK)), compile('dnRecur', () => WG.dnRecur(SS.headK)),
         compile('dnGated', () => WG.dnGated(SS.headV, Q4X))] : []),
       ...(Q4X ? [compile('hcInit', WG.hcInit), compile('hcNorm', WG.hcNorm), compile('hcLo', WG.hcLo), compile('hcMix', WG.hcMix), compile('hcCombine', WG.hcCombine),
-        compile('moeRoute', () => WG.moeRoute(MOE.nExpert)), moePipes(mvCfg),
+        compile('moeRoute', () => WG.moeRoute(MOE.nExpert)), moePipes(mvCfg), compile('moeGroup', () => WG.moeGroup(MOE.nExpert)), compile('moeCombine', WG.moeCombine), moeGPipes(),
         ...(PLE ? [compile('pleGate', WG.pleGate), compile('pleConv', () => WG.pleConv(PLE.conv, PLE.nGram))] : [])] : []),
     ];
     const tokKinds = new Set([...tok.chunks].map((c) => c.kind));
@@ -358,12 +361,12 @@ export async function createWebGPUBackend({
       HRES: buf(tmax * hcDim * 4, S, 'hc-res'), XN: buf(tmax * hcDim * 4, S, 'hc-xn'), LOI: buf(tmax * LDL * 4, S, 'hc-lo'), LOS: buf(tmax * HR * 4, S, 'hc-los'),
       GATE: buf(tmax * hcDim * 4, S, 'hc-gate'), OUT: buf(tmax * dim * 4, S, 'out'), OUT2: buf(tmax * dim * 4, S, 'out2'),
       RL: buf(tmax * MOE.nExpert * 4, S, 'router'), SEL: buf(tmax * K8 * 4, S, 'moe-sel'), WTS: buf(tmax * K8 * 4, S, 'moe-w'), SG: buf(tmax * 4, S, 'shexp-gate'),
-      H8: buf(tmax * K8 * MOE.ffExp * 4, S, 'moe-h'),
+      H8: buf(tmax * K8 * MOE.ffExp * 4, S, 'moe-h'), GRP: buf((MOE.nExpert + 1 + tmax * K8) * 4, S, 'moe-grp'), D8: buf(tmax * K8 * dim * 4, S, 'moe-d'),
       ...(PLE ? { PE: buf(tmax * PLE.heads * PLE.headDim * 4, SD, 'ple-e'), PK: buf(tmax * hcDim * 4, S, 'ple-k'), PV: buf(tmax * dim * 4, S, 'ple-v'),
         PG: buf(tmax * hcDim * 4, S, 'ple-g'), PN: buf(tmax * hcDim * 4, S, 'ple-n') } : {}),
     } : null;
     const actBytes = (2 * tmax * dim + tmax * qkvW + tmax * qdim + tmax * attW + 3 * tmax * hid + 2 * V) * 4 + ctx * RD * 4 + 2 * stateBytes
-      + (Q4X ? tmax * 4 * (7 * hcDim + LDL + HR + 3 * dim + MOE.nExpert + 2 * K8 + 1 + K8 * MOE.ffExp) : 0);
+      + (Q4X ? tmax * 4 * (7 * hcDim + LDL + HR + 3 * dim + MOE.nExpert + 3 * K8 + 1 + K8 * MOE.ffExp + K8 * dim) + (MOE.nExpert + 1) * 4 : 0);
 
     // ------------------------------------------------------------ weights
     t = now();
@@ -506,6 +509,12 @@ export async function createWebGPUBackend({
         if (mode === 'down') e[6] = Qb.WTS;
         return { name: 'moe', pipe: p, bg: bg(p, e), size: (T) => [Math.ceil((mode === 'down' ? n : K8 * n) / rpw), T, 1] };
       });
+      const pGrp = decode ? null : P.slot([MOE.nExpert, K8, 0, 0]), pComb = decode ? null : P.slot([dim, K8, 0, 0]);
+      const grouped = (mode, M, Xb, Yb, n) => M.chunks.map((c) => {
+        const p = pipes[moeGKey(c.kind, mode)];
+        return { name: 'moe', pipe: p, size: () => [Math.ceil(n / (MG.wg / MG.tpr)), c.rows / n, 1],
+          bg: bg(p, { 0: P.slot([n, c.cols, c.soff, c.row0 / n, c.rows / n, K8, MOE.nExpert + 1, 0]), 1: c.buf, 2: Xb, 3: Yb, 5: Qb.GRP }) };
+      });
       layers.forEach((L, l) => {
         if (L.pk) {
           recs.push(...lin('ple', L.pk, Qb.PE, Qb.PK, dim, hcDim), ...lin('ple', L.pv, Qb.PE, Qb.PV, dim, dim));
@@ -536,7 +545,12 @@ export async function createWebGPUBackend({
         recs.push(...lin('router', L.router, XB, Qb.RL, dim, MOE.nExpert));
         recs.push({ name: 'router', pipe: pipes.moeRoute, size: (T) => [T, 1, 1],
           bg: bg(pipes.moeRoute, { 0: P.slot([MOE.nExpert, K8, dim, L.qp.sg]), 1: Qb.RL, 2: Qb.SEL, 3: Qb.WTS, 4: STEP, 5: XB, 6: SP, 7: Qb.SG }) });
-        recs.push(...experts('gate', L.ge, XB, Qb.H8, MOE.ffExp), ...experts('up', L.ue, XB, Qb.H8, MOE.ffExp), ...experts('down', L.de, Qb.H8, Qb.OUT, dim));
+        if (decode) recs.push(...experts('gate', L.ge, XB, Qb.H8, MOE.ffExp), ...experts('up', L.ue, XB, Qb.H8, MOE.ffExp), ...experts('down', L.de, Qb.H8, Qb.OUT, dim));
+        else {
+          recs.push({ name: 'moe', pipe: pipes.moeGroup, size: () => [1, 1, 1], bg: bg(pipes.moeGroup, { 0: pGrp, 1: Qb.SEL, 2: Qb.GRP, 4: STEP }) });
+          recs.push(...grouped('gate', L.ge, XB, Qb.H8, MOE.ffExp), ...grouped('up', L.ue, XB, Qb.H8, MOE.ffExp), ...grouped('down', L.de, Qb.H8, Qb.D8, dim));
+          recs.push({ name: 'moe', pipe: pipes.moeCombine, size: (T) => [Math.ceil(dim / 256), T, 1], bg: bg(pipes.moeCombine, { 0: pComb, 1: Qb.D8, 3: Qb.OUT, 4: STEP, 6: Qb.WTS }) });
+        }
         if (decode && fusedSwiglu(L)) {
           const c = L.gate.chunks[0], p = pipes[mvKey(c.kind, 'swiglu', mvCfg)];
           recs.push({ name: 'shexp', pipe: p, bg: bg(p, { 0: pm(c, 0, 0), 1: c.buf, 5: L.up.chunks[0].buf, 2: XB, 3: H }), size: () => nwg(Math.ceil(c.rows / rpw)) });
