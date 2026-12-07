@@ -107,6 +107,24 @@ test('chat (thinking off) answers Paris; multi-turn reuses the KV cache', { skip
   assert.deepEqual(r3.ids, r2.ids);
 });
 
+test('token-id prompts and logitsProcessor (masking)', { skip }, async () => {
+  engine.reset();
+  const ids = engine.tokenizer.encode('The capital of France is');
+  const a = await collect(engine.generate(ids, { temperature: 0, maxTokens: 1 }));
+  assert.equal(a.text, ' Paris');
+  const b = await collect(engine.generate(Int32Array.from(ids), { temperature: 0, maxTokens: 1 }));
+  assert.equal(b.stats.cachedTokens, ids.length - 1);
+  // forbid " Paris": the processor sees the generated ids so far and may edit the logits in place
+  const paris = a.ids[0], seen = [];
+  const c = await collect(engine.generate(ids, {
+    temperature: 0, maxTokens: 3,
+    logitsProcessor: (logits, gen) => { seen.push(gen.length); logits[paris] = -Infinity; },
+  }));
+  assert.notEqual(c.ids[0], paris);
+  assert.deepEqual(seen, [0, 1, 2]);
+  assert.ok(c.stats.processorMs >= 0);
+});
+
 test('sampling is reproducible with a seed', { skip }, async () => {
   const opts = { temperature: 0.8, topK: 40, topP: 0.95, minP: 0.02, repetitionPenalty: 1.1, seed: 42, maxTokens: 16 };
   const a = await collect(engine.generate('Write a haiku about the sea.', opts));

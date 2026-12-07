@@ -178,17 +178,18 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
 
   async function* run(input, {
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
-    seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false,
+    seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor,
   } = {}) {
     while (busy) await busy;
     if (disposed) throw new Error('engine disposed');
     let release;
     busy = new Promise((r) => { release = r; });
     try {
-      const text = typeof input !== 'string' ? formatChat(input, { enableThinking })
-        : raw ? input : formatChat([{ role: 'user', content: input }], { enableThinking });
-      const tokens = tokenizer.encode(text);
+      const isIds = ArrayBuffer.isView(input) || (Array.isArray(input) && typeof input[0] === 'number');
+      const tokens = isIds ? Array.from(input) : tokenizer.encode(typeof input !== 'string' ? formatChat(input, { enableThinking })
+        : raw ? input : formatChat([{ role: 'user', content: input }], { enableThinking }));
       const stats = { promptTokens: tokens.length, cachedTokens: 0, genTokens: 0, prefillMs: 0, decodeMs: 0, prefillTokS: 0, decodeTokS: 0, stopReason: '' };
+      if (logitsProcessor) stats.processorMs = 0;
       if (!tokens.length) throw new Error('empty prompt');
       if (tokens.length >= ctxLen) {
         stats.stopReason = 'ctx';
@@ -216,13 +217,19 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       const stops = new Set([...(ignoreEos ? [] : stopIds), ...stopTokens]);
       const recent = tokens.slice(-64);
       const decoder = tokenizer.createDecoder();
+      const generated = [];
       let pos = tokens.length, forwards = 0;
       for (;;) {
         if (signal?.aborted) { stats.stopReason = 'abort'; break; }
         t0 = now();
+        if (logitsProcessor) {
+          logitsProcessor(logits(), generated);
+          stats.processorMs += now() - t0;
+        }
         const id = sample(logits(), { temperature, topK, topP, minP, repetitionPenalty, recent, rng });
         stats.decodeMs += now() - t0;
         if (stops.has(id)) { stats.stopReason = 'eos'; break; }
+        generated.push(id);
         stats.genTokens++;
         recent.push(id);
         if (recent.length > 64) recent.shift();
@@ -254,7 +261,11 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       kvBytes: m.kvBytes, wasmBytes: rt.wasmBytes, tuning,
     },
     tokenizer,
-    /** Async iterator of {type:'token', text, id} ... {type:'done', stats}. */
+    /**
+     * Async iterator of {type:'token', text, id} ... {type:'done', stats}. `input`: chat messages, a
+     * user string (or exact prompt with raw), or an array of prompt token ids (used as-is).
+     * opts.logitsProcessor(logits, generatedIds) runs before each sample and may edit the logits in place.
+     */
     generate: (input, opts) => run(input, opts),
     /** Forget the KV cache (next generate re-prefills everything). */
     reset() { kvTokens = []; },
