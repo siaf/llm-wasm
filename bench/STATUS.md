@@ -41,8 +41,15 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
    + `llamacpp-vulkan`, bench kit engine. Results (RDNA3 iGPU): `results/compare-2026-12-07-webgpu.md`,
    README "WebGPU backend". Open: run the kit on the RTX 4090 laptop and the M4 Mac (Chrome + Safari;
    Windows: force the NVIDIA GPU for Chrome) → per-vendor numbers / tuning.
-4. **Next: M5 Qwen3.5**: 0.8B text → vision → 2B → 4B Q4 (design new kernels so both backends carry
+4. **M5 Qwen3.5**: 0.8B text → vision → 2B → 4B Q4 (design new kernels so both backends carry
    them: a WAT kernel + a WGSL `deq16`/`dot16`/int8-code function per new weight kind).
+   - ~~0.8B text~~ — done (bd473ca, b2e9a90, c9b5fbe + bench/docs commit): arch `qwen35` (Gated DeltaNet
+     + gated attention, partial RoPE) on wasm (`;;#if qwen35`, modules `llm-qwen35-q8|q4km5`) and WebGPU,
+     Q5_K kind, `qwen35` pre-tokenizer + chat template, recurrent-state checkpoints for multi-turn reuse,
+     catalog entries. Greedy 32/32 vs llama.cpp (Q8_0), PPL within 0.1 % / 0.5 %. Results:
+     `results/compare-2026-12-07-qwen35.md`, `results/regimes-2026-12-07-qwen35.json`, README "Qwen3.5 (M5)".
+   - **Next: vision** (mmproj ViT encoder module, embedding injection at `<|image_pad|>`, per-token
+     M-RoPE rows), then 2B / 4B (download on approval), Qwen3.5 XML tool calls in the agent.
 5. wasm multi-memory only for models > 4 GB.
 6. M6 large MoE models: primarily unsloth/Qwen4-35B-A3B-GGUF (arch qwen4exp: MoE ~3.8B active, Gated
    DeltaNet + Qwen Sparse Attention, n-gram embeddings, MTP) plus a few strong unsloth picks. Needs MoE

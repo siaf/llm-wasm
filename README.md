@@ -1,10 +1,10 @@
 # llm.wasm
 
 A WebAssembly port of the [llm.asm](https://github.com/alesha-pro/llm.asm) design: hand-written
-WAT for quantized LLM inference (Qwen3-0.6B / 1.7B; Q8_0, Q6_K, Q4_K_M and Q4_0 weights) in the
+WAT for quantized LLM inference (Qwen3-0.6B / 1.7B, Qwen3.5-0.8B; Q8_0, Q6_K, Q4_K_M and Q4_0 weights) in the
 browser. No C, no Rust, no Emscripten: `src/wat/llm.wat` is the whole compute module — kernels
-**and** the complete forward pass. A page loads one per-model module: **22.7 KB** of wasm for
-Q8_0 files, **31.5 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 only).
+**and** the complete forward pass. A page loads one per-model module: **22.9 KB** of wasm for
+Q8_0 files, **31.7 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 only).
 
 - Milestone 1: the go/no-go gate — Q8_0 matvec kernels, threading primitives, honest numbers.
 - Milestone 2: full Qwen3-0.6B Q8_0 inference: WAT forward pass (decode + batched prefill)
@@ -24,6 +24,10 @@ Q8_0 files, **31.5 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 
   files, f16 KV cache, int8 `dot4I8Packed` / f16 / f32 prefill tiles chosen by a load-time autotune),
   `createEngine({ backend: 'auto' | 'wasm' | 'webgpu' })`, loaded only when used — see
   [WebGPU backend](#webgpu-backend).
+- M5 step 1: **Qwen3.5-0.8B text** (arch `qwen35`: Gated DeltaNet linear-attention layers + gated
+  full attention) on both backends — DeltaNet kernels in WAT and WGSL, Q5_K, recurrent-state
+  checkpoints for multi-turn reuse; 12 KiB of KV cache per token instead of 112 KiB — see
+  [Qwen3.5 (M5)](#qwen35-m5).
 
 Parked ideas for later (not implemented): [docs/future-ideas.md](docs/future-ideas.md).
 
@@ -453,16 +457,18 @@ each piece with `repack_<type>`; the embedding row of token *t* is dequantized e
 **Per-model wasm modules.** `scripts/build.mjs` composes `llm.wat` with `;;#if q8 / q40 / q4k / q6k`
 sections into one module per quant set × SIMD tier × threads; the engine reads the GGUF header
 (architecture + tensor types) and the feature probes, then fetches only the matching module
-(`llm-qwen3-<set>[-simd|-scalar][-st].wasm`; `llm.wasm` with every type is the fallback). Sizes
+(`llm-<arch>-<set>[-simd|-scalar][-st].wasm`, arch `qwen3` or `qwen35` (`;;#if qwen35` adds the DeltaNet code); `llm.wasm` with every type and arch is the fallback). Sizes
 (`npm run size`, KB = 1024 B; the `-st` twins are ~0.2 KB smaller; `serve.mjs` sends the `.wasm.br`):
 
 | module | weight types | raw | gzip | brotli | `-simd` raw | `-scalar` raw |
 |---|---|---:|---:|---:|---:|---:|
-| `llm-qwen3-q8` | Q8_0 | 22.7 | 7.0 | 5.9 | 16.6 | 7.3 |
-| `llm-qwen3-q4km` | Q4_K, Q6_K | 31.5 | 8.2 | 7.0 | 22.1 | 9.6 |
-| `llm-qwen3-q40` | Q4_0, Q4_1, Q6_K | 34.4 | 8.4 | 7.1 | 23.2 | 10.0 |
-| `llm-qwen3-q6k` | Q6_K | 23.1 | 7.5 | 6.4 | 18.5 | 8.2 |
-| `llm` (fallback) | all five | 51.1 | 10.5 | 8.6 | 28.7 | 12.1 |
+| `llm-qwen3-q8` | Q8_0 | 22.9 | 7.1 | 6.0 | 16.7 | 7.4 |
+| `llm-qwen3-q4km` | Q4_K, Q6_K | 31.7 | 8.3 | 7.1 | 22.2 | 9.8 |
+| `llm-qwen3-q40` | Q4_0, Q4_1, Q6_K | 34.6 | 8.5 | 7.2 | 23.3 | 10.2 |
+| `llm-qwen3-q6k` | Q6_K | 23.3 | 7.6 | 6.5 | 18.7 | 8.4 |
+| `llm-qwen35-q8` | Q8_0 + DeltaNet | 25.4 | 8.1 | 6.9 | 19.2 | 9.4 |
+| `llm-qwen35-q4km5` | Q4_K, Q5_K, Q6_K, Q8_0 + DeltaNet | 51.7 | 11.9 | 9.6 | 30.7 | 14.0 |
+| `llm` (fallback) | all six, both archs | 63.0 | 12.5 | 10.1 | 35.4 | 15.8 |
 
 ### Quantization comparison
 
@@ -746,6 +752,185 @@ dropped: RMSNorm fused into the matvec (each workgroup re-reducing x cost +0.9 m
   mid-session.
 - Measured only on an AMD RDNA3 iGPU with Chrome / Edge on Windows (D3D12); NVIDIA, Apple, Intel,
   Safari and Firefox are untested — the kit records adapter, features and limits for that.
+
+## Qwen3.5 (M5)
+
+M5 step 1: **Qwen3.5-0.8B text inference** (GGUF arch `qwen35`, unsloth/Qwen3.5-0.8B-GGUF Q8_0 and
+Q4_K_M) on both backends. Qwen3.5 is a hybrid: of its 24 layers every 4th is full attention (6 layers,
+gated, 8 q / 2 kv heads of 256 dims, partial RoPE), the other 18 are **Gated DeltaNet** layers —
+linear attention with a fixed-size recurrent state instead of a KV cache. Vision (the mmproj file),
+the 2B / 4B models and 4-bit 4B come next; the design below is built to carry them (and M6).
+
+```js
+const engine = await createEngine({ model: 'models/Qwen3.5-0.8B-Q8_0.gguf' });  // same API; arch from the GGUF
+engine.generate([{ role: 'user', content: 'Hi' }]);  // Qwen3.5 chat template (thinking off unless enableThinking)
+createEngine({ model, stateCheckpoints: 4 });  // recurrent-state checkpoints kept for multi-turn reuse (default 4)
+```
+
+**The layer program** (verified against llama.cpp b13041 `src/models/qwen35.cpp`, `delta-net-base.cpp`
+and the ggml CPU ops; the JS reference `src/js/reference.js` follows it line by line):
+- *Gated DeltaNet layer*: x → RMSNorm → in-proj `[Wqkv (6144); Wz (2048); Wbeta (16); Walpha (16)]`
+  → causal depthwise conv (kernel 4, a rolling state of the last 3 inputs per channel) over the 6144
+  q|k|v channels + SiLU → L2-normalize q and k per head (16 key heads × 128) → per value head h
+  (key head h % 16, as llama.cpp): β = sigmoid(beta), decay = exp(ssm_a · softplus(alpha + dt_bias))
+  (the GGUF's `ssm_a` is already −exp(A_log)), and on its 128 × 128 state S (row j = value dim j):
+  `S_j *= decay; δ = (v_j − S_j·k)·β; S_j += δ·k; o_j = S_j·q / √128` → gated RMSNorm
+  `norm(o)·ssm_norm·silu(z)` → `ssm_out` → residual.
+- *Attention layer*: the q projection yields `[q | gate]` per head (Qwen3-Next style); QK-norm, NeoX
+  RoPE on the first 64 of 256 dims (M-RoPE `[11, 11, 10]` with t = h = w = position for text, which
+  is exactly plain RoPE), GQA 4:1, then `out *= sigmoid(gate)` before `attn_output`.
+- FFN as Qwen3 (`post_attention_norm` is the FFN norm); all norms are plain RMSNorm × weight (the
+  converter already stored 1 + w); tied embeddings, vocab 248,320.
+
+**wasm** (`;;#if qwen35` in `llm.wat`, compiled only into `llm-qwen35-*` modules and the all-in-one
+`llm.wasm`; the qwen3 modules grew by 0.16 KB): layer records carry a type, so `forward` /
+`forward_batch` run the attention or the DeltaNet program per layer. A DeltaNet layer is the in-proj
+matvec / matmul (one fused matrix, one segment per quant type) and then **units** — one key head and
+its value heads — taken from the shared counter; a unit runs its tokens in order (conv, L2 norm, gates,
+the delta rule with each 512-byte state row in L1 — two passes per row — gated norm) and quantizes its
+output heads for the `ssm_out` matmul. Batched prefill is therefore a sequential scan per head inside
+one batched call: logits stay **bit-identical across thread counts and between batched and
+token-by-token prefill** (tested), and the recurrence is < 1 ms of a 17 ms token (decode is DRAM-bound
+on 800 MB of weights; lm_head alone, 248k × 1024, is 5 ms). States reset at position 0; they live in
+one contiguous region (19.3 MiB: 18 layers × (3 × 6144 conv + 16 × 128 × 128) f32) so a checkpoint is
+one copy. The 6 attention layers keep a bf16 KV cache of **12 KiB per token** (Qwen3-0.6B: 112 KiB).
+
+**WebGPU** (`webgpu.js`, `webgpu-kernels.js`): conv + SiLU (one thread per channel over the batch),
+L2 norm (one workgroup per head and token), the delta rule (one workgroup per value head × 32 state
+rows; each row lives in registers of 4 threads for the whole batch, 4 barriers per token), gated
+RMSNorm; QK-norm + partial RoPE in the generalized rope kernel and a sigmoid gate kernel. The states
+sit in **two slots** (state after an even / odd number of tokens): a forward of T tokens at `pos0` reads
+slot `pos0 & 1` and writes `(pos0 + T) & 1`, so the speculative greedy step (submitted before the
+previous result is read) can be discarded without corrupting the state it started from.
+
+**Multi-turn with a recurrent state.** The KV-prefix trick alone cannot rewind a recurrent state, so
+the engine keeps up to `stateCheckpoints` (default 4, LRU) copies of the state, taken while
+prefilling a prompt at its last two `<|im_start|>` tokens and right before its last token (the prefill
+is split there). A new prompt continues from the live state when it extends everything cached
+(append-only chats, the agent loop's token transcript, raw continuations); otherwise from the latest
+checkpoint inside the shared prefix — regenerate (n − 1), an edited last message (its `<|im_start|>`),
+the next turn (the Qwen3.5 template re-renders the previous answer without its `<think>` block, so the
+shared prefix ends at that turn's assistant header) — else from scratch. The attention layers' KV cache
+is valid for every position of the shared prefix, so a checkpoint at or before it is all that is
+needed. wasm keeps checkpoints in JS memory (19.3 MiB each, copied between calls), WebGPU in GPU
+buffers. Tested: regenerate / next turn / edited message (and abort, wasm) produce exactly the fresh
+run's tokens on both backends.
+
+**Weights.** The unsloth Q4_K_M file mixes **Q5_K** (`attn_qkv`, `ssm_out`), Q4_K, Q6_K (embedding,
+some `attn_v` / `ffn_down`) and Q8_0 (`ssm_alpha` / `ssm_beta`), so Q5_K became a new kind: Q4_Kx8 plus
+two 16-byte vectors of fifth bits per group-block (bit `2i + h` of vector `k / 4` → bit 4 of the code,
+i16 shifts that never cross bytes); codes 0..31 are still unsigned `i7` operands, same epilogue as Q4_K
+(`d·sc·dot − dmin·m·S32`); relaxed / SIMD128 / scalar, 4-token prefill, embedding, repack — checked
+byte for byte against the JS layout spec. WebGPU uploads Q5_K super-blocks unchanged (176 B). Modules:
+`llm-qwen35-q8` (25.4 KB, 6.9 KB brotli) and `llm-qwen35-q4km5` (Q4_K + Q5_K + Q6_K + Q8_0, 51.7 KB,
+9.6 KB brotli).
+
+**Tokenizer / template.** Pre-tokenizer `qwen35` (letters + combining marks: `[\p{L}\p{M}]+`), 248k
+vocabulary, special token ids from the GGUF; the Qwen3.5 chat template (contents trimmed, every
+assistant turn after the last user query keeps a `<think>` block, `<think>\n\n</think>\n\n` unless
+thinking is on). Both match the HF oracle (transformers.js, `Qwen/Qwen3.5-0.8B`) on 42 texts and 6
+chats (`test/fixtures/tokenizer-cases-qwen35.json`). Tool calling (`tools-template.js`, the agent's
+JSON tool-call grammar) is the Qwen3 format; Qwen3.5's XML-style tool calls are not wired up yet.
+
+**Correctness vs llama.cpp** (b13041, the same commit as the reference source):
+
+| check | Q8_0 | Q4_K_M |
+|---|---|---|
+| JS reference greedy vs `llama-completion --temp 0`, 32 tokens × 3 prompts | 32 / 32 / 32 identical | 32 / 11 / 17 (both divergences at reference near-ties: gaps 0.078 / 0.12) |
+| perplexity, Alice ch. I–II, n_ctx 512 (11 chunks): llm.wasm vs `llama-perplexity` | 14.877 vs 14.859 (+0.1 %) | 15.473 vs 15.557 (−0.5 %) |
+| wasm engine vs JS reference, top-5 logits, 10 positions | max 0.157 | max 0.193 |
+| WebGPU vs JS reference, top-5 logits | max 0.004 | max 0.002 |
+| greedy "The capital of France is" | " Paris.\nThe capital of France is Paris." (= llama.cpp) | " the capital of the country." (= llama.cpp) |
+| 1000-token prompt, 24 greedy tokens, WebGPU vs wasm | 24 / 24 | — |
+
+### Results (Qwen3.5-0.8B, Ryzen AI 7 PRO 350 + Radeon 860M)
+
+`npm run bench:compare -- --models models/Qwen3.5-0.8B-Q8_0.gguf,models/Qwen3.5-0.8B-Q4_K_M.gguf
+--engines llmwasm,llmwasm-webgpu,wllama,llamacpp,llamacpp-vulkan --threads 4,auto --runs 3`
+(`results/compare-2026-12-07-qwen35.md|json`; 128-token prompt, 128 greedy tokens, median (min–max) of
+3 interleaved runs; same machine and browsers as above; wllama 4.0.0 = llama.cpp b12637):
+
+| model | engine | decode tok/s | prefill tok/s | TTFT ms | peak RSS MiB |
+|---|---|---:|---:|---:|---:|
+| 0.8B Q8_0 | **llm.wasm WebGPU** | **86.5** (86.5–86.6) | 1204 | 107 | 681 |
+| | llama.cpp Vulkan (native, `-ngl 99`) | 75.7 (75.4–75.8) | 1884 | 79 | 433 |
+| | **llm.wasm (CPU), 4 threads** | **53.8** (51.2–64.7) | 366 | 350 | 1920 |
+| | llm.wasm (CPU), auto | 54.9 (53.3–64.3) | 451 | 285 | 1956 |
+| | llama.cpp CPU (native), 4 threads | 53.9 (49.7–59.7) | 458 | 294 | 962 |
+| | llama.cpp CPU, auto (8) | 47.6 (46.5–50.3) | 461 | 274 | 963 |
+| | wllama, 4 threads | 41.5 (41.2–43.4) | 177 | 728 | 1187 |
+| 0.8B Q4_K_M | **llm.wasm WebGPU** | **96.2** (92.5–98.5) | 1214 | 106 | 663 |
+| | llama.cpp Vulkan | 97.1 (96.7–97.9) | 1841 | 79 | 376 |
+| | **llm.wasm (CPU), 4 threads** | **72.9** (72.2–73.4) | 415 | 309 | 1392 |
+| | llm.wasm (CPU), auto | 75.1 (74.8–75.8) | 504 | 255 | 1429 |
+| | llama.cpp CPU, 4 threads | 69.7 (69.4–70.2) | 736 | 175 | 858 |
+| | llama.cpp CPU, auto (8) | 66.6 (65.9–67.1) | 926 | 147 | 860 |
+| | wllama, 4 threads | 49.3 (47.8–50.3) | 120 | 1070 | 988 |
+
+Decode: the wasm engine matches native llama.cpp CPU (Q8_0 1.0×, Q4_K_M 1.05–1.13×) and is 1.3–1.5×
+wllama; WebGPU is 1.14× llama.cpp Vulkan for Q8_0 and on par for Q4_K_M. Prefill: 0.6–1.0× llama.cpp CPU
+(Q4_K_M's Q5_K / Q6_K matrices prefill slower than llama.cpp's K-quant GEMMs), WebGPU 0.64× Vulkan (no
+cooperative matrices in WebGPU). Greedy text over 64 tokens: wasm and WebGPU identical (Q8_0);
+divergences between engines start at near-ties (different int8 / f16 / f32 activation paths), e.g. the
+Vulkan build already differs from llama.cpp CPU at token 1 for Q8_0. The Chromium renderer peaks at
+~1.9 GB while loading the Q8_0 file (wasm memory 912 MiB + the File reads / GC lag; Node: 989 MB RSS).
+
+**Long context and prefill** (`scripts/regimes.mjs --sections prefill,depth --threads 4 --runs 1`,
+Q8_0, `results/regimes-2026-12-07-qwen35.md` vs `results/regimes-2026-12-07-qwen3-depth.md`; Qwen3.5
+prompts re-tokenized from the same text, `bench/prompts/long-qwen35.ids`). Decode tok/s, 32 tokens after
+a prefilled context of the given depth, and prefill tok/s from an empty cache:
+
+| engine | model | decode @ 2048 | decode @ 8192 | 8192 / 2048 | prefill 128 | prefill 512 | prefill 2048 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| llm.wasm (CPU) | Qwen3.5-0.8B | 48.3 | **37.0** | 0.77 | 383 | 378 | 364 |
+| | Qwen3-0.6B | 48.2 | 24.0 | 0.50 | 473 | 415 | 304 |
+| llm.wasm WebGPU | Qwen3.5-0.8B | 59.0 | **52.2** | 0.88 | 1367 | 1497 | 1319 |
+| | Qwen3-0.6B | 59.4 | 33.9 | 0.57 | 1815 | 1621 | 1028 |
+| llama.cpp CPU (native) | Qwen3.5-0.8B | 42.1 | 29.2 | 0.69 | 452 | 401 | 344 |
+| | Qwen3-0.6B | 43.4 | 14.7 | 0.34 | 596 | 457 | 356 |
+| llama.cpp Vulkan | Qwen3.5-0.8B | 68.6 | 61.8 | 0.90 | 1873 | 2002 | 1618 |
+| | Qwen3-0.6B | 64.1 | 30.6 | 0.48 | 2684 | 2515 | 1890 |
+
+Only 6 of 24 layers (with 2 KV heads) attend over the context, so Qwen3.5-0.8B — 1.3× the weights of
+Qwen3-0.6B — decodes 1.5× faster at depth 8K on both llm.wasm backends, and its prefill rate barely
+drops with prompt length (the DeltaNet scan is linear). llm.wasm stays ahead of native llama.cpp CPU
+at depth (1.27×) and WebGPU reaches 0.84× of native Vulkan.
+
+**Memory: constant-size state vs KV cache** (wasm memory plan, `planMemory`, 8 threads; WebGPU allocates
+the same KV + state):
+
+| model | ctx 4096 | ctx 32768 | ctx 131072 | KV per token | recurrent state |
+|---|---:|---:|---:|---:|---:|
+| Qwen3-0.6B Q8_0 | 1065 MiB (KV 448) | 4222 MiB (KV 3584): **over the 4 GiB wasm limit** | 15 GiB | 112 KiB | — |
+| Qwen3.5-0.8B Q8_0 | 910 MiB (KV 48) | **1196 MiB** (KV 384) | **2396 MiB** (KV 1536) | 12 KiB | 19.3 MiB |
+| Qwen3.5-0.8B Q4_K_M | 650 MiB | 936 MiB | 2136 MiB | 12 KiB | 19.3 MiB |
+
+A 32K-token Qwen3.5 context costs less memory than a 4K-token Qwen3-0.6B one; 128K fits the browser.
+(The default context stays 4096 for every model; Settings → Context offers the larger ones.)
+
+**Design for what comes next** (vision, 2B / 4B, M6):
+- *Vision (next step)*: the mmproj GGUF (ViT encoder + merger) becomes a second module; its output
+  embeddings are injected at the `<|image_pad|>` positions. The forward pass gets an
+  embedding-override list (token slot → row of an embeddings buffer) next to `btok`, and **M-RoPE
+  positions**: for text t = h = w = pos (today's table), for image tokens the 32 rotary pairs take
+  their angle from t / h / w by the interleaved section pattern (`sector % 3`, sections [11, 11, 10],
+  ggml `IMROPE`), so the prep step will read a per-token rope row instead of `table[pos]`. The vision
+  tower needs LayerNorm with bias, GELU, bidirectional attention and the 2×2 patch merge — new
+  kernels on the existing matmul / quant-dispatch machinery. The picker already lists mmproj files as
+  "Vision — coming soon".
+- *2B / 4B*: same arch and code path; value heads may outnumber key heads (4B: 32 / 16) — the units
+  (key head j + value heads j, j + 16, …) and the GPU kernels already use llama.cpp's `h % n_k`
+  mapping. 4B at Q4_K_M is ~2.7 GB of weights: inside wasm32 (4 GiB) with a short context; states
+  ~50 MiB (the WebGPU state binding, 2 slots, stays under 128 MiB).
+- *M6 (qwen4exp MoE + DeltaNet + sparse attention)*: the per-layer type field, the DeltaNet kernels
+  (WAT + WGSL), the recurrent checkpoints in the engine, per-tensor quant dispatch (segments) and the
+  arch dimension of the module composition (`ARCH_SETS`, `;;#if <arch>`) carry over unchanged; new:
+  MoE routing / expert matmuls as another layer type, the IQ / UD quant kinds, and > 4 GB memory
+  (multi-memory or WebGPU).
+
+**Known issues (Qwen3.5)**: tool calling uses the Qwen3 format (Qwen3.5's XML tool calls not wired up);
+no vision yet; prefill below llama.cpp CPU for Q4_K_M; MTP (multi-token prediction) heads are not used;
+checkpoints cost 19.3 MiB each (wasm: JS memory; WebGPU: GPU memory).
 
 ## Build / test / bench
 

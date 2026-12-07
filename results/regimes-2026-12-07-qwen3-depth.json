@@ -1,0 +1,341 @@
+{
+ "date": "2026-12-07T13:56:56.899Z",
+ "machine": {
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "ramBytes": 59749613568,
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 build 26300",
+  "node": "v22.23.5",
+  "batteryStatus": "2",
+  "date": "2026-12-07T13:56:57.950Z"
+ },
+ "probes": {
+  "llmwasm": {
+   "available": true,
+   "version": "llm.wasm 1.0.0 (c9b5fbe)"
+  },
+  "llmwasm-webgpu": {
+   "available": true,
+   "version": "llm.wasm WebGPU backend (1.0.0 (c9b5fbe)), browser channel chrome, 158.0.8127.108",
+   "adapter": {
+    "vendor": "amd",
+    "architecture": "rdna-3",
+    "description": "",
+    "fallback": false
+   }
+  },
+  "llamacpp": {
+   "available": true,
+   "version": "1.1.1-dev (build 13041, commit 56354d960) Clang 22.1.8 for Windows x86_64",
+   "build": "13041",
+   "backend": "ggml-cpu-zen4.dll"
+  },
+  "llamacpp-vulkan": {
+   "available": true,
+   "version": "1.1.1-dev (build 13041, commit 56354d960) Clang 22.1.8 for Windows x86_64",
+   "build": "13041",
+   "backend": "ggml-cpu-zen4.dll"
+  }
+ },
+ "opts": {
+  "model": "Qwen3-0.6B-Q8_0.gguf",
+  "engines": [
+   "llmwasm",
+   "llmwasm-webgpu",
+   "llamacpp",
+   "llamacpp-vulkan"
+  ],
+  "runs": 1,
+  "threads": 4,
+  "prefill": [
+   128,
+   512,
+   2048
+  ],
+  "depths": [
+   2048,
+   8192
+  ],
+  "steps": 32,
+  "sections": [
+   "prefill",
+   "depth"
+  ],
+  "tbo": "wsl:/root/llama.cpp-src/build/bin/test-backend-ops",
+  "idle": 0.1,
+  "ctx": 8352
+ },
+ "runs": [
+  {
+   "engine": "llmwasm",
+   "run": 0,
+   "prefill": [
+    {
+     "tokens": 128,
+     "tokS": 473.1890353181302,
+     "ms": 270.5050000026822
+    },
+    {
+     "tokens": 512,
+     "tokS": 414.8974101328733,
+     "ms": 1234.039999999106
+    },
+    {
+     "tokens": 2048,
+     "tokS": 304.12152981418404,
+     "ms": 6734.1500000059605
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 48.174633044787356,
+     "ms": 664.25
+    },
+    {
+     "depth": 8192,
+     "tokS": 23.9771318105946,
+     "ms": 1334.6049999967217
+    }
+   ],
+   "kernel": null
+  },
+  {
+   "engine": "llmwasm-webgpu",
+   "run": 0,
+   "prefill": [
+    {
+     "tokens": 128,
+     "tokS": 1815.2166205618385,
+     "ms": 70.51500000059605
+    },
+    {
+     "tokens": 512,
+     "tokS": 1620.6378096219985,
+     "ms": 315.92499999701977
+    },
+    {
+     "tokens": 2048,
+     "tokS": 1027.7461346603777,
+     "ms": 1992.710000000894
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 59.417706476266964,
+     "ms": 538.5600000023842
+    },
+    {
+     "depth": 8192,
+     "tokS": 33.88448567064353,
+     "ms": 944.3849999979138
+    }
+   ],
+   "kernel": null
+  },
+  {
+   "engine": "llamacpp",
+   "run": 0,
+   "prefill": [
+    {
+     "tokens": 128,
+     "tokS": 595.91454
+    },
+    {
+     "tokens": 512,
+     "tokS": 456.745163
+    },
+    {
+     "tokens": 2048,
+     "tokS": 355.72403
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 43.443052
+    },
+    {
+     "depth": 8192,
+     "tokS": 14.654485
+    }
+   ]
+  },
+  {
+   "engine": "llamacpp-vulkan",
+   "run": 0,
+   "prefill": [
+    {
+     "tokens": 128,
+     "tokS": 2683.983955
+    },
+    {
+     "tokens": 512,
+     "tokS": 2515.200506
+    },
+    {
+     "tokens": 2048,
+     "tokS": 1890.43769
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 64.090637
+    },
+    {
+     "depth": 8192,
+     "tokS": 30.625767
+    }
+   ]
+  }
+ ],
+ "batched": null,
+ "nativeKernel": null,
+ "summary": {
+  "prefill": {
+   "llmwasm": {
+    "128": {
+     "median": 473.1890353181302,
+     "min": 473.1890353181302,
+     "max": 473.1890353181302,
+     "n": 1
+    },
+    "512": {
+     "median": 414.8974101328733,
+     "min": 414.8974101328733,
+     "max": 414.8974101328733,
+     "n": 1
+    },
+    "2048": {
+     "median": 304.12152981418404,
+     "min": 304.12152981418404,
+     "max": 304.12152981418404,
+     "n": 1
+    }
+   },
+   "llmwasm-webgpu": {
+    "128": {
+     "median": 1815.2166205618385,
+     "min": 1815.2166205618385,
+     "max": 1815.2166205618385,
+     "n": 1
+    },
+    "512": {
+     "median": 1620.6378096219985,
+     "min": 1620.6378096219985,
+     "max": 1620.6378096219985,
+     "n": 1
+    },
+    "2048": {
+     "median": 1027.7461346603777,
+     "min": 1027.7461346603777,
+     "max": 1027.7461346603777,
+     "n": 1
+    }
+   },
+   "llamacpp": {
+    "128": {
+     "median": 595.91454,
+     "min": 595.91454,
+     "max": 595.91454,
+     "n": 1
+    },
+    "512": {
+     "median": 456.745163,
+     "min": 456.745163,
+     "max": 456.745163,
+     "n": 1
+    },
+    "2048": {
+     "median": 355.72403,
+     "min": 355.72403,
+     "max": 355.72403,
+     "n": 1
+    }
+   },
+   "llamacpp-vulkan": {
+    "128": {
+     "median": 2683.983955,
+     "min": 2683.983955,
+     "max": 2683.983955,
+     "n": 1
+    },
+    "512": {
+     "median": 2515.200506,
+     "min": 2515.200506,
+     "max": 2515.200506,
+     "n": 1
+    },
+    "2048": {
+     "median": 1890.43769,
+     "min": 1890.43769,
+     "max": 1890.43769,
+     "n": 1
+    }
+   }
+  },
+  "depth": {
+   "llmwasm": {
+    "2048": {
+     "median": 48.174633044787356,
+     "min": 48.174633044787356,
+     "max": 48.174633044787356,
+     "n": 1
+    },
+    "8192": {
+     "median": 23.9771318105946,
+     "min": 23.9771318105946,
+     "max": 23.9771318105946,
+     "n": 1
+    }
+   },
+   "llmwasm-webgpu": {
+    "2048": {
+     "median": 59.417706476266964,
+     "min": 59.417706476266964,
+     "max": 59.417706476266964,
+     "n": 1
+    },
+    "8192": {
+     "median": 33.88448567064353,
+     "min": 33.88448567064353,
+     "max": 33.88448567064353,
+     "n": 1
+    }
+   },
+   "llamacpp": {
+    "2048": {
+     "median": 43.443052,
+     "min": 43.443052,
+     "max": 43.443052,
+     "n": 1
+    },
+    "8192": {
+     "median": 14.654485,
+     "min": 14.654485,
+     "max": 14.654485,
+     "n": 1
+    }
+   },
+   "llamacpp-vulkan": {
+    "2048": {
+     "median": 64.090637,
+     "min": 64.090637,
+     "max": 64.090637,
+     "n": 1
+    },
+    "8192": {
+     "median": 30.625767,
+     "min": 30.625767,
+     "max": 30.625767,
+     "n": 1
+    }
+   }
+  },
+  "kernel": {
+   "llmwasm": []
+  }
+ }
+}

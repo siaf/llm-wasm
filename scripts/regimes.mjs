@@ -16,11 +16,12 @@
 //     [--prefill 32,128,512,2048] [--depths 2048,8192,16384] [--steps 32] [--sections kernel,prefill,depth,batched]
 //     [--tbo "wsl:/root/llama.cpp-src/build/bin/test-backend-ops"] [--out results/regimes-<date>.json]
 //     [--llmasm-model /root/models/X.asmbin]  (llm.asm caps the context at the .asmbin header's max_seq_len)
+//     [--ids bench/prompts/long-qwen35.ids]  (token ids of the model's own vocabulary; engines also: llmwasm-webgpu, llamacpp-vulkan)
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { root, parseArgs, list, stats, startServer, resolveModel, machineInfo, fmtStat, today, waitForIdle } from './lib/common.mjs';
-import { launchBrowser, openHarness, ENGINE_PAGES, createBrowserEngine } from './lib/engines/browser.mjs';
+import { launchBrowser, openHarness, ENGINE_PAGES, createBrowserEngine, GPU_CHANNEL } from './lib/engines/browser.mjs';
 import { createLlamaCpp } from './lib/engines/llamacpp.mjs';
 import { createLlmAsm, createLlamaCppWsl, wslShAsync, winToWsl, parseLlmAsm } from './lib/engines/llmasm.mjs';
 
@@ -38,12 +39,14 @@ const opts = {
   idle: Number(a.idle ?? 0.1),
 };
 const out = resolveModel(a.out ?? `results/regimes-${today()}.json`);
-const allIds = readFileSync(join(root, 'bench', 'prompts', 'long.ids'), 'utf8').split(',').map(Number);
+const idsPath = resolveModel(a.ids ?? 'bench/prompts/long.ids'); // Qwen3.5: bench/prompts/long-qwen35.ids (its vocabulary)
+const allIds = readFileSync(idsPath, 'utf8').split(',').map(Number);
 const ctx = Math.max(...opts.depths, ...opts.prefill) + opts.steps + 128;
-if (Math.max(...opts.depths, ...opts.prefill) > allIds.length) throw new Error('bench/prompts/long.ids is too short');
+if (Math.max(...opts.depths, ...opts.prefill) > allIds.length) throw new Error(` is too short`);
 const has = (s) => opts.sections.includes(s);
 const log = (s) => console.log(s);
 const LLAMA_DIR = process.env.LLAMA_CPP_DIR || join(root, 'tools', 'llama.cpp');
+const VK_DIR = process.env.LLAMA_CPP_VULKAN_DIR || join(root, 'tools', 'llama.cpp-b13041-vulkan');
 const exe = (n) => join(LLAMA_DIR, process.platform === 'win32' ? `${n}.exe` : n);
 
 function run(cmd, args) {
@@ -61,7 +64,8 @@ const parseBench = (s) => JSON.parse(s.slice(s.indexOf('[')));
 // ---- engines -------------------------------------------------------------------------------------
 async function browserSuite(engine, origin) {
   const res = { prefill: [], depth: [], kernel: null };
-  const b = await launchBrowser({});
+  const gpu = engine === 'llmwasm-webgpu';
+  const b = await launchBrowser(gpu ? { channel: GPU_CHANNEL } : {});
   try {
     const page = await openHarness(b.context, origin, ENGINE_PAGES[engine], (s) => a.verbose && log(`    [${engine}] ${s}`));
     // The kernel micro-bench runs last: running it first depressed the following prefill numbers
@@ -69,7 +73,7 @@ async function browserSuite(engine, origin) {
     const kernel = async () => { if (has('kernel')) res.kernel = await page.evaluate((o) => window.benchKernel(o), { threads: [1, 4, opts.threads] }); };
     if (!has('prefill') && !has('depth')) { await kernel(); return res; }
     await page.setInputFiles('#file', opts.model);
-    await page.evaluate((o) => window.benchLoad(o), { source: 'file', threads: opts.threads, ctx });
+    await page.evaluate((o) => window.benchLoad(o), { source: 'file', threads: opts.threads, ctx, ...(gpu ? { backend: 'webgpu' } : {}) });
     await page.evaluate((ids) => window.benchPrefillIds({ ids }), allIds.slice(0, 64)); // warm-up
     if (has('prefill')) {
       for (const n of opts.prefill) {
@@ -89,11 +93,11 @@ async function browserSuite(engine, origin) {
   return res;
 }
 
-async function llamaBenchSuite(wsl) {
+async function llamaBenchSuite(wsl, { dir: winDir = LLAMA_DIR, ngl } = {}) {
   const res = { prefill: [], depth: [] };
   const t = String(opts.threads);
   const go = async (args) => {
-    if (!wsl) return run(exe('llama-bench'), ['-m', opts.model, ...args]);
+    if (!wsl) return run(join(winDir, process.platform === 'win32' ? 'llama-bench.exe' : 'llama-bench'), ['-m', opts.model, ...(ngl != null ? ['-ngl', String(ngl)] : []), ...args]);
     const dir = process.env.LLAMACPP_WSL_DIR || '/root/llama.cpp/llama-b13041';
     const gguf = `/root/models/${basename(opts.model)}`;
     return wslShAsync(`cat '${gguf}' > /dev/null; cd '${dir}' && ./llama-bench -m '${gguf}' ${args.join(' ')}`);
@@ -170,7 +174,7 @@ const server = await startServer();
 const probes = {};
 const avail = [];
 for (const e of opts.engines) {
-  const p = e === 'llamacpp' ? await createLlamaCpp().probe() : e === 'llmasm' ? await createLlmAsm().probe() : e === 'llamacppwsl' ? await createLlamaCppWsl().probe() : await createBrowserEngine(e, { origin: server.origin }).probe();
+  const p = e === 'llamacpp' ? await createLlamaCpp().probe() : e === 'llamacpp-vulkan' ? await createLlamaCpp({ dir: VK_DIR, name: e, ngl: 99 }).probe() : e === 'llmasm' ? await createLlmAsm().probe() : e === 'llamacppwsl' ? await createLlamaCppWsl().probe() : await createBrowserEngine(e, { origin: server.origin }).probe();
   probes[e] = p;
   log(`${e}: ${p.available ? p.version : 'UNAVAILABLE — ' + p.reason}`);
   if (p.available) avail.push(e);
@@ -197,6 +201,7 @@ try {
       let res;
       try {
         res = e === 'llamacpp' ? await llamaBenchSuite(false) : e === 'llamacppwsl' ? await llamaBenchSuite(true)
+          : e === 'llamacpp-vulkan' ? await llamaBenchSuite(false, { dir: VK_DIR, ngl: 99 })
           : e === 'llmasm' ? await llmAsmSuite() : await browserSuite(e, server.origin);
       } catch (err) { res = { error: String(err?.stack || err) }; }
       R.runs.push({ engine: e, run: r, ...res });
@@ -209,7 +214,7 @@ try {
 } finally { server.close(); }
 
 // ---- summary -------------------------------------------------------------------------------------
-const label = { llmwasm: 'llm.wasm', wllama: 'wllama', llamacpp: 'llama.cpp (Win)', llamacppwsl: 'llama.cpp (WSL2)', llmasm: 'llm.asm (WSL2)' };
+const label = { llmwasm: 'llm.wasm', 'llmwasm-webgpu': 'llm.wasm (WebGPU)', wllama: 'wllama', llamacpp: 'llama.cpp (Win)', 'llamacpp-vulkan': 'llama.cpp (Vulkan, -ngl 99)', llamacppwsl: 'llama.cpp (WSL2)', llmasm: 'llm.asm (WSL2)' };
 R.summary = { prefill: {}, depth: {}, kernel: {} };
 for (const e of avail) {
   const runs = R.runs.filter((x) => x.engine === e && !x.error);
