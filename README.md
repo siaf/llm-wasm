@@ -180,13 +180,15 @@ call a tool).
   ahead of time). A mask is a DFS that advances the automaton per trie edge and prunes rejected
   prefixes, so structural states touch only a few nodes. Inside a free string, the subtree is
   scanned linearly and only tokens containing `"`, `\` or a control byte are simulated. Masks are
-  cached per automaton state (allow list, or deny list when most tokens pass).
+  cached per automaton state (allow list, or deny list when most tokens pass). In a free string
+  the mask needs only the 4,744 tokens (3%) that contain `"`, `\` or a control byte: plain tokens
+  always continue the string.
 - Measured without a model, on Qwen3's vocabulary, while other benchmarks loaded the machine: mask +
-  bookkeeping costs **0.17 ms/token warm** (random walks over the 5 test schemas) and 0.2–0.4
-  ms/token cold. The worst single step is 11–19 ms: the first free-string mask on a cold cache,
-  paid once per string type. A Qwen3-0.6B decode step takes about 13–20 ms here (67–74 tok/s), so
-  the warm overhead is about 1%. The in-model numbers come from `npm run eval:tools`
-  (`constraint ms/token`).
+  bookkeeping costs **0.06 ms/token warm** (random walks over the 5 test schemas) and 0.12
+  ms/token cold (canonical calls, empty cache). The worst single step is about 8 ms, a cold
+  structural mask near the trie root. A Qwen3-0.6B decode step takes about 13–20 ms here
+  (67–74 tok/s), so the warm overhead is under 0.5%. The in-model numbers come from
+  `npm run eval:tools` (`constraint ms/token`).
 - Tests: grammar accept/reject suites; trie masks identical to brute force (fake vocabulary and
   spot checks on the real one); masked random walks always end in a complete, schema-valid,
   canonical call; the canonical tokenization of calls is never masked.

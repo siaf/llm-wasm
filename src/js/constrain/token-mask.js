@@ -7,7 +7,7 @@
 // a handful of nodes. Inside a free string almost every token is allowed: the subtree's range is
 // scanned linearly, and only tokens containing `"`, `\` or a control byte (precomputed) are
 // simulated. Masks are cached per grammar state key.
-import { adv, inFreeString, stateKey, K } from './json-grammar.js';
+import { adv, advBytes, inFreeString, stateKey, K } from './json-grammar.js';
 
 const tries = new WeakMap();
 
@@ -57,7 +57,17 @@ function buildTrie(tok) {
     term[path[b.length]]++;
   }
   while (path.length) hi[path.pop()] = n;
-  return { first, next, byte, lo, hi, term, sorted, bytes, lastSpecial, nodes: count, tokens: n, vocabSize: V, buildMs: performance.now() - t0 };
+  // for free-string states: tokens that need simulating, and tokens never allowed in a JSON body
+  const quoted = [];
+  for (let j = 0; j < n; j++) if (lastSpecial[j] >= 0) quoted.push(j);
+  const inTrie = new Uint8Array(V);
+  for (let j = 0; j < n; j++) inTrie[sorted[j]] = 1;
+  const never = [];
+  for (let id = 0; id < V; id++) if (!inTrie[id]) never.push(id);
+  return {
+    first, next, byte, lo, hi, term, sorted, bytes, lastSpecial, nodes: count, tokens: n, vocabSize: V,
+    quoted: Int32Array.from(quoted), never: Int32Array.from(never), buildMs: performance.now() - t0,
+  };
 }
 
 function lcp(a, b) {
@@ -106,16 +116,23 @@ export function createMasker(tokenizer, { maxCache = 2048 } = {}) {
     let m = cache.get(key);
     if (m) { stats.hits++; return m; }
     const t0 = performance.now();
-    const allow = f.k === K.DONE ? [] : allowedTokens(trie, f);
-    for (const id of extraIds) allow.push(id);
     const V = trie.vocabSize;
-    if (allow.length > V / 2) {
-      const bits = new Uint8Array(V);
-      for (const id of allow) bits[id] = 1;
-      const deny = [];
-      for (let i = 0; i < V; i++) if (!bits[i]) deny.push(i);
-      m = { deny: Int32Array.from(deny), size: allow.length, vocabSize: V };
-    } else m = { allow: Int32Array.from(allow), size: allow.length };
+    if (inFreeString(f) && !extraIds.length) {
+      // plain tokens all continue the string: deny = never-allowed + rejected quote/escape tokens
+      const deny = Array.from(trie.never);
+      for (const j of trie.quoted) if (!advBytes(f, trie.bytes[j])) deny.push(trie.sorted[j]);
+      m = { deny: Int32Array.from(deny), size: V - deny.length, vocabSize: V };
+    } else {
+      const allow = f.k === K.DONE ? [] : allowedTokens(trie, f);
+      for (const id of extraIds) allow.push(id);
+      if (allow.length > V / 2) {
+        const bits = new Uint8Array(V);
+        for (const id of allow) bits[id] = 1;
+        const deny = [];
+        for (let i = 0; i < V; i++) if (!bits[i]) deny.push(i);
+        m = { deny: Int32Array.from(deny), size: allow.length, vocabSize: V };
+      } else m = { allow: Int32Array.from(allow), size: allow.length };
+    }
     if (cache.size >= maxCache) cache.clear();
     cache.set(key, m);
     stats.masks++;

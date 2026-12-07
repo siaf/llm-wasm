@@ -100,6 +100,7 @@ function fakeTokenizer() {
 test('trie masks == brute force over the vocabulary', () => {
   const tok = fakeTokenizer();
   const trie = getTokenTrie(tok);
+  const fm = createMasker(tok);
   const g = compileToolCallGrammar(TOOLS);
   const text = '\n{"name": "lookup_order", "arguments": {"order_id": "A\\"1", "tags": ["x"], "price": 12.5, "note": null}}\n';
   let f = g.start();
@@ -108,6 +109,9 @@ test('trie masks == brute force over the vocabulary', () => {
     const brute = [];
     for (let id = 0; id < tok.vocabSize; id++) if (!tok.isSpecial(id) && advBytes(f, tok.tokenBytes(id))) brute.push(id);
     assert.deepEqual(got, brute, `at ${JSON.stringify(text.slice(0, i))}`);
+    const l = new Float32Array(tok.vocabSize);
+    applyMask(l, fm.maskFor(f));
+    assert.deepEqual([...l].flatMap((x, id) => (x === 0 ? [id] : [])), brute, `maskFor at ${JSON.stringify(text.slice(0, i))}`);
     f = adv(f, text.charCodeAt(i));
   }
 });
@@ -236,12 +240,18 @@ test('Qwen3 vocab: canonical tokenization of calls passes the mask; cost per ste
   console.log(`canonical calls: ${steps} steps, ${(ms / steps).toFixed(3)} ms/step avg (cold caches), max ${worst.toFixed(1)} ms`);
   // spot-check the trie DFS against brute force over the whole vocab
   const g = compileToolCallGrammar(TOOLS);
+  const masker = createMasker(tok);
   const text = '\n{"name": "lookup_order", "arguments": {"order_id": "A-1", "limit": 12, "tags": ["x"]}}\n';
   for (const cut of [0, 10, 13, 41, 52, 55, 64, 66, 75, 77, text.length - 2]) {
     const f = advBytes(g.start(), enc.encode(text.slice(0, cut)));
     const brute = [];
     for (let id = 0; id < tok.vocabSize; id++) if (!tok.isSpecial(id) && advBytes(f, tok.tokenBytes(id))) brute.push(id);
     assert.deepEqual(allowedTokens(getTokenTrie(tok), f).sort((a, b) => a - b), brute, `cut ${cut}: ${JSON.stringify(text.slice(0, cut))}`);
+    const m = masker.maskFor(f), l = new Float32Array(tok.vocabSize);
+    applyMask(l, m);
+    const viaMask = [];
+    for (let id = 0; id < l.length; id++) if (l[id] === 0) viaMask.push(id);
+    assert.deepEqual(viaMask, brute, `maskFor, cut ${cut}`);
   }
 });
 
