@@ -1,7 +1,10 @@
 // Real end-to-end check of the chat UI with the actual engine (not part of `npm test`: needs the
-// model in models/ and ~1 GB RAM). Usage: node test/ui-real.e2e.mjs [--thinking] [--headed]
-// Loads /models/Qwen3-0.6B-Q8_0.gguf through web/index.html, asks a question greedily and prints
-// the answer + stats. Exits non-zero if the answer doesn't mention Paris.
+// model in models/ and ~1 GB RAM). Usage: node test/ui-real.e2e.mjs [--thinking] [--headed] [--model /models/<file>]
+// [--channel chrome] [--backend auto|wasm|webgpu]
+// Loads /models/Qwen3-0.6B-Q8_0.gguf (or --model, e.g. the first part of a split model:
+// /models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf with --channel chrome for a real GPU) through
+// web/index.html, asks a question greedily and prints the answer + stats. Exits non-zero if the answer doesn't
+// mention Paris.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdirSync } from 'node:fs';
@@ -11,6 +14,8 @@ import { chromium } from 'playwright';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const thinking = process.argv.includes('--thinking');
+const opt = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
+const modelUrl = opt('model', '/models/Qwen3-0.6B-Q8_0.gguf'), channel = opt('channel', undefined), backend = opt('backend', 'auto');
 const question = 'What is the capital of France?';
 mkdirSync(join(root, 'results'), { recursive: true });
 
@@ -23,20 +28,21 @@ await new Promise((resolve, reject) => {
   server.on('exit', (c) => reject(new Error(`server exited ${c}`)));
 });
 
-const browser = await chromium.launch({ headless: !process.argv.includes('--headed') });
+const browser = await chromium.launch({ headless: !process.argv.includes('--headed'), channel });
 let ok = false;
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   page.on('pageerror', (e) => console.error('[page error]', e.message));
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[${m.type()}]`, m.text()); });
-  await page.addInitScript((thinkingOn) => {
+  await page.addInitScript(([thinkingOn, url, be]) => {
     localStorage.setItem('llmwasm.settings.v1', JSON.stringify({
-      modelUrl: '/models/Qwen3-0.6B-Q8_0.gguf', // the page's default is Qwen3.5-0.8B
+      modelUrl: url, // the page's default is Qwen3.5-0.8B
+      backend: be,
       thinking: thinkingOn,
       sampling: { normal: { temperature: 0 }, thinking: { temperature: 0 } },
       maxTokens: thinkingOn ? 1024 : 128,
     }));
-  }, thinking);
+  }, [thinking, modelUrl, backend]);
   const t0 = Date.now();
   await page.goto(`http://localhost:${port}/`);
   await page.waitForSelector('body[data-ready="1"]');
@@ -53,7 +59,7 @@ try {
   } finally { clearInterval(poll); }
   if (await page.isVisible('#load-error')) throw new Error('load failed: ' + await page.textContent('#error-text'));
   console.log(`model ready in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  const info = await page.evaluate(() => { const i = window.llmUI.engine.info; return { variant: i.variant, build: i.build, threads: i.threads, prefillThreads: i.prefillThreads, poolSize: i.poolSize, ctx: i.ctx, memoryBytes: i.memoryBytes, wasmBytes: i.wasmBytes }; });
+  const info = await page.evaluate(() => { const i = window.llmUI.engine.info; return { backend: i.backend, variant: i.variant, build: i.build, threads: i.threads, prefillThreads: i.prefillThreads, poolSize: i.poolSize, ctx: i.ctx, memoryBytes: i.memoryBytes, wasmBytes: i.wasmBytes }; });
   console.log('engine.info', info);
   await page.screenshot({ path: join(root, 'results', 'ui-real-ready.png') });
 

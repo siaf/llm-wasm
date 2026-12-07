@@ -1681,6 +1681,12 @@ prompt. All values are within the error bars of llama-perplexity.
   a batched wasm MoE program (experts grouped like the WebGPU prefill, 4-token tiles for the dense matrices) is the
   next step there.
 - Load: 22 GB are copied and repacked (wasm: 128 MB slabs, 4 in flight; 16 MB slabs took 60–75 s in Chromium).
+  Those times are for files chosen with the file picker (Blob reads). From the dev server's `models/` folder (a
+  `/models/…` URL, read with HTTP Range requests, no OPFS copy) Chromium loads take longer here: ~50 s WebGPU,
+  ~110 s wasm (Node reads the same URLs in 45 s and the server serves 700–800 MiB/s; the browser's fetch path is the
+  bottleneck, still to investigate). The real chat UI (`node test/ui-real.e2e.mjs --channel chrome --model
+  /models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf [--backend wasm]`) answers "The capital of
+  France is Paris." on both backends.
 - Machine limits: the iGPU's WebGPU buffers (21.6 GiB in 526 buffers ≤ 2 GiB) and the wasm memories both come out
   of system RAM; either backend needs ~24 GB free.
 
