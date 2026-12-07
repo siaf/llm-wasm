@@ -253,8 +253,8 @@ function markdown(R) {
     L.push('| engine | ctx | peak RSS MiB | steady RSS MiB | steady private MiB | RSS after dispose + GC MiB | after reload MiB | page baseline MiB | JS heap MiB | wasm memory (weights + KV + scratch) MiB |');
     L.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|---|');
     for (const r of M.summary) {
-      if (r.engine === 'llamacpp') { L.push(`| llama.cpp (process) | ${r.ctx} | ${mb(r.peakWs)} | – | ${mb(r.peakPriv)} (peak) | 0 (process exits) | – | – | – | ${r.buffers?.map((b) => b.replace(/^.*?:\s*/, '')).join('; ') || '–'} |`); continue; }
-      const w = r.wasm ? `${(r.wasm.memoryBytes / MiB).toFixed(0)} = ${(r.wasm.weightBytes / MiB).toFixed(0)} + ${(r.wasm.kvBytes / MiB).toFixed(0)} + ${(r.wasm.scratchBytes / MiB).toFixed(0)}` : (r.wllama?.buffers?.length ? r.wllama.buffers.map((b) => b.replace(/^.*?:\s*/, '')).join('; ') : '–');
+      if (r.engine === 'llamacpp') { L.push(`| llama.cpp (process) | ${r.ctx} | ${mb(r.peakWs)} | – | ${mb(r.peakPriv)} (peak) | 0 (process exits) | – | – | – | ${r.buffers?.filter((b) => /buffer size/.test(b)).map((b) => b.replace(/^.*?(\w+)\s+(\w+) buffer size =\s*/, '$2 ').replace(/\s+/g, ' ')).join(', ') || '–'} |`); continue; }
+      const w = r.wasm ? `${(r.wasm.memoryBytes / MiB).toFixed(0)} = ${(r.wasm.weightBytes / MiB).toFixed(0)} + ${(r.wasm.kvBytes / MiB).toFixed(0)} + ${(r.wasm.scratchBytes / MiB).toFixed(0)}` : (r.wllama?.buffers?.length ? r.wllama.buffers.filter((b) => /buffer size/.test(b)).map((b) => b.replace(/^.*?(\w+)\s+(\w+) buffer size =\s*/, '$2 ').replace(/\s+/g, ' ')).join(', ') : '–');
       L.push(`| ${r.engine} (renderer) | ${r.ctx} | ${mb(r.peakWs)} | ${mb(r.steadyWs)} | ${mb(r.steadyPriv)} | ${mb(r.afterDisposeWs)} | ${mb(r.afterReloadWs)} | ${mb(r.baselineWs)} | ${fmtStat(r.jsHeap, 1, MiB)} | ${w} |`);
     }
     const ours = M.summary.filter((r) => r.breakdown);
