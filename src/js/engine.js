@@ -25,7 +25,8 @@ const now = () => performance.now();
  * @param {'auto'|'wasm'|'webgpu'} [o.backend='auto']  'auto' = WebGPU when a hardware adapter exists, passes
  *   the kernel self-test and the model loads onto it, else wasm (info.gpuFallback says why); 'webgpu'
  *   throws instead of falling back (and also accepts a software adapter)
- * @param {object} [o.gpu]  WebGPU options: { batch: prefill tokens per pass (256), selfTest (true), matvec: {wg, tpr}, matmul: {bm, bn, bk},
+ * @param {object} [o.gpu]  WebGPU options: { batch: prefill tokens per pass (256), selfTest (true), tune ('cache' | 'always' | false: kernel config
+ *   autotune, cached per adapter + model shape in localStorage), matvec: {wg, tpr}, matmul: {bm, bn, bk, f16} (fixed configs),
  *   maxBinding: cap on bytes per weight buffer (tests; default: the device's binding / buffer limits) }
  * @param {number|'auto'} [o.threads='auto']  worker count; 'auto' = hardwareConcurrency and the
  *   decode / prefill thread counts are auto-tuned at load (override with decodeThreads / prefillThreads)
@@ -263,7 +264,7 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
     const ctxLen = Math.min(ctx ?? 4096, cfg.ctxLen || Infinity);
     const be = await mod.createWebGPUBackend({
       src, header, cfg, ctx: ctxLen, batch: gpu.batch ?? 256, onProgress, signal, adapter: r.adapter,
-      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding,
+      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache',
     });
     const g = be.info;
     const info = {

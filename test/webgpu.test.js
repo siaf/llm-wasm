@@ -85,16 +85,16 @@ const QUANTS = [
 for (const { quant, file, weights } of QUANTS) {
   const missing = existsSync(model(file)) ? false : `models/${file} not downloaded`;
   describe(`WebGPU Qwen3-0.6B-${quant}`, { skip: missing }, () => {
-    let page;
+    let page, info;
     const fx = fixture(quant);
     const ids = fx.positions.map((p) => p.top5.map((e) => e.id));
     before(async () => {
       if (skip) return;
       page = await openPage(model(file));
-      const info = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 1024 }));
+      info = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 1024 }));
       assert.equal(info.backend, 'webgpu');
       assert.deepEqual([...info.gpu.kernels.weights].sort(), [...weights].sort());
-      console.log(`${quant}: loaded in ${info.loadMs.toFixed(0)} ms, ${info.gpu.chunks} weight buffers, ${(info.weightBytes / 2 ** 20).toFixed(0)} MiB weights`);
+      console.log(`${quant}: loaded in ${info.loadMs.toFixed(0)} ms (autotune ${info.gpu.timings.tuneMs?.toFixed(0)} ms: matvec ${JSON.stringify(info.gpu.tuning?.matvec)}, matmul ${JSON.stringify(info.gpu.tuning?.matmul)}), ${info.gpu.chunks} weight buffers, ${(info.weightBytes / 2 ** 20).toFixed(0)} MiB weights`);
     });
     after(async () => { await page?.evaluate(() => window.unload('gpu')); await page?.close(); });
 
@@ -105,10 +105,15 @@ for (const { quant, file, weights } of QUANTS) {
       const last = fx.positions.at(-1);
       const pf = await page.evaluate(([tok, at]) => window.prefill('gpu', tok, at), [fx.tokens.slice(0, last.pos + 1), ids[last.pos]]);
       const dp = Math.max(...pf.at.map((v, i) => Math.abs(v - got[last.pos].at[i])));
+      const dr = Math.max(...pf.at.map((v, i) => Math.abs(v - last.top5[i].logit)));
+      // prefill matmuls with f16 tiles (autotuned where 'shader-f16' wins) round activations and weights
+      // to f16: ~0.02 logit noise vs the f32 decode path; with f32 tiles only the summation order differs
+      const f16 = info.gpu.tuning?.matmul?.f16 ?? false;
       assert.equal(pf.top[0][0], got[last.pos].top[0][0]);
-      assert.ok(dp < 0.02, `prefill vs token-by-token: top-5 delta ${dp}`);
+      assert.ok(dp < (f16 ? 0.1 : 0.02), `prefill vs token-by-token: top-5 delta ${dp} (f16 tiles: ${f16})`);
+      assert.ok(dr < (f16 ? 0.1 : 0.05), `prefill vs reference: top-5 delta ${dr}`);
       const d0 = Math.max(...fx.positions[0].top5.map((e, i) => Math.abs(got[0].at[i] - e.logit)));
-      console.log(`${quant}: max |delta| top-5 logits vs reference, pos 1..9: ${worst.toFixed(3)} (pos 0: ${d0.toFixed(3)}); prefill vs sequential ${dp.toExponential(1)}`);
+      console.log(`${quant}: max |delta| top-5 logits vs reference, pos 1..9: ${worst.toFixed(3)} (pos 0: ${d0.toFixed(3)}); prefill (${f16 ? 'f16' : 'f32'} tiles) vs sequential ${dp.toFixed(3)}, vs reference ${dr.toFixed(3)}`);
     });
 
     test('greedy " Paris"', { timeout: 60e3 }, async (t) => {
@@ -127,10 +132,16 @@ describe('WebGPU engine (Qwen3-0.6B-Q8_0)', { skip: existsSync(model('Qwen3-0.6B
   });
   after(async () => { await page?.close(); });
 
-  test('backend auto picks WebGPU and reports the adapter', { timeout: 60e3 }, async (t) => {
+  test('backend auto picks WebGPU and reports the adapter; the kernel autotune is cached', { timeout: 90e3 }, async (t) => {
     if (skip) return t.skip(skip);
     const info = await page.evaluate(() => window.load('auto', { ctx: 512 }));
     await page.evaluate(() => window.unload('auto'));
+    const again = await page.evaluate(() => window.load('auto', { ctx: 512 }));
+    await page.evaluate(() => window.unload('auto'));
+    assert.equal(info.gpu.tuning.cached, false);
+    assert.ok(info.gpu.tuning.candidates.matvec.length >= 3 && info.gpu.tuning.candidates.matmul.length >= 3);
+    assert.equal(again.gpu.tuning.cached, true);
+    assert.deepEqual([again.gpu.tuning.matvec, again.gpu.tuning.matmul], [info.gpu.tuning.matvec, info.gpu.tuning.matmul]);
     assert.equal(info.backend, 'webgpu');
     assert.ok(info.gpu.adapter.vendor || info.gpu.adapter.architecture, 'adapter info');
     assert.equal(info.memoryBytes, 0, 'no wasm memory on the GPU path');
@@ -140,10 +151,10 @@ describe('WebGPU engine (Qwen3-0.6B-Q8_0)', { skip: existsSync(model('Qwen3-0.6B
   test('weights split across buffers at a 16 MiB binding limit give identical logits', { timeout: 120e3 }, async (t) => {
     if (skip) return t.skip(skip);
     const toks = [785, 6722, 315, 9625, 374];
-    await page.evaluate(() => window.load('a', { backend: 'webgpu', ctx: 256 }));
+    await page.evaluate(() => window.load('a', { backend: 'webgpu', ctx: 256, gpu: { tune: false } }));
     const a = await page.evaluate((tk) => window.seq('a', tk), toks);
     await page.evaluate(() => window.unload('a'));
-    const info = await page.evaluate(() => window.load('b', { backend: 'webgpu', ctx: 256, gpu: { maxBinding: 16 << 20 } }));
+    const info = await page.evaluate(() => window.load('b', { backend: 'webgpu', ctx: 256, gpu: { maxBinding: 16 << 20, tune: false } }));
     const b = await page.evaluate((tk) => window.seq('b', tk), toks);
     await page.evaluate(() => window.unload('b'));
     assert.ok(info.gpu.chunks > 141, `chunks ${info.gpu.chunks}`);

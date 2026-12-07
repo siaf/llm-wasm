@@ -17,11 +17,15 @@ import * as WG from './webgpu-kernels.js';
 const MiB = 1 << 20;
 const STAGE = 32 * MiB; // bytes per staging slab (file read + GPU upload unit)
 const SLOTS = 4; // slabs in flight
-const ATT_WG = 512; // decode attention: up to this many workgroups (heads x key splits, flash-decoding partials)
+const ATT_WG = 512; // decode attention: aim for up to this many workgroups (head groups x key splits)
+const ACH = 256; // decode attention: max keys per split (workgroup)
 const SLOT = 256; // uniform slot stride (minUniformBufferOffsetAlignment)
 const alignUp = (n, a) => Math.ceil(n / a) * a;
 const now = () => performance.now();
 const f2u = (f) => new Uint32Array(Float32Array.of(f).buffer)[0];
+// autotune cache (browser main thread; workers / Node have no localStorage)
+const readStore = (k) => { try { return JSON.parse(globalThis.localStorage?.getItem(k) ?? 'null'); } catch { return null; } };
+const writeStore = (k, v) => { try { globalThis.localStorage?.setItem(k, JSON.stringify(v)); } catch { /* unavailable */ } };
 
 /** Bytes of the q / s regions of a rows x cols matrix of `kind` in the GPU layout. */
 export function gpuLayout(kind, rows, cols) {
@@ -73,7 +77,7 @@ export function adapterInfo(adapter) {
  */
 export async function createWebGPUBackend({
   src, header, cfg, ctx = 4096, batch = 256, onProgress = () => {}, signal, adapter, selfTest = true,
-  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding,
+  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache',
 } = {}) {
   const t0 = now(), timings = {};
   const userProgress = onProgress;
@@ -85,7 +89,7 @@ export async function createWebGPUBackend({
     adapter = r.adapter;
   }
   const AL = adapter.limits;
-  const features = ['timestamp-query'].filter((f) => adapter.features.has(f));
+  const features = ['timestamp-query', 'shader-f16'].filter((f) => adapter.features.has(f));
   const device = await adapter.requestDevice({
     requiredFeatures: features,
     requiredLimits: {
@@ -110,13 +114,14 @@ export async function createWebGPUBackend({
     const qdim = nHeads * HD, kvdim = nKvHeads * HD, qkvRows = qdim + 2 * kvdim;
     ctx = Math.min(ctx, cfg.ctxLen || ctx);
     const tmax = Math.max(1, batch | 0);
-    if (HD % 8 || HD > 256 || (HD & (HD - 1))) throw new Error(`WebGPU: head dim ${HD} not supported`);
+    if (HD % 8 || HD > 256 || HD < 32 || (HD & (HD - 1))) throw new Error(`WebGPU: head dim ${HD} not supported`);
+    const grp = nHeads / nKvHeads, AG = grp <= 4 && Number.isInteger(grp) ? grp : 1; // q heads per decode-attention workgroup
     const DL = device.limits;
     const maxChunk = Math.floor(Math.min(DL.maxStorageBufferBindingSize, DL.maxBufferSize, maxBinding ?? Infinity) / 256) * 256;
-    // prefill matmul tile: BM rows x BN tokens x BK columns (f32 in workgroup memory)
-    const mmCfg = { bm: mmOpt.bm ?? 64, bn: mmOpt.bn ?? 64, bk: mmOpt.bk ?? 32 };
-    const wgMem = (c) => (c.bm + c.bn) * (c.bk / 4 + 1) * 16;
-    if (wgMem(mmCfg) > DL.maxComputeWorkgroupStorageSize) Object.assign(mmCfg, { bm: 64, bn: 32, bk: 32 });
+    // prefill matmul tile: BM rows x BN tokens x BK columns (f32 / f16 in workgroup memory)
+    const wgMem = (c) => (c.bm + c.bn) * (c.bk / 4 + 1) * (c.f16 ? 8 : 16);
+    let mmCfg = { bm: mmOpt.bm ?? 64, bn: mmOpt.bn ?? 64, bk: mmOpt.bk ?? 32, f16: !!mmOpt.f16 && features.includes('shader-f16') };
+    if (wgMem(mmCfg) > DL.maxComputeWorkgroupStorageSize) mmCfg = { bm: 64, bn: 32, bk: 32, f16: false };
     const tensor = (name) => {
       const t = header.tensorMap.get(name);
       if (!t) throw new Error(`missing tensor ${name}`);
@@ -167,30 +172,33 @@ export async function createWebGPUBackend({
 
     // ------------------------------------------------------------ pipelines
     let t = now();
-    const mvCfg = { wg: mvOpt.wg ?? 256, tpr: mvOpt.tpr ?? 64 };
-    const pipes = {};
-    const compile = async (key, code) => {
-      const module = device.createShaderModule({ code, label: key });
+    const pipes = {}, pending = {};
+    const compile = (key, code) => (pending[key] ??= (async () => {
+      const module = device.createShaderModule({ code: code(), label: key });
       try {
-        pipes[key] = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' }, label: key });
+        return (pipes[key] = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' }, label: key }));
       } catch (e) {
         const info = await module.getCompilationInfo?.().catch(() => null);
         const msgs = info?.messages?.map((m) => `${m.type} ${m.lineNum}:${m.linePos} ${m.message}`).join('; ');
         throw new Error(`WebGPU pipeline ${key}: ${e.message}${msgs ? ` (${msgs})` : ''}`);
       }
-    };
+    })());
+    // decode matvec / prefill matmul pipelines per weight kind, mode and tile config (autotuned below)
+    const mvKey = (k, mode, c) => `mv_${WG.KIND_NAMES[k]}_${mode}_${c.wg}x${c.tpr}`;
+    const mmKey = (k, mode, c) => `mm_${WG.KIND_NAMES[k]}_${mode}_${c.bm}x${c.bn}x${c.bk}${c.f16 ? 'h' : ''}`;
+    const mvPipes = (c, modes = ['set', 'add', 'swiglu'], kinds = kindsUsed) => Promise.all([...kinds].flatMap((k) => modes.map((mode) => compile(mvKey(k, mode, c), () => WG.matvec(k, { ...c, mode })))));
+    const mmPipes = (c, modes = ['set', 'add'], kinds = kindsUsed) => Promise.all([...kinds].flatMap((k) => modes.map((mode) => compile(mmKey(k, mode, c), () => WG.matmul(k, { ...c, mode })))));
+    let mvCfg = { wg: mvOpt.wg ?? 256, tpr: mvOpt.tpr ?? 64 };
     const jobs = [
-      compile('rmsnorm', WG.rmsnorm()), compile('rope', WG.rope(HD)), compile('attn', WG.attention(HD)),
-      compile('combine', WG.attnCombine(HD)), compile('swiglu', WG.swiglu()), compile('argmax1', WG.argmax1()), compile('argmax2', WG.argmax2()),
+      compile('rmsnorm', WG.rmsnorm), compile('rope', () => WG.rope(HD)), compile('attn', () => WG.attnDecode(HD, AG, ACH)), compile('attnp', () => WG.attnPrefill(HD)),
+      compile('combine', () => WG.attnCombine(HD)), compile('swiglu', WG.swiglu), compile('argmax1', WG.argmax1), compile('argmax2', WG.argmax2),
+      mvPipes(mvCfg), mmPipes(mmCfg),
     ];
     const tokKinds = new Set([...tok.chunks].map((c) => c.kind));
     for (const k of kindsUsed) {
       const n = WG.KIND_NAMES[k];
-      jobs.push(compile(`mv_${n}_set`, WG.matvec(k, { ...mvCfg, mode: 'set' })), compile(`mv_${n}_add`, WG.matvec(k, { ...mvCfg, mode: 'add' })),
-        compile(`mv_${n}_swiglu`, WG.matvec(k, { ...mvCfg, mode: 'swiglu' })),
-        compile(`mm_${n}_set`, WG.matmul(k, { mode: 'set', ...mmCfg })), compile(`mm_${n}_add`, WG.matmul(k, { mode: 'add', ...mmCfg })));
-      if (k !== KIND.Q4_K) jobs.push(compile(`repack_${n}`, WG.repack(k)));
-      if (tokKinds.has(k)) jobs.push(compile(`embed_${n}`, WG.embed(k)));
+      if (k !== KIND.Q4_K) jobs.push(compile(`repack_${n}`, () => WG.repack(k)));
+      if (tokKinds.has(k)) jobs.push(compile(`embed_${n}`, () => WG.embed(k)));
     }
     await Promise.all(jobs);
     timings.compileMs = now() - t;
@@ -239,11 +247,11 @@ export async function createWebGPUBackend({
     const kvLayer = nKvHeads * ctx * HD * 2;
     const KC = [], VC = [];
     for (let l = 0; l < nLayers; l++) { KC.push(buf(kvLayer, B.STORAGE, 'k')); VC.push(buf(kvLayer, B.STORAGE, 'v')); }
-    const maxSplit = Math.max(1, Math.min(Math.ceil(ctx / (HD / 2)), Math.floor(ATT_WG / nHeads)));
+    const maxSplit = Math.max(Math.ceil(ctx / ACH), Math.min(Math.ceil(ctx / 64), Math.floor((ATT_WG * AG) / nHeads)));
     const S = B.STORAGE, SD = B.STORAGE | B.COPY_DST;
-    const X = buf(tmax * dim * 4, S, 'x'), XB = buf(tmax * dim * 4, S, 'xb'), QKV = buf(tmax * qkvRows * 4, S, 'qkv');
+    const X = buf(tmax * dim * 4, S, 'x'), XB = buf(tmax * dim * 4, SD, 'xb'), QKV = buf(tmax * qkvRows * 4, S, 'qkv');
     const Q = buf(tmax * qdim * 4, S, 'q'), ATT = buf(tmax * qdim * 4, S, 'att'), GU = buf(tmax * 2 * hid * 4, S, 'gu');
-    const H = buf(tmax * hid * 4, S, 'h'), LOGITS = buf(V * 4, S | B.COPY_SRC, 'logits');
+    const H = buf(tmax * hid * 4, SD, 'h'), LOGITS = buf(V * 4, S | B.COPY_SRC, 'logits');
     const TOK = buf(tmax * 4, SD, 'tok'), RES = buf(16, S | B.COPY_SRC, 'res'), AM = buf(8 * Math.ceil(V / 1024), S, 'argmax');
     const PART = buf(nHeads * maxSplit * (HD + 2) * 4, S, 'part'), ROPE = buf(ctx * HD * 4, SD, 'rope');
     const STEP = buf(16, B.UNIFORM | B.COPY_DST, 'step');
@@ -264,6 +272,11 @@ export async function createWebGPUBackend({
     }
     queue.writeBuffer(ROPE, 0, rope);
 
+    // ------------------------------------------------------------ autotune (cached per adapter + model shape)
+    t = now();
+    const tuning = await autotune();
+    timings.tuneMs = now() - t;
+
     // ------------------------------------------------------------ programs
     // A program is the list of dispatches of one forward; bind groups are static, only the dispatch
     // sizes depend on the step (T tokens, ns attention splits, what to read back).
@@ -274,11 +287,11 @@ export async function createWebGPUBackend({
     const kn = (c) => WG.KIND_NAMES[c.kind];
     const normRes = (off) => ({ buffer: NORM, offset: off, size: dim * 4 });
     const mvRecs = (name, M, Xb, Yb, mode, yoff = 0) => M.chunks.map((c) => {
-      const p = pipes[`mv_${kn(c)}_${mode}`];
+      const p = pipes[mvKey(c.kind, mode, mvCfg)];
       return { name, pipe: p, bg: bg(p, { 0: pm(c, yoff, 0), 1: c.buf, 2: Xb, 3: Yb }), size: () => nwg(Math.ceil(c.rows / rpw)) };
     });
     const mmRecs = (name, M, Xb, Yb, mode, ldy, yoff = 0) => M.chunks.map((c) => ({
-      name, pipe: pipes[`mm_${kn(c)}_${mode}`], bg: bg(pipes[`mm_${kn(c)}_${mode}`], { 0: pm(c, yoff, ldy), 1: c.buf, 2: Xb, 3: Yb, 4: STEP }),
+      name, pipe: pipes[mmKey(c.kind, mode, mmCfg)], bg: bg(pipes[mmKey(c.kind, mode, mmCfg)], { 0: pm(c, yoff, ldy), 1: c.buf, 2: Xb, 3: Yb, 4: STEP }),
       size: (T) => [Math.ceil(c.rows / mmCfg.bm), Math.ceil(T / mmCfg.bn), 1],
     }));
     const norm = (name, off, Xb, Yb, last = 0) => ({
@@ -306,12 +319,13 @@ export async function createWebGPUBackend({
           bg: bg(pipes.rope, { 0: pRope, 1: QKV, 2: { buffer: NORM, offset: normAt(l, 2), size: HD * 4 }, 3: { buffer: NORM, offset: normAt(l, 3), size: HD * 4 }, 4: ROPE, 5: Q, 6: KC[l], 7: VC[l], 8: STEP }),
           size: (T) => [nHeads + 2 * nKvHeads, T, 1],
         });
-        recs.push({ name: 'attn', pipe: pipes.attn, bg: bg(pipes.attn, { 0: pAttn, 1: STEP, 2: Q, 3: KC[l], 4: VC[l], 5: ATT, 6: PART }), size: (T, ns) => [nHeads, T, ns] });
+        if (decode) recs.push({ name: 'attn', pipe: pipes.attn, bg: bg(pipes.attn, { 0: pAttn, 1: STEP, 2: Q, 3: KC[l], 4: VC[l], 5: ATT, 6: PART }), size: (T, ns) => [nHeads / AG, ns, 1] });
+        else recs.push({ name: 'attn', pipe: pipes.attnp, bg: bg(pipes.attnp, { 0: pAttn, 1: STEP, 2: Q, 3: KC[l], 4: VC[l], 5: ATT }), size: (T) => [nHeads, Math.ceil(T / 16), 1] });
         if (decode) recs.push({ name: 'attn', pipe: pipes.combine, bg: bg(pipes.combine, { 0: pAttn, 1: STEP, 5: ATT, 6: PART }), size: (T, ns) => (ns > 1 ? [nHeads, 1, 1] : null) });
         recs.push(...(decode ? mvRecs('o', L.o, ATT, X, 'add') : mmRecs('o', L.o, ATT, X, 'add', dim)));
         recs.push(norm('rmsnorm', normAt(l, 1), X, XB));
         if (decode && fusedSwiglu(L)) {
-          const c = L.gate.chunks[0], p = pipes[`mv_${kn(c)}_swiglu`];
+          const c = L.gate.chunks[0], p = pipes[mvKey(c.kind, 'swiglu', mvCfg)];
           recs.push({ name: 'gate_up', pipe: p, bg: bg(p, { 0: pm(c, 0, 0), 1: c.buf, 5: L.up.chunks[0].buf, 2: XB, 3: H }), size: () => nwg(Math.ceil(c.rows / rpw)) });
         } else {
           recs.push(...(decode ? mvRecs('gate_up', L.gate, XB, GU, 'set') : mmRecs('gate_up', L.gate, XB, GU, 'set', 2 * hid)));
@@ -329,7 +343,7 @@ export async function createWebGPUBackend({
     const progDecode = program(true), progPrefill = program(false);
     P.flush();
     await queue.onSubmittedWorkDone();
-    const oom = await device.popErrorScope(), verr = await device.popErrorScope();
+    const verr = await device.popErrorScope(), oom = await device.popErrorScope(); // LIFO
     if (verr) throw new Error(`WebGPU validation error during setup: ${verr.message}`);
     if (oom) { const e = new RangeError(`WebGPU out of memory: ${oom.message}`); e.code = 'memory'; throw e; }
 
@@ -357,9 +371,9 @@ export async function createWebGPUBackend({
       const te = now();
       if (tokens) queue.writeBuffer(TOK, 0, Uint32Array.from(tokens));
       const decode = T === 1;
-      // decode: split the keys into tiles of hd/2 (one per workgroup), at most maxSplit splits per head
-      const tile = HD / 2, nk = pos0 + 1;
-      const chunk = decode ? tile * Math.ceil(nk / tile / Math.min(maxSplit, Math.ceil(nk / tile))) : 0x40000000;
+      // decode: split the keys into chunks of 64..ACH keys (one workgroup per head group and chunk)
+      const nk = pos0 + 1, splits = Math.max(1, Math.min(maxSplit, Math.ceil(nk / 64)));
+      const chunk = decode ? alignUp(Math.ceil(nk / splits), 64) : 0x40000000;
       const ns = decode ? Math.ceil(nk / chunk) : 1;
       queue.writeBuffer(STEP, 0, Uint32Array.of(pos0, T, ns, chunk));
       const enc = device.createCommandEncoder();
@@ -441,12 +455,12 @@ export async function createWebGPUBackend({
       kernels: {
         weights: [...kindsUsed].map((k) => WG.KIND_NAMES[k]),
         matvec: `f32 dequant, ${mvCfg.wg} threads, ${mvCfg.tpr} per row, workgroup-memory reduction`,
-        matmul: `f32 dequant, ${mmCfg.bm}x${mmCfg.bn}x${mmCfg.bk} tiles in workgroup memory`,
-        kv: 'f16 (packed)', attention: `online softmax; decode: split-K over up to ${maxSplit} workgroups per head`,
+        matmul: `dequant to ${mmCfg.f16 ? 'f16' : 'f32'} tiles of ${mmCfg.bm}x${mmCfg.bn}x${mmCfg.bk} in workgroup memory, f32 accumulation`,
+        kv: 'f16 (packed)', attention: `decode: ${AG} q heads per workgroup, split-K over up to ${maxSplit} chunks of <= ${ACH} keys; prefill: 16-query tiles, online softmax`,
         greedy: 'on-device argmax, speculative next step',
       },
       ctx, batch: tmax, weightBytes, kvBytes, activationBytes: actBytes, maxBindingBytes: maxChunk,
-      chunks: mats.reduce((a, M) => a + M.chunks.length, 0), bytesRead: up.bytesRead, timings,
+      chunks: mats.reduce((a, M) => a + M.chunks.length, 0), bytesRead: up.bytesRead, timings, tuning,
     };
     timings.totalMs = now() - t0;
     return {
@@ -584,6 +598,128 @@ export async function createWebGPUBackend({
     }
     function nwgL(n) { return n <= 65535 ? [n, 1, 1] : [65535, Math.ceil(n / 65535), 1]; }
 
+    // ------------------------------------------------------------ autotune
+    // Times candidate decode-matvec (threads per row, workgroup size) and prefill-matmul (tile shape,
+    // f16 tiles when 'shader-f16' exists) configs on a real gate and down matrix (mid layer: the
+    // file's dominant quant kinds), checks each against the default config's output, keeps the
+    // fastest. The choice is cached in localStorage per adapter, features, weight kinds and shape.
+    async function autotune() {
+      const fixedMv = mvOpt.wg != null || mvOpt.tpr != null, fixedMm = ['bm', 'bn', 'bk', 'f16'].some((k) => mmOpt[k] != null);
+      if (tune === false || (fixedMv && fixedMm)) return null;
+      const ai = adapter.info ?? {};
+      const key = `llm-wasm:gputune:v1:${[ai.vendor, ai.architecture, ai.device, ai.description].join('/')}:${features.join(',')}:${[...kindsUsed].sort()}:${dim}x${hid}`;
+      const okMv = (c) => c && Number.isInteger(c.wg) && Number.isInteger(c.tpr) && c.wg <= DL.maxComputeInvocationsPerWorkgroup && c.wg % c.tpr === 0 && (c.tpr & (c.tpr - 1)) === 0;
+      const okMm = (c) => c && [16, 32, 64, 128].includes(c.bm) && [16, 32, 64, 128].includes(c.bn) && [16, 32, 64].includes(c.bk) && (!c.f16 || features.includes('shader-f16')) && wgMem(c) <= DL.maxComputeWorkgroupStorageSize;
+      if (tune === 'cache') {
+        const c = readStore(key);
+        if (c && okMv(c.matvec) && okMm(c.matmul)) {
+          if (!fixedMv) mvCfg = c.matvec;
+          if (!fixedMm) mmCfg = c.matmul;
+          await Promise.all([mvPipes(mvCfg), mmPipes(mmCfg)]);
+          return { cached: true, matvec: mvCfg, matmul: mmCfg, date: c.date };
+        }
+      }
+      onProgress({ phase: 'tune', loaded: 0, total: 2 });
+      const L = layers[nLayers >> 1], test = [L.gate.chunks[0], L.down.chunks[0]];
+      const kinds = new Set(test.map((c) => c.kind));
+      const T = Math.min(tmax, 128), ymax = T * Math.max(hid, dim);
+      let seed = 0x2545f491;
+      const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 2 ** 32 - 0.5; };
+      queue.writeBuffer(XB, 0, Float32Array.from({ length: T * dim }, rnd));
+      queue.writeBuffer(H, 0, Float32Array.from({ length: T * hid }, rnd));
+      queue.writeBuffer(STEP, 0, Uint32Array.of(0, T, 1, 0));
+      const YT = buf(ymax * 4, B.STORAGE | B.COPY_SRC, 'tune-y'), RBT = buf(ymax * 4, B.MAP_READ | B.COPY_DST, 'tune-rb');
+      const PT = mkParams(16);
+      const pmv = test.map((c) => PT.slot([c.rows, c.cols, c.soff, 0, 0, 0, 0, 0]));
+      const pmm = test.map((c) => PT.slot([c.rows, c.cols, c.soff, 0, c.rows, 0, 0, 0]));
+      PT.flush();
+      const ts = features.includes('timestamp-query');
+      const tq = ts ? device.createQuerySet({ type: 'timestamp', count: 2 }) : null;
+      const TQR = ts ? buf(16, B.QUERY_RESOLVE | B.COPY_SRC, 'tune-ts') : null, TQB = ts ? buf(16, B.MAP_READ | B.COPY_DST, 'tune-ts-rb') : null;
+      // best of `reps` timed submissions of encode(pass) (GPU timestamps when available, else wall clock)
+      const measure = async (encode, reps = 4) => {
+        let best = Infinity;
+        for (let r = 0; r <= reps; r++) {
+          const enc = device.createCommandEncoder();
+          const pass = enc.beginComputePass(ts ? { timestampWrites: { querySet: tq, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined);
+          encode(pass);
+          pass.end();
+          if (ts) { enc.resolveQuerySet(tq, 0, 2, TQR, 0); enc.copyBufferToBuffer(TQR, 0, TQB, 0, 16); }
+          const t1 = now();
+          queue.submit([enc.finish()]);
+          let ms;
+          if (ts) {
+            await TQB.mapAsync(GPUMapMode.READ);
+            const v = new BigUint64Array(TQB.getMappedRange());
+            ms = Number(v[1] - v[0]) / 1e6;
+            TQB.unmap();
+          } else { await queue.onSubmittedWorkDone(); ms = now() - t1; }
+          if (r > 0 && ms > 0) best = Math.min(best, ms); // r = 0: warm-up
+        }
+        return best;
+      };
+      const readY = async (n) => {
+        const enc = device.createCommandEncoder();
+        enc.copyBufferToBuffer(YT, 0, RBT, 0, n * 4);
+        queue.submit([enc.finish()]);
+        await RBT.mapAsync(GPUMapMode.READ);
+        const y = new Float32Array(RBT.getMappedRange(0, n * 4).slice(0));
+        RBT.unmap();
+        return y;
+      };
+      const close = (y, ref, rel) => {
+        let mx = 0, d = 0;
+        for (let i = 0; i < ref.length; i++) { mx = Math.max(mx, Math.abs(ref[i])); d = Math.max(d, Math.abs(y[i] - ref[i])); }
+        return d <= rel * mx;
+      };
+      const run = async (cands, pipesFor, encodeOne, nOut, reps, rel) => {
+        await Promise.all(cands.map((c) => pipesFor(c).catch(() => null)));
+        const res = [];
+        let ref = null;
+        for (const c of cands) {
+          const r = { ...c };
+          try {
+            const enc1 = (pass) => test.forEach((m, i) => encodeOne(pass, c, m, i));
+            r.ms = await measure((pass) => { for (let k = 0; k < reps; k++) enc1(pass); });
+            // output check vs the first (default) candidate on the last test matrix
+            const y = await readY(nOut);
+            if (!ref) ref = y; else if (!close(y, ref, rel(c))) { r.ms = Infinity; r.error = 'output mismatch'; }
+          } catch (e) { r.ms = Infinity; r.error = String(e.message ?? e).slice(0, 120); }
+          res.push(r);
+        }
+        return res;
+      };
+      const tmv = (c, m, i) => bg(pipes[mvKey(m.kind, 'set', c)], { 0: pmv[i], 1: m.buf, 2: i ? H : XB, 3: YT });
+      const mvC = [mvCfg, { wg: 256, tpr: 32 }, { wg: 128, tpr: 32 }, { wg: 64, tpr: 64 }, { wg: 256, tpr: 128 }, { wg: 128, tpr: 16 }, { wg: 64, tpr: 16 }]
+        .filter((c, i, a) => okMv(c) && a.findIndex((x) => x.wg === c.wg && x.tpr === c.tpr) === i);
+      const mmC = [mmCfg, { bm: 64, bn: 64, bk: 32 }, { bm: 64, bn: 128, bk: 32 }, { bm: 128, bn: 64, bk: 32 }, { bm: 32, bn: 32, bk: 32 }, { bm: 64, bn: 32, bk: 32 },
+        ...(features.includes('shader-f16') ? [{ bm: 64, bn: 64, bk: 32, f16: true }, { bm: 64, bn: 64, bk: 64, f16: true }, { bm: 64, bn: 128, bk: 32, f16: true }] : [])]
+        .map((c) => ({ ...c, f16: !!c.f16 }))
+        .filter((c, i, a) => okMm(c) && a.findIndex((x) => mmKey(0, '', x) === mmKey(0, '', c)) === i);
+      const mvRes = fixedMv ? [] : await run(mvC, (c) => mvPipes(c, ['set'], kinds), (pass, c, m, i) => {
+        pass.setPipeline(pipes[mvKey(m.kind, 'set', c)]);
+        pass.setBindGroup(0, tmv(c, m, i));
+        pass.dispatchWorkgroups(...nwgL(Math.ceil(m.rows / (c.wg / c.tpr))));
+      }, test[1].rows, 32, () => 1e-4); // 32 reps: Chrome quantizes timestamps (~0.1 ms)
+      onProgress({ phase: 'tune', loaded: 1, total: 2 });
+      const mmRes = fixedMm ? [] : await run(mmC, (c) => mmPipes(c, ['set'], kinds), (pass, c, m, i) => {
+        const p = pipes[mmKey(m.kind, 'set', c)];
+        pass.setPipeline(p);
+        pass.setBindGroup(0, bg(p, { 0: pmm[i], 1: m.buf, 2: i ? H : XB, 3: YT, 4: STEP }));
+        pass.dispatchWorkgroups(Math.ceil(m.rows / c.bm), Math.ceil(T / c.bn), 1);
+      }, T * test[1].rows, 2, (c) => (c.f16 ? 3e-2 : 1e-4));
+      onProgress({ phase: 'tune', loaded: 2, total: 2 });
+      for (const b of [YT, RBT, PT.buf, TQR, TQB]) b?.destroy();
+      tq?.destroy();
+      const best = (rs) => rs.filter((r) => Number.isFinite(r.ms)).reduce((a, b) => (b.ms < a.ms ? b : a), { ms: Infinity });
+      const bmv = best(mvRes), bmm = best(mmRes);
+      if (Number.isFinite(bmv.ms)) mvCfg = { wg: bmv.wg, tpr: bmv.tpr };
+      if (Number.isFinite(bmm.ms)) mmCfg = { bm: bmm.bm, bn: bmm.bn, bk: bmm.bk, f16: bmm.f16 };
+      await Promise.all([mvPipes(mvCfg), mmPipes(mmCfg)]);
+      writeStore(key, { matvec: mvCfg, matmul: mmCfg, date: Date.now() });
+      return { cached: false, matvec: mvCfg, matmul: mmCfg, candidates: { matvec: mvRes, matmul: mmRes }, timer: ts ? 'timestamp-query' : 'wall clock' };
+    }
+
     // ------------------------------------------------------------ kernel self-test
     // Random GGUF rows of every weight type the model uses go through the real repack, matvec and
     // matmul pipelines; results must match a JS dot product over llama.cpp's dequantization.
@@ -620,7 +756,7 @@ export async function createWebGPUBackend({
             pass.dispatchWorkgroups(Math.ceil((w.nq + w.ns) / 256));
           }
           const c = { rows, cols, soff: qb / 4, row0: 0 };
-          const p1 = pipes[`mv_${n}_set`], p2 = pipes[`mm_${n}_set`];
+          const p1 = pipes[mvKey(kind, 'set', mvCfg)], p2 = pipes[mmKey(kind, 'set', mmCfg)];
           pass.setPipeline(p1);
           pass.setBindGroup(0, bg(p1, { 0: LP.slot([rows, cols, c.soff, 0, 0, 0, 0, 0]), 1: W, 2: XT, 3: Y1 }));
           pass.dispatchWorkgroups(Math.ceil(rows / (mvCfg.wg / mvCfg.tpr)));
