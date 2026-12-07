@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — comparison harness (wllama side)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
+  pre { background: #f6f6f6; padding: .75rem; white-space: pre-wrap; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>wllama — comparison harness</h1>
+<p>wllama (llama.cpp compiled to wasm, <code>@wllama/wllama</code> from <code>node_modules</code>, multi-thread build when
+<code>crossOriginIsolated</code>), driven by <code>npm run bench:compare</code> / <code>npm run bench:lifecycle</code> with the
+same page API as <a href="compare-llmwasm.html">compare-llmwasm.html</a>. CPU only (<code>n_gpu_layers: 0</code>),
+greedy (<code>temperature 0, top_k 1</code>), raw prompt (no chat template), <code>cache_prompt: false</code>,
+EOS ignored, one sequence (<code>n_parallel: 1</code>).</p>
+<input type="file" id="file" accept=".gguf"> <button id="run">Run</button>
+<pre id="log"></pre>
+<script type="module">
+import { Wllama } from '../node_modules/@wllama/wllama/esm/index.js';
+import { installHarness, log } from './compare-common.js';
+
+const WASM = new URL('../node_modules/@wllama/wllama/esm/wasm/wllama.wasm', import.meta.url).href;
+const quiet = { debug: () => {}, log: () => {}, warn: (...a) => console.warn('[wllama]', ...a), error: (...a) => console.error('[wllama]', ...a) };
+let wllama = null, loadParams = null;
+
+installHarness({
+  name: 'wllama',
+  version: Wllama.getLibllamaVersion(),
+  // o: {threads: number|'auto', ctx}
+  async load(source, o = {}) {
+    if (wllama) throw new Error('already loaded');
+    wllama = new Wllama({ default: WASM }, { logger: quiet, suppressNativeLog: !o.verbose });
+    loadParams = {
+      n_ctx: o.ctx ?? 4096, n_gpu_layers: 0, n_parallel: 1, seed: 1,
+      ...(o.threads === 'auto' || o.threads == null ? {} : { n_threads: o.threads }),
+    };
+    if (typeof source === 'string') await wllama.loadModelFromUrl(source, { ...loadParams, useCache: true });
+    else await wllama.loadModel([source], loadParams);
+    return {};
+  },
+  async generate(prompt, { maxTokens, chat }, onToken) {
+    let last = null;
+    const req = {
+      max_tokens: maxTokens, n_predict: maxTokens, temperature: 0, temp: 0, top_k: 1, top_p: 1, min_p: 0,
+      ignore_eos: !chat, cache_prompt: false, return_tokens: true, stream: true, seed: 1,
+      onData: (chunk) => {
+        last = chunk;
+        const piece = chunk.choices?.[0]?.text ?? chunk.choices?.[0]?.delta?.content ?? '';
+        const toks = chunk.tokens ?? chunk.choices?.[0]?.tokens;
+        if (Array.isArray(toks) && toks.length) toks.forEach((id, i) => onToken(i === 0 ? piece : '', id));
+        else if (piece || chunk.choices?.[0]?.finish_reason == null) onToken(piece, null);
+      },
+    };
+    if (chat) await wllama.createChatCompletion({ messages: [{ role: 'user', content: prompt }], ...req });
+    else await wllama.createCompletion({ prompt, ...req });
+    const t = last?.timings ?? {};
+    window.__wllamaLastChunk = last;
+    return {
+      prefillTokS: t.prompt_per_second, decodeTokS: t.predicted_per_second, promptTokens: t.prompt_n, cachedTokens: t.cache_n,
+      genTokens: t.predicted_n, raw: t,
+    };
+  },
+  async unload() { await wllama?.exit(); wllama = null; },
+  info() {
+    if (!wllama) return null;
+    const c = wllama.getLoadedContextInfo();
+    return {
+      libllama: Wllama.getLibllamaVersion(), multithread: wllama.isMultithread(), threads: wllama.getNumThreads(),
+      n_ctx: c.n_ctx, n_batch: c.n_batch, n_ubatch: c.n_ubatch, loadParams,
+    };
+  },
+});
+
+document.getElementById('run').onclick = async () => {
+  try {
+    const { DEFAULT_PROMPT } = await import('../src/js/bench-e2e.js');
+    await window.benchLoad({ source: 'file', threads: 'auto' });
+    log(JSON.stringify(window.benchInfo()));
+    const r = await window.benchRun({ prompt: DEFAULT_PROMPT, maxTokens: 128 });
+    log(JSON.stringify(r.text));
+    await window.benchUnload();
+  } catch (e) { log('ERROR ' + (e.stack || e)); }
+};
+</script>
+</body>
+</html>

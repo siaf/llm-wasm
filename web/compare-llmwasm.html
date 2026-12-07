@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — comparison harness (llm.wasm side)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
+  pre { background: #f6f6f6; padding: .75rem; white-space: pre-wrap; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>llm.wasm — comparison harness</h1>
+<p>Driven by <code>npm run bench:compare</code> / <code>npm run bench:lifecycle</code> (same API as
+<a href="compare-wllama.html">compare-wllama.html</a>). Manual use: pick a <code>.gguf</code>, then Run
+(128-token prompt, 128 greedy tokens, auto threads).</p>
+<input type="file" id="file" accept=".gguf"> <button id="run">Run</button>
+<pre id="log"></pre>
+<script type="module">
+import { createEngine } from '../src/js/engine.js';
+import { installHarness, log } from './compare-common.js';
+
+let engine = null;
+installHarness({
+  name: 'llm.wasm',
+  version: 'workspace',
+  // o: {threads: number|'auto', ctx}
+  async load(source, o = {}) {
+    if (engine) throw new Error('already loaded');
+    const phases = {};
+    engine = await createEngine({
+      model: source, threads: o.threads ?? 'auto', ctx: o.ctx,
+      onProgress: (p) => { phases[p.phase] ??= p.elapsedMs; },
+    });
+    return { phaseStartMs: phases };
+  },
+  async generate(prompt, { maxTokens, chat }, onToken) {
+    engine.reset();
+    let stats = null;
+    const input = chat ? [{ role: 'user', content: prompt }] : prompt;
+    for await (const ev of engine.generate(input, { raw: !chat, temperature: 0, maxTokens, ignoreEos: !chat, enableThinking: false })) {
+      if (ev.type === 'token') { if (ev.id >= 0) onToken(ev.text, ev.id); } else stats = ev.stats;
+    }
+    return { ...stats, raw: stats };
+  },
+  async unload() { await engine?.dispose(); engine = null; },
+  info() {
+    if (!engine) return null;
+    const i = engine.info;
+    return {
+      build: i.build, variant: i.variant, threads: i.threads, prefillThreads: i.prefillThreads, poolSize: i.poolSize, ctx: i.ctx, batch: i.batch,
+      memoryBytes: i.memoryBytes, weightBytes: i.weightBytes, kvBytes: i.kvBytes, scratchBytes: i.scratchBytes, wasmBytes: i.wasmBytes,
+      timings: i.timings, tuning: i.tuning, wasmMemoryBytes: engine.raw.rt?.memory?.buffer?.byteLength ?? null,
+    };
+  },
+});
+
+document.getElementById('run').onclick = async () => {
+  try {
+    const { DEFAULT_PROMPT } = await import('../src/js/bench-e2e.js');
+    await window.benchLoad({ source: 'file', threads: 'auto' });
+    log(JSON.stringify(window.benchInfo()));
+    const r = await window.benchRun({ prompt: DEFAULT_PROMPT, maxTokens: 128 });
+    log(JSON.stringify(r.text));
+    await window.benchUnload();
+  } catch (e) { log('ERROR ' + (e.stack || e)); }
+};
+</script>
+</body>
+</html>

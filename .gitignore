@@ -4,6 +4,14 @@ models/
 dist/
 
 tools/
-test-results/
+test-results/*
+!results/compare-*.json
+!results/compare-*.md
+!results/lifecycle-*.json
+!results/lifecycle-*.md
 playwright-report/
-results/
+results/*
+!results/compare-*.json
+!results/compare-*.md
+!results/lifecycle-*.json
+!results/lifecycle-*.md

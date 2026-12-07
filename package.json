@@ -9,11 +9,14 @@
     "bench": "node scripts/build.mjs && node scripts/bench.mjs",
     "bench:node": "node scripts/build.mjs && node scripts/bench-node.mjs",
     "bench:e2e": "node scripts/build.mjs && node scripts/bench-e2e.mjs",
-    "pack": "node scripts/pack.mjs"
+    "pack": "node scripts/pack.mjs",
+    "bench:compare": "node scripts/build.mjs && node scripts/compare.mjs",
+    "bench:lifecycle": "node scripts/build.mjs && node scripts/lifecycle.mjs"
   },
   "license": "MIT",
   "devDependencies": {
     "@huggingface/transformers": "^4.3.2",
+    "@wllama/wllama": "^4.0.0",
     "playwright": "^1.66.0-alpha-2026-11-29",
     "wabt": "^1.0.39"
   },
