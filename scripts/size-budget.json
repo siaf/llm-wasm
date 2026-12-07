@@ -1,0 +1,5 @@
+{
+  "note": "bytes; raw for wasm, brotli for runtime (a + JS). Update with: npm run size -- --update-budget",
+  "wasmRaw": 12800,
+  "runtimeBrotli": 20224
+}
