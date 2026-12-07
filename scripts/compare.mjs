@@ -1,7 +1,7 @@
 // M3: apples-to-apples engine comparison on the same GGUF file(s).
 //
 //   npm run bench:compare -- [--models models/Qwen3-0.6B-Q8_0.gguf,...] [--threads 1,4,8,auto] [--runs 3]
-//     [--engines llmwasm,wllama,llamacpp,llmasm] [--gen 128] [--ctx 4096] [--prompt-file bench/prompts/prompt-128.txt]
+//     [--engines llmwasm,wllama,llamacpp,llmasm,llamacppwsl] [--gen 128] [--ctx 4096] [--prompt-file bench/prompts/prompt-128.txt]
 //     [--compare-tokens 64] [--bench-reps 3] [--idle 0.1] [--out results/compare-<date>.json] [--headed]
 //
 // Every engine gets the same raw prompt (no chat template, no BOS: Qwen3 does not add one), greedy
@@ -14,7 +14,7 @@ import { dirname, join, basename } from 'node:path';
 import { root, parseArgs, list, stats, sleep, startServer, resolveModel, machineInfo, fmt, fmtStat, today, waitForIdle } from './lib/common.mjs';
 import { createBrowserEngine } from './lib/engines/browser.mjs';
 import { createLlamaCpp } from './lib/engines/llamacpp.mjs';
-import { createLlmAsm } from './lib/engines/llmasm.mjs';
+import { createLlmAsm, createLlamaCppWsl } from './lib/engines/llmasm.mjs';
 import { openSource, readHeader } from '../src/js/model.js';
 import { Tokenizer } from '../src/js/tokenizer.js';
 
@@ -43,6 +43,7 @@ const factories = {
   wllama: () => createBrowserEngine('wllama', { origin: server.origin, headed: opts.headed, onLog: (s) => a.verbose && log('    ' + s) }),
   llamacpp: () => createLlamaCpp(),
   llmasm: () => createLlmAsm(),
+  llamacppwsl: () => createLlamaCppWsl(), // llama-bench inside WSL2: the VM overhead reference for llm.asm
 };
 const engines = [];
 const probes = {};

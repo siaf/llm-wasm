@@ -140,3 +140,47 @@ export function createLlmAsm() {
     info: () => ({ ...meta, models: MODELS }),
   };
 }
+
+/**
+ * Native llama.cpp INSIDE WSL2 (Linux release build, same b13041 commit; GCC instead of the Windows
+ * build's Clang), llama-bench only: quantifies the VM overhead the llm.asm numbers carry.
+ * Model: ~/models/<file>.gguf (copied from Windows on first use).
+ */
+export function createLlamaCppWsl({ dir = process.env.LLAMACPP_WSL_DIR || '/root/llama.cpp/llama-b13041' } = {}) {
+  let version = null, backend = null;
+  async function ensureGguf(model) {
+    const target = `${MODELS}/${basename(model)}`;
+    if (wslSh(`test -s '${target}' && echo ok`).stdout.trim() === 'ok') return target;
+    const r = await wslShAsync(`mkdir -p '${MODELS}' && cp '${winToWsl(model)}' '${target}'`);
+    if (r.code !== 0) throw new Error(`copy to WSL failed: ${r.stderr}`);
+    return target;
+  }
+  return {
+    name: 'llamacppwsl', label: 'llama.cpp (native CPU, WSL2)', kind: 'native',
+    async probe() {
+      if (process.platform !== 'win32' || !wslDistros()?.includes(DISTRO)) return { available: false, reason: 'needs WSL2' };
+      const r = wslSh(`cd '${dir}' && ./llama-cli --version 2>&1 | tail -2 && ./llama-bench --help 2>&1 | grep 'loaded CPU backend'`);
+      if (r.status !== 0) return { available: false, reason: `llama.cpp Linux build not found in ${dir} (set LLAMACPP_WSL_DIR)` };
+      version = `${(/version:\s*(.+)/.exec(r.stdout)?.[1] ?? '').trim()} ${(/built with (.+)/.exec(r.stdout)?.[1] ?? '').trim()}`.trim();
+      backend = /([\w-]+\.so)/.exec(r.stdout)?.[1] ?? null;
+      return { available: true, version: `${version}, WSL2`, backend };
+    },
+    sizes: () => null,
+    async bench({ model, threads, gen, benchReps = 3, nPrompt = 128 }) {
+      const gguf = await ensureGguf(model);
+      const t = threads === 'auto' ? '' : `-t ${threads | 0}`;
+      const r = await wslShAsync(`cd '${dir}' && ./llama-bench -m '${gguf}' -p ${nPrompt | 0} -n ${gen | 0} ${t} -r ${benchReps | 0} -o json`);
+      try {
+        const rows = JSON.parse(r.stdout.slice(r.stdout.indexOf('[')));
+        const pp = rows.find((x) => x.n_prompt > 0 && x.n_gen === 0), tg = rows.find((x) => x.n_gen > 0 && x.n_prompt === 0);
+        return {
+          engine: 'llamacppwsl', prefillTokS: pp.avg_ts, decodeTokS: tg.avg_ts, threadsUsed: pp.n_threads,
+          bench: { pp: { avg: pp.avg_ts, samples: pp.samples_ts }, tg: { avg: tg.avg_ts, samples: tg.samples_ts }, reps: benchReps, backend },
+        };
+      } catch (e) {
+        return { engine: 'llamacppwsl', error: `llama-bench (WSL) output not parsed: ${e.message}\n${r.stderr.slice(-1500)}` };
+      }
+    },
+    info: () => ({ dir, version, backend }),
+  };
+}
