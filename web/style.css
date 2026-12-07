@@ -385,6 +385,17 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 .result:empty { display: none; }
 .result { color: var(--danger); }
 #pk-search { margin-top: .25rem; }
+.pk-filters { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .6rem 0 0; font-size: .875rem; }
+.check { display: inline-flex; align-items: center; gap: .4rem; cursor: pointer; min-height: 32px; }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+.repo-summary { width: 100%; font-size: .8rem; color: var(--fg-muted); padding-left: 1.1rem; }
+.repo-summary.bad { color: var(--danger); }
+.repo.unsupported .repo-id { color: var(--fg-muted); }
+.repo-btn:disabled { cursor: default; }
+.repo-btn:disabled .chev { visibility: hidden; }
+.repo-btn:disabled:hover { background: none; }
+#pk-hf-status .link-btn { font-size: inherit; }
+@media (pointer: coarse) { .check { min-height: 40px; } }
 @media (max-width: 640px) {
   .sheet.wide { width: 100vw; max-width: 100vw; }
   .model-row { flex-wrap: wrap; }

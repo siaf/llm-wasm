@@ -3,7 +3,7 @@
 // Every file is checked for compatibility (GGUF header) before it can be started.
 import {
   CATALOG, hfFileUrl, fileName, sourceLabel, quickVerdict, checkModel, estimateMemory, slimCfg,
-  fetchLocalModels, searchHF, listHFFiles, fmtSize,
+  fetchLocalModels, searchHF, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, fmtParams,
 } from './models.js';
 
 const COMPAT_KEY = 'llmwasm.compat.v1';
@@ -190,68 +190,147 @@ export function createPicker(ui) {
     }));
   }
 
-  // Hugging Face search
+  // Hugging Face search. Everything is pre-filtered from search metadata (architecture, parameter
+  // count) and file names/sizes; only plausible files get their header Range-read to confirm.
   let searchSeq = 0;
+  let search = null; // { items: [{ r, v, files: [{ f, v }] | null, error }] }
+  const filters = () => ({ supported: $('pk-f-supported').checked, fits: $('pk-f-fits').checked });
+
   async function runSearch(q) {
     const seq = ++searchSeq;
     const status = $('pk-hf-status'), out = $('pk-hf-results');
     status.textContent = 'Searching Hugging Face…';
     out.replaceChildren();
+    search = null;
+    const signal = ac.signal;
     let repos;
-    try { repos = await searchHF(q, { signal: ac.signal }); } catch (e) {
+    try { repos = await searchHF(q, { signal }); } catch (e) {
       if (seq !== searchSeq || e.name === 'AbortError') return;
       status.textContent = `Couldn't reach Hugging Face (${navigator.onLine === false ? 'you are offline' : e.message || 'network error'}). Local models and the URL option still work.`;
       return;
     }
     if (seq !== searchSeq) return;
-    status.textContent = repos.length ? `${repos.length} GGUF repositories, most downloaded first. Open one to see its files.` : 'No GGUF repositories found.';
-    out.replaceChildren(...repos.map(repoItem));
+    const items = repos.map((r) => ({ r, v: repoVerdict(r), files: null, error: null }));
+    const todo = items.filter((it) => it.v.ok !== false);
+    status.textContent = `Looking at the files of ${todo.length} repositories…`;
+    // file lists are small JSON documents; fetch a few at a time
+    let next = 0;
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      while (next < todo.length && !signal.aborted) {
+        const it = todo[next++];
+        try { it.files = (await listHFFiles(it.r.id, { signal })).map((f) => ({ f, v: fileVerdict(f) })); } catch (e) { it.error = e.message || String(e); }
+      }
+    }));
+    if (seq !== searchSeq || signal.aborted) return;
+    search = { items };
+    renderSearch({ autoOpen: true });
   }
 
-  function repoItem(r) {
-    const li = el('li', { class: 'repo' });
-    const files = el('ul', { class: 'model-list files', hidden: true });
+  /** Per-file state, folding in header-check results we already have. */
+  function fileState(x) {
+    if (x.v.ok === false) return { kind: 'bad', reason: x.v.reason };
+    const hit = compatCache.get(compatKey(x.f.url, x.f.size));
+    if (hit && !hit.ok) return { kind: 'bad', reason: hit.reason };
+    const large = hit?.cfg ? !fitsBudget(hit.cfg) : x.v.large;
+    return { kind: large ? 'large' : 'ok', checked: !!hit };
+  }
+
+  function repoState(it) {
+    if (it.v.ok === false) return { kind: 'bad', reason: it.v.reason };
+    if (it.error) return { kind: 'bad', reason: `Couldn't list files (${it.error}).` };
+    const st = (it.files || []).map(fileState);
+    const ok = st.filter((s) => s.kind === 'ok').length, large = st.filter((s) => s.kind === 'large').length;
+    if (ok) return { kind: 'ok', ok, large };
+    if (large) return { kind: 'large', ok, large, reason: 'Its compatible files need more than the ~2 GB memory budget.' };
+    return { kind: 'bad', reason: it.files?.length ? 'No Q8_0 Qwen3 files (other quantizations aren\'t supported yet).' : 'No .gguf files.' };
+  }
+
+  function renderSearch({ autoOpen = false } = {}) {
+    if (!search) return;
+    const { supported, fits } = filters();
+    const shown = [], hidden = { bad: 0, large: 0 };
+    for (const it of search.items) {
+      it.state = repoState(it);
+      const hide = (supported && it.state.kind === 'bad') || (fits && it.state.kind === 'large');
+      if (hide) hidden[it.state.kind]++; else shown.push(it);
+    }
+    const status = $('pk-hf-status');
+    status.replaceChildren(shown.length
+      ? `${shown.length} ${shown.length === 1 ? 'repository' : 'repositories'}${supported ? ' with files that run here' : ''}, trusted publishers first.`
+      : 'No repositories with files that run here.');
+    const reveal = (n, label, id) => {
+      if (!n) return;
+      const b = el('button', { type: 'button', class: 'link-btn', text: `Show ${n} ${label}` });
+      b.addEventListener('click', () => { $(id).checked = false; renderSearch(); });
+      status.append(' ', b);
+    };
+    if (supported) reveal(hidden.bad, 'unsupported', 'pk-f-supported');
+    if (fits) reveal(hidden.large, 'too large', 'pk-f-fits');
+    const open = new Set([...$('pk-hf-results').querySelectorAll('.repo-btn[aria-expanded=true]')].map((b) => b.dataset.id));
+    $('pk-hf-results').replaceChildren(...shown.map((it) => repoItem(it, open.has(it.r.id))));
+    if (autoOpen) $('pk-hf-results').querySelector('.repo-btn:not([disabled])')?.click(); // show the best match's files
+  }
+
+  function repoItem(it, wasOpen) {
+    const { r, state } = it;
+    const { supported, fits } = filters();
+    const li = el('li', { class: 'repo' + (state.kind === 'bad' ? ' unsupported' : '') });
     const filesId = 'pk-files-' + r.id.replace(/\W/g, '-');
-    files.id = filesId;
-    const hint = r.tags.includes('qwen3') ? el('span', { class: 'tag', text: 'qwen3' }) : null;
+    const files = el('ul', { class: 'model-list files', id: filesId, hidden: true });
+    const trust = trustOf(r.id);
+    const sizes = (it.files || []).filter((x) => fileState(x).kind !== 'bad').map((x) => x.f.size);
+    const summary = state.kind === 'bad' ? state.reason
+      : `${state.ok + (fits ? 0 : state.large)} compatible file${state.ok + (fits ? 0 : state.large) === 1 ? '' : 's'}`
+        + (sizes.length ? ` · ${fmtSize(Math.min(...sizes))}${sizes.length > 1 ? ` – ${fmtSize(Math.max(...sizes))}` : ''}` : '')
+        + (state.kind === 'large' ? ` · ${state.reason}` : '');
     const btn = el('button', { type: 'button', class: 'repo-btn', 'aria-expanded': 'false', 'aria-controls': filesId },
-      el('span', { class: 'chev', 'aria-hidden': 'true' }), el('span', { class: 'repo-id', text: r.id }), hint,
-      el('span', { class: 'repo-stats', text: `${compact(r.downloads)} downloads · ${compact(r.likes)} likes` }));
-    let loaded = false;
-    btn.addEventListener('click', async () => {
+      el('span', { class: 'chev', 'aria-hidden': 'true' }), el('span', { class: 'repo-id', text: r.id }),
+      trust ? el('span', { class: 'badge current', text: trust === 'Official' ? 'Official' : 'Trusted' }) : null,
+      r.arch ? el('span', { class: 'tag', text: r.arch }) : null,
+      r.params ? el('span', { class: 'tag', text: fmtParams(r.params) }) : null,
+      el('span', { class: 'repo-stats', text: `${compact(r.downloads)} downloads · ${compact(r.likes)} likes` }),
+      el('span', { class: 'repo-summary' + (state.kind === 'bad' ? ' bad' : ''), text: summary }));
+    btn.dataset.id = r.id;
+    if (!it.files?.length) { btn.disabled = true; btn.removeAttribute('aria-expanded'); }
+    btn.addEventListener('click', () => {
       const open = btn.getAttribute('aria-expanded') !== 'true';
       btn.setAttribute('aria-expanded', String(open));
       files.hidden = !open;
-      if (!open || loaded) return;
-      loaded = true;
-      files.replaceChildren(el('li', { class: 'hint', text: 'Loading files…' }));
-      let list;
-      try { list = await listHFFiles(r.id, { signal: ac.signal }); } catch (e) {
-        loaded = false;
-        files.replaceChildren(el('li', { class: 'hint', text: `Couldn't list files (${e.message || e}).` }));
-        return;
-      }
-      if (!list.length) { files.replaceChildren(el('li', { class: 'hint', text: 'No .gguf files in this repository.' })); return; }
-      // likely-compatible files first (unsupported quantizations are recognised by name)
-      const rank = (f) => (quickVerdict(f.name).ok === false ? 1 : 0);
-      files.replaceChildren(...list.sort((a, b) => rank(a) - rank(b) || a.size - b.size).map((f) => fileRow(r.id, f)));
+      if (open && !files.childElementCount) fillFiles();
     });
+    function fillFiles() {
+      const sorted = it.files.map((x) => ({ ...x, s: fileState(x) }))
+        .sort((a, b) => (a.s.kind === 'bad') - (b.s.kind === 'bad') || a.f.size - b.f.size);
+      const visible = sorted.filter((x) => !(supported && x.s.kind === 'bad') && !(fits && x.s.kind === 'large'));
+      const rows = visible.map((x) => fileRow(x));
+      const nHidden = sorted.length - visible.length;
+      if (nHidden) rows.push(el('li', { class: 'hint', text: `${nHidden} other file${nHidden === 1 ? '' : 's'} hidden (${[supported && 'unsupported', fits && 'too large'].filter(Boolean).join(' or ')}).` }));
+      files.replaceChildren(...rows);
+    }
     li.append(btn, files);
+    if (wasOpen && it.files?.length) { btn.setAttribute('aria-expanded', 'true'); files.hidden = false; fillFiles(); }
     return li;
   }
 
-  function fileRow(repo, f) {
+  function fileRow({ f, v }) {
     const key = compatKey(f.url, f.size);
-    const quick = quickVerdict(f.name);
-    let st = quick.ok === false ? quick : compatCache.get(key) || { checking: true };
+    let st = v.ok === false ? v : compatCache.get(key) || { checking: true };
     const title = f.name.replace(/\.gguf$/i, '');
     const btn = actionButton('Select', () => choose({ kind: 'url', url: f.url, name: title, size: f.size, cfg: st.cfg }, true), { describedBy: title });
     const meta = (cfg) => [fmtSize(f.size), ramText(cfg)].filter(Boolean).join(' · ');
-    const li = row({ title, tag: quick.quant, meta: [meta(st.cfg)], status: st, actions: [btn] });
+    const li = row({ title, tag: v.quant, meta: [meta(st.cfg)], status: st, actions: [btn] });
+    const settle = (r) => {
+      applyStatus(li, r, { button: btn, metaFor: meta });
+      if (r.ok && r.cfg && !fitsBudget(r.cfg)) {
+        li._note.textContent = `Needs ~${ui.fmtBytes(estimateMemory(r.cfg).bytes)}, more than the ~2 GB memory budget; it may fail to load.`;
+        li._note.hidden = false;
+      }
+      // a candidate that failed its header check: re-render so filters and counts account for it
+      if (!r.ok && search) renderSearch();
+    };
     applyStatus(li, st, { button: btn });
-    if (st.checking) {
-      check(key, f.url, { size: f.size }).then((r) => { if (r) { st = r; applyStatus(li, r, { button: btn, metaFor: meta }); } });
-    }
+    if (st.checking) check(key, f.url, { size: f.size }).then((r) => { if (r) { st = r; settle(r); } });
+    else if (st.ok) settle(st);
     return li;
   }
 
@@ -286,6 +365,7 @@ export function createPicker(ui) {
   }
 
   $('pk-search').addEventListener('submit', (e) => { e.preventDefault(); const q = $('pk-q').value.trim(); if (q) runSearch(q); });
+  for (const id of ['pk-f-supported', 'pk-f-fits']) $(id).addEventListener('change', () => renderSearch());
   $('pk-url-form').addEventListener('submit', (e) => { e.preventDefault(); useUrl($('pk-url').value.trim()); });
   $('pk-file').addEventListener('change', (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) useFile(f); });
 

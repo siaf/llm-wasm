@@ -2,7 +2,7 @@
 // Hugging Face search, and GGUF compatibility checks that read only the file header (HTTP Range
 // requests / Blob.slice). No DOM here (unit-tested in Node).
 import { parseGGUFHeader, NeedMoreDataError, qwen3Config } from '../src/js/gguf.js';
-import { planMemory, chooseCtx, HARD_LIMIT } from '../src/js/model.js';
+import { planMemory, chooseCtx, HARD_LIMIT, SOFT_LIMIT } from '../src/js/model.js';
 
 export const HF = 'https://huggingface.co';
 const MB = 1e6;
@@ -50,6 +50,7 @@ export function quantFromName(name) {
  */
 export function quickVerdict(name) {
   if (/mmproj/i.test(name)) return { ok: false, reason: 'Vision projector file, not a language model.' };
+  if (/imatrix/i.test(name)) return { ok: false, reason: 'Importance-matrix data, not a model.' };
   if (/-\d{5}-of-\d{5}\.gguf$/i.test(name)) return { ok: false, reason: 'Split GGUF files aren\'t supported.' };
   const q = quantFromName(name);
   if (q && q !== 'Q8_0') return { ok: false, reason: `${q} isn't supported yet (this engine runs Q8_0 weights).`, quant: q };
@@ -209,13 +210,49 @@ export async function fetchLocalModels({ fetch = globalThis.fetch, signal } = {}
 }
 
 /** Hugging Face model search (GGUF repos, most downloaded first). */
-export async function searchHF(query, { fetch = globalThis.fetch, signal, limit = 20 } = {}) {
-  const url = `${HF}/api/models?search=${encodeURIComponent(query)}&filter=gguf&sort=downloads&direction=-1&limit=${limit}`;
+export async function searchHF(query, { fetch = globalThis.fetch, signal, limit = 30 } = {}) {
+  // expand[]=gguf adds the architecture and parameter count of each repo's GGUF files
+  const expand = ['gguf', 'downloads', 'likes', 'tags'].map((e) => `&expand[]=${e}`).join('');
+  const url = `${HF}/api/models?search=${encodeURIComponent(query)}&filter=gguf&sort=downloads&direction=-1&limit=${limit}${expand}`;
   const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const list = await res.json();
-  return list.filter((m) => isRepoId(m.id)).map((m) => ({ id: m.id, downloads: m.downloads ?? 0, likes: m.likes ?? 0, tags: m.tags || [] }));
+  return rankRepos(list.filter((m) => isRepoId(m.id)).map((m) => ({
+    id: m.id, downloads: m.downloads ?? 0, likes: m.likes ?? 0, tags: m.tags || [],
+    arch: m.gguf?.architecture ?? null, params: m.gguf?.total ?? null,
+  })));
 }
+
+/** Publishers whose GGUFs are official or widely trusted; shown first. */
+export const TRUSTED = { Qwen: 'Official', 'ggml-org': 'ggml-org', unsloth: 'unsloth' };
+export const trustOf = (id) => TRUSTED[id.split('/')[0]] || null;
+export const rankRepos = (repos) => repos.map((r, i) => ({ r, i }))
+  .sort((a, b) => (trustOf(b.r.id) ? 1 : 0) - (trustOf(a.r.id) ? 1 : 0) || a.i - b.i).map(({ r }) => r);
+
+/** "Fits in memory" for now: the engine's memory plan stays under its 2 GiB soft limit. */
+export const MEMORY_BUDGET = SOFT_LIMIT;
+export const fitsBudget = (cfg) => estimateMemory(cfg).bytes <= MEMORY_BUDGET;
+
+/**
+ * Repo-level verdict from search metadata (no downloads): { ok: false, reason } when the GGUF
+ * architecture isn't qwen3 or it can't fit in wasm memory, else { ok: null, large } (large =
+ * probably over the memory budget at Q8_0).
+ */
+export function repoVerdict(r) {
+  if (r.arch && r.arch !== 'qwen3') return { ok: false, reason: `${r.arch} architecture isn't supported (this engine runs qwen3).` };
+  const q8 = r.params ? r.params * 34 / 32 : 0; // Q8_0: 34 bytes per 32 weights
+  if (q8 > HARD_LIMIT) return { ok: false, reason: `Too large: ${fmtParams(r.params)} parameters need ~${fmtSize(q8)} at Q8_0 (browser limit 4 GiB).` };
+  return { ok: null, large: q8 > MEMORY_BUDGET };
+}
+
+/** File-level verdict from name and size: unusable files, or a candidate to confirm via its header. */
+export function fileVerdict(f) {
+  const v = quickVerdict(f.name);
+  if (v.ok === false) return v;
+  return { ok: null, quant: v.quant, large: f.size > MEMORY_BUDGET };
+}
+
+export const fmtParams = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : Math.round(n / 1e6) + 'M');
 
 /** .gguf files of a Hugging Face repo: [{ name, size, url }]. */
 export async function listHFFiles(repo, { fetch = globalThis.fetch, signal } = {}) {

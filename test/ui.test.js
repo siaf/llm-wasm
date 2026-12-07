@@ -323,17 +323,37 @@ test('screenshots: dark desktop and 375 px mobile', { timeout: 90000 }, async (t
 // ------------------------------------------------------------------ model picker
 const QWEN = join(root, 'models', 'Qwen3-0.6B-Q8_0.gguf');
 const LLAMA_HEADER = Buffer.from(ggufBytes({ 'general.architecture': 'llama', 'general.name': 'Llama test' }));
-const HF_SEARCH = [
-  { id: 'Qwen/Qwen3-0.6B-GGUF', downloads: 123456, likes: 789, tags: ['gguf', 'qwen3'] },
-  { id: 'meta-llama/Llama-Test-GGUF', downloads: 4567, likes: 12, tags: ['gguf', 'llama'] },
+const HF_SEARCH = [ // most downloaded first, like the real API
+  { id: 'random/Qwen3-0.6B-GGUF', downloads: 900000, likes: 50, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 751632384 } },
+  { id: 'someone/Qwen3.8-27B-GGUF', downloads: 800000, likes: 900, tags: ['gguf'], gguf: { architecture: 'qwen35', total: 27320697856 } },
+  { id: 'community/Qwen3-1.7B-GGUF', downloads: 500000, likes: 40, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 2031739904 } },
+  { id: 'big/Qwen3-8B-GGUF', downloads: 400000, likes: 30, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 8190735360 } },
+  { id: 'mid/Qwen3-4B-GGUF', downloads: 300000, likes: 20, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 4022468096 } },
+  { id: 'Qwen/Qwen3-0.6B-GGUF', downloads: 123456, likes: 789, tags: ['gguf', 'qwen3'], gguf: { architecture: 'qwen3', total: 751632384 } },
+  { id: 'meta-llama/Llama-Test-GGUF', downloads: 4567, likes: 12, tags: ['gguf'], gguf: { architecture: 'llama', total: 1235814400 } },
+  { id: 'mystery/Some-GGUF', downloads: 100, likes: 1, tags: ['gguf'] }, // no gguf metadata: needs a header peek
 ];
 const HF_TREES = {
+  'random/Qwen3-0.6B-GGUF': [
+    { type: 'file', path: 'Qwen3-0.6B-Q4_K_M.gguf', size: 396705472 },
+    { type: 'file', path: 'Qwen3-0.6B-UD-IQ4_XS.gguf', size: 367804096 },
+    { type: 'file', path: 'mmproj-F16.gguf', size: 120000000 },
+    { type: 'file', path: 'imatrix_unsloth.gguf', size: 3000000 },
+    { type: 'file', path: 'BF16/Qwen3-0.6B-BF16-00001-of-00002.gguf', size: 600000000 },
+  ],
+  'community/Qwen3-1.7B-GGUF': [
+    { type: 'file', path: 'Qwen3-1.7B-Q8_0.gguf', size: 1834426016 },
+    { type: 'file', path: 'Qwen3-1.7B-Q4_K_M.gguf', size: 1107409472 },
+  ],
+  'big/Qwen3-8B-GGUF': [{ type: 'file', path: 'Qwen3-8B-Q8_0.gguf', size: 8709518624 }],
+  'mid/Qwen3-4B-GGUF': [{ type: 'file', path: 'Qwen3-4B-Q8_0.gguf', size: 4280405600 }],
   'Qwen/Qwen3-0.6B-GGUF': [
     { type: 'file', path: 'README.md', size: 6236 },
     { type: 'file', path: 'Qwen3-0.6B-Q8_0.gguf', size: 639446688, lfs: { size: 639446688 } },
     { type: 'file', path: 'Qwen3-0.6B-Q4_K_M.gguf', size: 396705472, lfs: { size: 396705472 } },
   ],
-  'meta-llama/Llama-Test-GGUF': [{ type: 'file', path: 'Llama-Test-Q8_0.gguf', size: 1321082528, lfs: { size: 1321082528 } }],
+  'meta-llama/Llama-Test-GGUF': [{ type: 'file', path: 'Llama-Test-Q8_0.gguf', size: 1321082528 }],
+  'mystery/Some-GGUF': [{ type: 'file', path: 'model-Q8_0.gguf', size: 1321082528 }],
 };
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Content-Range, Content-Length' };
 
@@ -345,6 +365,7 @@ async function stubHF(page, { offline = false } = {}) {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/models') {
       hits.search++;
+      hits.searchUrl = url.href;
       return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(HF_SEARCH) });
     }
     const tree = /^\/api\/models\/(.+)\/tree\/main$/.exec(url.pathname);
@@ -354,7 +375,7 @@ async function stubHF(page, { offline = false } = {}) {
       hits.ranges.push(url.pathname.split('/').pop());
       const [start, end] = [Number(m[1]), Number(m[2])];
       let body, total;
-      if (/Llama/.test(url.pathname)) { total = LLAMA_HEADER.length; body = LLAMA_HEADER.subarray(start, end + 1); } else {
+      if (/Llama|mystery/.test(url.pathname)) { total = LLAMA_HEADER.length; body = LLAMA_HEADER.subarray(start, end + 1); } else {
         total = 639446688;
         body = Buffer.alloc(end - start + 1);
         const fd = openSync(QWEN, 'r');
@@ -396,23 +417,13 @@ test('model picker: catalog, local models, HF search with header checks, cached 
   assert.match(await page.textContent('#pk-local-list'), /Qwen3-0\.6B-Q8_0.*Runs here.*models\/Qwen3-0\.6B-Q8_0\.gguf/);
   await page.screenshot({ path: join(shots, 'ui-picker-desktop-light.png') });
 
-  // Hugging Face search (stubbed): supported Q8_0, unsupported quant (by name), unsupported architecture (by header)
+  // Hugging Face search (stubbed): the official repo is boosted and opened; unsupported files are filtered out
   await page.click('#pk-search button[type=submit]');
   await page.waitForSelector('#pk-hf-results .repo');
   assert.equal(hits.search, 1);
-  await page.click('.repo-btn:has-text("Qwen/Qwen3-0.6B-GGUF")');
   const q8 = page.locator('#pk-hf-results .model-row:has-text("Qwen3-0.6B-Q8_0")');
   await q8.locator('.badge.ok').waitFor();
   assert.equal(await q8.locator('button:has-text("Select")').isDisabled(), false);
-  const q4 = page.locator('.model-row:has-text("Qwen3-0.6B-Q4_K_M")');
-  assert.match(await q4.textContent(), /Not supported.*Q4_K_M isn't supported yet/);
-  assert.equal(await q4.locator('button:has-text("Select")').isDisabled(), true);
-  assert.ok(!hits.ranges.includes('Qwen3-0.6B-Q4_K_M.gguf'), 'unsupported quant rejected without downloading');
-  await page.click('.repo-btn:has-text("meta-llama/Llama-Test-GGUF")');
-  const llama = page.locator('.model-row:has-text("Llama-Test-Q8_0")');
-  await llama.locator('.badge.bad').waitFor();
-  assert.match(await llama.textContent(), /llama architecture isn't supported/);
-  assert.equal(await llama.locator('button').isDisabled(), true);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(shots, 'ui-picker-search.png') });
 
@@ -478,7 +489,6 @@ test('model picker screenshots: dark desktop, mobile search', { timeout: 90000, 
     await page.click('#choose-model');
     await page.waitForSelector('#pk-local-list .badge.ok');
     await page.click('#pk-search button[type=submit]');
-    await page.click('.repo-btn:has-text("Qwen/Qwen3-0.6B-GGUF")');
     await page.locator('#pk-hf-results .model-row:has-text("Qwen3-0.6B-Q8_0") .badge.ok').waitFor();
     if (name.includes('mobile')) {
       await page.locator('#pk-hf').scrollIntoViewIfNeeded();
@@ -487,4 +497,50 @@ test('model picker screenshots: dark desktop, mobile search', { timeout: 90000, 
     await page.screenshot({ path: join(shots, name) });
     await ctx.close();
   }
+});
+
+test('HF search filters: metadata pre-filter, supported-only and fits-in-memory toggles, trusted first, reasons', { timeout: 90000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
+  await page.evaluate(() => localStorage.removeItem('llmwasm.compat.v1'));
+  const hits = await stubHF(page);
+  await page.click('#choose-model');
+  await page.click('#pk-search button[type=submit]');
+  await page.waitForSelector('#pk-hf-results .repo');
+  assert.match(hits.searchUrl, /expand(%5B%5D|\[\])=gguf/);
+  const ids = () => page.$$eval('#pk-hf-results .repo-id', (e) => e.map((x) => x.textContent));
+  // official repo first despite fewer downloads; repos without runnable files hidden
+  assert.deepEqual(await ids(), ['Qwen/Qwen3-0.6B-GGUF', 'community/Qwen3-1.7B-GGUF', 'mystery/Some-GGUF']);
+  const status = await page.textContent('#pk-hf-status');
+  assert.match(status, /3 repositories with files that run here.*Show 4 unsupported.*Show 1 too large/);
+  // the opened repo lists only its Q8_0 file; unsupported files are counted, not shown
+  const qwen = page.locator('#pk-hf-results .repo:has-text("Qwen/Qwen3-0.6B-GGUF")');
+  await qwen.locator('.model-row .badge.ok').waitFor();
+  assert.equal(await qwen.locator('.model-row').count(), 1);
+  assert.match(await qwen.textContent(), /Official.*1 compatible file · 639 MB.*1 other file hidden \(unsupported or too large\)/);
+  // a repo without metadata is confirmed by a header peek; failing files make it disappear
+  await page.click('.repo-btn:has-text("mystery/Some-GGUF")');
+  await page.waitForFunction(() => ![...document.querySelectorAll('#pk-hf-results .repo-id')].some((e) => e.textContent === 'mystery/Some-GGUF'));
+  // only plausible Q8_0 candidates were Range-read
+  assert.deepEqual([...new Set(hits.ranges)].sort(), ['Qwen3-0.6B-Q8_0.gguf', 'model-Q8_0.gguf']);
+  // "Show N unsupported" reveals everything with reasons
+  await page.click('#pk-hf-status button:has-text("unsupported")');
+  assert.equal(await page.isChecked('#pk-f-supported'), false);
+  const all = await page.textContent('#pk-hf-results');
+  assert.match(all, /someone\/Qwen3\.8-27B-GGUF.*qwen35 architecture isn't supported/);
+  assert.match(all, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
+  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*No Q8_0 Qwen3 files/);
+  assert.match(all, /mystery\/Some-GGUF.*No Q8_0 Qwen3 files/);
+  await page.click('.repo-btn:has-text("random/Qwen3-0.6B-GGUF")');
+  const files = await page.textContent('.repo:has-text("random/Qwen3-0.6B-GGUF") .files');
+  for (const re of [/Q4_K_M isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector/, /Importance-matrix/, /Split GGUF/]) assert.match(files, re);
+  assert.match(await qwen.textContent(), /Qwen3-0\.6B-Q4_K_M.*Q4_K_M isn't supported yet/);
+  await page.locator('#pk-hf').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(shots, 'ui-picker-search-all.png') });
+  // fits-in-memory filter
+  await page.check('#pk-f-supported');
+  await page.uncheck('#pk-f-fits');
+  assert.match(await page.textContent('#pk-hf-results'), /mid\/Qwen3-4B-GGUF.*memory budget/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
 });

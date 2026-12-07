@@ -241,6 +241,10 @@
         <input id="pk-q" type="search" value="Qwen3 GGUF" spellcheck="false" autocomplete="off" placeholder="e.g. Qwen3 GGUF">
         <button type="submit" class="btn">Search</button>
       </form>
+      <div class="pk-filters" role="group" aria-label="Search filters">
+        <label class="check"><input type="checkbox" id="pk-f-supported" checked> Supported only</label>
+        <label class="check"><input type="checkbox" id="pk-f-fits" checked> Fits in memory (≤ 2 GB)</label>
+      </div>
       <p id="pk-hf-status" class="hint" role="status"></p>
       <ul class="repo-list" id="pk-hf-results"></ul>
     </section>
