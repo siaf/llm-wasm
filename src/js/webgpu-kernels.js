@@ -265,10 +265,10 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
 }`;
 }
 
-// Repack raw GGUF blocks (staging buffer S at byte offset p.src) into the GPU layout of D.
-// p: n = blocks (Q8_0 / Q4_0: block pairs, Q6_K: super-block pairs), src, dq = first q word, ds = first scale word.
+// Repack raw GGUF blocks (staging buffer S at byte offset p.src) into the GPU layout of D: one thread
+// per output word (coalesced stores): i < nq -> q word dq + i, nq <= i < nq + ns -> scale word ds + i - nq.
 const REPACK_HEAD = /* wgsl */ `
-struct PP { n: u32, src: u32, dq: u32, ds: u32 }
+struct PP { nq: u32, ns: u32, src: u32, dq: u32, ds: u32, p5: u32, p6: u32, p7: u32 }
 @group(0) @binding(0) var<uniform> p: PP;
 @group(0) @binding(1) var<storage, read> S: array<u32>;
 @group(0) @binding(2) var<storage, read_write> D: array<u32>;
@@ -281,40 +281,35 @@ fn sw(o: u32) -> u32 {
 }
 fn sh16(o: u32) -> u32 { return sb(o) | (sb(o + 1u) << 8u); }
 `;
-const REPACK_MAIN = (body) => /* wgsl */ `
+// q(w): source byte offset of q word w; s(j): scale word j
+const REPACK_MAIN = (q, s) => /* wgsl */ `
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
   let i = gid.y * nw.x * 256u + gid.x;
-  if (i >= p.n) { return; }
-${body}
+  if (i < p.nq) {
+    let w = i;
+    D[p.dq + w] = ${q};
+  } else if (i < p.nq + p.ns) {
+    let j = i - p.nq;
+    D[p.ds + j] = ${s};
+  }
 }`;
 export function repack(kind) {
   switch (kind) {
-    case 0: return REPACK_HEAD + REPACK_MAIN(`
-  for (var j = 0u; j < 2u; j++) {
-    let b = 2u * i + j;
-    let o = p.src + 34u * b;
-    for (var k = 0u; k < 8u; k++) { D[p.dq + 8u * b + k] = sw(o + 2u + 4u * k); }
+    case 0: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 34u * (w >> 3u) + 2u + 4u * (w & 7u))', 'sh16(p.src + 68u * j) | (sh16(p.src + 68u * j + 34u) << 16u)');
+    case 1: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 18u * (w >> 2u) + 2u + 4u * (w & 3u))', 'sh16(p.src + 36u * j) | (sh16(p.src + 36u * j + 18u) << 16u)');
+    case 2: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 20u * (w >> 2u) + 4u + 4u * (w & 3u))', 'sw(p.src + 20u * j)');
+    case 4: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 210u * (w / 52u) + 4u * (w % 52u))', 'sh16(p.src + 420u * j + 208u) | (sh16(p.src + 420u * j + 418u) << 16u)');
   }
-  D[p.ds + i] = sh16(p.src + 68u * i) | (sh16(p.src + 68u * i + 34u) << 16u);`);
-    case 1: return REPACK_HEAD + REPACK_MAIN(`
-  for (var j = 0u; j < 2u; j++) {
-    let b = 2u * i + j;
-    let o = p.src + 18u * b;
-    for (var k = 0u; k < 4u; k++) { D[p.dq + 4u * b + k] = sw(o + 2u + 4u * k); }
-  }
-  D[p.ds + i] = sh16(p.src + 36u * i) | (sh16(p.src + 36u * i + 18u) << 16u);`);
-    case 2: return REPACK_HEAD + REPACK_MAIN(`
-  let o = p.src + 20u * i;
-  D[p.ds + i] = sw(o);
-  for (var k = 0u; k < 4u; k++) { D[p.dq + 4u * i + k] = sw(o + 4u + 4u * k); }`);
-    case 4: return REPACK_HEAD + REPACK_MAIN(`
-  for (var j = 0u; j < 2u; j++) {
-    let b = 2u * i + j;
-    let o = p.src + 210u * b;
-    for (var k = 0u; k < 52u; k++) { D[p.dq + 52u * b + k] = sw(o + 4u * k); }
-  }
-  D[p.ds + i] = sh16(p.src + 420u * i + 208u) | (sh16(p.src + 420u * i + 418u) << 16u);`);
+  throw new Error(`no repack kernel for kind ${kind}`);
+}
+/** Output words of a repack: { nq, ns } for `blocks` GGUF blocks (32 values; Q6_K: 256-value super-blocks). */
+export function repackWords(kind, blocks) {
+  switch (kind) {
+    case 0: return { nq: blocks * 8, ns: blocks / 2 };
+    case 1: return { nq: blocks * 4, ns: blocks / 2 };
+    case 2: return { nq: blocks * 4, ns: blocks };
+    case 4: return { nq: blocks * 52, ns: blocks / 2 };
   }
   throw new Error(`no repack kernel for kind ${kind}`);
 }

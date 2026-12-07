@@ -4,8 +4,9 @@
 // Only the logits (or the argmax token id) are read back; tokenizer, sampling and scheduling stay in
 // JS (engine.js). Loaded with a dynamic import() only when the WebGPU backend is used.
 //
-// Weights are streamed file -> 32 MB slabs -> GPU (queue.writeBuffer); Q4_K super-blocks go in as
-// they are, Q8_0 / Q4_0 / Q4_1 / Q6_K are repacked on the GPU (see webgpu-kernels.js for the layouts).
+// Weights are streamed file -> 32 MB slabs read straight into mappable upload buffers (4 in flight)
+// -> GPU copies; Q4_K super-blocks go in as they are, Q8_0 / Q4_0 / Q4_1 / Q6_K are repacked on the
+// GPU (one thread per output word; see webgpu-kernels.js for the layouts).
 // No wasm memory is allocated on this path. A matrix (or a fused [Wq; Wk; Wv]) is a list of chunks
 // (one GPUBuffer each): consecutive parts of one quant type share a chunk, and chunks are split by
 // rows to stay under maxStorageBufferBindingSize / maxBufferSize (e.g. a 128 MiB binding limit).
@@ -15,7 +16,7 @@ import * as WG from './webgpu-kernels.js';
 
 const MiB = 1 << 20;
 const STAGE = 32 * MiB; // bytes per staging slab (file read + GPU upload unit)
-const SLOTS = 3; // slabs in flight
+const SLOTS = 4; // slabs in flight
 const ATT_WG = 512; // decode attention: up to this many workgroups (heads x key splits, flash-decoding partials)
 const SLOT = 256; // uniform slot stride (minUniformBufferOffsetAlignment)
 const alignUp = (n, a) => Math.ceil(n / a) * a;
@@ -516,7 +517,10 @@ export async function createWebGPUBackend({
       // slot can be rewritten while earlier submissions that read it are still pending)
       const LPB = buf(1024 * SLOT, B.UNIFORM | B.COPY_DST, 'load-params');
       let ring = 0;
-      const jsBufs = Array.from({ length: SLOTS }, () => new Uint8Array(STAGE + 16));
+      // per slot: a mappable upload buffer the file bytes are read into directly (no extra JS copy,
+      // no queue.writeBuffer staging) and a storage buffer the repack kernels read from
+      const UP = Array.from({ length: SLOTS }, () => device.createBuffer({ size: STAGE + 16, usage: B.MAP_WRITE | B.COPY_SRC, mappedAtCreation: true, label: 'upload' }));
+      const mapped = UP.map(() => true);
       const staging = Array.from({ length: SLOTS }, () => buf(STAGE + 16, B.STORAGE | B.COPY_DST, 'staging'));
       const free = Array.from({ length: SLOTS }, (_, i) => i), waiters = [];
       const acquire = () => (free.length ? Promise.resolve(free.pop()) : new Promise((r) => waiters.push(r)));
@@ -529,43 +533,53 @@ export async function createWebGPUBackend({
         signal?.throwIfAborted();
         const slot = await acquire();
         const job = (async () => {
-          const len = s.end - s.off, u8 = jsBufs[slot];
+          const up = UP[slot], len = s.end - s.off, len4 = alignUp(len, 4);
+          if (!mapped[slot]) { await up.mapAsync(GPUMapMode.WRITE); mapped[slot] = true; }
           const tr = now();
-          await src.readInto(s.off, u8.subarray(0, len));
+          await src.readInto(s.off, new Uint8Array(up.getMappedRange(0, len4), 0, len));
           tm.readMs += now() - tr;
+          up.unmap();
+          mapped[slot] = false;
           const enc = device.createCommandEncoder();
-          let pass = null, staged = false;
+          const reps = [];
+          let staged = false;
           for (const pc of s.pieces) {
             const at = pc.off - s.off;
-            if (pc.dst) { queue.writeBuffer(pc.dst, pc.dstOff, u8, at, pc.len); continue; }
+            if (pc.dst) { enc.copyBufferToBuffer(up, at, pc.dst, pc.dstOff, pc.len); continue; }
             const c = pc.chunk, kind = pc.kind, nb = pc.cols / 32, ns = pc.cols / 256;
-            if (kind === KIND.Q4_K) { queue.writeBuffer(c.buf, pc.crow * ns * 144, u8, at, pc.len); continue; }
-            if (!staged) { queue.writeBuffer(staging[slot], 0, u8, 0, alignUp(len, 4)); staged = true; }
-            const [n, dq, ds] = kind === KIND.Q8_0 ? [(pc.rows * nb) / 2, (pc.crow * pc.cols) / 4, c.soff + (pc.crow * nb) / 2]
-              : kind === KIND.Q4_0 ? [(pc.rows * nb) / 2, (pc.crow * pc.cols) / 8, c.soff + (pc.crow * nb) / 2]
+            if (kind === KIND.Q4_K) { enc.copyBufferToBuffer(up, at, c.buf, pc.crow * ns * 144, pc.len); continue; }
+            if (!staged) { enc.copyBufferToBuffer(up, 0, staging[slot], 0, len4); staged = true; }
+            const [blocks, dq, ds] = kind === KIND.Q8_0 ? [pc.rows * nb, (pc.crow * pc.cols) / 4, c.soff + (pc.crow * nb) / 2]
+              : kind === KIND.Q4_0 ? [pc.rows * nb, (pc.crow * pc.cols) / 8, c.soff + (pc.crow * nb) / 2]
                 : kind === KIND.Q4_1 ? [pc.rows * nb, (pc.crow * pc.cols) / 8, c.soff + pc.crow * nb]
-                  : [(pc.rows * ns) / 2, pc.crow * ns * 52, c.soff + (pc.crow * ns) / 2];
-            const o = SLOT * (ring++ % 1024);
-            queue.writeBuffer(LPB, o, Uint32Array.of(n, at, dq, ds));
-            const p = pipes[`repack_${WG.KIND_NAMES[kind]}`];
-            pass ??= enc.beginComputePass();
-            pass.setPipeline(p);
-            pass.setBindGroup(0, bg(p, { 0: { buffer: LPB, offset: o, size: 16 }, 1: staging[slot], 2: c.buf }));
-            pass.dispatchWorkgroups(...nwgL(Math.ceil(n / 256)));
+                  : [pc.rows * ns, pc.crow * ns * 52, c.soff + (pc.crow * ns) / 2];
+            const w = WG.repackWords(kind, blocks), o = SLOT * (ring++ % 1024);
+            queue.writeBuffer(LPB, o, Uint32Array.of(w.nq, w.ns, at, dq, ds, 0, 0, 0));
+            reps.push({ p: pipes[`repack_${WG.KIND_NAMES[kind]}`], o, c, n: w.nq + w.ns });
           }
-          pass?.end();
+          if (reps.length) {
+            const pass = enc.beginComputePass();
+            for (const { p, o, c, n } of reps) {
+              pass.setPipeline(p);
+              pass.setBindGroup(0, bg(p, { 0: { buffer: LPB, offset: o, size: 32 }, 1: staging[slot], 2: c.buf }));
+              pass.dispatchWorkgroups(...nwgL(Math.ceil(n / 256)));
+            }
+            pass.end();
+          }
           queue.submit([enc.finish()]);
-          await queue.onSubmittedWorkDone();
           loaded += s.pieces.reduce((a, pc) => a + pc.len, 0);
           onProgress({ phase: 'load', loaded, total });
+          // the slot is free once the GPU has consumed the upload buffer (it can be mapped again)
+          await up.mapAsync(GPUMapMode.WRITE);
+          mapped[slot] = true;
         })().catch((e) => { failed ??= e; }).finally(() => release(slot));
         inflight.add(job);
         job.finally(() => inflight.delete(job));
       }
       await Promise.all([...inflight]);
+      await queue.onSubmittedWorkDone();
+      for (const b of [...UP, ...staging, LPB]) b.destroy();
       if (failed) throw failed;
-      for (const s of staging) s.destroy();
-      LPB.destroy();
       return { bytesRead: loaded, timings: tm };
     }
     function nwgL(n) { return n <= 65535 ? [n, 1, 1] : [65535, Math.ceil(n / 65535), 1]; }
@@ -600,10 +614,10 @@ export async function createWebGPUBackend({
             const pad = new Uint8Array(alignUp(raw.length, 4));
             pad.set(raw);
             queue.writeBuffer(SB, 0, pad);
-            const un = kind === KIND.Q4_1 ? rows * nb : kind === KIND.Q6_K ? (rows * ns) / 2 : (rows * nb) / 2;
+            const w = WG.repackWords(kind, kind === KIND.Q6_K ? rows * ns : rows * nb);
             pass.setPipeline(pipes[`repack_${n}`]);
-            pass.setBindGroup(0, bg(pipes[`repack_${n}`], { 0: LP.slot([un, 0, 0, qb / 4]), 1: SB, 2: W }));
-            pass.dispatchWorkgroups(Math.ceil(un / 256));
+            pass.setBindGroup(0, bg(pipes[`repack_${n}`], { 0: LP.slot([w.nq, w.ns, 0, 0, qb / 4, 0, 0, 0]), 1: SB, 2: W }));
+            pass.dispatchWorkgroups(Math.ceil((w.nq + w.ns) / 256));
           }
           const c = { rows, cols, soff: qb / 4, row0: 0 };
           const p1 = pipes[`mv_${n}_set`], p2 = pipes[`mm_${n}_set`];
