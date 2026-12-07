@@ -150,6 +150,22 @@ describe('WebGPU engine (Qwen3-0.6B-Q8_0)', { skip: existsSync(model('Qwen3-0.6B
     assert.ok(info.gpu.timings.selfTestMs >= 0);
   });
 
+  test('gpuProfile around greedy decoding works (no speculative submit while profiling)', { timeout: 90e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const r = await page.evaluate(async () => {
+      await window.load('prof', { backend: 'webgpu', ctx: 256, gpu: { tune: false } });
+      const e = window.engines.prof;
+      let text = '';
+      const prof = await e.raw.gpuProfile(async () => {
+        for await (const ev of e.generate('The capital of France is', { raw: true, temperature: 0, maxTokens: 6 })) if (ev.type === 'token') text += ev.text;
+      });
+      await window.unload('prof');
+      return { text, kernels: Object.keys(prof ?? {}).length };
+    });
+    assert.match(r.text, /^ Paris/);
+    assert.ok(r.kernels > 0, 'profile has per-kernel timings');
+  });
+
   test('weights split across buffers at a 16 MiB binding limit give identical logits', { timeout: 120e3 }, async (t) => {
     if (skip) return t.skip(skip);
     const toks = [785, 6722, 315, 9625, 374];

@@ -460,7 +460,8 @@ export async function createWebGPUBackend({
         await drop();
         r = submit(tokens.length, pos0, tokens, want);
       }
-      if (want === 'argmax') speculate(pos0 + tokens.length);
+      // no speculation while profiling: two in-flight timed submits would share the query buffers
+      if (want === 'argmax' && !prof) speculate(pos0 + tokens.length);
       const v = await r;
       if (want === 'argmax') lastArgmax = v;
       counters.waitMs += now() - tw;
@@ -755,7 +756,8 @@ export async function createWebGPUBackend({
       if (Number.isFinite(bmv.ms)) mvCfg = { wg: bmv.wg, tpr: bmv.tpr };
       if (Number.isFinite(bmm.ms)) mmCfg = { bm: bmm.bm, bn: bmm.bn, bk: bmm.bk, f16: bmm.f16, i8: bmm.i8 };
       await Promise.all([mvPipes(mvCfg), mmPipes(mmCfg)]);
-      writeStore(key, { matvec: mvCfg, matmul: mmCfg, date: Date.now() });
+      // a pinned half isn't a tuning result: don't cache it as one for later default loads
+      if (!fixedMv && !fixedMm) writeStore(key, { matvec: mvCfg, matmul: mmCfg, date: Date.now() });
       return { cached: false, matvec: mvCfg, matmul: mmCfg, candidates: { matvec: mvRes, matmul: mmRes }, timer: ts ? 'timestamp-query' : 'wall clock' };
     }
 
