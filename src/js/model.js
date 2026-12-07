@@ -107,7 +107,7 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   p.t.xq = p.t.xb + a64(m.maxCols * 4);
   p.t.xs = p.t.xq + a64(3 * m.maxCols); // xq + kernel prep copy (see llm.wat)
   p.t.sc = p.t.xs + a64(m.maxCols / 8);
-  p.tstride = Math.ceil((p.t.sc + 2 * (ctx + 8) * 4) / 256) * 256; // 2 score rows (fused GQA pair)
+  p.tstride = Math.ceil((p.t.sc + 8 * (ctx + 8) * 4) / 256) * 256; // 8 score rows (batched attention: 4 tokens x 2 heads)
   p.tbase = alloc(threads * p.tstride, 256);
   // batched prefill buffers
   p.bx = f32(tmax * m.dim); p.bxq = alloc(tmax * 3 * m.maxCols, 64); p.bxs = alloc(tmax * m.maxCols / 8, 64);

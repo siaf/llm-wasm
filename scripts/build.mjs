@@ -51,6 +51,30 @@ function preprocess(text, defs) {
   return out.join('\n');
 }
 
+// Builds without relaxed SIMD: lower (f32x4.relaxed_madd a b c) in shared SIMD code to
+// (f32x4.add (f32x4.mul a b) c), so one source serves both (no helper call in hot loops).
+function lowerMadd(text) {
+  const tag = '(f32x4.relaxed_madd';
+  let i;
+  while ((i = text.indexOf(tag)) >= 0) {
+    // collect the three argument s-expressions after the tag
+    const args = [];
+    let p = i + tag.length;
+    while (args.length < 3) {
+      while (/\s/.test(text[p])) p++;
+      if (text[p] !== '(') throw new Error(`relaxed_madd: expected '(' at ${p}`);
+      let depth = 0, q = p;
+      do { if (text[q] === '(') depth++; else if (text[q] === ')') depth--; q++; } while (depth > 0);
+      args.push(text.slice(p, q));
+      p = q;
+    }
+    while (/\s/.test(text[p])) p++;
+    if (text[p] !== ')') throw new Error(`relaxed_madd: expected ')' at ${p}`);
+    text = text.slice(0, i) + `(f32x4.add (f32x4.mul ${args[0]} ${args[1]}) ${args[2]})` + text.slice(p + 1);
+  }
+  return text;
+}
+
 function assemble(src, out) {
   execFileSync(process.execPath, [wat2wasm, ...flags, src, '-o', out], { stdio: 'inherit' });
   console.log(`${basename(src)} -> dist/${basename(out)} (${statSync(out).size} bytes)`);
@@ -63,7 +87,8 @@ for (const f of readdirSync(srcDir).filter((f) => f.endsWith('.wat'))) {
   if (!/^\s*;;#if\b/m.test(text)) { assemble(join(srcDir, f), join(outDir, name + '.wasm')); continue; }
   for (const v of VARIANTS) {
     const gen = join(genDir, name + v.suffix + '.wat');
-    const src = preprocess(text, v.defs);
+    let src = preprocess(text, v.defs);
+    if (!v.defs.includes('relaxed')) src = lowerMadd(src);
     // Non-shared builds must not contain any atomic opcode (0xFE prefix): Firefox rejects them
     // on pages that are not crossOriginIsolated, exactly where the -st fallback is needed.
     if (!v.defs.includes('shared')) {
