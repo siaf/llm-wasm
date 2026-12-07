@@ -13,7 +13,7 @@ const SAMPLE_IDS = [0, 1, 13, 220, 1000, 9625, 12095, 50000, 100000, 151643, 151
 const TRACE_LAYERS = [0, 13, 27];
 
 const path = process.argv[2] ?? 'models/Qwen3-0.6B-Q8_0.gguf';
-const quant = /-(Q\w+?)\.gguf$/i.exec(path)?.[1] ?? 'Q8_0';
+const quant = /-(I?Q\w+?)\.gguf$/i.exec(path)?.[1] ?? 'Q8_0';
 const q35 = /Qwen3\.5/i.test(path);
 const outPath = process.argv[3] ?? (q35 ? `test/fixtures/reference-logits-qwen35-${quant}.json`
   : quant === 'Q8_0' ? 'test/fixtures/reference-logits.json' : `test/fixtures/reference-logits-${quant}.json`);

@@ -16,6 +16,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync, brotliCompressSync, constants } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
+import { LOW_BIT_SETS } from '../src/js/quants.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const budgetFile = join(root, 'scripts', 'size-budget.json');
@@ -46,17 +47,22 @@ async function bundle(entryPoints, { splitting = false, external = [] } = {}) {
 // (a)
 const wasmVariants = Object.fromEntries(readdirSync(join(root, 'dist')).filter((f) => f.endsWith('.wasm'))
   .map((f) => [f, sizes(readFileSync(join(root, 'dist', f)))]));
-const perModel = Object.keys(wasmVariants).filter((f) => /^llm-qwen3-\w+\.wasm$/.test(f));
+// low-bit sets (Q2_K / Q3_K / IQ4 files: 3-5 kinds per module) have their own budget (aLow)
+const lowBit = (f) => LOW_BIT_SETS.includes(/^llm-qwen35?-(\w+)\.wasm$/.exec(f)?.[1]);
+const largest = (names) => (names.length ? names.reduce((x, y) => (wasmVariants[y].raw > wasmVariants[x].raw ? y : x)) : null);
+const perModel = Object.keys(wasmVariants).filter((f) => /^llm-qwen3-\w+\.wasm$/.test(f) && !lowBit(f));
 const aName = perModel.reduce((x, y) => (wasmVariants[y].raw > wasmVariants[x].raw ? y : x));
 const a = wasmVariants[aName], all = wasmVariants['llm.wasm'];
 // Qwen3.5 modules (Gated DeltaNet layer program on top of the qwen3 code): their own budget
-const perModel35 = Object.keys(wasmVariants).filter((f) => /^llm-qwen35-\w+\.wasm$/.test(f));
+const perModel35 = Object.keys(wasmVariants).filter((f) => /^llm-qwen35-\w+\.wasm$/.test(f) && !lowBit(f));
 const a35Name = perModel35.length ? perModel35.reduce((x, y) => (wasmVariants[y].raw > wasmVariants[x].raw ? y : x)) : null;
 const a35 = a35Name ? wasmVariants[a35Name] : { raw: 0, gzip: 0, brotli: 0 };
 // Qwen4 MoE modules (qwen4exp: the Qwen3.5 code + MoE, hyper-connections, n-gram embeddings, IQ4_XS kernels)
 const perModel4 = Object.keys(wasmVariants).filter((f) => /^llm-qwen4exp-\w+\.wasm$/.test(f));
 const a4Name = perModel4.length ? perModel4.reduce((x, y) => (wasmVariants[y].raw > wasmVariants[x].raw ? y : x)) : null;
 const a4 = a4Name ? wasmVariants[a4Name] : { raw: 0, gzip: 0, brotli: 0 };
+const aLowName = largest(Object.keys(wasmVariants).filter((f) => /^llm-qwen35?-\w+\.wasm$/.test(f) && lowBit(f)));
+const aLow = aLowName ? wasmVariants[aLowName] : { raw: 0, gzip: 0, brotli: 0 };
 
 // (b) minimal runtime JS alone; main-thread runtime + the worker script are separate entry points
 const rt = await bundle(['src/js/engine.js', 'src/js/worker.js'], { external: ['/webgpu\\.js', '/vision[\\w-]*\\.js'] });
@@ -82,12 +88,12 @@ const e = sum([...visBundle.files, wasmVariants['vision.wasm'] ?? { raw: 0, gzip
 // weights exceed one 4 GiB wasm memory
 const f = wasmVariants['wmem.wasm'] ?? { raw: 0, gzip: 0, brotli: 0 };
 
-const report = { aName, a, a35Name, a35, a4Name, a4, all, js, b, c, d, e, f, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
+const report = { aName, a, a35Name, a35, a4Name, a4, aLowName, aLow, all, js, b, c, d, e, f, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
 const margin = (n) => Math.ceil(n * 1.1 / 256) * 256;
 if (args.includes('--update-budget')) {
   const prev = existsSync(budgetFile) ? JSON.parse(readFileSync(budgetFile, 'utf8')) : {};
   const budget = { note: prev.note ?? 'bytes; update with: npm run size -- --update-budget', justification: prev.justification,
-    wasmRaw: margin(a.raw), wasm35Raw: margin(a35.raw), wasm4Raw: margin(a4.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli), visionBrotli: margin(e.brotli), wmemRaw: margin(f.raw) };
+    wasmRaw: margin(a.raw), wasm35Raw: margin(a35.raw), wasm4Raw: margin(a4.raw), wasmLowRaw: margin(aLow.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli), visionBrotli: margin(e.brotli), wmemRaw: margin(f.raw) };
   writeFileSync(budgetFile, JSON.stringify(budget, null, 2) + '\n');
 }
 const budget = JSON.parse(readFileSync(budgetFile, 'utf8'));
@@ -101,6 +107,7 @@ if (args.includes('--json')) {
   row(`(a) wasm: dist/${aName} (largest per-model)`, a);
   if (a35Name) row(`(a') wasm: dist/${a35Name} (largest Qwen3.5)`, a35);
   if (a4Name) row(`(a'') wasm: dist/${a4Name} (largest Qwen4)`, a4);
+  if (aLowName) row(`(a*) wasm: dist/${aLowName} (largest Q2_K/Q3_K/IQ4 set)`, aLow);
   row('(b) minimal runtime JS (esbuild, minified)', js);
   row('(a)+(b) total for CLI-equivalent inference', b);
   row('(c) full chat demo page', c);
@@ -110,13 +117,14 @@ if (args.includes('--json')) {
   console.log('\nwasm build variants:');
   for (const [n, s] of Object.entries(wasmVariants)) row(`    ${n}`, s);
   console.log(`\nbaseline: llm.asm inference binary ~14.7 KB (reported upstream; to be measured under WSL2)`);
-  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B (Qwen3.5 <= ${budget.wasm35Raw} B, Qwen4 <= ${budget.wasm4Raw} B), llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B, vision brotli <= ${budget.visionBrotli} B, wmem.wasm raw <= ${budget.wmemRaw} B`);
+  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B (Qwen3.5 <= ${budget.wasm35Raw} B, Qwen4 <= ${budget.wasm4Raw} B, Q2_K/Q3_K/IQ4 sets <= ${budget.wasmLowRaw} B), llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B, vision brotli <= ${budget.visionBrotli} B, wmem.wasm raw <= ${budget.wmemRaw} B`);
 }
 
 const fails = [];
 if (a.raw > budget.wasmRaw) fails.push(`(a) wasm ${aName} ${a.raw} B > budget ${budget.wasmRaw} B`);
 if (a35.raw > (budget.wasm35Raw ?? Infinity)) fails.push(`(a') wasm ${a35Name} ${a35.raw} B > budget ${budget.wasm35Raw} B`);
 if (a4.raw > (budget.wasm4Raw ?? Infinity)) fails.push(`(a'') wasm ${a4Name} ${a4.raw} B > budget ${budget.wasm4Raw} B`);
+if (aLow.raw > (budget.wasmLowRaw ?? Infinity)) fails.push(`(a*) wasm ${aLowName} ${aLow.raw} B > budget ${budget.wasmLowRaw} B`);
 if (all.raw > budget.wasmAllRaw) fails.push(`llm.wasm ${all.raw} B > budget ${budget.wasmAllRaw} B`);
 if (js.brotli > budget.jsBrotli) fails.push(`(b) runtime JS ${js.brotli} B brotli > budget ${budget.jsBrotli} B`);
 if (b.brotli > budget.totalBrotli) fails.push(`total ${b.brotli} B brotli > budget ${budget.totalBrotli} B`);

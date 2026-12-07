@@ -1,9 +1,9 @@
-// 4/6-bit weight kinds (Q4_0, Q4_1, Q4_K, Q6_K): WAT repack == JS repack (the layout spec), kernels
+// Low-bit weight kinds (Q4_0, Q4_1, Q4_K, Q5_K, Q6_K, IQ4_XS, Q2_K, Q3_K, IQ4_NL): WAT repack == JS repack (the layout spec), kernels
 // vs a reference built from llama.cpp's dequantization, prefill (4-token) kernels bit-identical to
 // decode kernels, embedding rows exact; on random blocks and on real tensors of the model files.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, openSync, readSync, closeSync } from 'node:fs';
+import { existsSync, openSync, readSync, closeSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadWasm } from '../src/js/loader.js';
 import { Arena, createMemory } from '../src/js/alloc.js';
@@ -13,7 +13,7 @@ import { KINDS, kindOfType, matBytes, quantSetFor, headerKinds, buildFileName, p
 import { dequantRow, ggufRowBytes, repackRows, randomRows } from '../src/js/quants-ref.js';
 import { quantizeQ8Ref } from '../src/js/q8.js';
 
-const TYPES = { Q4_0: 2, Q4_1: 3, Q4_K: 12, Q6_K: 14, Q5_K: 13, IQ4_XS: 23 };
+const TYPES = { Q4_0: 2, Q4_1: 3, Q4_K: 12, Q6_K: 14, Q5_K: 13, IQ4_XS: 23, Q2_K: 10, Q3_K: 11, IQ4_NL: 20 };
 
 async function instantiate(build) {
   const module = await loadWasm(build);
@@ -68,7 +68,18 @@ function quantize(ex, arena, x) {
 
 const SHAPES = { Q4_0: [[1, 32], [5, 96], [8, 160], [37, 1024], [13, 3072]], Q4_1: [[3, 64], [9, 256], [37, 1024]],
   Q4_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], Q6_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]],
-  Q5_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], IQ4_XS: [[1, 256], [7, 512], [16, 1024], [37, 2048]] };
+  Q5_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], IQ4_XS: [[1, 256], [7, 512], [16, 1024], [37, 2048]],
+  Q2_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], Q3_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], IQ4_NL: [[1, 32], [5, 96], [8, 160], [37, 1024]] };
+
+test('Q2_K / Q3_K / IQ4_NL rows of real tensors dequantize exactly as llama.cpp (gguf-py oracle)', () => {
+  // scripts/oracle/dequant-oracle.py on Qwen3-0.6B Q2_K / Q3_K_M, Qwen3.5-0.8B Q3_K_M / IQ4_NL rows
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/k23-dequant-oracle.json', import.meta.url), 'utf8'));
+  for (const type of [10, 11, 20]) assert.ok(fx.rows.some((r) => r.type === type), `type ${type} in the oracle`);
+  for (const r of fx.rows) {
+    const bytes = Uint8Array.from(r.hex.match(/../g), (h) => parseInt(h, 16));
+    assert.deepEqual(Array.from(dequantRow(r.type, bytes, 0, r.values.length)), r.values.map((v) => Math.fround(v)), ` row ${r.row}`);
+  }
+});
 
 test('quantize_q8 writes the block sums of xq (i16 per 16-half, f32 xs * sum; all tiers)', async () => {
   for (const build of ['llm', 'llm-simd', 'llm-scalar']) {
@@ -173,14 +184,23 @@ test('per-model module choice: quant sets, names, kinds() of every build', async
   assert.equal(quantSetFor([0, 3]), 'all');
   assert.equal(quantSetFor([3, 5, 4, 0], 'qwen35'), 'q4km5');
   assert.equal(quantSetFor([0], 'qwen35'), 'q8');
-  assert.equal(quantSetFor([3, 5, 4]), 'all');
+  assert.equal(quantSetFor([3, 5, 4]), 'q3km');
+  assert.equal(quantSetFor([7, 8, 4]), 'q2k');
+  assert.equal(quantSetFor([8, 4]), 'q2k');
+  assert.equal(quantSetFor([8, 3, 5, 4]), 'q3km');
+  assert.equal(quantSetFor([9, 4]), 'iq4nl');
+  assert.equal(quantSetFor([6, 3, 5, 4]), 'iq4');
+  assert.equal(quantSetFor([0, 8, 3, 5, 4], 'qwen35'), 'q3km5');
+  assert.equal(quantSetFor([0, 9, 5, 4], 'qwen35'), 'iq4nl5');
+  assert.equal(quantSetFor([0, 6, 3, 5, 4], 'qwen35'), 'iq45');
+  assert.equal(quantSetFor([7, 8, 0], 'qwen35'), 'all');
   assert.equal(buildFileName({ set: 'q4km5', arch: 'qwen35', tier: 'simd' }), 'llm-qwen35-q4km5-simd');
   assert.deepEqual(parseBuildName('llm-qwen35-q8-st'), { set: 'q8', arch: 'qwen35', tier: 'relaxed', st: true, prof: false });
   assert.equal(buildFileName({ set: 'q4km', tier: 'simd', st: true }), 'llm-qwen3-q4km-simd-st');
   assert.equal(buildFileName({ set: 'all', tier: 'relaxed' }), 'llm');
   assert.deepEqual(parseBuildName('llm-qwen3-q40-scalar'), { set: 'q40', arch: 'qwen3', tier: 'scalar', st: false, prof: false });
   assert.deepEqual(parseBuildName('llm-simd-st'), { set: 'all', arch: null, tier: 'simd', st: true, prof: false });
-  const masks = { all: 127, q8: 1, q4km: 24, q40: 22, q6k: 16, 'qwen35:q8': 1, 'qwen35:q4km5': 57, 'qwen4exp:q4x': 121 };
+  const masks = { all: 1023, q8: 1, q4km: 24, q40: 22, q6k: 16, q2k: 400, q3km: 312, iq4: 120, iq4nl: 528, 'qwen35:q8': 1, 'qwen35:q4km5': 57, 'qwen35:q3km5': 313, 'qwen35:iq45': 121, 'qwen35:iq4nl5': 561, 'qwen4exp:q4x': 121 };
   for (const [key, mask] of Object.entries(masks)) {
     const [arch, set] = key.includes(':') ? key.split(':') : ['qwen3', key];
     for (const tier of ['relaxed', 'simd', 'scalar']) {
@@ -193,32 +213,40 @@ test('per-model module choice: quant sets, names, kinds() of every build', async
 });
 
 test('guessTypes (memory plans without a tensor list) matches the real files', async (t) => {
-  const { qwen3Config } = await import('../src/js/gguf.js');
+  const { modelConfig } = await import('../src/js/gguf.js');
   let n = 0;
-  for (const f of ['Qwen3-0.6B-Q4_K_M', 'Qwen3-1.7B-Q4_K_M', 'Qwen3-0.6B-Q4_0', 'Qwen3-0.6B-Q6_K', 'Qwen3-0.6B-Q8_0']) {
+  for (const f of ['Qwen3-0.6B-Q4_K_M', 'Qwen3-1.7B-Q4_K_M', 'Qwen3-0.6B-Q4_0', 'Qwen3-0.6B-Q6_K', 'Qwen3-0.6B-Q8_0', 'Qwen3-0.6B-Q2_K', 'Qwen3-0.6B-Q3_K_M',
+    'Qwen3.5-0.8B-Q3_K_M', 'Qwen3.5-0.8B-IQ4_NL', 'Qwen3.5-0.8B-IQ4_XS']) {
     const path = fileURLToPath(new URL(`../models/${f}.gguf`, import.meta.url));
     if (!existsSync(path)) continue;
     const fd = openSync(path, 'r'), hb = new Uint8Array(16 << 20);
     readSync(fd, hb, 0, hb.length, 0);
     closeSync(fd);
-    const h = parseGGUFHeader(hb), cfg = qwen3Config(h.metadata, h.tensors);
-    assert.deepEqual(guessTypes(cfg), cfg.types, f);
+    const h = parseGGUFHeader(hb), cfg = modelConfig(h.metadata, h.tensors);
+    const g = guessTypes(cfg);
+    // Qwen3.5 configs also list the DeltaNet vectors' types: compare the matrices the guess covers
+    assert.deepEqual(g, cfg.arch === 'qwen35' ? Object.fromEntries(Object.keys(g).map((k) => [k, cfg.types[k]])) : cfg.types, f);
     n++;
   }
   if (!n) t.skip('no model files');
 });
 
 // Real tensors: the first rows of a few tensors of each model file.
-const MODELS = ['Q4_K_M', 'Q4_0', 'Q6_K'].map((q) => fileURLToPath(new URL(`../models/Qwen3-0.6B-${q}.gguf`, import.meta.url)));
-for (const path of MODELS) {
+const QWEN3_TENSORS = ['token_embd.weight', 'blk.0.attn_q.weight', 'blk.0.attn_v.weight', 'blk.0.ffn_down.weight', 'blk.3.ffn_down.weight', 'blk.27.ffn_up.weight'];
+const QWEN35_TENSORS = ['blk.0.attn_qkv.weight', 'blk.0.attn_gate.weight', 'blk.0.ffn_down.weight', 'blk.3.attn_q.weight', 'blk.3.attn_v.weight', 'blk.5.ffn_up.weight'];
+const MODELS = [...['Q4_K_M', 'Q4_0', 'Q6_K', 'Q2_K', 'Q3_K_M'].map((q) => [`Qwen3-0.6B-${q}`, QWEN3_TENSORS]),
+  ...['Q3_K_M', 'IQ4_NL', 'IQ4_XS'].map((q) => [`Qwen3.5-0.8B-${q}`, QWEN35_TENSORS])]
+  .map(([f, tensors]) => [fileURLToPath(new URL(`../models/${f}.gguf`, import.meta.url)), tensors]);
+for (const [path, tensors] of MODELS) {
   const name = path.split(/[\\/]/).pop();
   test(`${name}: real tensors - repack == JS spec, relaxed matvec vs dequantized reference`, { skip: existsSync(path) ? false : 'model not downloaded' }, async () => {
     const fd = openSync(path, 'r'), hb = new Uint8Array(16 << 20);
     readSync(fd, hb, 0, hb.length, 0);
     const header = parseGGUFHeader(hb);
-    assert.ok(['q4km', 'q40', 'q6k'].includes(quantSetFor(headerKinds(header))));
+    const arch = header.metadata.get('general.architecture');
+    assert.notEqual(quantSetFor(headerKinds(header), arch), 'all');
     const { ex, arena } = await instantiate('llm'), r = rng(3);
-    for (const tn of ['token_embd.weight', 'blk.0.attn_q.weight', 'blk.0.attn_v.weight', 'blk.0.ffn_down.weight', 'blk.3.ffn_down.weight', 'blk.27.ffn_up.weight']) {
+    for (const tn of tensors) {
       const t = header.tensorMap.get(tn), cols = t.dims[0], rows = 45, rb = ggufRowBytes(t.type, cols);
       const src = new Uint8Array(rows * rb);
       readSync(fd, src, 0, src.length, t.offset + Math.min(1000, t.dims[1] - rows) * rb);

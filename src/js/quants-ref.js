@@ -16,6 +16,9 @@ export function scaleMinK4(u8, o, j) {
   return [(u8[o + j + 4] & 0xf) | ((u8[o + j - 4] >> 6) << 4), (u8[o + j + 4] >> 4) | ((u8[o + j] >> 6) << 4)];
 }
 
+/** Q3_K's 6-bit scale j (0..15, unsigned, + 32 bias) from the 12 scale bytes at o (llama.cpp's kmask1 / kmask2 unpacking). */
+export const q3Scale = (u8, o, j) => ((u8[o + (j & 7)] >> (4 * (j >> 3))) & 15) | (((u8[o + 8 + (j & 3)] >> (2 * (j >> 2))) & 3) << 4);
+
 /** Dequantize n values of a GGUF tensor of `type` starting at byte offset `off` (n a multiple of the block size). */
 export function dequantRow(type, u8, off, n, out = new Float32Array(n)) {
   switch (type) {
@@ -42,6 +45,25 @@ export function dequantRow(type, u8, off, n, out = new Float32Array(n)) {
         for (let j = 0; j < 16; j++) {
           out[b * 32 + j] = f(f((u8[o + 4 + j] & 0xf) * d) + m);
           out[b * 32 + j + 16] = f(f((u8[o + 4 + j] >> 4) * d) + m);
+        }
+      }
+      return out;
+    case 10: // Q2_K: 16 sub-blocks of 16 with 4-bit scale / min: y = d*sc * q - dmin*m, q = 2 bits of qs[32n + l] at 2j
+      for (let i = 0; i < n / 256; i++) {
+        const o = off + i * 84, d = h16(u8, o + 80), dmin = h16(u8, o + 82);
+        for (let c = 0; c < 256; c++) {
+          const sc = u8[o + (c >> 4)], dl = f(d * (sc & 0xf)), ml = f(dmin * (sc >> 4));
+          out[i * 256 + c] = f(f(dl * ((u8[o + 16 + 32 * (c >> 7) + (c & 31)] >> (2 * ((c >> 5) & 3))) & 3)) - ml);
+        }
+      }
+      return out;
+    case 11: // Q3_K: y = d * (sc - 32) * ((q | hbit << 2) - 4), 6-bit scales packed in 12 bytes
+      for (let i = 0; i < n / 256; i++) {
+        const o = off + i * 110, d = h16(u8, o + 108);
+        for (let c = 0; c < 256; c++) {
+          const dl = f(d * (q3Scale(u8, o + 96, c >> 4) - 32));
+          const q = ((u8[o + 32 + 32 * (c >> 7) + (c & 31)] >> (2 * ((c >> 5) & 3))) & 3) | (((u8[o + (c & 31)] >> (c >> 5)) & 1) << 2);
+          out[i * 256 + c] = f(dl * (q - 4));
         }
       }
       return out;
@@ -128,8 +150,8 @@ export { ggufRowBytes };
 // Per GGUF row: decoded codes q[cols] (0..15 / 0..63, or int8 for Q8_0) plus the scale fields.
 function decodeRow(type, u8, o, cols) {
   const q = new Int32Array(cols), dv = (p) => u8[p] | (u8[p + 1] << 8);
-  if (type === 2 || type === 3) {
-    const bs = type === 2 ? 18 : 20, nb = cols / 32, d = new Uint16Array(nb), m = new Uint16Array(nb);
+  if (type === 2 || type === 3 || type === 20) {
+    const bs = type === 3 ? 20 : 18, nb = cols / 32, d = new Uint16Array(nb), m = new Uint16Array(nb);
     for (let b = 0; b < nb; b++) {
       const p = o + b * bs;
       d[b] = dv(p);
@@ -177,6 +199,28 @@ function decodeRow(type, u8, o, cols) {
     }
     return { q, d, sc };
   }
+  if (type === 10) { // Q2_K: codes 0..3, 4-bit scale / min per 16 columns
+    const ns = cols / 256, d = new Uint16Array(ns), dm = new Uint16Array(ns), sc = new Uint8Array(ns * 16), m = new Uint8Array(ns * 16);
+    for (let i = 0; i < ns; i++) {
+      const p = o + i * 84;
+      d[i] = dv(p + 80); dm[i] = dv(p + 82);
+      for (let j = 0; j < 16; j++) { sc[i * 16 + j] = u8[p + j] & 15; m[i * 16 + j] = u8[p + j] >> 4; }
+      for (let c = 0; c < 256; c++) q[i * 256 + c] = (u8[p + 16 + 32 * (c >> 7) + (c & 31)] >> (2 * ((c >> 5) & 3))) & 3;
+    }
+    return { q, d, dm, sc, m };
+  }
+  if (type === 11) { // Q3_K: codes 0..7 (GGUF value + 4), int8 scales sc - 32 per 16 columns
+    const ns = cols / 256, d = new Uint16Array(ns), sc = new Int8Array(ns * 16);
+    for (let i = 0; i < ns; i++) {
+      const p = o + i * 110;
+      d[i] = dv(p + 108);
+      for (let j = 0; j < 16; j++) sc[i * 16 + j] = q3Scale(u8, p + 96, j) - 32;
+      for (let c = 0; c < 256; c++) {
+        q[i * 256 + c] = ((u8[p + 32 + 32 * (c >> 7) + (c & 31)] >> (2 * ((c >> 5) & 3))) & 3) | (((u8[p + (c & 31)] >> (c >> 5)) & 1) << 2);
+      }
+    }
+    return { q, d, sc };
+  }
   if (type === 23) { // IQ4_XS: codes 0..15 (the LUT index), int8 scales ls - 32 per 32-block
     const ns = cols / 256, d = new Uint16Array(ns), sc = new Int8Array(ns * 8);
     for (let i = 0; i < ns; i++) {
@@ -210,11 +254,16 @@ export function repackRows(type, src, rows, cols) {
     const R = decodeRow(type, src, r * rb, cols), g = r >> 3, r8 = r & 7, h = r8 >> 2, rr = r8 & 3;
     for (let c = 0; c < cols; c++) {
       const b = c >> 5, cc = c & 31, k = cc >> 2, j = cc & 3, gb = (g * nb + b) * K.qb, v = R.q[c];
+      if (kind === KIND.Q2_K || kind === KIND.Q3_K) {
+        q[gb + (k >> 1) * 16 + rr * 4 + j] |= (v & 3) << ((k & 1) * 4 + h * 2);
+        if (kind === KIND.Q3_K) q[gb + 64 + (k >> 2) * 16 + rr * 4 + j] |= (v >> 2) << ((k & 3) * 2 + h);
+        continue;
+      }
       q[gb + k * 16 + rr * 4 + j] |= (v & 0xf) << (4 * h);
       if (kind === KIND.Q6_K) q[gb + 128 + (k >> 1) * 16 + rr * 4 + j] |= (v >> 4) << ((k & 1) * 4 + h * 2);
       if (kind === KIND.Q5_K) q[gb + 128 + (k >> 2) * 16 + rr * 4 + j] |= (v >> 4) << ((k & 3) * 2 + h);
     }
-    if (kind === KIND.Q4_0 || kind === KIND.Q4_1) {
+    if (kind === KIND.Q4_0 || kind === KIND.Q4_1 || kind === KIND.IQ4_NL) {
       for (let b = 0; b < nb; b++) {
         const p = (g * nb + b) * K.sb;
         s16(p + r8 * 2, R.d[b]);
@@ -227,6 +276,12 @@ export function repackRows(type, src, rows, cols) {
         if (kind === KIND.Q4_K || kind === KIND.Q5_K) {
           s16(p + 16 + r8 * 2, R.dm[i]);
           for (let jb = 0; jb < 8; jb++) { s[p + 32 + jb * 16 + r8] = R.sc[i * 8 + jb]; s[p + 40 + jb * 16 + r8] = R.m[i * 8 + jb]; }
+        } else if (kind === KIND.Q2_K) {
+          s16(p + 16 + r8 * 2, R.dm[i]);
+          for (let jb = 0; jb < 8; jb++) {
+            s[p + 32 + jb * 16 + r8] = R.sc[i * 16 + 2 * jb] | (R.sc[i * 16 + 2 * jb + 1] << 4);
+            s[p + 40 + jb * 16 + r8] = R.m[i * 16 + 2 * jb] | (R.m[i * 16 + 2 * jb + 1] << 4);
+          }
         } else if (kind === KIND.IQ4_XS) {
           for (let jb = 0; jb < 8; jb++) s[p + 16 + jb * 8 + r8] = R.sc[i * 8 + jb] & 0xff;
         } else {
@@ -253,6 +308,8 @@ export function randomRows(type, rows, cols, rnd, { f16 } = {}) {
     if (type === 3) put(o + 2, f16(true));
     if (type === 12 || type === 13) { put(o, f16(false)); put(o + 2, f16(false)); }
     if (type === 14) put(o + 208, f16(true));
+    if (type === 10) { put(o + 80, f16(false)); put(o + 82, f16(false)); }
+    if (type === 11) put(o + 108, f16(true));
     if (type === 20 || type === 23) put(o, f16(true));
   }
   return u8;
