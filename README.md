@@ -152,7 +152,7 @@ vocabulary.
 
 **Agent loop** (`src/js/agent.js`):
 ```js
-const { runAgent, runAgentToEnd, prepareConstraint } = await import('./src/js/agent.js');
+const { runAgent, runAgentToEnd, prepareConstraint, TOOL_SYSTEM_PROMPT } = await import('./src/js/agent.js');
 const { builtinTools } = await import('./src/js/tools/builtin.js');      // calculator, current_time, fetch_page_text
 const { connectMcp } = await import('./src/js/mcp.js');
 const mcp = await connectMcp('http://127.0.0.1:8765/mcp', { prefix: '' }); // -> {client, tools, serverInfo}
@@ -162,6 +162,8 @@ for await (const ev of runAgent(engine, messagesOrString, {
   constrained: true,     // schema-constrained decoding inside <tool_call>
   toolChoice: 'auto',    // 'auto' | 'none' | 'required' | {name} (first step; forcing assumes thinking off)
   enableThinking: false, maxTokens: 512, toolTimeoutMs: 30000, signal, onEvent,
+  systemPrompt: TOOL_SYSTEM_PROMPT, // optional; prepended only if there is no system message
+  maxResultChars: 8000,  // longer tool results are cut (with a "[truncated: N more characters]" note)
   temperature, topK, topP, minP, repetitionPenalty, seed,   // passed to engine.generate
 })) {
   // {type:'step_start', step, promptTokens}
@@ -183,20 +185,38 @@ generation resumes, up to `maxSteps` generations. `done.messages` is the full Op
 transcript (`assistant.tool_calls`, `role: 'tool'`), so it can be passed straight back in for the
 next user turn.
 
+`TOOL_SYSTEM_PROMPT` is a short, generic instruction to call a tool for live/external data or exact
+arithmetic instead of guessing, and to answer directly when no tool fits. Without it, small models
+often answer "The current time is 12:34" from memory. It is opt-in in the library; the chat UI uses
+it when the user has not set a system prompt. Its effect is measured in the eval below.
+
 **Prefix reuse**: within a run, the prompt for step k+1 is the step-k prompt, plus the tokens the
 model actually generated, plus the tool-response turn. So the engine's prefix cache prefills only
-that last turn (`stats.prefilledTokens`, `stats.cachedTokens`). The test with the mock engine
-checks the token-level prefix. Across runs, the system/tools block is identical, so a new
-question prefills only its own user turn (the eval prompts are about 900 tokens and about 60 new
-tokens per question in the dry run). Re-rendering with the template instead would drop the empty
-`<think></think>` of intermediate assistant turns, which is the only difference
-(`exactTemplate: true` re-renders).
+that last turn (`stats.prefilledTokens`, `stats.cachedTokens`). Across runs, the system/tools block
+is identical, so a new question prefills only its own user turn. Re-rendering with the template
+instead would drop the empty `<think></think>` of intermediate assistant turns, which is the only
+difference (`exactTemplate: true` re-renders). Measured with the real Qwen3-0.6B
+(`test/agent-real.test.js`, MCP tools + calculator, 474-token tools prompt, 8 threads):
+
+| run | step | prompt | cached | prefilled | |
+|---|---|---|---|---|---|
+| "What is the weather in Tokyo right now?" (cold) | 1 | 474 | 0 | 474 (2.7 s) | → `get_weather {"city": "Tokyo"}` |
+| | 2 | 533 | 494 = 474 + 20 generated | **39** (0.24 s) | the `<tool_response>` turn only |
+| follow-up "And in Paris?" on `done.messages` | 1 | 559 | 470 | 89 | previous exchange + new question |
+| | 2 | 616 | 578 | 38 | |
+| new conversation, another question | 1 | 483 | 456 (system + tools) | 27 (0.18 s) | |
+| | 2 | 535 | 513 | 22 | |
+
+In a follow-up turn the cache is reused up to the previous assistant turn (where the re-rendered
+transcript lacks the empty think block), so the previous exchange is prefilled once more. In the
+eval (24 prompts, ~900-token tools prompt), each question prefills 17–21 tokens on average.
 
 **Constrained decoding** (`src/js/constrain/`): once the model emits `<tool_call>`, a
 `logitsProcessor` allows only tokens that keep `\n{"name": <tool enum>, "arguments": <that
 tool's schema>}\n` valid. After the closing brace only `</tool_call>` is allowed, and special
 tokens are never allowed inside the call. Outside a call the model is free (it decides whether to
-call a tool).
+call a tool). If the model spells the tag as plain-text tokens (`<`, `tool`, `_call`, `>`), which
+the parser also accepts, the constraint engages from the bytes after the tag as well.
 - `json-grammar.js` compiles the schema to a byte-level pushdown automaton. A state is an
   immutable stack of small frames, so states can be shared and hashed. Supported: object
   properties/required (in schema order; optional ones can be skipped; unknown keys rejected),
@@ -217,8 +237,12 @@ call a tool).
   bookkeeping costs **0.06 ms/token warm** (random walks over the 5 test schemas) and 0.12
   ms/token cold (canonical calls, empty cache). The worst single step is about 8 ms, a cold
   structural mask near the trie root. A Qwen3-0.6B decode step takes about 13–20 ms here
-  (67–74 tok/s), so the warm overhead is under 0.5%. The in-model numbers come from
-  `npm run eval:tools` (`constraint ms/token`).
+  (67–74 tok/s), so the warm overhead is under 0.5%.
+- **In-model** (`npm run eval:tools`, Qwen3-0.6B, 8 threads): **0.22–0.30 ms per constrained
+  token** (cold and warm masks mixed; worst single step 3–6.5 ms), against a 20–23 ms decode step:
+  about 1% while inside a call, and 0.03–0.2 ms averaged over all generated tokens (tokens
+  outside a call cost nothing). For Qwen3-1.7B (48–50 ms/token) it is about 0.5%. End-to-end
+  latency per call is the same with and without the constraint within run-to-run noise.
 - Tests: grammar accept/reject suites; trie masks identical to brute force (fake vocabulary and
   spot checks on the real one); masked random walks always end in a complete, schema-valid,
   canonical call; the canonical tokenization of calls is never masked.
@@ -251,24 +275,84 @@ client against it in both response modes and drives the agent loop through it.
   sites block cross-origin reads, so it only works on CORS-enabled pages or through a proxy. In
   Node it works for any URL.
 
-**Eval** (`npm run eval:tools -- [--n 24] [--model …] [--thinking] [--configs unconstrained,constrained] [--dry-run]`):
+**Eval** (`npm run eval:tools -- [--n 24] [--model …] [--thinking] [--system none|default|<text>] [--threads N] [--configs unconstrained,constrained] [--dry-run]`):
 `bench/tool-eval.json` has 24 fixed prompts over 8 tools: calculator, time zones, weather with a
 unit enum, order ids, currency (number + 2 enums), timer (integer + optional label), email (3
 string arguments), fetch, plus 3 prompts that need no tool. Each run scores the first assistant
-turn with greedy decoding and reports:
-- tool-selection accuracy (including "no tool");
+turn with greedy decoding (tools are not executed, so final answers are not scored here; the
+real-model test and the browser check below verify that answers use the results) and reports:
+- tool-selection accuracy over all 24 (including "no tool");
 - argument accuracy, with normalized matchers (case and whitespace insensitive, numeric equality,
   substring, and calculator expressions compared by their evaluated value);
 - the valid-JSON rate (parsed without repair and schema-valid);
 - latency and tokens per call, decode ms/token, and constraint ms/token.
 
-| Qwen3, thinking off, greedy | tool selection | args | valid JSON | no-tool correct | avg call latency | constraint ms/token |
-|---|---|---|---|---|---|---|
-| 0.6B unconstrained | pending | | | | | — |
-| 0.6B constrained | pending | | | | | |
+The shared system/tools prompt (~900 tokens) is prefilled once in a warm-up, so latencies are
+the steady state of a chat (each question prefills ~20 tokens). 8 threads, ctx 2048, greedy;
+`results/tool-eval-<model>[-thinking][-sys].json`. "sys" = with `TOOL_SYSTEM_PROMPT`.
 
-(Model runs are pending: the CPU was busy with the M3 benchmark runs. `--dry-run` has validated
-the harness.)
+| Qwen3 | thinking | sys | decoding | tool selection | args (all 21 tool cases) | args, right tool | valid JSON | no-tool correct | avg call latency | constraint ms / constrained token |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0.6B | off | – | unconstrained | 75% | 57% | 80% | 93% | 100% | 818 ms (28 tok) | — |
+| 0.6B | off | – | constrained | 75% | 57% | 80% | **100%** | 100% | 748 ms | 0.22 (max 3.1) |
+| 0.6B | off | ✓ | unconstrained | 79% | 62% | 81% | 94% | 100% | 725 ms | — |
+| 0.6B | off | ✓ | constrained | 79% | 62% | 81% | **100%** | 100% | 831 ms | 0.24 (max 3.4) |
+| 0.6B | on | – | unconstrained | 92% | 90% | 95% | 95% | 67% | 3.6 s (177 tok) | — |
+| 0.6B | on | – | constrained | 92% | 90% | 95% | **100%** | 67% | 3.6 s | 0.28 (max 3.1) |
+| 0.6B | on | ✓ | unconstrained | 92% | 90% | 95% | 100% | 67% | 3.7 s (174 tok) | — |
+| 0.6B | on | ✓ | constrained | 92% | 90% | 95% | 100% | 67% | 3.7 s | 0.30 (max 4.0) |
+| 1.7B | off | – | unconstrained | 79% | 76% | 100% | 100% | 100% | 2.0 s (29 tok) | — |
+| 1.7B | off | – | constrained | 79% | 76% | 100% | 100% | 100% | 1.9 s | 0.22 (max 3.3) |
+| 1.7B | off | ✓ | unconstrained | **92%** | **90%** | 100% | 100% | 100% | 1.8 s | — |
+| 1.7B | off | ✓ | constrained | **92%** | **90%** | 100% | 100% | 100% | 1.9 s | 0.24 (max 6.5) |
+
+What the failures look like:
+- **Constrained decoding never changes which tool is called, or whether one is.** It engages only
+  after `<tool_call>`; the decision is the model's. What it fixes is validity: for "an hour and a
+  half" the unconstrained 0.6B writes `{"minutes": 1.5}` for an `integer` (schema error, the call
+  is rejected), while the constrained one must write an integer — valid, but still wrong (`1`,
+  `10`). Every constrained call in every run was schema-valid. 1.7B never produced invalid JSON.
+- **Most misses are "no call"**: the model answers from memory ("The current time in Tokyo is
+  12:34.", "I don't have access to real-time weather data…") for `What's the time?`, `Is it
+  raining in London?`, `Where is my order A-1001?` — or with a made-up value ("The current
+  temperature in Cairo is 38 degrees Fahrenheit."). The generic system prompt fixes one such case
+  for 0.6B and three for 1.7B. Thinking fixes most of them for 0.6B (92%), but it also
+  over-calls: it sent the haiku request to the calculator. Thinking costs 6× the tokens per call.
+- **Argument errors** are semantic, not syntactic: 0.6B writes `"15% of 240"` as a calculator
+  expression (the calculator has no `of`; 1.7B with the system prompt writes `240 * 0.15`, and
+  without it computes the answer in its head), 0.6B omits the explicitly requested `unit`, and
+  the 90-minute timer above. When 1.7B picks the right tool, its arguments are always right.
+- Recommendation: 1.7B with the system prompt (92% / 90%, ~1.9 s per call) when the device can
+  hold it; 0.6B with thinking for similar accuracy at ~2× the latency; plain 0.6B for speed.
+
+**Real-model tests**: `test/agent-real.test.js` (part of `npm test`, skipped without the model,
+~5–10 s) runs Qwen3-0.6B against the MCP test server: it calls `get_weather`, answers with the
+canned 22 °C / sunny, handles a follow-up turn and a second conversation, and checks the prefix
+reuse shown above.
+
+**Browser check** (`node test/ui-tools-real.e2e.mjs [--model …] [--headed]`): starts the static
+server and the MCP test server on free ports, loads Qwen3-0.6B in headless Chromium, turns Tools
+on, adds the MCP server through the Tools panel (a cross-origin call from the page, with
+`Mcp-Session-Id` exposed via CORS), and asks three questions. Result: all checks pass.
+- "What is 1234 * 5678?" → `calculator {"expression": "1234 * 5678"}` → "…is 7006652." (2 steps, ~57 tok/s)
+- "What time is it right now in Tokyo?" → `current_time {"timezone": "Asia/Tokyo"}` → "…6:18:36 PM UTC+9."
+- "What is the weather in Tokyo right now?" → MCP `get_weather {"city": "Tokyo"}` → "…sunny with a
+  temperature of 22°C. The humidity is 55%."
+- One MCP session for the whole chat (`initialize`, `tools/list` ×2 pages, `tools/call`).
+
+![Tool calls in the chat UI](docs/img/m35-tools-chat.png)
+
+**Limitations**:
+- Small models decide poorly *whether* to call a tool (see the eval); constrained decoding only
+  guarantees *well-formed* calls. Forcing a call (`toolChoice: 'required'` or a name) helps when
+  the app knows a tool is needed.
+- The grammar fixes the canonical formatting and does not enforce `pattern`, `format`, string
+  lengths or numeric ranges. A body that does not start with the template's `\n{` after a
+  text-spelled tag is left to the tolerant parser.
+- Follow-up turns re-prefill the previous exchange once (template re-rendering, see above).
+- Tool results longer than `maxResultChars` (8,000) are truncated; the UI shows at most 4,000
+  characters per result card.
+- MCP: no stdio (needs a bridge), no OAuth, CORS required in browsers (see above).
 
 ## Build / test / bench
 
@@ -782,6 +866,7 @@ src/js/constrain/         json-grammar.js (schema -> byte automaton), token-mask
 src/js/mcp.js             MCP client (Streamable HTTP);  src/js/tools/builtin.js  calculator, current_time, fetch_page_text
 scripts/mcp-test-server.mjs   zero-dep MCP test server;  scripts/tool-eval.mjs + bench/tool-eval.json  tool-calling eval
 scripts/tools-template-oracle.mjs   HF apply_chat_template fixtures (test/fixtures/tools-template-cases.json)
-test/tools-template, tool-parser, constrain, builtin-tools, agent, mcp .test.js;  test/agent-real.e2e.mjs (real model + MCP)
+test/tools-template, tool-parser, constrain, builtin-tools, agent, mcp .test.js;  test/agent-real.test.js (real model + MCP)
+test/ui-tools-real.e2e.mjs   chat UI + real model + tools + MCP in Chromium (manual; screenshots in results/)
 docs/future-ideas.md   parked ideas
 ```
