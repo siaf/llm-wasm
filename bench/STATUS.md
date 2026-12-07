@@ -21,6 +21,17 @@ Last updated: 2026-12-06 ~22:20 local, before the WSL reboot.
 - npm test: 78/78 pass.
 
 ## Remaining
+0. (post-reboot) Part B validated once (0.6B, ctx 512, 1 run) — see numbers below. Still to do: validate
+   once on Qwen3-1.7B small ctx (`node scripts/lifecycle.mjs --models models/Qwen3-1.7B-Q8_0.gguf --ctx 512 --runs 1 --out results/scratch-lifecycle-17.json`),
+   README M3 drafts ("Results (M3): comparison", "Model lifecycle", "Size (vs llm.asm)" table with
+   `npm run size` rows: wasm 11.2/4.3/3.8 KB, minimal runtime 49.2/19.6/17.8 KB, chat page 152.6/57.1/50.9 KB,
+   llm.asm "~14.7 KB upstream", wllama/llama.cpp from the harness), then the long runs:
+   `npm run bench:compare -- --runs 5` and `npm run bench:lifecycle -- --runs 3`.
+   Also: measure llm.asm binary size + contents (tokenizer? sampling? chat loop?) under WSL2.
+   Lifecycle 0.6B ctx 512 single run: llm.wasm File 2038 ms / first visit 4497 / OPFS after restart 2161 /
+   reload 2835 ms (autotune ~0.55 s of each), TTFT 30 ms, renderer peak 1523 MiB, steady 1023, after dispose 259;
+   wllama File 1889 / first 3627 / OPFS 798 / reload 616 ms, TTFT 90 ms, peak 1129, steady 977, after exit 975 (memory not returned);
+   llama.cpp load 272 ms, TTFT 29 ms, peak WS 743 / private 490 MiB. OPFS = 610 MiB for both browser engines.
 1. Full compare run (was interrupted after 2 configs): 
    `$env:PATH="$PWD\tools\node;$env:PATH"; npm run bench:compare -- --runs 5`
    (~20 min; machine must be idle; partial old data in results/partial-compare-*.json, ignore it).
