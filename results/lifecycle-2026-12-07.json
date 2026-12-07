@@ -1,0 +1,3944 @@
+{
+ "date": "2026-12-07T04:26:07.571Z",
+ "machine": {
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "ramBytes": 59749613568,
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 build 26300",
+  "node": "v22.23.5",
+  "batteryStatus": "2",
+  "date": "2026-12-07T04:26:08.687Z"
+ },
+ "versions": {
+  "llmwasm": {
+   "available": true,
+   "version": "llm.wasm 1.0.0 (5f9c2ec)"
+  },
+  "wllama": {
+   "available": true,
+   "version": "@wllama/wllama 4.0.0 (llama.cpp b12637-0b51bb2)"
+  },
+  "llamacpp": {
+   "available": true,
+   "version": "1.1.1-dev (build 13041, commit 56354d960) Clang 22.1.8 for Windows x86_64",
+   "build": "13041",
+   "backend": "ggml-cpu-zen4.dll"
+  },
+  "llmasm": {
+   "available": true,
+   "version": "llm.asm 4329d9d 2026-12-06 (FAST_Q8=1 AVX1=0 SSE2=0, NASM version 3.01), WSL2 6.18.58.1-microsoft-standard-WSL2",
+   "commit": "4329d9d 2026-12-06",
+   "build": "FAST_Q8=1 AVX1=0 SSE2=0",
+   "binaryBytes": 47048,
+   "binaryGzipBytes": 22524,
+   "sections": ".text=35453 .rodata=10981 .bss=699720",
+   "kernel": "WSL2 6.18.58.1-microsoft-standard-WSL2",
+   "vcpus": 16,
+   "nasm": "NASM version 3.01",
+   "distro": "Ubuntu"
+  }
+ },
+ "opts": {
+  "models": [
+   "Qwen3-0.6B-Q8_0.gguf"
+  ],
+  "ctx": [
+   4096,
+   512
+  ],
+  "runs": 3,
+  "engines": [
+   "llmwasm",
+   "wllama",
+   "llamacpp",
+   "llmasm"
+  ],
+  "threads": "auto",
+  "shortPromptFile": "prompt-short.txt",
+  "idle": 0.1,
+  "headed": false
+ },
+ "coldCache": "not measured: evicting the model from the Windows file cache needs admin rights (standby-list purge requires SeProfileSingleProcessPrivilege); every load here has the file in the OS page cache",
+ "models": {
+  "Qwen3-0.6B-Q8_0.gguf": {
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "bytes": 639446688,
+   "runs": [
+    {
+     "engine": "llmwasm",
+     "ctx": 4096,
+     "run": 0,
+     "idle": {
+      "busy": 0.07748284131315637,
+      "waitedMs": 1515,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 2602.7299999999814,
+      "info": {
+       "build": "llm",
+       "variant": "relaxed",
+       "threads": 2,
+       "prefillThreads": 12,
+       "poolSize": 16,
+       "ctx": 4096,
+       "batch": 128,
+       "memoryBytes": 1154482176,
+       "weightBytes": 670748544,
+       "kvBytes": 469762048,
+       "scratchBytes": 13971584,
+       "wasmBytes": 11446,
+       "timings": {
+        "downloadMs": 0,
+        "headerMs": 237.20999999996275,
+        "compileMs": 24.03000000026077,
+        "memoryMs": 2.305000000167638,
+        "instantiateMs": 0.12000000011175871,
+        "workersMs": 41.78000000026077,
+        "loadMs": 1111.7900000000373,
+        "readMs": 988.785000001546,
+        "repackMs": 83.06999999983236,
+        "tensorsMs": 1102.3700000001118,
+        "ropeMs": 8.729999999981374,
+        "tuneMs": 1182.220000000205,
+        "totalMs": 2602.5149999996647
+       },
+       "tuning": {
+        "decode": [
+         {
+          "threads": 1,
+          "ms": 18.68999999994412
+         },
+         {
+          "threads": 2,
+          "ms": 15.015000000130385
+         },
+         {
+          "threads": 3,
+          "ms": 15.235000000335276
+         },
+         {
+          "threads": 4,
+          "ms": 15.524999999906868
+         },
+         {
+          "threads": 6,
+          "ms": 16.805000000167638
+         },
+         {
+          "threads": 8,
+          "ms": 16.97499999962747
+         }
+        ],
+        "prefill": [
+         {
+          "threads": 8,
+          "ms": 44.200000000186265
+         },
+         {
+          "threads": 12,
+          "ms": 40.83499999996275
+         },
+         {
+          "threads": 16,
+          "ms": 205.89000000013039
+         }
+        ],
+        "ms": 1182.220000000205
+       },
+       "wasmMemoryBytes": 1154482176
+      },
+      "ttftMs": 38.43999999994412,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer:\nA: Paris",
+      "unloadMs": 0.5400000000372529,
+      "memory": {
+       "rendererPeakWs": 1599094784,
+       "rendererPeakPriv": 2029391872,
+       "totalPeakWs": 2019164160,
+       "baseline": {
+        "total": {
+         "ws": 496754688,
+         "priv": 281796608
+        },
+        "renderer": {
+         "ws": 190574592,
+         "priv": 83800064,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 2016694272,
+         "priv": 2283016192
+        },
+        "renderer": {
+         "ws": 1704218624,
+         "priv": 2079469568,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1385857024,
+         "priv": 1626501120
+        },
+        "renderer": {
+         "ws": 1072947200,
+         "priv": 1442779136,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 582950912,
+         "priv": 360833024
+        },
+        "renderer": {
+         "ws": 271167488,
+         "priv": 178778112,
+         "n": 3
+        }
+       },
+       "jsHeap": 20338611,
+       "uaMemory": {
+        "bytes": 19652034600,
+        "byType": {
+         "JavaScript": 19650428104,
+         "DOM": 30480,
+         "Shared": 1576016,
+         "(none)": 0
+        }
+       }
+      }
+     },
+     "firstVisit": {
+      "loadMs": 4621.725000000093,
+      "timings": {
+       "downloadMs": 2260.5400000000373,
+       "headerMs": 299.21500000031665,
+       "compileMs": 18.37999999988824,
+       "memoryMs": 2.305000000167638,
+       "instantiateMs": 0.13500000024214387,
+       "workersMs": 56.625,
+       "loadMs": 1429.2000000001863,
+       "readMs": 1301.215000001248,
+       "repackMs": 84.5499999965541,
+       "tensorsMs": 1419.7600000002421,
+       "ropeMs": 8.729999999981374,
+       "tuneMs": 552.2000000001863,
+       "totalMs": 4621.459999999963
+      }
+     },
+     "storage": {
+      "estimateDelta": 639451778,
+      "opfsBytes": 639446900,
+      "opfsFiles": 22,
+      "quota": 11376870018,
+      "usageDetails": {
+       "fileSystem": 639451778
+      },
+      "profileFileSystemBytes": 639466725
+     },
+     "opfs": {
+      "loadMs": 2256.6049999999814,
+      "timings": {
+       "downloadMs": 54.15500000026077,
+       "headerMs": 267.0950000002049,
+       "compileMs": 5.195000000298023,
+       "memoryMs": 18.31000000005588,
+       "instantiateMs": 0.11499999975785613,
+       "workersMs": 49.31499999994412,
+       "loadMs": 1291.7649999996647,
+       "readMs": 1157.2899999953806,
+       "repackMs": 88.02500000130385,
+       "tensorsMs": 1282.5,
+       "ropeMs": 8.444999999832362,
+       "tuneMs": 566.4200000003912,
+       "totalMs": 2256.4050000002608
+      },
+      "ttftMs": 36.049999999813735,
+      "unloadMs": 0.47000000020489097
+     },
+     "reload": {
+      "loadMs": 2780.5049999998882,
+      "timings": {
+       "downloadMs": 37.62999999988824,
+       "headerMs": 222.92499999981374,
+       "compileMs": 28.28499999968335,
+       "memoryMs": 2.1950000002980232,
+       "instantiateMs": 0.125,
+       "workersMs": 49.325000000186265,
+       "loadMs": 1225.6800000001676,
+       "readMs": 1098.4399999971502,
+       "repackMs": 84.42000000132248,
+       "tensorsMs": 1216.1200000001118,
+       "ropeMs": 9.03000000026077,
+       "tuneMs": 1212.5800000000745,
+       "totalMs": 2780.470000000205
+      },
+      "ttftMs": 37.50999999977648
+     },
+     "memory": {
+      "rendererPeakWs": 1632710656,
+      "totalPeakWs": 2072522752,
+      "baseline": {
+       "total": {
+        "ws": 517738496,
+        "priv": 286883840
+       },
+       "renderer": {
+        "ws": 194469888,
+        "priv": 86331392,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1406652416,
+        "priv": 1630212096
+       },
+       "renderer": {
+        "ws": 1077301248,
+        "priv": 1445982208,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 602394624,
+        "priv": 363376640
+       },
+       "renderer": {
+        "ws": 272957440,
+        "priv": 179089408,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1440182272,
+        "priv": 1662287872
+       },
+       "renderer": {
+        "ws": 1109983232,
+        "priv": 1484017664,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 619749376,
+        "priv": 370298880
+       },
+       "renderer": {
+        "ws": 289521664,
+        "priv": 193609728,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "wllama",
+     "ctx": 4096,
+     "run": 0,
+     "idle": {
+      "busy": 0.06769825918762089,
+      "waitedMs": 4526,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 1966.1550000002608,
+      "info": {
+       "libllama": "b12637-0b51bb2",
+       "multithread": true,
+       "threads": 8,
+       "n_ctx": 4096,
+       "n_batch": 2048,
+       "n_ubatch": 512,
+       "loadParams": {
+        "n_ctx": 4096,
+        "n_gpu_layers": 0,
+        "n_parallel": 1,
+        "seed": 1
+       },
+       "buffers": [
+        "load_tensors:          CPU model buffer size =   604.15 MiB",
+        "llama_context:        CPU  output buffer size =     0.58 MiB",
+        "llama_kv_cache:        CPU KV buffer size =   448.00 MiB",
+        "llama_kv_cache: size =  448.00 MiB (  4096 cells,  28 layers,  1/1 seqs), K (f16):  224.00 MiB, V (f16):  224.00 MiB",
+        "llama_kv_cache: n_rot_k = 0, n_embd_head_k_all = 128",
+        "llama_kv_cache: n_rot_v = 0, n_embd_head_k_all = 128",
+        "sched_reserve:        CPU compute buffer size =    32.03 MiB"
+       ]
+      },
+      "ttftMs": 86.80499999970198,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer: Paris\nQuestion",
+      "unloadMs": 0.4900000002235174,
+      "memory": {
+       "rendererPeakWs": 1589620736,
+       "rendererPeakPriv": 2690871296,
+       "totalPeakWs": 1908678656,
+       "baseline": {
+        "total": {
+         "ws": 505655296,
+         "priv": 281952256
+        },
+        "renderer": {
+         "ws": 185372672,
+         "priv": 84598784,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 1856204800,
+         "priv": 1829036032
+        },
+        "renderer": {
+         "ws": 1531092992,
+         "priv": 1624207360,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1760862208,
+         "priv": 1641140224
+        },
+        "renderer": {
+         "ws": 1433952256,
+         "priv": 1491685376,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 1756610560,
+         "priv": 1635258368
+        },
+        "renderer": {
+         "ws": 1429655552,
+         "priv": 1485803520,
+         "n": 3
+        }
+       },
+       "jsHeap": 2869426,
+       "uaMemory": null
+      }
+     },
+     "firstVisit": {
+      "loadMs": 3946.0049999998882,
+      "timings": null
+     },
+     "storage": {
+      "estimateDelta": 639447526,
+      "opfsBytes": 639446810,
+      "opfsFiles": 2,
+      "quota": 11376865766,
+      "usageDetails": {
+       "fileSystem": 639447526
+      },
+      "profileFileSystemBytes": 639449156
+     },
+     "opfs": {
+      "loadMs": 893.5049999998882,
+      "timings": null,
+      "ttftMs": 111.4949999996461,
+      "unloadMs": 0.4199999999254942
+     },
+     "reload": {
+      "loadMs": 657.7250000000931,
+      "timings": null,
+      "ttftMs": 61.06500000040978
+     },
+     "memory": {
+      "rendererPeakWs": 2200354816,
+      "totalPeakWs": 2559524864,
+      "baseline": {
+       "total": {
+        "ws": 496979968,
+        "priv": 281878528
+       },
+       "renderer": {
+        "ws": 188907520,
+        "priv": 85356544,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1750691840,
+        "priv": 1701552128
+       },
+       "renderer": {
+        "ws": 1437855744,
+        "priv": 1503293440,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 1749987328,
+        "priv": 1671954432
+       },
+       "renderer": {
+        "ws": 1437052928,
+        "priv": 1499914240,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1788805120,
+        "priv": 1722884096
+       },
+       "renderer": {
+        "ws": 1473916928,
+        "priv": 1548918784,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 1787383808,
+        "priv": 1718915072
+       },
+       "renderer": {
+        "ws": 1472409600,
+        "priv": 1544871936,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "llamacpp",
+     "ctx": 4096,
+     "run": 0,
+     "idle": {
+      "busy": 0.06487249771575712,
+      "waitedMs": 7548,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 749.174800000008,
+      "loadMs": 283.77,
+      "ttftMs": 28.88,
+      "threads": 8,
+      "peakWs": 1189933056,
+      "peakPriv": 931037184,
+      "samples": 7,
+      "buffers": []
+     }
+    },
+    {
+     "engine": "llmasm",
+     "ctx": 4096,
+     "run": 0,
+     "idle": {
+      "busy": 0.061118656624274605,
+      "waitedMs": 6037,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 40.776045,
+      "loadMs": 9.816045000000003,
+      "ttftMs": 30.91,
+      "threads": 15,
+      "peakWs": 638410752,
+      "peakPriv": null,
+      "asmbinBytes": 643469504
+     }
+    },
+    {
+     "engine": "llmwasm",
+     "ctx": 512,
+     "run": 0,
+     "idle": {
+      "busy": 0.09117022605220432,
+      "waitedMs": 7547,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 2411.7199999997392,
+      "info": {
+       "build": "llm",
+       "variant": "relaxed",
+       "threads": 2,
+       "prefillThreads": 8,
+       "poolSize": 16,
+       "ctx": 512,
+       "batch": 128,
+       "memoryBytes": 774897664,
+       "weightBytes": 670748544,
+       "kvBytes": 58720256,
+       "scratchBytes": 45428864,
+       "wasmBytes": 11446,
+       "timings": {
+        "downloadMs": 0,
+        "headerMs": 258.429999999702,
+        "compileMs": 28.78500000014901,
+        "memoryMs": 2.0900000003166497,
+        "instantiateMs": 0.11500000022351742,
+        "workersMs": 46.25499999988824,
+        "loadMs": 1305.0550000001676,
+        "readMs": 1168.7500000037253,
+        "repackMs": 91.81999999983236,
+        "tensorsMs": 1301.6299999998882,
+        "ropeMs": 2.669999999925494,
+        "tuneMs": 767.5600000000559,
+        "totalMs": 2411.4550000000745
+       },
+       "tuning": {
+        "decode": [
+         {
+          "threads": 1,
+          "ms": 18.990000000223517
+         },
+         {
+          "threads": 2,
+          "ms": 14.31000000005588
+         },
+         {
+          "threads": 3,
+          "ms": 15.015000000130385
+         },
+         {
+          "threads": 4,
+          "ms": 15.31000000005588
+         },
+         {
+          "threads": 6,
+          "ms": 14.885000000242144
+         },
+         {
+          "threads": 8,
+          "ms": 15.790000000037253
+         }
+        ],
+        "prefill": [
+         {
+          "threads": 8,
+          "ms": 35.33499999996275
+         },
+         {
+          "threads": 12,
+          "ms": 37.92999999970198
+         },
+         {
+          "threads": 16,
+          "ms": 110.1699999999255
+         }
+        ],
+        "ms": 767.5600000000559
+       },
+       "wasmMemoryBytes": 774897664
+      },
+      "ttftMs": 30.87000000011176,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer:\nA: Paris",
+      "unloadMs": 0.5050000003539026,
+      "memory": {
+       "rendererPeakWs": 1603264512,
+       "rendererPeakPriv": 1656557568,
+       "totalPeakWs": 2030653440,
+       "baseline": {
+        "total": {
+         "ws": 505511936,
+         "priv": 292073472
+        },
+        "renderer": {
+         "ws": 199372800,
+         "priv": 91586560,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 2028011520,
+         "priv": 1895776256
+        },
+        "renderer": {
+         "ws": 1714896896,
+         "priv": 1711595520,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1396334592,
+         "priv": 1256517632
+        },
+        "renderer": {
+         "ws": 1082920960,
+         "priv": 1075396608,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 593043456,
+         "priv": 368955392
+        },
+        "renderer": {
+         "ws": 279498752,
+         "priv": 187883520,
+         "n": 3
+        }
+       },
+       "jsHeap": 20344641,
+       "uaMemory": {
+        "bytes": 13198731579,
+        "byType": {
+         "DOM": 30480,
+         "JavaScript": 13198131884,
+         "(none)": 0,
+         "Shared": 569215
+        }
+       }
+      }
+     },
+     "firstVisit": {
+      "loadMs": 4359.385000000242,
+      "timings": {
+       "downloadMs": 2034.9650000003166,
+       "headerMs": 270.6399999996647,
+       "compileMs": 21.25499999988824,
+       "memoryMs": 3.1850000000558794,
+       "instantiateMs": 0.1650000000372529,
+       "workersMs": 50.22500000009313,
+       "loadMs": 1395.9150000000373,
+       "readMs": 1277.1849999967963,
+       "repackMs": 85.54499999666587,
+       "tensorsMs": 1392.7450000001118,
+       "ropeMs": 2.5050000003539026,
+       "tuneMs": 579.8300000000745,
+       "totalMs": 4359.120000000112
+      }
+     },
+     "storage": {
+      "estimateDelta": 639451778,
+      "opfsBytes": 639446900,
+      "opfsFiles": 22,
+      "quota": 11376870018,
+      "usageDetails": {
+       "fileSystem": 639451778
+      },
+      "profileFileSystemBytes": 639466725
+     },
+     "opfs": {
+      "loadMs": 2203.600000000093,
+      "timings": {
+       "downloadMs": 55.89999999990687,
+       "headerMs": 235.54000000003725,
+       "compileMs": 28.03500000014901,
+       "memoryMs": 1.8399999998509884,
+       "instantiateMs": 0.11500000022351742,
+       "workersMs": 46.77499999990687,
+       "loadMs": 1221.75,
+       "readMs": 1095.815000002738,
+       "repackMs": 88.66999999945983,
+       "tensorsMs": 1218.714999999851,
+       "ropeMs": 2.419999999925494,
+       "tuneMs": 610.8450000002049,
+       "totalMs": 2203.3950000000186
+      },
+      "ttftMs": 35.794999999925494,
+      "unloadMs": 0.5
+     },
+     "reload": {
+      "loadMs": 2739.1200000001118,
+      "timings": {
+       "downloadMs": 36.21999999973923,
+       "headerMs": 209.41500000003725,
+       "compileMs": 36.47999999998137,
+       "memoryMs": 2.150000000372529,
+       "instantiateMs": 0.22000000020489097,
+       "workersMs": 43.77000000001863,
+       "loadMs": 1201.369999999646,
+       "readMs": 1082.1050000023097,
+       "repackMs": 85.4550000037998,
+       "tensorsMs": 1198.6299999998882,
+       "ropeMs": 2.4900000002235174,
+       "tuneMs": 1208.0400000000373,
+       "totalMs": 2739.0800000000745
+      },
+      "ttftMs": 34.6199999996461
+     },
+     "memory": {
+      "rendererPeakWs": 1631768576,
+      "totalPeakWs": 2065526784,
+      "baseline": {
+       "total": {
+        "ws": 511492096,
+        "priv": 284442624
+       },
+       "renderer": {
+        "ws": 192233472,
+        "priv": 82255872,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1401004032,
+        "priv": 1249071104
+       },
+       "renderer": {
+        "ws": 1074614272,
+        "priv": 1061859328,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 597389312,
+        "priv": 361136128
+       },
+       "renderer": {
+        "ws": 272560128,
+        "priv": 175984640,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1432756224,
+        "priv": 1276534784
+       },
+       "renderer": {
+        "ws": 1106984960,
+        "priv": 1099984896,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 614473728,
+        "priv": 365481984
+       },
+       "renderer": {
+        "ws": 288706560,
+        "priv": 190500864,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "wllama",
+     "ctx": 512,
+     "run": 0,
+     "idle": {
+      "busy": 0.08401434289526351,
+      "waitedMs": 1505,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 1961.214999999851,
+      "info": {
+       "libllama": "b12637-0b51bb2",
+       "multithread": true,
+       "threads": 8,
+       "n_ctx": 512,
+       "n_batch": 512,
+       "n_ubatch": 512,
+       "loadParams": {
+        "n_ctx": 512,
+        "n_gpu_layers": 0,
+        "n_parallel": 1,
+        "seed": 1
+       },
+       "buffers": [
+        "load_tensors:          CPU model buffer size =   604.15 MiB",
+        "llama_context:        CPU  output buffer size =     0.58 MiB",
+        "llama_kv_cache:        CPU KV buffer size =    56.00 MiB",
+        "llama_kv_cache: size =   56.00 MiB (   512 cells,  28 layers,  1/1 seqs), K (f16):   28.00 MiB, V (f16):   28.00 MiB",
+        "llama_kv_cache: n_rot_k = 0, n_embd_head_k_all = 128",
+        "llama_kv_cache: n_rot_v = 0, n_embd_head_k_all = 128",
+        "sched_reserve:        CPU compute buffer size =    28.52 MiB"
+       ]
+      },
+      "ttftMs": 121.35499999998137,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer: Paris\nQuestion",
+      "unloadMs": 0.5849999999627471,
+      "memory": {
+       "rendererPeakWs": 1129943040,
+       "rendererPeakPriv": 1944842240,
+       "totalPeakWs": 1499312128,
+       "baseline": {
+        "total": {
+         "ws": 491323392,
+         "priv": 275312640
+        },
+        "renderer": {
+         "ws": 184975360,
+         "priv": 80195584,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 1441914880,
+         "priv": 1446367232
+        },
+        "renderer": {
+         "ws": 1130274816,
+         "priv": 1243664384,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1338060800,
+         "priv": 1266372608
+        },
+        "renderer": {
+         "ws": 1025142784,
+         "priv": 1119293440,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 1335205888,
+         "priv": 1262202880
+        },
+        "renderer": {
+         "ws": 1022238720,
+         "priv": 1115119616,
+         "n": 3
+        }
+       },
+       "jsHeap": 2872499,
+       "uaMemory": null
+      }
+     },
+     "firstVisit": {
+      "loadMs": 3420.7400000002235,
+      "timings": null
+     },
+     "storage": {
+      "estimateDelta": 639447526,
+      "opfsBytes": 639446810,
+      "opfsFiles": 2,
+      "quota": 11376865766,
+      "usageDetails": {
+       "fileSystem": 639447526
+      },
+      "profileFileSystemBytes": 639449156
+     },
+     "opfs": {
+      "loadMs": 776.9550000000745,
+      "timings": null,
+      "ttftMs": 98.58500000042841,
+      "unloadMs": 0.3800000003539026
+     },
+     "reload": {
+      "loadMs": 573.070000000298,
+      "timings": null,
+      "ttftMs": 62.41000000014901
+     },
+     "memory": {
+      "rendererPeakWs": 1714372608,
+      "totalPeakWs": 2025951232,
+      "baseline": {
+       "total": {
+        "ws": 502243328,
+        "priv": 279478272
+       },
+       "renderer": {
+        "ws": 182927360,
+        "priv": 79585280,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1347092480,
+        "priv": 1328803840
+       },
+       "renderer": {
+        "ws": 1024036864,
+        "priv": 1127960576,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 1346412544,
+        "priv": 1301041152
+       },
+       "renderer": {
+        "ws": 1023291392,
+        "priv": 1124839424,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1388077056,
+        "priv": 1357856768
+       },
+       "renderer": {
+        "ws": 1062895616,
+        "priv": 1179738112,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 1386549248,
+        "priv": 1348624384
+       },
+       "renderer": {
+        "ws": 1061294080,
+        "priv": 1175691264,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "llamacpp",
+     "ctx": 512,
+     "run": 0,
+     "idle": {
+      "busy": 0.05600890207715133,
+      "waitedMs": 4527,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 677.852899999998,
+      "loadMs": 244.47,
+      "ttftMs": 28.86,
+      "threads": 8,
+      "peakWs": 778784768,
+      "peakPriv": 513409024,
+      "samples": 6,
+      "buffers": []
+     }
+    },
+    {
+     "engine": "llmasm",
+     "ctx": 512,
+     "run": 0,
+     "idle": {
+      "busy": 0.07074167320153535,
+      "waitedMs": 1516,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 34.10024,
+      "loadMs": 9.130239999999999,
+      "ttftMs": 24.91,
+      "threads": 15,
+      "peakWs": 638672896,
+      "peakPriv": null,
+      "asmbinBytes": 643469504
+     }
+    },
+    {
+     "engine": "wllama",
+     "ctx": 4096,
+     "run": 1,
+     "idle": {
+      "busy": 0.08049509885363017,
+      "waitedMs": 9050,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 1949.1400000001304,
+      "info": {
+       "libllama": "b12637-0b51bb2",
+       "multithread": true,
+       "threads": 8,
+       "n_ctx": 4096,
+       "n_batch": 2048,
+       "n_ubatch": 512,
+       "loadParams": {
+        "n_ctx": 4096,
+        "n_gpu_layers": 0,
+        "n_parallel": 1,
+        "seed": 1
+       },
+       "buffers": [
+        "load_tensors:          CPU model buffer size =   604.15 MiB",
+        "llama_context:        CPU  output buffer size =     0.58 MiB",
+        "llama_kv_cache:        CPU KV buffer size =   448.00 MiB",
+        "llama_kv_cache: size =  448.00 MiB (  4096 cells,  28 layers,  1/1 seqs), K (f16):  224.00 MiB, V (f16):  224.00 MiB",
+        "llama_kv_cache: n_rot_k = 0, n_embd_head_k_all = 128",
+        "llama_kv_cache: n_rot_v = 0, n_embd_head_k_all = 128",
+        "sched_reserve:        CPU compute buffer size =    32.03 MiB"
+       ]
+      },
+      "ttftMs": 104.82500000018626,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer: Paris\nQuestion",
+      "unloadMs": 0.5350000001490116,
+      "memory": {
+       "rendererPeakWs": 1529724928,
+       "rendererPeakPriv": 2624270336,
+       "totalPeakWs": 1860341760,
+       "baseline": {
+        "total": {
+         "ws": 506937344,
+         "priv": 278962176
+        },
+        "renderer": {
+         "ws": 185438208,
+         "priv": 81039360,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 1860341760,
+         "priv": 1826906112
+        },
+        "renderer": {
+         "ws": 1534705664,
+         "priv": 1623064576,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1760989184,
+         "priv": 1635815424
+        },
+        "renderer": {
+         "ws": 1434136576,
+         "priv": 1487392768,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 1758932992,
+         "priv": 1632555008
+        },
+        "renderer": {
+         "ws": 1432035328,
+         "priv": 1484132352,
+         "n": 3
+        }
+       },
+       "jsHeap": 2872499,
+       "uaMemory": null
+      }
+     },
+     "firstVisit": {
+      "loadMs": 3565.439999999944,
+      "timings": null
+     },
+     "storage": {
+      "estimateDelta": 639447526,
+      "opfsBytes": 639446810,
+      "opfsFiles": 2,
+      "quota": 11376865766,
+      "usageDetails": {
+       "fileSystem": 639447526
+      },
+      "profileFileSystemBytes": 639449156
+     },
+     "opfs": {
+      "loadMs": 852.6200000001118,
+      "timings": null,
+      "ttftMs": 95.25999999977648,
+      "unloadMs": 0.43500000005587935
+     },
+     "reload": {
+      "loadMs": 675.8250000001863,
+      "timings": null,
+      "ttftMs": 75.64999999990687
+     },
+     "memory": {
+      "rendererPeakWs": 2038968320,
+      "totalPeakWs": 1881825280,
+      "baseline": {
+       "total": {
+        "ws": 486940672,
+        "priv": 274358272
+       },
+       "renderer": {
+        "ws": 186535936,
+        "priv": 85508096,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1750388736,
+        "priv": 1685962752
+       },
+       "renderer": {
+        "ws": 1438986240,
+        "priv": 1507246080,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 1748566016,
+        "priv": 1651470336
+       },
+       "renderer": {
+        "ws": 1437093888,
+        "priv": 1502474240,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1788805120,
+        "priv": 1723240448
+       },
+       "renderer": {
+        "ws": 1475457024,
+        "priv": 1553375232,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 1787338752,
+        "priv": 1719083008
+       },
+       "renderer": {
+        "ws": 1473998848,
+        "priv": 1549221888,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "llamacpp",
+     "ctx": 4096,
+     "run": 1,
+     "idle": {
+      "busy": 0.050417710944026736,
+      "waitedMs": 4524,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 1188.7229999999981,
+      "loadMs": 271.25,
+      "ttftMs": 29.02,
+      "threads": 8,
+      "peakWs": 1189818368,
+      "peakPriv": 931000320,
+      "samples": 11,
+      "buffers": []
+     }
+    },
+    {
+     "engine": "llmasm",
+     "ctx": 4096,
+     "run": 1,
+     "idle": {
+      "busy": 0.09843456480901691,
+      "waitedMs": 1511,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 37.563402,
+      "loadMs": 8.853402000000004,
+      "ttftMs": 28.65,
+      "threads": 15,
+      "peakWs": 638672896,
+      "peakPriv": null,
+      "asmbinBytes": 643469504
+     }
+    },
+    {
+     "engine": "llmwasm",
+     "ctx": 4096,
+     "run": 1,
+     "idle": {
+      "busy": 0.08882120513664801,
+      "waitedMs": 19618,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 2975.6550000002608,
+      "info": {
+       "build": "llm",
+       "variant": "relaxed",
+       "threads": 4,
+       "prefillThreads": 12,
+       "poolSize": 16,
+       "ctx": 4096,
+       "batch": 128,
+       "memoryBytes": 1154482176,
+       "weightBytes": 670748544,
+       "kvBytes": 469762048,
+       "scratchBytes": 13971584,
+       "wasmBytes": 11446,
+       "timings": {
+        "downloadMs": 0,
+        "headerMs": 254.29000000003725,
+        "compileMs": 25.174999999813735,
+        "memoryMs": 2.109999999869615,
+        "instantiateMs": 0.11499999975785613,
+        "workersMs": 59.35000000009313,
+        "loadMs": 1276.2450000001118,
+        "readMs": 1126.7149999993853,
+        "repackMs": 96.289999993518,
+        "tensorsMs": 1263.7000000001863,
+        "ropeMs": 11.770000000018626,
+        "tuneMs": 1354.9500000001863,
+        "totalMs": 2975.4449999998324
+       },
+       "tuning": {
+        "decode": [
+         {
+          "threads": 1,
+          "ms": 25.03500000014901
+         },
+         {
+          "threads": 2,
+          "ms": 17.609999999869615
+         },
+         {
+          "threads": 3,
+          "ms": 16.68999999994412
+         },
+         {
+          "threads": 4,
+          "ms": 16.34500000020489
+         },
+         {
+          "threads": 6,
+          "ms": 16.399999999906868
+         },
+         {
+          "threads": 8,
+          "ms": 16.774999999906868
+         }
+        ],
+        "prefill": [
+         {
+          "threads": 8,
+          "ms": 43.83499999996275
+         },
+         {
+          "threads": 12,
+          "ms": 37.10000000009313
+         },
+         {
+          "threads": 16,
+          "ms": 259.29500000039116
+         }
+        ],
+        "ms": 1354.9500000001863
+       },
+       "wasmMemoryBytes": 1154482176
+      },
+      "ttftMs": 34.89500000001863,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer:\nA: Paris",
+      "unloadMs": 0.5150000001303852,
+      "memory": {
+       "rendererPeakWs": 1602629632,
+       "rendererPeakPriv": 2032455680,
+       "totalPeakWs": 2022617088,
+       "baseline": {
+        "total": {
+         "ws": 500195328,
+         "priv": 283422720
+        },
+        "renderer": {
+         "ws": 193474560,
+         "priv": 84766720,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 2018799616,
+         "priv": 2281742336
+        },
+        "renderer": {
+         "ws": 1706352640,
+         "priv": 2079383552,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1389289472,
+         "priv": 1625358336
+        },
+        "renderer": {
+         "ws": 1076166656,
+         "priv": 1443774464,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 586420224,
+         "priv": 359534592
+        },
+        "renderer": {
+         "ws": 274370560,
+         "priv": 179486720,
+         "n": 3
+        }
+       },
+       "jsHeap": 20344629,
+       "uaMemory": {
+        "bytes": 19651502915,
+        "byType": {
+         "JavaScript": 19651116317,
+         "(none)": 0,
+         "DOM": 30480,
+         "Shared": 356118
+        }
+       }
+      }
+     },
+     "firstVisit": {
+      "loadMs": 4551.9749999996275,
+      "timings": {
+       "downloadMs": 1852.7750000003725,
+       "headerMs": 265.20999999996275,
+       "compileMs": 27.02500000037253,
+       "memoryMs": 2.390000000130385,
+       "instantiateMs": 0.12000000011175871,
+       "workersMs": 48.49500000011176,
+       "loadMs": 1545.964999999851,
+       "readMs": 1403.6300000012852,
+       "repackMs": 90.69500000309199,
+       "tensorsMs": 1531.529999999795,
+       "ropeMs": 13.540000000037253,
+       "tuneMs": 806.9850000003353,
+       "totalMs": 4551.785000000149
+      }
+     },
+     "storage": {
+      "estimateDelta": 639451778,
+      "opfsBytes": 639446900,
+      "opfsFiles": 22,
+      "quota": 11376870018,
+      "usageDetails": {
+       "fileSystem": 639451778
+      },
+      "profileFileSystemBytes": 639466725
+     },
+     "opfs": {
+      "loadMs": 2264.804999999702,
+      "timings": {
+       "downloadMs": 56.95999999996275,
+       "headerMs": 219.15999999968335,
+       "compileMs": 5.884999999776483,
+       "memoryMs": 17.15499999979511,
+       "instantiateMs": 0.07999999960884452,
+       "workersMs": 38.389999999664724,
+       "loadMs": 1404.0699999998324,
+       "readMs": 1264.0399999958463,
+       "repackMs": 95.87499999906868,
+       "tensorsMs": 1394.970000000205,
+       "ropeMs": 8.375,
+       "tuneMs": 520.2949999999255,
+       "totalMs": 2264.560000000056
+      },
+      "ttftMs": 34.375,
+      "unloadMs": 1.0150000001303852
+     },
+     "reload": {
+      "loadMs": 2603.8950000000186,
+      "timings": {
+       "downloadMs": 46.625,
+       "headerMs": 199.95999999996275,
+       "compileMs": 5.510000000242144,
+       "memoryMs": 19.640000000130385,
+       "instantiateMs": 0.08999999985098839,
+       "workersMs": 38.31499999994412,
+       "loadMs": 1175.5149999996647,
+       "readMs": 1054.6149999978952,
+       "repackMs": 82.01000000303611,
+       "tensorsMs": 1166.9550000000745,
+       "ropeMs": 8.294999999925494,
+       "tuneMs": 1116.7349999998696,
+       "totalMs": 2603.850000000093
+      },
+      "ttftMs": 36.4949999996461
+     },
+     "memory": {
+      "rendererPeakWs": 1633964032,
+      "totalPeakWs": 2053468160,
+      "baseline": {
+       "total": {
+        "ws": 496484352,
+        "priv": 279080960
+       },
+       "renderer": {
+        "ws": 191774720,
+        "priv": 83812352,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1387610112,
+        "priv": 1622913024
+       },
+       "renderer": {
+        "ws": 1076002816,
+        "priv": 1443053568,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 582856704,
+        "priv": 355659776
+       },
+       "renderer": {
+        "ws": 271384576,
+        "priv": 175984640,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1420431360,
+        "priv": 1656098816
+       },
+       "renderer": {
+        "ws": 1107869696,
+        "priv": 1481793536,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 600813568,
+        "priv": 365023232
+       },
+       "renderer": {
+        "ws": 288264192,
+        "priv": 192286720,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "wllama",
+     "ctx": 512,
+     "run": 1,
+     "idle": {
+      "busy": 0.020887184190777952,
+      "waitedMs": 4508,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 2196.6200000001118,
+      "info": {
+       "libllama": "b12637-0b51bb2",
+       "multithread": true,
+       "threads": 8,
+       "n_ctx": 512,
+       "n_batch": 512,
+       "n_ubatch": 512,
+       "loadParams": {
+        "n_ctx": 512,
+        "n_gpu_layers": 0,
+        "n_parallel": 1,
+        "seed": 1
+       },
+       "buffers": [
+        "load_tensors:          CPU model buffer size =   604.15 MiB",
+        "llama_context:        CPU  output buffer size =     0.58 MiB",
+        "llama_kv_cache:        CPU KV buffer size =    56.00 MiB",
+        "llama_kv_cache: size =   56.00 MiB (   512 cells,  28 layers,  1/1 seqs), K (f16):   28.00 MiB, V (f16):   28.00 MiB",
+        "llama_kv_cache: n_rot_k = 0, n_embd_head_k_all = 128",
+        "llama_kv_cache: n_rot_v = 0, n_embd_head_k_all = 128",
+        "sched_reserve:        CPU compute buffer size =    28.52 MiB"
+       ]
+      },
+      "ttftMs": 90.2949999999255,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer: Paris\nQuestion",
+      "unloadMs": 0.43000000016763806,
+      "memory": {
+       "rendererPeakWs": 1191288832,
+       "rendererPeakPriv": 2010812416,
+       "totalPeakWs": 1581056000,
+       "baseline": {
+        "total": {
+         "ws": 509464576,
+         "priv": 284065792
+        },
+        "renderer": {
+         "ws": 188526592,
+         "priv": 83664896,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 1581056000,
+         "priv": 1569275904
+        },
+        "renderer": {
+         "ws": 1255616512,
+         "priv": 1384198144,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1354342400,
+         "priv": 1271709696
+        },
+        "renderer": {
+         "ws": 1027190784,
+         "priv": 1120411648,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 1352781824,
+         "priv": 1268699136
+        },
+        "renderer": {
+         "ws": 1025585152,
+         "priv": 1117401088,
+         "n": 3
+        }
+       },
+       "jsHeap": 2872499,
+       "uaMemory": null
+      }
+     },
+     "firstVisit": {
+      "loadMs": 3267.225000000093,
+      "timings": null
+     },
+     "storage": {
+      "estimateDelta": 639447526,
+      "opfsBytes": 639446810,
+      "opfsFiles": 2,
+      "quota": 11376865766,
+      "usageDetails": {
+       "fileSystem": 639447526
+      },
+      "profileFileSystemBytes": 639449156
+     },
+     "opfs": {
+      "loadMs": 756.6499999999069,
+      "timings": null,
+      "ttftMs": 113.18500000005588,
+      "unloadMs": 0.39999999990686774
+     },
+     "reload": {
+      "loadMs": 578.1200000001118,
+      "timings": null,
+      "ttftMs": 61.62999999988824
+     },
+     "memory": {
+      "rendererPeakWs": 1713651712,
+      "totalPeakWs": 1459458048,
+      "baseline": {
+       "total": {
+        "ws": 509353984,
+        "priv": 283860992
+       },
+       "renderer": {
+        "ws": 186064896,
+        "priv": 81145856,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1351892992,
+        "priv": 1335398400
+       },
+       "renderer": {
+        "ws": 1024663552,
+        "priv": 1131610112,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 1349947392,
+        "priv": 1309753344
+       },
+       "renderer": {
+        "ws": 1022660608,
+        "priv": 1126674432,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1390657536,
+        "priv": 1359491072
+       },
+       "renderer": {
+        "ws": 1061318656,
+        "priv": 1178329088,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 1389309952,
+        "priv": 1355575296
+       },
+       "renderer": {
+        "ws": 1059897344,
+        "priv": 1174360064,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "llamacpp",
+     "ctx": 512,
+     "run": 1,
+     "idle": {
+      "busy": 0.057189135310241716,
+      "waitedMs": 4516,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 720.4133000000147,
+      "loadMs": 264.78,
+      "ttftMs": 28.3,
+      "threads": 8,
+      "peakWs": 778682368,
+      "peakPriv": 513421312,
+      "samples": 7,
+      "buffers": []
+     }
+    },
+    {
+     "engine": "llmasm",
+     "ctx": 512,
+     "run": 1,
+     "idle": {
+      "busy": 0.08722984633084066,
+      "waitedMs": 1516,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 37.90208,
+      "loadMs": 9.552079999999998,
+      "ttftMs": 28.29,
+      "threads": 15,
+      "peakWs": 638541824,
+      "peakPriv": null,
+      "asmbinBytes": 643469504
+     }
+    },
+    {
+     "engine": "llmwasm",
+     "ctx": 512,
+     "run": 1,
+     "idle": {
+      "busy": 0.06696631066760134,
+      "waitedMs": 9046,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 2651.2800000002608,
+      "info": {
+       "build": "llm",
+       "variant": "relaxed",
+       "threads": 3,
+       "prefillThreads": 12,
+       "poolSize": 16,
+       "ctx": 512,
+       "batch": 128,
+       "memoryBytes": 774897664,
+       "weightBytes": 670748544,
+       "kvBytes": 58720256,
+       "scratchBytes": 45428864,
+       "wasmBytes": 11446,
+       "timings": {
+        "downloadMs": 0.005000000353902578,
+        "headerMs": 259.97500000009313,
+        "compileMs": 28.700000000186265,
+        "memoryMs": 2.2250000000931323,
+        "instantiateMs": 0.11999999964609742,
+        "workersMs": 48.17999999970198,
+        "loadMs": 1170.880000000354,
+        "readMs": 1047.9200000003912,
+        "repackMs": 87.84500000299886,
+        "tensorsMs": 1167.7949999999255,
+        "ropeMs": 2.4299999997019768,
+        "tuneMs": 1138.1099999998696,
+        "totalMs": 2651.0499999998137
+       },
+       "tuning": {
+        "decode": [
+         {
+          "threads": 1,
+          "ms": 19.130000000353903
+         },
+         {
+          "threads": 2,
+          "ms": 17.645000000018626
+         },
+         {
+          "threads": 3,
+          "ms": 17.434999999590218
+         },
+         {
+          "threads": 4,
+          "ms": 17.895000000018626
+         },
+         {
+          "threads": 6,
+          "ms": 17.919999999925494
+         },
+         {
+          "threads": 8,
+          "ms": 17.93999999994412
+         }
+        ],
+        "prefill": [
+         {
+          "threads": 8,
+          "ms": 46.359999999869615
+         },
+         {
+          "threads": 12,
+          "ms": 40.330000000074506
+         },
+         {
+          "threads": 16,
+          "ms": 212.8300000000745
+         }
+        ],
+        "ms": 1138.1099999998696
+       },
+       "wasmMemoryBytes": 774897664
+      },
+      "ttftMs": 42.34499999973923,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer:\nA: Paris",
+      "unloadMs": 0.6100000003352761,
+      "memory": {
+       "rendererPeakWs": 1600106496,
+       "rendererPeakPriv": 1651716096,
+       "totalPeakWs": 2037657600,
+       "baseline": {
+        "total": {
+         "ws": 515125248,
+         "priv": 289349632
+        },
+        "renderer": {
+         "ws": 194138112,
+         "priv": 85184512,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 2034831360,
+         "priv": 1910620160
+        },
+        "renderer": {
+         "ws": 1708605440,
+         "priv": 1703149568,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1403940864,
+         "priv": 1249439744
+        },
+        "renderer": {
+         "ws": 1077354496,
+         "priv": 1066201088,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 603480064,
+         "priv": 365142016
+        },
+        "renderer": {
+         "ws": 276725760,
+         "priv": 181731328,
+         "n": 3
+        }
+       },
+       "jsHeap": 20344561,
+       "uaMemory": {
+        "bytes": 13198657325,
+        "byType": {
+         "JavaScript": 13198142806,
+         "Shared": 484039,
+         "DOM": 30480,
+         "(none)": 0
+        }
+       }
+      }
+     },
+     "firstVisit": {
+      "loadMs": 4350.354999999981,
+      "timings": {
+       "downloadMs": 1945.7199999997392,
+       "headerMs": 283.6150000002235,
+       "compileMs": 9.504999999888241,
+       "memoryMs": 1.709999999962747,
+       "instantiateMs": 0.09500000020489097,
+       "workersMs": 48.90499999979511,
+       "loadMs": 1386.605000000447,
+       "readMs": 1267.8450000034645,
+       "repackMs": 84.05500000389293,
+       "tensorsMs": 1383.5699999998324,
+       "ropeMs": 2.3500000000931323,
+       "tuneMs": 671.3950000000186,
+       "totalMs": 4350.154999999795
+      }
+     },
+     "storage": {
+      "estimateDelta": 639451778,
+      "opfsBytes": 639446900,
+      "opfsFiles": 22,
+      "quota": 11376870018,
+      "usageDetails": {
+       "fileSystem": 639451778
+      },
+      "profileFileSystemBytes": 639466725
+     },
+     "opfs": {
+      "loadMs": 2171.660000000149,
+      "timings": {
+       "downloadMs": 55.625,
+       "headerMs": 230.93500000005588,
+       "compileMs": 29.070000000298023,
+       "memoryMs": 1.790000000037253,
+       "instantiateMs": 0.10000000009313226,
+       "workersMs": 43.89500000001863,
+       "loadMs": 1232.0799999996088,
+       "readMs": 1111.994999998249,
+       "repackMs": 85.99500000430271,
+       "tensorsMs": 1228.9300000001676,
+       "ropeMs": 2.459999999962747,
+       "tuneMs": 575.2900000000373,
+       "totalMs": 2171.4250000002794
+      },
+      "ttftMs": 34.96999999973923,
+      "unloadMs": 0.4550000000745058
+     },
+     "reload": {
+      "loadMs": 2736.4950000001118,
+      "timings": {
+       "downloadMs": 30.444999999832362,
+       "headerMs": 211.93999999994412,
+       "compileMs": 44.14999999990687,
+       "memoryMs": 2.1349999997764826,
+       "instantiateMs": 0.125,
+       "workersMs": 41.54000000003725,
+       "loadMs": 1232.4199999999255,
+       "readMs": 1113.9300000090152,
+       "repackMs": 82.86499999510124,
+       "tensorsMs": 1229.5749999997206,
+       "ropeMs": 2.4649999998509884,
+       "tuneMs": 1172.1800000001676,
+       "totalMs": 2736.4599999999627
+      },
+      "ttftMs": 38.60000000009313
+     },
+     "memory": {
+      "rendererPeakWs": 1630707712,
+      "totalPeakWs": 2067255296,
+      "baseline": {
+       "total": {
+        "ws": 517435392,
+        "priv": 289193984
+       },
+       "renderer": {
+        "ws": 194445312,
+        "priv": 84729856,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1402486784,
+        "priv": 1250263040
+       },
+       "renderer": {
+        "ws": 1075572736,
+        "priv": 1063702528,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 598118400,
+        "priv": 361480192
+       },
+       "renderer": {
+        "ws": 272732160,
+        "priv": 176967680,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1434488832,
+        "priv": 1280688128
+       },
+       "renderer": {
+        "ws": 1107939328,
+        "priv": 1102303232,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 616280064,
+        "priv": 369524736
+       },
+       "renderer": {
+        "ws": 289734656,
+        "priv": 192712704,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "llamacpp",
+     "ctx": 4096,
+     "run": 2,
+     "idle": {
+      "busy": 0.08231783138522755,
+      "waitedMs": 1507,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 847.2941000000574,
+      "loadMs": 344.23,
+      "ttftMs": 37.07,
+      "threads": 8,
+      "peakWs": 1189867520,
+      "peakPriv": 931061760,
+      "samples": 8,
+      "buffers": []
+     }
+    },
+    {
+     "engine": "llmasm",
+     "ctx": 4096,
+     "run": 2,
+     "idle": {
+      "busy": 0.054162695288218474,
+      "waitedMs": 3025,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 89.522064,
+      "loadMs": 7.842063999999997,
+      "ttftMs": 81.59,
+      "threads": 15,
+      "peakWs": 638410752,
+      "peakPriv": null,
+      "asmbinBytes": 643469504
+     }
+    },
+    {
+     "engine": "llmwasm",
+     "ctx": 4096,
+     "run": 2,
+     "idle": {
+      "busy": 0.09510098309407264,
+      "waitedMs": 3017,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 2211.9300000001676,
+      "info": {
+       "build": "llm",
+       "variant": "relaxed",
+       "threads": 3,
+       "prefillThreads": 8,
+       "poolSize": 16,
+       "ctx": 4096,
+       "batch": 128,
+       "memoryBytes": 1154482176,
+       "weightBytes": 670748544,
+       "kvBytes": 469762048,
+       "scratchBytes": 13971584,
+       "wasmBytes": 11446,
+       "timings": {
+        "downloadMs": 0.004999999888241291,
+        "headerMs": 262.20000000018626,
+        "compileMs": 29.609999999869615,
+        "memoryMs": 2.1600000001490116,
+        "instantiateMs": 0.10499999998137355,
+        "workersMs": 42.25,
+        "loadMs": 1139.1350000002421,
+        "readMs": 1013.164999997709,
+        "repackMs": 83.83000000426546,
+        "tensorsMs": 1130,
+        "ropeMs": 8.375,
+        "tuneMs": 733.0600000000559,
+        "totalMs": 2211.6800000001676
+       },
+       "tuning": {
+        "decode": [
+         {
+          "threads": 1,
+          "ms": 16.725000000093132
+         },
+         {
+          "threads": 2,
+          "ms": 15.580000000074506
+         },
+         {
+          "threads": 3,
+          "ms": 14.805000000167638
+         },
+         {
+          "threads": 4,
+          "ms": 15
+         },
+         {
+          "threads": 6,
+          "ms": 14.960000000428408
+         },
+         {
+          "threads": 8,
+          "ms": 16.625
+         }
+        ],
+        "prefill": [
+         {
+          "threads": 8,
+          "ms": 37.27000000001863
+         },
+         {
+          "threads": 12,
+          "ms": 39.06000000005588
+         },
+         {
+          "threads": 16,
+          "ms": 103.42000000039116
+         }
+        ],
+        "ms": 733.0600000000559
+       },
+       "wasmMemoryBytes": 1154482176
+      },
+      "ttftMs": 34.455000000074506,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer:\nA: Paris",
+      "unloadMs": 0.5349999996833503,
+      "memory": {
+       "rendererPeakWs": 1605279744,
+       "rendererPeakPriv": 2036297728,
+       "totalPeakWs": 2024488960,
+       "baseline": {
+        "total": {
+         "ws": 499015680,
+         "priv": 282284032
+        },
+        "renderer": {
+         "ws": 193576960,
+         "priv": 84963328,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 2022236160,
+         "priv": 2286628864
+        },
+        "renderer": {
+         "ws": 1710370816,
+         "priv": 2084200448,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1391194112,
+         "priv": 1628565504
+        },
+        "renderer": {
+         "ws": 1079017472,
+         "priv": 1448062976,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 585568256,
+         "priv": 360427520
+        },
+        "renderer": {
+         "ws": 273195008,
+         "priv": 179761152,
+         "n": 3
+        }
+       },
+       "jsHeap": 20344649,
+       "uaMemory": {
+        "bytes": 19651950165,
+        "byType": {
+         "JavaScript": 19650505752,
+         "(none)": 0,
+         "Shared": 1413933,
+         "DOM": 30480
+        }
+       }
+      }
+     },
+     "firstVisit": {
+      "loadMs": 4317.725000000093,
+      "timings": {
+       "downloadMs": 2006.9850000003353,
+       "headerMs": 294.2299999999814,
+       "compileMs": 35.09499999973923,
+       "memoryMs": 5.654999999795109,
+       "instantiateMs": 0.1699999999254942,
+       "workersMs": 47.10499999998137,
+       "loadMs": 1402.8349999999627,
+       "readMs": 1276.184999995865,
+       "repackMs": 85.65500000305474,
+       "tensorsMs": 1393.5699999998324,
+       "ropeMs": 8.520000000018626,
+       "tuneMs": 522.5649999999441,
+       "totalMs": 4317.4749999996275
+      }
+     },
+     "storage": {
+      "estimateDelta": 639451778,
+      "opfsBytes": 639446900,
+      "opfsFiles": 22,
+      "quota": 11376870018,
+      "usageDetails": {
+       "fileSystem": 639451778
+      },
+      "profileFileSystemBytes": 639466725
+     },
+     "opfs": {
+      "loadMs": 2210.8599999998696,
+      "timings": {
+       "downloadMs": 57.65499999979511,
+       "headerMs": 234.60000000009313,
+       "compileMs": 28.110000000335276,
+       "memoryMs": 2.1150000002235174,
+       "instantiateMs": 0.11500000022351742,
+       "workersMs": 47.41500000003725,
+       "loadMs": 1220.8650000002235,
+       "readMs": 1094.0450000041164,
+       "repackMs": 85.74500000337139,
+       "tensorsMs": 1211.4050000002608,
+       "ropeMs": 8.774999999906868,
+       "tuneMs": 617.2150000003166,
+       "totalMs": 2210.649999999907
+      },
+      "ttftMs": 35.84000000031665,
+      "unloadMs": 0.4850000003352761
+     },
+     "reload": {
+      "loadMs": 2642.6299999998882,
+      "timings": {
+       "downloadMs": 39.40500000026077,
+       "headerMs": 216.25,
+       "compileMs": 24.18999999994412,
+       "memoryMs": 2.404999999795109,
+       "instantiateMs": 0.22499999962747097,
+       "workersMs": 44.96499999985099,
+       "loadMs": 1248.035000000149,
+       "readMs": 1117.519999999553,
+       "repackMs": 85.56000000517815,
+       "tensorsMs": 1238.279999999795,
+       "ropeMs": 9.419999999925494,
+       "tuneMs": 1065.5400000000373,
+       "totalMs": 2642.589999999851
+      },
+      "ttftMs": 39.20999999996275
+     },
+     "memory": {
+      "rendererPeakWs": 1636384768,
+      "totalPeakWs": 2067955712,
+      "baseline": {
+       "total": {
+        "ws": 509935616,
+        "priv": 282906624
+       },
+       "renderer": {
+        "ws": 190701568,
+        "priv": 80891904,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1404317696,
+        "priv": 1629364224
+       },
+       "renderer": {
+        "ws": 1077706752,
+        "priv": 1443762176,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 598499328,
+        "priv": 360374272
+       },
+       "renderer": {
+        "ws": 273387520,
+        "priv": 176787456,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1437155328,
+        "priv": 1658564608
+       },
+       "renderer": {
+        "ws": 1110962176,
+        "priv": 1482506240,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 618590208,
+        "priv": 368594944
+       },
+       "renderer": {
+        "ws": 292397056,
+        "priv": 194093056,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "wllama",
+     "ctx": 4096,
+     "run": 2,
+     "idle": {
+      "busy": 0.06416629010393131,
+      "waitedMs": 3022,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 1953.179999999702,
+      "info": {
+       "libllama": "b12637-0b51bb2",
+       "multithread": true,
+       "threads": 8,
+       "n_ctx": 4096,
+       "n_batch": 2048,
+       "n_ubatch": 512,
+       "loadParams": {
+        "n_ctx": 4096,
+        "n_gpu_layers": 0,
+        "n_parallel": 1,
+        "seed": 1
+       },
+       "buffers": [
+        "load_tensors:          CPU model buffer size =   604.15 MiB",
+        "llama_context:        CPU  output buffer size =     0.58 MiB",
+        "llama_kv_cache:        CPU KV buffer size =   448.00 MiB",
+        "llama_kv_cache: size =  448.00 MiB (  4096 cells,  28 layers,  1/1 seqs), K (f16):  224.00 MiB, V (f16):  224.00 MiB",
+        "llama_kv_cache: n_rot_k = 0, n_embd_head_k_all = 128",
+        "llama_kv_cache: n_rot_v = 0, n_embd_head_k_all = 128",
+        "sched_reserve:        CPU compute buffer size =    32.03 MiB"
+       ]
+      },
+      "ttftMs": 99.06000000005588,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer: Paris\nQuestion",
+      "unloadMs": 0.5200000000186265,
+      "memory": {
+       "rendererPeakWs": 1509019648,
+       "rendererPeakPriv": 2608381952,
+       "totalPeakWs": 1878626304,
+       "baseline": {
+        "total": {
+         "ws": 504672256,
+         "priv": 277471232
+        },
+        "renderer": {
+         "ws": 182935552,
+         "priv": 78168064,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 1847832576,
+         "priv": 1815314432
+        },
+        "renderer": {
+         "ws": 1521741824,
+         "priv": 1608712192,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1760149504,
+         "priv": 1640128512
+        },
+        "renderer": {
+         "ws": 1433001984,
+         "priv": 1488941056,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 1755537408,
+         "priv": 1633812480
+        },
+        "renderer": {
+         "ws": 1428344832,
+         "priv": 1482625024,
+         "n": 3
+        }
+       },
+       "jsHeap": 2872507,
+       "uaMemory": null
+      }
+     },
+     "firstVisit": {
+      "loadMs": 3409.7549999998882,
+      "timings": null
+     },
+     "storage": {
+      "estimateDelta": 639447526,
+      "opfsBytes": 639446810,
+      "opfsFiles": 2,
+      "quota": 11376865766,
+      "usageDetails": {
+       "fileSystem": 639447526
+      },
+      "profileFileSystemBytes": 639449156
+     },
+     "opfs": {
+      "loadMs": 923.0300000002608,
+      "timings": null,
+      "ttftMs": 114.42000000039116,
+      "unloadMs": 0.4850000003352761
+     },
+     "reload": {
+      "loadMs": 714.2949999999255,
+      "timings": null,
+      "ttftMs": 72.18500000005588
+     },
+     "memory": {
+      "rendererPeakWs": 1833533440,
+      "totalPeakWs": 1866956800,
+      "baseline": {
+       "total": {
+        "ws": 507592704,
+        "priv": 280899584
+       },
+       "renderer": {
+        "ws": 184745984,
+        "priv": 81072128,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1762693120,
+        "priv": 1702309888
+       },
+       "renderer": {
+        "ws": 1435115520,
+        "priv": 1499877376,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 1760681984,
+        "priv": 1672781824
+       },
+       "renderer": {
+        "ws": 1433051136,
+        "priv": 1494999040,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1802358784,
+        "priv": 1725222912
+       },
+       "renderer": {
+        "ws": 1472602112,
+        "priv": 1546952704,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 1798504448,
+        "priv": 1715003392
+       },
+       "renderer": {
+        "ws": 1468751872,
+        "priv": 1540399104,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "llamacpp",
+     "ctx": 512,
+     "run": 2,
+     "idle": {
+      "busy": 0.07328332371609925,
+      "waitedMs": 4534,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 680.2351999999955,
+      "loadMs": 246.51,
+      "ttftMs": 34.44,
+      "threads": 8,
+      "peakWs": 779190272,
+      "peakPriv": 513912832,
+      "samples": 6,
+      "buffers": []
+     }
+    },
+    {
+     "engine": "llmasm",
+     "ctx": 512,
+     "run": 2,
+     "idle": {
+      "busy": 0.06466579077024141,
+      "waitedMs": 3021,
+      "quiet": true
+     },
+     "native": {
+      "code": 0,
+      "wallMs": 37.054309,
+      "loadMs": 9.724309000000002,
+      "ttftMs": 27.26,
+      "threads": 15,
+      "peakWs": 638541824,
+      "peakPriv": null,
+      "asmbinBytes": 643469504
+     }
+    },
+    {
+     "engine": "llmwasm",
+     "ctx": 512,
+     "run": 2,
+     "idle": {
+      "busy": 0.07754596157818633,
+      "waitedMs": 1506,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 3263.2900000000373,
+      "info": {
+       "build": "llm",
+       "variant": "relaxed",
+       "threads": 4,
+       "prefillThreads": 8,
+       "poolSize": 16,
+       "ctx": 512,
+       "batch": 128,
+       "memoryBytes": 774897664,
+       "weightBytes": 670748544,
+       "kvBytes": 58720256,
+       "scratchBytes": 45428864,
+       "wasmBytes": 11446,
+       "timings": {
+        "downloadMs": 0,
+        "headerMs": 369.36499999975786,
+        "compileMs": 32.40499999979511,
+        "memoryMs": 1.9350000000558794,
+        "instantiateMs": 0.125,
+        "workersMs": 50.56000000005588,
+        "loadMs": 1540.7099999999627,
+        "readMs": 1385.2400000016205,
+        "repackMs": 106.64499999722466,
+        "tensorsMs": 1535.7299999999814,
+        "ropeMs": 3.359999999869615,
+        "tuneMs": 1263.8050000001676,
+        "totalMs": 3263.0550000001676
+       },
+       "tuning": {
+        "decode": [
+         {
+          "threads": 1,
+          "ms": 22.044999999925494
+         },
+         {
+          "threads": 2,
+          "ms": 16.174999999813735
+         },
+         {
+          "threads": 3,
+          "ms": 15.504999999888241
+         },
+         {
+          "threads": 4,
+          "ms": 15.285000000149012
+         },
+         {
+          "threads": 6,
+          "ms": 15.625
+         },
+         {
+          "threads": 8,
+          "ms": 18.209999999962747
+         }
+        ],
+        "prefill": [
+         {
+          "threads": 8,
+          "ms": 51
+         },
+         {
+          "threads": 12,
+          "ms": 52.83499999996275
+         },
+         {
+          "threads": 16,
+          "ms": 316.4350000000559
+         }
+        ],
+        "ms": 1263.8050000001676
+       },
+       "wasmMemoryBytes": 774897664
+      },
+      "ttftMs": 38.75,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer:\nA: Paris",
+      "unloadMs": 0.5449999999254942,
+      "memory": {
+       "rendererPeakWs": 1600479232,
+       "rendererPeakPriv": 1652555776,
+       "totalPeakWs": 2020577280,
+       "baseline": {
+        "total": {
+         "ws": 496803840,
+         "priv": 229793792
+        },
+        "renderer": {
+         "ws": 190820352,
+         "priv": 82264064,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 2018152448,
+         "priv": 1873219584
+        },
+        "renderer": {
+         "ws": 1705758720,
+         "priv": 1701310464,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1386680320,
+         "priv": 1236295680
+        },
+        "renderer": {
+         "ws": 1074016256,
+         "priv": 1064304640,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 585834496,
+         "priv": 351653888
+        },
+        "renderer": {
+         "ws": 273117184,
+         "priv": 179666944,
+         "n": 3
+        }
+       },
+       "jsHeap": 20344653,
+       "uaMemory": {
+        "bytes": 13198548480,
+        "byType": {
+         "(none)": 0,
+         "JavaScript": 13198147156,
+         "DOM": 30480,
+         "Shared": 370844
+        }
+       }
+      }
+     },
+     "firstVisit": {
+      "loadMs": 4858.805000000168,
+      "timings": {
+       "downloadMs": 2155.850000000093,
+       "headerMs": 296.03000000026077,
+       "compileMs": 32.83999999985099,
+       "memoryMs": 2.1899999999441206,
+       "instantiateMs": 0.12000000011175871,
+       "workersMs": 49.64500000001863,
+       "loadMs": 1749.9349999995902,
+       "readMs": 1610.629999998957,
+       "repackMs": 100.95999999949709,
+       "tensorsMs": 1745.1850000000559,
+       "ropeMs": 3.930000000167638,
+       "tuneMs": 568.8250000001863,
+       "totalMs": 4858.5449999999255
+      }
+     },
+     "storage": {
+      "estimateDelta": 639451778,
+      "opfsBytes": 639446900,
+      "opfsFiles": 22,
+      "quota": 11376870018,
+      "usageDetails": {
+       "fileSystem": 639451778
+      },
+      "profileFileSystemBytes": 639466725
+     },
+     "opfs": {
+      "loadMs": 2514.8950000000186,
+      "timings": {
+       "downloadMs": 63.55500000016764,
+       "headerMs": 296.90500000026077,
+       "compileMs": 32.43500000005588,
+       "memoryMs": 2.1450000000186265,
+       "instantiateMs": 0.19499999983236194,
+       "workersMs": 51.2449999996461,
+       "loadMs": 1491.0900000003166,
+       "readMs": 1350.534999995958,
+       "repackMs": 101.44000000040978,
+       "tensorsMs": 1487.2700000000186,
+       "ropeMs": 3.084999999962747,
+       "tuneMs": 574.3149999999441,
+       "totalMs": 2514.679999999702
+      },
+      "ttftMs": 36.049999999813735,
+      "unloadMs": 0.5499999998137355
+     },
+     "reload": {
+      "loadMs": 3123.5099999997765,
+      "timings": {
+       "downloadMs": 61.35000000009313,
+       "headerMs": 253.94500000029802,
+       "compileMs": 5.884999999776483,
+       "memoryMs": 19.979999999981374,
+       "instantiateMs": 0.12000000011175871,
+       "workersMs": 43.06999999983236,
+       "loadMs": 1580.2250000000931,
+       "readMs": 1436.544999989681,
+       "repackMs": 102.019999996759,
+       "tensorsMs": 1577.4249999998137,
+       "ropeMs": 2.544999999925494,
+       "tuneMs": 1157.1350000002421,
+       "totalMs": 3123.4199999999255
+      },
+      "ttftMs": 39.420000000391155
+     },
+     "memory": {
+      "rendererPeakWs": 1633996800,
+      "totalPeakWs": 2055557120,
+      "baseline": {
+       "total": {
+        "ws": 504717312,
+        "priv": 288317440
+       },
+       "renderer": {
+        "ws": 197586944,
+        "priv": 87646208,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1390100480,
+        "priv": 1248567296
+       },
+       "renderer": {
+        "ws": 1077747712,
+        "priv": 1066680320,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 587120640,
+        "priv": 361091072
+       },
+       "renderer": {
+        "ws": 275963904,
+        "priv": 180875264,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1423486976,
+        "priv": 1279672320
+       },
+       "renderer": {
+        "ws": 1111576576,
+        "priv": 1105416192,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 606310400,
+        "priv": 369459200
+       },
+       "renderer": {
+        "ws": 294367232,
+        "priv": 196739072,
+        "n": 3
+       }
+      }
+     }
+    },
+    {
+     "engine": "wllama",
+     "ctx": 512,
+     "run": 2,
+     "idle": {
+      "busy": 0.08924286305337195,
+      "waitedMs": 4549,
+      "quiet": true
+     },
+     "cold": {
+      "browser": "159.0.8154.33",
+      "loadMs": 2267.8250000001863,
+      "info": {
+       "libllama": "b12637-0b51bb2",
+       "multithread": true,
+       "threads": 8,
+       "n_ctx": 512,
+       "n_batch": 512,
+       "n_ubatch": 512,
+       "loadParams": {
+        "n_ctx": 512,
+        "n_gpu_layers": 0,
+        "n_parallel": 1,
+        "seed": 1
+       },
+       "buffers": [
+        "load_tensors:          CPU model buffer size =   604.15 MiB",
+        "llama_context:        CPU  output buffer size =     0.58 MiB",
+        "llama_kv_cache:        CPU KV buffer size =    56.00 MiB",
+        "llama_kv_cache: size =   56.00 MiB (   512 cells,  28 layers,  1/1 seqs), K (f16):   28.00 MiB, V (f16):   28.00 MiB",
+        "llama_kv_cache: n_rot_k = 0, n_embd_head_k_all = 128",
+        "llama_kv_cache: n_rot_v = 0, n_embd_head_k_all = 128",
+        "sched_reserve:        CPU compute buffer size =    28.52 MiB"
+       ]
+      },
+      "ttftMs": 104.17999999970198,
+      "firstText": " Paris\nQuestion: What is the capital of France?\nAnswer: Paris\nQuestion",
+      "unloadMs": 0.4950000001117587,
+      "memory": {
+       "rendererPeakWs": 1160826880,
+       "rendererPeakPriv": 1969766400,
+       "totalPeakWs": 1527545856,
+       "baseline": {
+        "total": {
+         "ws": 488865792,
+         "priv": 275378176
+        },
+        "renderer": {
+         "ws": 182566912,
+         "priv": 80093184,
+         "n": 3
+        }
+       },
+       "afterLoad": {
+        "total": {
+         "ws": 1493950464,
+         "priv": 1481281536
+        },
+        "renderer": {
+         "ws": 1182961664,
+         "priv": 1305223168,
+         "n": 3
+        }
+       },
+       "steady": {
+        "total": {
+         "ws": 1330708480,
+         "priv": 1261346816
+        },
+        "renderer": {
+         "ws": 1018224640,
+         "priv": 1113411584,
+         "n": 3
+        }
+       },
+       "afterDispose": {
+        "total": {
+         "ws": 1328451584,
+         "priv": 1257848832
+        },
+        "renderer": {
+         "ws": 1015939072,
+         "priv": 1109929984,
+         "n": 3
+        }
+       },
+       "jsHeap": 2872535,
+       "uaMemory": null
+      }
+     },
+     "firstVisit": {
+      "loadMs": 3546.475000000093,
+      "timings": null
+     },
+     "storage": {
+      "estimateDelta": 639447526,
+      "opfsBytes": 639446810,
+      "opfsFiles": 2,
+      "quota": 11376865766,
+      "usageDetails": {
+       "fileSystem": 639447526
+      },
+      "profileFileSystemBytes": 639449156
+     },
+     "opfs": {
+      "loadMs": 902.2050000000745,
+      "timings": null,
+      "ttftMs": 112.12000000011176,
+      "unloadMs": 0.8349999999627471
+     },
+     "reload": {
+      "loadMs": 663.4099999996834,
+      "timings": null,
+      "ttftMs": 67.85999999986961
+     },
+     "memory": {
+      "rendererPeakWs": 1397944320,
+      "totalPeakWs": 1461854208,
+      "baseline": {
+       "total": {
+        "ws": 507084800,
+        "priv": 286449664
+       },
+       "renderer": {
+        "ws": 183042048,
+        "priv": 79609856,
+        "n": 3
+       }
+      },
+      "steady": {
+       "total": {
+        "ws": 1350053888,
+        "priv": 1336356864
+       },
+       "renderer": {
+        "ws": 1021739008,
+        "priv": 1128206336,
+        "n": 3
+       }
+      },
+      "afterDispose": {
+       "total": {
+        "ws": 1349369856,
+        "priv": 1312796672
+       },
+       "renderer": {
+        "ws": 1020985344,
+        "priv": 1124823040,
+        "n": 3
+       }
+      },
+      "afterReload": {
+       "total": {
+        "ws": 1388081152,
+        "priv": 1361252352
+       },
+       "renderer": {
+        "ws": 1057972224,
+        "priv": 1171615744,
+        "n": 3
+       }
+      },
+      "afterDispose2": {
+       "total": {
+        "ws": 1386610688,
+        "priv": 1354596352
+       },
+       "renderer": {
+        "ws": 1056423936,
+        "priv": 1167532032,
+        "n": 3
+       }
+      }
+     }
+    }
+   ],
+   "summary": [
+    {
+     "engine": "llmwasm",
+     "ctx": 4096,
+     "n": 3,
+     "opfsBytes": {
+      "median": 639446900,
+      "min": 639446900,
+      "max": 639446900,
+      "n": 3
+     },
+     "estimateDelta": {
+      "median": 639451778,
+      "min": 639451778,
+      "max": 639451778,
+      "n": 3
+     },
+     "diskBytes": {
+      "median": 639466725,
+      "min": 639466725,
+      "max": 639466725,
+      "n": 3
+     },
+     "fileLoadMs": {
+      "median": 2602.7299999999814,
+      "min": 2211.9300000001676,
+      "max": 2975.6550000002608,
+      "n": 3
+     },
+     "firstVisitMs": {
+      "median": 4551.9749999996275,
+      "min": 4317.725000000093,
+      "max": 4621.725000000093,
+      "n": 3
+     },
+     "opfsLoadMs": {
+      "median": 2256.6049999999814,
+      "min": 2210.8599999998696,
+      "max": 2264.804999999702,
+      "n": 3
+     },
+     "reloadMs": {
+      "median": 2642.6299999998882,
+      "min": 2603.8950000000186,
+      "max": 2780.5049999998882,
+      "n": 3
+     },
+     "ttftMs": {
+      "median": 34.89500000001863,
+      "min": 34.455000000074506,
+      "max": 38.43999999994412,
+      "n": 3
+     },
+     "ttftOpfsMs": {
+      "median": 35.84000000031665,
+      "min": 34.375,
+      "max": 36.049999999813735,
+      "n": 3
+     },
+     "unloadMs": {
+      "median": 0.5349999996833503,
+      "min": 0.5150000001303852,
+      "max": 0.5400000000372529,
+      "n": 3
+     },
+     "peakWs": {
+      "median": 1602629632,
+      "min": 1599094784,
+      "max": 1605279744,
+      "n": 3
+     },
+     "peakPriv": {
+      "median": 2032455680,
+      "min": 2029391872,
+      "max": 2036297728,
+      "n": 3
+     },
+     "totalPeakWs": {
+      "median": 2022617088,
+      "min": 2019164160,
+      "max": 2024488960,
+      "n": 3
+     },
+     "steadyWs": {
+      "median": 1076166656,
+      "min": 1072947200,
+      "max": 1079017472,
+      "n": 3
+     },
+     "steadyPriv": {
+      "median": 1443774464,
+      "min": 1442779136,
+      "max": 1448062976,
+      "n": 3
+     },
+     "steadyTotalWs": {
+      "median": 1389289472,
+      "min": 1385857024,
+      "max": 1391194112,
+      "n": 3
+     },
+     "baselineWs": {
+      "median": 193474560,
+      "min": 190574592,
+      "max": 193576960,
+      "n": 3
+     },
+     "afterDisposeWs": {
+      "median": 273195008,
+      "min": 271167488,
+      "max": 274370560,
+      "n": 3
+     },
+     "afterDisposePriv": {
+      "median": 179486720,
+      "min": 178778112,
+      "max": 179761152,
+      "n": 3
+     },
+     "afterReloadWs": {
+      "median": 1109983232,
+      "min": 1107869696,
+      "max": 1110962176,
+      "n": 3
+     },
+     "afterDispose2Ws": {
+      "median": 289521664,
+      "min": 288264192,
+      "max": 292397056,
+      "n": 3
+     },
+     "jsHeap": {
+      "median": 20344629,
+      "min": 20338611,
+      "max": 20344649,
+      "n": 3
+     },
+     "uaBytes": {
+      "median": 19651950165,
+      "min": 19651502915,
+      "max": 19652034600,
+      "n": 3
+     },
+     "wasm": {
+      "memoryBytes": 1154482176,
+      "weightBytes": 670748544,
+      "kvBytes": 469762048,
+      "scratchBytes": 13971584,
+      "ctx": 4096,
+      "threads": 2,
+      "prefillThreads": 12
+     },
+     "wllama": null,
+     "breakdown": {
+      "headerMs": {
+       "median": 254.29000000003725,
+       "min": 237.20999999996275,
+       "max": 262.20000000018626,
+       "n": 3
+      },
+      "compileMs": {
+       "median": 25.174999999813735,
+       "min": 24.03000000026077,
+       "max": 29.609999999869615,
+       "n": 3
+      },
+      "memoryMs": {
+       "median": 2.1600000001490116,
+       "min": 2.109999999869615,
+       "max": 2.305000000167638,
+       "n": 3
+      },
+      "instantiateMs": {
+       "median": 0.11499999975785613,
+       "min": 0.10499999998137355,
+       "max": 0.12000000011175871,
+       "n": 3
+      },
+      "workersMs": {
+       "median": 42.25,
+       "min": 41.78000000026077,
+       "max": 59.35000000009313,
+       "n": 3
+      },
+      "readMs": {
+       "median": 1013.164999997709,
+       "min": 988.785000001546,
+       "max": 1126.7149999993853,
+       "n": 3
+      },
+      "repackMs": {
+       "median": 83.83000000426546,
+       "min": 83.06999999983236,
+       "max": 96.289999993518,
+       "n": 3
+      },
+      "tensorsMs": {
+       "median": 1130,
+       "min": 1102.3700000001118,
+       "max": 1263.7000000001863,
+       "n": 3
+      },
+      "ropeMs": {
+       "median": 8.729999999981374,
+       "min": 8.375,
+       "max": 11.770000000018626,
+       "n": 3
+      },
+      "tuneMs": {
+       "median": 1182.220000000205,
+       "min": 733.0600000000559,
+       "max": 1354.9500000001863,
+       "n": 3
+      },
+      "totalMs": {
+       "median": 2602.5149999996647,
+       "min": 2211.6800000001676,
+       "max": 2975.4449999998324,
+       "n": 3
+      }
+     },
+     "opfsBreakdown": {
+      "downloadMs": {
+       "median": 56.95999999996275,
+       "min": 54.15500000026077,
+       "max": 57.65499999979511,
+       "n": 3
+      },
+      "headerMs": {
+       "median": 234.60000000009313,
+       "min": 219.15999999968335,
+       "max": 267.0950000002049,
+       "n": 3
+      },
+      "tensorsMs": {
+       "median": 1282.5,
+       "min": 1211.4050000002608,
+       "max": 1394.970000000205,
+       "n": 3
+      },
+      "tuneMs": {
+       "median": 566.4200000003912,
+       "min": 520.2949999999255,
+       "max": 617.2150000003166,
+       "n": 3
+      },
+      "totalMs": {
+       "median": 2256.4050000002608,
+       "min": 2210.649999999907,
+       "max": 2264.560000000056,
+       "n": 3
+      }
+     }
+    },
+    {
+     "engine": "llmwasm",
+     "ctx": 512,
+     "n": 3,
+     "opfsBytes": {
+      "median": 639446900,
+      "min": 639446900,
+      "max": 639446900,
+      "n": 3
+     },
+     "estimateDelta": {
+      "median": 639451778,
+      "min": 639451778,
+      "max": 639451778,
+      "n": 3
+     },
+     "diskBytes": {
+      "median": 639466725,
+      "min": 639466725,
+      "max": 639466725,
+      "n": 3
+     },
+     "fileLoadMs": {
+      "median": 2651.2800000002608,
+      "min": 2411.7199999997392,
+      "max": 3263.2900000000373,
+      "n": 3
+     },
+     "firstVisitMs": {
+      "median": 4359.385000000242,
+      "min": 4350.354999999981,
+      "max": 4858.805000000168,
+      "n": 3
+     },
+     "opfsLoadMs": {
+      "median": 2203.600000000093,
+      "min": 2171.660000000149,
+      "max": 2514.8950000000186,
+      "n": 3
+     },
+     "reloadMs": {
+      "median": 2739.1200000001118,
+      "min": 2736.4950000001118,
+      "max": 3123.5099999997765,
+      "n": 3
+     },
+     "ttftMs": {
+      "median": 38.75,
+      "min": 30.87000000011176,
+      "max": 42.34499999973923,
+      "n": 3
+     },
+     "ttftOpfsMs": {
+      "median": 35.794999999925494,
+      "min": 34.96999999973923,
+      "max": 36.049999999813735,
+      "n": 3
+     },
+     "unloadMs": {
+      "median": 0.5449999999254942,
+      "min": 0.5050000003539026,
+      "max": 0.6100000003352761,
+      "n": 3
+     },
+     "peakWs": {
+      "median": 1600479232,
+      "min": 1600106496,
+      "max": 1603264512,
+      "n": 3
+     },
+     "peakPriv": {
+      "median": 1652555776,
+      "min": 1651716096,
+      "max": 1656557568,
+      "n": 3
+     },
+     "totalPeakWs": {
+      "median": 2030653440,
+      "min": 2020577280,
+      "max": 2037657600,
+      "n": 3
+     },
+     "steadyWs": {
+      "median": 1077354496,
+      "min": 1074016256,
+      "max": 1082920960,
+      "n": 3
+     },
+     "steadyPriv": {
+      "median": 1066201088,
+      "min": 1064304640,
+      "max": 1075396608,
+      "n": 3
+     },
+     "steadyTotalWs": {
+      "median": 1396334592,
+      "min": 1386680320,
+      "max": 1403940864,
+      "n": 3
+     },
+     "baselineWs": {
+      "median": 194138112,
+      "min": 190820352,
+      "max": 199372800,
+      "n": 3
+     },
+     "afterDisposeWs": {
+      "median": 276725760,
+      "min": 273117184,
+      "max": 279498752,
+      "n": 3
+     },
+     "afterDisposePriv": {
+      "median": 181731328,
+      "min": 179666944,
+      "max": 187883520,
+      "n": 3
+     },
+     "afterReloadWs": {
+      "median": 1107939328,
+      "min": 1106984960,
+      "max": 1111576576,
+      "n": 3
+     },
+     "afterDispose2Ws": {
+      "median": 289734656,
+      "min": 288706560,
+      "max": 294367232,
+      "n": 3
+     },
+     "jsHeap": {
+      "median": 20344641,
+      "min": 20344561,
+      "max": 20344653,
+      "n": 3
+     },
+     "uaBytes": {
+      "median": 13198657325,
+      "min": 13198548480,
+      "max": 13198731579,
+      "n": 3
+     },
+     "wasm": {
+      "memoryBytes": 774897664,
+      "weightBytes": 670748544,
+      "kvBytes": 58720256,
+      "scratchBytes": 45428864,
+      "ctx": 512,
+      "threads": 2,
+      "prefillThreads": 8
+     },
+     "wllama": null,
+     "breakdown": {
+      "headerMs": {
+       "median": 259.97500000009313,
+       "min": 258.429999999702,
+       "max": 369.36499999975786,
+       "n": 3
+      },
+      "compileMs": {
+       "median": 28.78500000014901,
+       "min": 28.700000000186265,
+       "max": 32.40499999979511,
+       "n": 3
+      },
+      "memoryMs": {
+       "median": 2.0900000003166497,
+       "min": 1.9350000000558794,
+       "max": 2.2250000000931323,
+       "n": 3
+      },
+      "instantiateMs": {
+       "median": 0.11999999964609742,
+       "min": 0.11500000022351742,
+       "max": 0.125,
+       "n": 3
+      },
+      "workersMs": {
+       "median": 48.17999999970198,
+       "min": 46.25499999988824,
+       "max": 50.56000000005588,
+       "n": 3
+      },
+      "readMs": {
+       "median": 1168.7500000037253,
+       "min": 1047.9200000003912,
+       "max": 1385.2400000016205,
+       "n": 3
+      },
+      "repackMs": {
+       "median": 91.81999999983236,
+       "min": 87.84500000299886,
+       "max": 106.64499999722466,
+       "n": 3
+      },
+      "tensorsMs": {
+       "median": 1301.6299999998882,
+       "min": 1167.7949999999255,
+       "max": 1535.7299999999814,
+       "n": 3
+      },
+      "ropeMs": {
+       "median": 2.669999999925494,
+       "min": 2.4299999997019768,
+       "max": 3.359999999869615,
+       "n": 3
+      },
+      "tuneMs": {
+       "median": 1138.1099999998696,
+       "min": 767.5600000000559,
+       "max": 1263.8050000001676,
+       "n": 3
+      },
+      "totalMs": {
+       "median": 2651.0499999998137,
+       "min": 2411.4550000000745,
+       "max": 3263.0550000001676,
+       "n": 3
+      }
+     },
+     "opfsBreakdown": {
+      "downloadMs": {
+       "median": 55.89999999990687,
+       "min": 55.625,
+       "max": 63.55500000016764,
+       "n": 3
+      },
+      "headerMs": {
+       "median": 235.54000000003725,
+       "min": 230.93500000005588,
+       "max": 296.90500000026077,
+       "n": 3
+      },
+      "tensorsMs": {
+       "median": 1228.9300000001676,
+       "min": 1218.714999999851,
+       "max": 1487.2700000000186,
+       "n": 3
+      },
+      "tuneMs": {
+       "median": 575.2900000000373,
+       "min": 574.3149999999441,
+       "max": 610.8450000002049,
+       "n": 3
+      },
+      "totalMs": {
+       "median": 2203.3950000000186,
+       "min": 2171.4250000002794,
+       "max": 2514.679999999702,
+       "n": 3
+      }
+     }
+    },
+    {
+     "engine": "wllama",
+     "ctx": 4096,
+     "n": 3,
+     "opfsBytes": {
+      "median": 639446810,
+      "min": 639446810,
+      "max": 639446810,
+      "n": 3
+     },
+     "estimateDelta": {
+      "median": 639447526,
+      "min": 639447526,
+      "max": 639447526,
+      "n": 3
+     },
+     "diskBytes": {
+      "median": 639449156,
+      "min": 639449156,
+      "max": 639449156,
+      "n": 3
+     },
+     "fileLoadMs": {
+      "median": 1953.179999999702,
+      "min": 1949.1400000001304,
+      "max": 1966.1550000002608,
+      "n": 3
+     },
+     "firstVisitMs": {
+      "median": 3565.439999999944,
+      "min": 3409.7549999998882,
+      "max": 3946.0049999998882,
+      "n": 3
+     },
+     "opfsLoadMs": {
+      "median": 893.5049999998882,
+      "min": 852.6200000001118,
+      "max": 923.0300000002608,
+      "n": 3
+     },
+     "reloadMs": {
+      "median": 675.8250000001863,
+      "min": 657.7250000000931,
+      "max": 714.2949999999255,
+      "n": 3
+     },
+     "ttftMs": {
+      "median": 99.06000000005588,
+      "min": 86.80499999970198,
+      "max": 104.82500000018626,
+      "n": 3
+     },
+     "ttftOpfsMs": {
+      "median": 111.4949999996461,
+      "min": 95.25999999977648,
+      "max": 114.42000000039116,
+      "n": 3
+     },
+     "unloadMs": {
+      "median": 0.5200000000186265,
+      "min": 0.4900000002235174,
+      "max": 0.5350000001490116,
+      "n": 3
+     },
+     "peakWs": {
+      "median": 1529724928,
+      "min": 1509019648,
+      "max": 1589620736,
+      "n": 3
+     },
+     "peakPriv": {
+      "median": 2624270336,
+      "min": 2608381952,
+      "max": 2690871296,
+      "n": 3
+     },
+     "totalPeakWs": {
+      "median": 1878626304,
+      "min": 1860341760,
+      "max": 1908678656,
+      "n": 3
+     },
+     "steadyWs": {
+      "median": 1433952256,
+      "min": 1433001984,
+      "max": 1434136576,
+      "n": 3
+     },
+     "steadyPriv": {
+      "median": 1488941056,
+      "min": 1487392768,
+      "max": 1491685376,
+      "n": 3
+     },
+     "steadyTotalWs": {
+      "median": 1760862208,
+      "min": 1760149504,
+      "max": 1760989184,
+      "n": 3
+     },
+     "baselineWs": {
+      "median": 185372672,
+      "min": 182935552,
+      "max": 185438208,
+      "n": 3
+     },
+     "afterDisposeWs": {
+      "median": 1429655552,
+      "min": 1428344832,
+      "max": 1432035328,
+      "n": 3
+     },
+     "afterDisposePriv": {
+      "median": 1484132352,
+      "min": 1482625024,
+      "max": 1485803520,
+      "n": 3
+     },
+     "afterReloadWs": {
+      "median": 1473916928,
+      "min": 1472602112,
+      "max": 1475457024,
+      "n": 3
+     },
+     "afterDispose2Ws": {
+      "median": 1472409600,
+      "min": 1468751872,
+      "max": 1473998848,
+      "n": 3
+     },
+     "jsHeap": {
+      "median": 2872499,
+      "min": 2869426,
+      "max": 2872507,
+      "n": 3
+     },
+     "uaBytes": null,
+     "wasm": null,
+     "wllama": {
+      "threads": 8,
+      "n_ctx": 4096,
+      "buffers": [
+       "load_tensors:          CPU model buffer size =   604.15 MiB",
+       "llama_context:        CPU  output buffer size =     0.58 MiB",
+       "llama_kv_cache:        CPU KV buffer size =   448.00 MiB",
+       "llama_kv_cache: size =  448.00 MiB (  4096 cells,  28 layers,  1/1 seqs), K (f16):  224.00 MiB, V (f16):  224.00 MiB",
+       "llama_kv_cache: n_rot_k = 0, n_embd_head_k_all = 128",
+       "llama_kv_cache: n_rot_v = 0, n_embd_head_k_all = 128",
+       "sched_reserve:        CPU compute buffer size =    32.03 MiB"
+      ]
+     },
+     "breakdown": null,
+     "opfsBreakdown": null
+    },
+    {
+     "engine": "wllama",
+     "ctx": 512,
+     "n": 3,
+     "opfsBytes": {
+      "median": 639446810,
+      "min": 639446810,
+      "max": 639446810,
+      "n": 3
+     },
+     "estimateDelta": {
+      "median": 639447526,
+      "min": 639447526,
+      "max": 639447526,
+      "n": 3
+     },
+     "diskBytes": {
+      "median": 639449156,
+      "min": 639449156,
+      "max": 639449156,
+      "n": 3
+     },
+     "fileLoadMs": {
+      "median": 2196.6200000001118,
+      "min": 1961.214999999851,
+      "max": 2267.8250000001863,
+      "n": 3
+     },
+     "firstVisitMs": {
+      "median": 3420.7400000002235,
+      "min": 3267.225000000093,
+      "max": 3546.475000000093,
+      "n": 3
+     },
+     "opfsLoadMs": {
+      "median": 776.9550000000745,
+      "min": 756.6499999999069,
+      "max": 902.2050000000745,
+      "n": 3
+     },
+     "reloadMs": {
+      "median": 578.1200000001118,
+      "min": 573.070000000298,
+      "max": 663.4099999996834,
+      "n": 3
+     },
+     "ttftMs": {
+      "median": 104.17999999970198,
+      "min": 90.2949999999255,
+      "max": 121.35499999998137,
+      "n": 3
+     },
+     "ttftOpfsMs": {
+      "median": 112.12000000011176,
+      "min": 98.58500000042841,
+      "max": 113.18500000005588,
+      "n": 3
+     },
+     "unloadMs": {
+      "median": 0.4950000001117587,
+      "min": 0.43000000016763806,
+      "max": 0.5849999999627471,
+      "n": 3
+     },
+     "peakWs": {
+      "median": 1160826880,
+      "min": 1129943040,
+      "max": 1191288832,
+      "n": 3
+     },
+     "peakPriv": {
+      "median": 1969766400,
+      "min": 1944842240,
+      "max": 2010812416,
+      "n": 3
+     },
+     "totalPeakWs": {
+      "median": 1527545856,
+      "min": 1499312128,
+      "max": 1581056000,
+      "n": 3
+     },
+     "steadyWs": {
+      "median": 1025142784,
+      "min": 1018224640,
+      "max": 1027190784,
+      "n": 3
+     },
+     "steadyPriv": {
+      "median": 1119293440,
+      "min": 1113411584,
+      "max": 1120411648,
+      "n": 3
+     },
+     "steadyTotalWs": {
+      "median": 1338060800,
+      "min": 1330708480,
+      "max": 1354342400,
+      "n": 3
+     },
+     "baselineWs": {
+      "median": 184975360,
+      "min": 182566912,
+      "max": 188526592,
+      "n": 3
+     },
+     "afterDisposeWs": {
+      "median": 1022238720,
+      "min": 1015939072,
+      "max": 1025585152,
+      "n": 3
+     },
+     "afterDisposePriv": {
+      "median": 1115119616,
+      "min": 1109929984,
+      "max": 1117401088,
+      "n": 3
+     },
+     "afterReloadWs": {
+      "median": 1061318656,
+      "min": 1057972224,
+      "max": 1062895616,
+      "n": 3
+     },
+     "afterDispose2Ws": {
+      "median": 1059897344,
+      "min": 1056423936,
+      "max": 1061294080,
+      "n": 3
+     },
+     "jsHeap": {
+      "median": 2872499,
+      "min": 2872499,
+      "max": 2872535,
+      "n": 3
+     },
+     "uaBytes": null,
+     "wasm": null,
+     "wllama": {
+      "threads": 8,
+      "n_ctx": 512,
+      "buffers": [
+       "load_tensors:          CPU model buffer size =   604.15 MiB",
+       "llama_context:        CPU  output buffer size =     0.58 MiB",
+       "llama_kv_cache:        CPU KV buffer size =    56.00 MiB",
+       "llama_kv_cache: size =   56.00 MiB (   512 cells,  28 layers,  1/1 seqs), K (f16):   28.00 MiB, V (f16):   28.00 MiB",
+       "llama_kv_cache: n_rot_k = 0, n_embd_head_k_all = 128",
+       "llama_kv_cache: n_rot_v = 0, n_embd_head_k_all = 128",
+       "sched_reserve:        CPU compute buffer size =    28.52 MiB"
+      ]
+     },
+     "breakdown": null,
+     "opfsBreakdown": null
+    },
+    {
+     "engine": "llamacpp",
+     "ctx": 4096,
+     "n": 3,
+     "asmbinBytes": null,
+     "fileLoadMs": {
+      "median": 283.77,
+      "min": 271.25,
+      "max": 344.23,
+      "n": 3
+     },
+     "ttftMs": {
+      "median": 29.02,
+      "min": 28.88,
+      "max": 37.07,
+      "n": 3
+     },
+     "peakWs": {
+      "median": 1189867520,
+      "min": 1189818368,
+      "max": 1189933056,
+      "n": 3
+     },
+     "peakPriv": {
+      "median": 931037184,
+      "min": 931000320,
+      "max": 931061760,
+      "n": 3
+     },
+     "buffers": []
+    },
+    {
+     "engine": "llamacpp",
+     "ctx": 512,
+     "n": 3,
+     "asmbinBytes": null,
+     "fileLoadMs": {
+      "median": 246.51,
+      "min": 244.47,
+      "max": 264.78,
+      "n": 3
+     },
+     "ttftMs": {
+      "median": 28.86,
+      "min": 28.3,
+      "max": 34.44,
+      "n": 3
+     },
+     "peakWs": {
+      "median": 778784768,
+      "min": 778682368,
+      "max": 779190272,
+      "n": 3
+     },
+     "peakPriv": {
+      "median": 513421312,
+      "min": 513409024,
+      "max": 513912832,
+      "n": 3
+     },
+     "buffers": []
+    },
+    {
+     "engine": "llmasm",
+     "ctx": 4096,
+     "n": 3,
+     "asmbinBytes": 643469504,
+     "fileLoadMs": {
+      "median": 8.853402000000004,
+      "min": 7.842063999999997,
+      "max": 9.816045000000003,
+      "n": 3
+     },
+     "ttftMs": {
+      "median": 30.91,
+      "min": 28.65,
+      "max": 81.59,
+      "n": 3
+     },
+     "peakWs": {
+      "median": 638410752,
+      "min": 638410752,
+      "max": 638672896,
+      "n": 3
+     },
+     "peakPriv": null
+    },
+    {
+     "engine": "llmasm",
+     "ctx": 512,
+     "n": 3,
+     "asmbinBytes": 643469504,
+     "fileLoadMs": {
+      "median": 9.552079999999998,
+      "min": 9.130239999999999,
+      "max": 9.724309000000002,
+      "n": 3
+     },
+     "ttftMs": {
+      "median": 27.26,
+      "min": 24.91,
+      "max": 28.29,
+      "n": 3
+     },
+     "peakWs": {
+      "median": 638541824,
+      "min": 638541824,
+      "max": 638672896,
+      "n": 3
+     },
+     "peakPriv": null
+    }
+   ]
+  }
+ }
+}
