@@ -883,7 +883,7 @@
   ;; generation for ctl+256 iterations, then sleep in memory.atomic.wait32.
   ;;#if prof
   ;; Profiling build (llm-prof): thread 0 accumulates f64 ms per phase slot at d.prof (offset 160):
-  ;; 0 serial (norms, quantize, residual)  1 qkv  2 attention  3 o  4 SwiGLU  5 gate|up  6 down
+  ;; 0 serial (norms, quantize, residual)  1 qkv (decode: + attention)  2 attention (prefill)  3 o  4 SwiGLU  5 gate|up  6 down
   ;; 7 lm_head  8 batch token-parallel phases  15 barrier wait (compute time is charged to the
   ;; current slot when the barrier is entered).
   (global $pon (mut i32) (i32.const 0))
@@ -2076,27 +2076,37 @@
       (br_if $hl (i32.lt_u (local.get $h) (local.get $he))))
     (call $group_attend (local.get $d) (local.get $l) (local.get $g) (i32.add (local.get $qkv) (local.get $off))
       (i32.add (local.get $pos) (i32.const 1)) (local.get $sc) (i32.add (i32.load offset=68 (local.get $d)) (local.get $off))))
-  (func $attn_decode (param $d i32) (param $L i32) (param $l i32) (param $pos i32) (param $sc i32)
-    (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32)
-    (local $nh i32) (local $h i32) (local $he i32)
-    (local.set $nh (i32.load offset=12 (local.get $d)))
-    (if (i32.le_s (local.get $chunk) (i32.const 0))
-      (then
-        (local.set $h (i32.div_u (i32.mul (local.get $nh) (local.get $tid)) (local.get $nt)))
-        (local.set $he (i32.div_u (i32.mul (local.get $nh) (i32.add (local.get $tid) (i32.const 1))) (local.get $nt)))
-        (block $done
-          (loop $hl
-            (br_if $done (i32.ge_u (local.get $h) (local.get $he)))
-            (call $attn_unit (local.get $d) (local.get $L) (local.get $l) (local.get $pos) (local.get $h) (local.get $sc))
-            (local.set $h (i32.add (local.get $h) (i32.const 1)))
-            (br $hl))))
-      (else
-        (block $done2
-          (loop $grab
-            (local.set $h (call $grab (local.get $ctl) (i32.const 1)))
-            (br_if $done2 (i32.ge_u (local.get $h) (local.get $nh)))
-            (call $attn_unit (local.get $d) (local.get $L) (local.get $l) (local.get $pos) (local.get $h) (local.get $sc))
-            (br $grab)))))
+  ;; Decode: q/k/v projection + attention without a barrier in between. Work unit = kv group g
+  ;; (taken from the shared counter): its q rows (grp heads), k and v rows are computed with the
+  ;; matvec kernel, then normalized / roped / written to the KV cache and attended by the same
+  ;; thread. Rows are computed by the same code as in a full matvec, so results stay bit-identical
+  ;; across thread counts. Ends with a barrier.
+  (func $qkv_attn (param $d i32) (param $L i32) (param $l i32) (param $pos i32) (param $xq i32) (param $xs i32) (param $sc i32)
+    (param $tid i32) (param $nt i32) (param $ctl i32)
+    (local $g i32) (local $k i32) (local $q i32) (local $s i32) (local $y i32) (local $dim i32) (local $hd i32)
+    (local $gq i32) (local $qdim i32) (local $kvdim i32)
+    (local.set $k (i32.add (i32.shl (i32.load offset=16 (local.get $L)) (i32.const 2)) (i32.load offset=36 (local.get $d))))
+    (local.set $q (i32.load offset=20 (local.get $L)))
+    (local.set $s (i32.load offset=24 (local.get $L)))
+    (local.set $y (i32.load offset=64 (local.get $d)))
+    (local.set $dim (i32.load offset=4 (local.get $d)))
+    (local.set $hd (i32.load offset=16 (local.get $d)))
+    (local.set $gq (i32.mul (i32.div_u (i32.load offset=8 (local.get $d)) (i32.load offset=12 (local.get $d))) (local.get $hd)))
+    (local.set $qdim (i32.mul (i32.load offset=8 (local.get $d)) (local.get $hd)))
+    (local.set $kvdim (i32.mul (i32.load offset=12 (local.get $d)) (local.get $hd)))
+    (block $done
+      (loop $grab
+        (local.set $g (call $grab (local.get $ctl) (i32.const 1)))
+        (br_if $done (i32.ge_u (local.get $g) (i32.load offset=12 (local.get $d))))
+        (call $matvec (local.get $k) (local.get $q) (local.get $s) (local.get $xq) (local.get $xs) (local.get $y) (local.get $dim)
+          (i32.mul (local.get $g) (local.get $gq)) (i32.mul (i32.add (local.get $g) (i32.const 1)) (local.get $gq)))
+        (call $matvec (local.get $k) (local.get $q) (local.get $s) (local.get $xq) (local.get $xs) (local.get $y) (local.get $dim)
+          (i32.add (local.get $qdim) (i32.mul (local.get $g) (local.get $hd))) (i32.add (local.get $qdim) (i32.mul (i32.add (local.get $g) (i32.const 1)) (local.get $hd))))
+        (call $matvec (local.get $k) (local.get $q) (local.get $s) (local.get $xq) (local.get $xs) (local.get $y) (local.get $dim)
+          (i32.add (i32.add (local.get $qdim) (local.get $kvdim)) (i32.mul (local.get $g) (local.get $hd)))
+          (i32.add (i32.add (local.get $qdim) (local.get $kvdim)) (i32.mul (i32.add (local.get $g) (i32.const 1)) (local.get $hd))))
+        (call $attn_unit (local.get $d) (local.get $L) (local.get $l) (local.get $pos) (local.get $g) (local.get $sc))
+        (br $grab)))
     (call $barrier (local.get $ctl) (local.get $nt)))
 
   ;; final RMSNorm + tied lm_head (token_embd) -> logits
@@ -2143,12 +2153,8 @@
         (call $rmsnorm (local.get $xb) (local.get $x) (i32.load (local.get $L)) (local.get $dim) (local.get $eps))
         (call $quantize_q8 (local.get $xb) (local.get $xq) (local.get $xs) (local.get $dim))
         (call $pphase (i32.const 1))
-        (call $mv (local.get $d) (i32.add (local.get $L) (i32.const 16))
-          (local.get $xq) (local.get $xs) (local.get $qkv) (i32.add (local.get $qdim) (i32.shl (local.get $kvdim) (i32.const 1)))
-          (local.get $dim) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
-        (call $pphase (i32.const 2))
-        (call $attn_decode (local.get $d) (local.get $L) (local.get $l) (local.get $pos) (local.get $sc)
-          (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
+        (call $qkv_attn (local.get $d) (local.get $L) (local.get $l) (local.get $pos) (local.get $xq) (local.get $xs) (local.get $sc)
+          (local.get $tid) (local.get $nt) (local.get $ctl))
         (call $pphase (i32.const 0))
         (call $quantize_q8 (local.get $att) (local.get $xq) (local.get $xs) (local.get $qdim))
         (call $pphase (i32.const 3))
