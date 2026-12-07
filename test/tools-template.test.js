@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync, openSync, readSync, closeSync } from 'node:fs';
+import { parseGGUFHeader } from '../src/js/gguf.js';
+import { Tokenizer } from '../src/js/tokenizer.js';
+import { formatChat, toJson, toolSchema, renderToolCall } from '../src/js/tools-template.js';
+import { formatChat as formatPlain } from '../src/js/chat-template.js';
+
+const MODEL = new URL('../models/Qwen3-0.6B-Q8_0.gguf', import.meta.url);
+const fixture = JSON.parse(readFileSync(new URL('./fixtures/tools-template-cases.json', import.meta.url), 'utf8'));
+const plainFixture = JSON.parse(readFileSync(new URL('./fixtures/tokenizer-cases.json', import.meta.url), 'utf8'));
+const skip = existsSync(MODEL) ? false : 'model not downloaded (models/Qwen3-0.6B-Q8_0.gguf)';
+
+test('tools template matches HF apply_chat_template text', () => {
+  for (const c of fixture.cases) {
+    const text = formatChat(c.messages, { tools: c.tools, enableThinking: c.enable_thinking });
+    assert.equal(text, c.text, c.name);
+  }
+});
+
+test('tools template ids match HF tokenizer', { skip }, () => {
+  const buf = new Uint8Array(8 << 20);
+  const fd = openSync(MODEL, 'r');
+  readSync(fd, buf, 0, buf.length, 0);
+  closeSync(fd);
+  const tok = Tokenizer.fromGGUF(parseGGUFHeader(buf).metadata);
+  for (const c of fixture.cases) assert.deepEqual(tok.encode(c.text), c.ids, c.name);
+});
+
+test('without tools it agrees with the core chat template', () => {
+  for (const c of plainFixture.chats) {
+    assert.equal(formatChat(c.messages, { enableThinking: c.enable_thinking }), formatPlain(c.messages, { enableThinking: c.enable_thinking }));
+    assert.equal(formatChat(c.messages, { enableThinking: c.enable_thinking }), c.text);
+  }
+});
+
+test('registry / MCP tools are wrapped like OpenAI function definitions', () => {
+  const params = { type: 'object', properties: { a: { type: 'number' } }, required: ['a'] };
+  const wrapped = { type: 'function', function: { name: 'f', description: 'd', parameters: params } };
+  assert.deepEqual(toolSchema({ name: 'f', description: 'd', parameters: params, call() {} }), wrapped);
+  assert.deepEqual(toolSchema({ name: 'f', description: 'd', inputSchema: { $schema: 'x', ...params } }), wrapped);
+  assert.deepEqual(toolSchema(wrapped), wrapped);
+  assert.equal(toJson({ a: [1, 2.5, 'é'], b: { c: null }, u: undefined }), '{"a": [1, 2.5, "é"], "b": {"c": null}}');
+  assert.equal(renderToolCall({ name: 'f', arguments: { a: 1 } }), '<tool_call>\n{"name": "f", "arguments": {"a": 1}}\n</tool_call>');
+});
