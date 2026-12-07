@@ -7,6 +7,7 @@
 //   llm-scalar.wasm     shared                    (engines without SIMD128)
 //   llm-st.wasm, llm-simd-st.wasm, llm-scalar-st.wasm
 //                       same, non-shared memory   (single thread, page not crossOriginIsolated)
+//   llm-prof.wasm       llm + per-phase profiling timers (engine.raw.profile())
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
@@ -27,6 +28,7 @@ const VARIANTS = [
   { suffix: '-st', defs: ['simd', 'relaxed'] },
   { suffix: '-simd-st', defs: ['simd'] },
   { suffix: '-scalar-st', defs: [] },
+  { suffix: '-prof', defs: ['simd', 'relaxed', 'shared', 'prof'] }, // per-phase timers (thread 0)
 ];
 
 // Keep/drop lines according to ;;#if/;;#else/;;#endif. Dropped lines become blank so

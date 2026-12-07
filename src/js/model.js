@@ -81,6 +81,7 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   const p = { m, ctx, tmax, threads };
   p.desc = alloc(256, 64);
   p.layerRecs = alloc(m.nLayers * 64, 64);
+  p.prof = alloc(16 * 8, 64); // f64 per-phase timers (llm-prof build)
   p.tok = mat(m.vocab, m.dim);
   p.out = cfg.tiedEmbeddings === false ? mat(m.vocab, m.dim) : p.tok; // lm_head
   p.outNorm = f32(m.dim);
@@ -246,7 +247,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   di[10] = p.tok.q; di[11] = p.tok.s; di[12] = p.outNorm; di[13] = p.rope; di[14] = p.kc; di[15] = p.vc;
   di[16] = p.qkv; di[17] = p.att; di[18] = p.proj; di[19] = p.gu; di[20] = p.logits;
   di[21] = p.tbase; di[22] = p.tstride; di[23] = p.layerRecs; df[24] = 1 / Math.sqrt(m.headDim);
-  di.set([p.bx, p.bxq, p.bxs, p.bqkv, p.batt, p.bproj, p.bgu, tmax, p.t.xb, p.t.xq, p.t.xs, p.t.sc, p.btok, p.out.q, p.out.s], 25);
+  di.set([p.bx, p.bxq, p.bxs, p.bqkv, p.batt, p.bproj, p.bgu, tmax, p.t.xb, p.t.xq, p.t.xs, p.t.sc, p.btok, p.out.q, p.out.s, p.prof], 25);
   const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 16);
   p.layers.forEach((L, l) => lr.set([L.attnNorm, L.qkv.q, L.qkv.s, L.qNorm, L.kNorm, L.o.q, L.o.s, L.ffnNorm, L.gu.q, L.gu.s, L.down.q, L.down.s], l * 16));
 

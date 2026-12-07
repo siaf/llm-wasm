@@ -68,7 +68,7 @@ export function wasmBuildName(f) {
 
 // Kernels compiled into a build, best first (relaxed_signed is never auto-listed).
 export function buildVariants(buildName) {
-  const base = buildName.replace(/-st$/, '');
+  const base = buildName.replace(/-st$|-prof$/, '');
   return base === 'llm' ? ['relaxed', 'simd', 'scalar'] : base === 'llm-simd' ? ['simd', 'scalar'] : ['scalar'];
 }
 

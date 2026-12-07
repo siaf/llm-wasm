@@ -145,7 +145,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
 
   async function* run(input, {
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
-    seed, enableThinking = false, signal, raw = false, stopTokens = [],
+    seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false,
   } = {}) {
     while (busy) await busy;
     let release;
@@ -174,7 +174,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       stats.prefillTokS = ((tokens.length - p) * 1000) / stats.prefillMs;
 
       const rng = createRng(seed);
-      const stops = new Set([...stopIds, ...stopTokens]);
+      const stops = new Set([...(ignoreEos ? [] : stopIds), ...stopTokens]);
       const recent = tokens.slice(-64);
       const decoder = tokenizer.createDecoder();
       let pos = tokens.length, forwards = 0;
@@ -232,6 +232,15 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
         if (pf) engine.info.prefillThreads = thr.prefill = Math.min(pf, poolSize);
       },
       setChunk(c) { chunk = c; engine.info.chunk = c; },
+      /** llm-prof build only: ms per phase accumulated by thread 0 since the last call (then reset). */
+      profile() {
+        const a = new Float64Array(rt.memory.buffer, m.plan.prof, 16);
+        const names = ['serial', 'qkv', 'attention', 'o', 'swiglu', 'gate_up', 'down', 'lm_head', 'batch_serial'];
+        const r = Object.fromEntries(names.map((n, i) => [n, a[i]]));
+        r.barrier_wait = a[15];
+        a.fill(0);
+        return r;
+      },
     },
   };
   return engine;

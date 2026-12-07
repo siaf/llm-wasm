@@ -8,6 +8,7 @@
     "serve": "node scripts/serve.mjs",
     "bench": "node scripts/build.mjs && node scripts/bench.mjs",
     "bench:node": "node scripts/build.mjs && node scripts/bench-node.mjs",
+    "bench:e2e": "node scripts/build.mjs && node scripts/bench-e2e.mjs",
     "pack": "node scripts/pack.mjs"
   },
   "license": "MIT",
