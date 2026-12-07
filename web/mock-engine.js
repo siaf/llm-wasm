@@ -19,17 +19,25 @@ export async function detectFeatures() {
   }
 }
 
-const isCached = () => localStorage.getItem(CACHE_KEY) === '1';
-export async function getCachedModel(url) { return typeof url === 'string' && isCached() ? new Blob([], { type: 'application/octet-stream' }) : null; }
-export async function deleteCachedModel() { localStorage.removeItem(CACHE_KEY); }
-export async function storageInfo() { return { usage: isCached() ? SIZE + 1.2e6 : 1.2e6, quota: 120e9, persisted: false }; }
+// fake OPFS cache: { [absolute url]: { size, date, lastUsed } } in localStorage
+const abs = (url) => new URL(url, location.href).href;
+const cache = () => { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch { return {}; } };
+const saveCache = (c) => localStorage.setItem(CACHE_KEY, JSON.stringify(c));
+const isCached = (url) => typeof url === 'string' && !!cache()[abs(url)];
+export async function getCachedModel(url) { return isCached(url) ? new Blob([], { type: 'application/octet-stream' }) : null; }
+export async function deleteCachedModel(url) { const c = cache(); delete c[abs(url)]; saveCache(c); }
+export async function listCachedModels() {
+  return Object.entries(cache()).map(([url, m]) => ({ url, size: m.size, downloaded: m.size, complete: true, date: m.date, lastUsed: m.lastUsed }))
+    .sort((a, b) => b.lastUsed - a.lastUsed);
+}
+export async function storageInfo() { return { usage: Object.values(cache()).reduce((n, m) => n + m.size, 1.2e6), quota: 120e9, persisted: false }; }
 export async function requestPersistence() { return true; }
 
 export async function createEngine({ model, threads = 'auto', ctx, onProgress = () => {} } = {}) {
   const features = await detectFeatures();
   const isFile = typeof model !== 'string';
-  const total = isFile ? model.size || SIZE : SIZE;
-  if (isFile || isCached()) {
+  const total = isFile ? model.size || SIZE : /1\.7B/i.test(String(model)) ? 1834426016 : SIZE;
+  if (isFile || isCached(model)) {
     onProgress({ phase: 'download', loaded: total, total, cached: !isFile });
   } else {
     const steps = 40;
@@ -38,7 +46,9 @@ export async function createEngine({ model, threads = 'auto', ctx, onProgress = 
       if (failNext && k === 12) { failNext = false; throw new Error('model download failed: network error (mock)'); }
       onProgress({ phase: 'download', loaded: Math.round(total * k / steps), total, cached: false });
     }
-    localStorage.setItem(CACHE_KEY, '1');
+    const c = cache();
+    c[abs(model)] = { size: total, date: Date.now(), lastUsed: Date.now() };
+    saveCache(c);
   }
   // same phase order as engine.js: compile -> load -> tune
   onProgress({ phase: 'compile', loaded: 0, total: 1 });

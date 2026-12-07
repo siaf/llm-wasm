@@ -1,0 +1,64 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, openAsBlob } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ggufBytes } from './fixtures/gguf-writer.js';
+import { quantFromName, quickVerdict, checkModel, readGGUFHeader, blobRangeReader, estimateMemory, CATALOG, sourceLabel, hfFileUrl } from '../web/models.js';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+test('quantization tag and quick verdicts from file names', () => {
+  assert.equal(quantFromName('Qwen3-0.6B-Q8_0.gguf'), 'Q8_0');
+  assert.equal(quantFromName('Llama-3.2-1B-Instruct-Q4_K_M.gguf'), 'Q4_K_M');
+  assert.equal(quantFromName('model-IQ4_XS.gguf'), 'IQ4_XS');
+  assert.equal(quantFromName('qwen3-1.7b-f16.gguf'), 'F16');
+  assert.equal(quantFromName('my-model.gguf'), null);
+  assert.equal(quickVerdict('Qwen3-0.6B-Q8_0.gguf').ok, null);
+  assert.match(quickVerdict('Qwen3-0.6B-Q4_K_M.gguf').reason, /Q4_K_M isn't supported yet/);
+  assert.equal(quickVerdict('x-Q8_0-00001-of-00002.gguf').ok, false);
+  assert.equal(quickVerdict('mmproj-model-f16.gguf').ok, false);
+});
+
+test('header check: wrong architecture, non-Q8_0 weights, not GGUF', async () => {
+  const llama = new Blob([ggufBytes({ 'general.architecture': 'llama' })]);
+  llama.name = 'Llama-Q8_0.gguf';
+  assert.match((await checkModel(llama)).reason, /llama architecture isn't supported/);
+  const q4 = new Blob([ggufBytes(
+    { 'general.architecture': 'qwen3', 'qwen3.block_count': 1, 'qwen3.embedding_length': 64, 'qwen3.attention.head_count': 2, 'qwen3.feed_forward_length': 128 },
+    [{ name: 'token_embd.weight', dims: [64, 100], type: 12 }, { name: 'output_norm.weight', dims: [64], type: 0 }],
+  )]);
+  const r = await checkModel(q4);
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /Q4_K weights aren't supported yet/);
+  assert.match((await checkModel(new Blob([new Uint8Array(64)]))).reason, /Not a GGUF file/);
+});
+
+test('header reader asks for more bytes incrementally', async () => {
+  const bytes = ggufBytes({ 'general.architecture': 'qwen3', big: 'x'.repeat(300000) });
+  const calls = [];
+  const read = async (s, e) => { calls.push([s, e]); return bytes.subarray(s, e); };
+  const { header } = await readGGUFHeader(read, { size: bytes.length, first: 1000 });
+  assert.equal(header.metadata.get('big').length, 300000);
+  assert.ok(calls.length >= 2 && calls.every(([s], i) => i === 0 || s === calls[i - 1][1]), JSON.stringify(calls));
+});
+
+for (const entry of CATALOG) {
+  const file = join(root, 'models', entry.file);
+  test(`catalog ${entry.name}: header check matches the catalog entry`, { skip: !existsSync(file) && 'model not downloaded' }, async () => {
+    const blob = await openAsBlob(file);
+    const r = await checkModel(Object.assign(blob, { name: entry.file }));
+    assert.equal(r.ok, true, r.reason);
+    for (const k of Object.keys(entry.cfg)) assert.equal(r.cfg[k], entry.cfg[k], k);
+    const { header } = await readGGUFHeader(blobRangeReader(blob), { size: blob.size });
+    assert.ok(header.dataOffset < 8 * 2 ** 20);
+  });
+}
+
+test('memory estimates and labels', () => {
+  const small = estimateMemory(CATALOG[0].cfg, 4096), big = estimateMemory(CATALOG[1].cfg);
+  assert.ok(small.bytes > 1.0e9 && small.bytes < 1.3e9, String(small.bytes));
+  assert.ok(big.ctx <= 4096 && big.bytes > 1.9e9, JSON.stringify(big));
+  assert.equal(sourceLabel(hfFileUrl('Qwen/Qwen3-0.6B-GGUF', 'a.gguf'), 'http://localhost:1'), 'Qwen/Qwen3-0.6B-GGUF');
+  assert.equal(sourceLabel('/models/a.gguf', 'http://localhost:1'), 'this server');
+});

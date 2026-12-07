@@ -7,9 +7,12 @@ import { createServer } from 'node:net';
 import { mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync, openSync, readSync, closeSync } from 'node:fs';
+import { ggufBytes } from './fixtures/gguf-writer.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shots = join(root, 'results');
+const localModel = existsSync(join(root, 'models', 'Qwen3-0.6B-Q8_0.gguf'));
 mkdirSync(shots, { recursive: true });
 
 let server, browser, base, skip = false;
@@ -72,13 +75,13 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
   const { ctx, page, errors } = await open({}, 'mock=1');
   assert.equal(await page.evaluate(() => crossOriginIsolated), true);
   await page.waitForSelector('#onboard:not([hidden])');
-  assert.match(await page.textContent('#load-btn'), /Download & start \(640 MB\)/);
+  assert.match(await page.textContent('#load-btn'), localModel ? /^Load model \(639 MB\)$/ : /^Download & start \(639 MB\)$/);
   assert.equal(await page.isDisabled('#send'), true);
   await page.click('#load-btn');
   await page.waitForFunction(() => /Downloading \d+%/.test(document.querySelector('#progress-label').textContent) && /MB\/s/.test(document.querySelector('#progress-detail').textContent));
   await page.screenshot({ path: join(shots, 'ui-desktop-light-loading.png') });
   await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
-  assert.match(await page.textContent('#model-chip'), /^Qwen3-0\.6B · \d+ threads? — details$/);
+  assert.match(await page.textContent('#model-chip'), /^Qwen3-0\.6B · \d+ threads? — change model$/);
   assert.equal(await page.getAttribute('#model-chip', 'aria-label'), null);
   // composer stays docked at the bottom whether or not the banner is shown
   for (const hide of [false, true]) {
@@ -313,6 +316,175 @@ test('screenshots: dark desktop and 375 px mobile', { timeout: 90000 }, async (t
     await sendAndWait(page, 'Show me a code example');
     assert.equal(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth, document.querySelector('.top').scrollWidth) > innerWidth), false);
     await page.screenshot({ path: join(shots, 'ui-mobile-360.png') });
+    await ctx.close();
+  }
+});
+
+// ------------------------------------------------------------------ model picker
+const QWEN = join(root, 'models', 'Qwen3-0.6B-Q8_0.gguf');
+const LLAMA_HEADER = Buffer.from(ggufBytes({ 'general.architecture': 'llama', 'general.name': 'Llama test' }));
+const HF_SEARCH = [
+  { id: 'Qwen/Qwen3-0.6B-GGUF', downloads: 123456, likes: 789, tags: ['gguf', 'qwen3'] },
+  { id: 'meta-llama/Llama-Test-GGUF', downloads: 4567, likes: 12, tags: ['gguf', 'llama'] },
+];
+const HF_TREES = {
+  'Qwen/Qwen3-0.6B-GGUF': [
+    { type: 'file', path: 'README.md', size: 6236 },
+    { type: 'file', path: 'Qwen3-0.6B-Q8_0.gguf', size: 639446688, lfs: { size: 639446688 } },
+    { type: 'file', path: 'Qwen3-0.6B-Q4_K_M.gguf', size: 396705472, lfs: { size: 396705472 } },
+  ],
+  'meta-llama/Llama-Test-GGUF': [{ type: 'file', path: 'Llama-Test-Q8_0.gguf', size: 1321082528, lfs: { size: 1321082528 } }],
+};
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Content-Range, Content-Length' };
+
+/** Stub huggingface.co: search, tree and Range reads of resolve URLs (served from local files). */
+async function stubHF(page, { offline = false } = {}) {
+  const hits = { search: 0, ranges: [] };
+  await page.route('https://huggingface.co/**', async (route) => {
+    if (offline) return route.abort('internetdisconnected');
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/models') {
+      hits.search++;
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(HF_SEARCH) });
+    }
+    const tree = /^\/api\/models\/(.+)\/tree\/main$/.exec(url.pathname);
+    if (tree) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(HF_TREES[tree[1]] || []) });
+    const m = /bytes=(\d+)-(\d+)/.exec(route.request().headers().range || '');
+    if (/\/resolve\/main\//.test(url.pathname) && m) {
+      hits.ranges.push(url.pathname.split('/').pop());
+      const [start, end] = [Number(m[1]), Number(m[2])];
+      let body, total;
+      if (/Llama/.test(url.pathname)) { total = LLAMA_HEADER.length; body = LLAMA_HEADER.subarray(start, end + 1); } else {
+        total = 639446688;
+        body = Buffer.alloc(end - start + 1);
+        const fd = openSync(QWEN, 'r');
+        try { readSync(fd, body, 0, body.length, start); } finally { closeSync(fd); }
+      }
+      return route.fulfill({ status: 206, headers: { ...cors, 'Content-Range': `bytes ${start}-${start + body.length - 1}/${total}`, 'Content-Type': 'application/octet-stream' }, body });
+    }
+    return route.fulfill({ status: 404, headers: cors, body: 'not stubbed' });
+  });
+  return hits;
+}
+
+test('GET /api/models lists models/*.gguf with COOP/COEP headers', async (t) => {
+  if (skip) return t.skip(skip);
+  const res = await fetch(`${base}/api/models`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /json/);
+  assert.equal(res.headers.get('cross-origin-embedder-policy'), 'require-corp');
+  const { models } = await res.json();
+  assert.ok(Array.isArray(models));
+  for (const m of models) {
+    assert.match(m.name, /\.gguf$/i);
+    assert.equal(m.url, '/models/' + encodeURIComponent(m.name));
+    assert.ok(m.size > 0);
+  }
+  if (localModel) assert.ok(models.some((m) => m.name === 'Qwen3-0.6B-Q8_0.gguf' && m.size === 639446688));
+});
+
+test('model picker: catalog, local models, HF search with header checks, cached list, local file', { timeout: 120000, skip: !localModel && 'needs models/Qwen3-0.6B-Q8_0.gguf for the stubbed HF header' }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
+  const hits = await stubHF(page);
+  await page.click('#choose-model');
+  await page.waitForSelector('#picker[open]');
+  assert.equal(await page.locator('#pk-catalog .model-row').count(), 2);
+  assert.match(await page.textContent('#pk-catalog'), /Qwen3-0\.6B.*639 MB · ~[\d.]+ GB RAM at [\d,]+ ctx · On this machine/);
+  // local files are header-checked
+  await page.waitForFunction(() => document.querySelectorAll('#pk-local-list .badge.ok').length === document.querySelectorAll('#pk-local-list .model-row').length);
+  assert.match(await page.textContent('#pk-local-list'), /Qwen3-0\.6B-Q8_0.*Runs here.*models\/Qwen3-0\.6B-Q8_0\.gguf/);
+  await page.screenshot({ path: join(shots, 'ui-picker-desktop-light.png') });
+
+  // Hugging Face search (stubbed): supported Q8_0, unsupported quant (by name), unsupported architecture (by header)
+  await page.click('#pk-search button[type=submit]');
+  await page.waitForSelector('#pk-hf-results .repo');
+  assert.equal(hits.search, 1);
+  await page.click('.repo-btn:has-text("Qwen/Qwen3-0.6B-GGUF")');
+  const q8 = page.locator('#pk-hf-results .model-row:has-text("Qwen3-0.6B-Q8_0")');
+  await q8.locator('.badge.ok').waitFor();
+  assert.equal(await q8.locator('button:has-text("Select")').isDisabled(), false);
+  const q4 = page.locator('.model-row:has-text("Qwen3-0.6B-Q4_K_M")');
+  assert.match(await q4.textContent(), /Not supported.*Q4_K_M isn't supported yet/);
+  assert.equal(await q4.locator('button:has-text("Select")').isDisabled(), true);
+  assert.ok(!hits.ranges.includes('Qwen3-0.6B-Q4_K_M.gguf'), 'unsupported quant rejected without downloading');
+  await page.click('.repo-btn:has-text("meta-llama/Llama-Test-GGUF")');
+  const llama = page.locator('.model-row:has-text("Llama-Test-Q8_0")');
+  await llama.locator('.badge.bad').waitFor();
+  assert.match(await llama.textContent(), /llama architecture isn't supported/);
+  assert.equal(await llama.locator('button').isDisabled(), true);
+  await page.locator('#pk-hf').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(shots, 'ui-picker-search.png') });
+
+  // select the HF Q8_0 file: the card shows size/RAM/source before downloading, then it loads
+  await q8.locator('button:has-text("Select")').click();
+  await page.waitForFunction(() => !document.querySelector('#picker').open);
+  assert.match(await page.textContent('#load-btn'), /^Download & start \(639 MB\)$/);
+  assert.match(await page.textContent('#ms-sub'), /639 MB · ~[\d.]+ GB RAM · Qwen\/Qwen3-0\.6B-GGUF/);
+  await page.screenshot({ path: join(shots, 'ui-picker-selected.png') });
+  await page.click('#load-btn');
+  await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
+  assert.match(await page.evaluate(() => window.llmUI.source.url), /huggingface\.co\/Qwen\/Qwen3-0\.6B-GGUF\/resolve\/main\/Qwen3-0\.6B-Q8_0\.gguf$/);
+
+  // the chip opens the picker; the download now appears under "Downloaded in this browser", with delete
+  await page.click('#model-chip');
+  await page.waitForSelector('#pk-cached-list .model-row');
+  assert.match(await page.textContent('#pk-cached-list'), /Qwen3-0\.6B-Q8_0.*In use.*639 MB.*Qwen\/Qwen3-0\.6B-GGUF.*used today/);
+  page.once('dialog', (d) => d.accept());
+  await page.click('#pk-cached-list button[aria-label^="Delete"]');
+  await page.waitForFunction(() => !document.querySelector('#pk-cached-list .model-row'));
+
+  // switching to a local model loads it right away
+  await page.locator('#pk-local-list .model-row:has-text("Qwen3-0.6B-Q8_0") button:has-text("Load")').click();
+  await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
+  assert.equal(await page.evaluate(() => window.llmUI.source.url), '/models/Qwen3-0.6B-Q8_0.gguf');
+
+  // local file: header check rejects other architectures
+  await page.click('#model-chip');
+  await page.setInputFiles('#pk-file', { name: 'Llama-Q8_0.gguf', mimeType: 'application/octet-stream', buffer: LLAMA_HEADER });
+  await page.waitForFunction(() => /llama architecture/.test(document.querySelector('#pk-file-result').textContent));
+  assert.equal(await page.evaluate(() => window.llmUI.source.url), '/models/Qwen3-0.6B-Q8_0.gguf');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('model picker degrades: no /api/models (static hosting), Hugging Face offline', { timeout: 60000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const ctx = await browser.newContext({ viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/api/models', (r) => r.fulfill({ status: 404, body: 'not found' }));
+  await stubHF(page, { offline: true });
+  await page.goto(`${base}/?mock=1&mockspeed=4`);
+  await page.waitForSelector('body[data-ready="1"]');
+  assert.match(await page.textContent('#load-btn'), /^Download & start \(639 MB\)$/);
+  await page.click('#choose-model');
+  await page.waitForFunction(() => /Not available here/.test(document.querySelector('#pk-local-note').textContent));
+  assert.match(await page.textContent('#pk-catalog'), /639 MB download/);
+  await page.click('#pk-search button[type=submit]');
+  await page.waitForFunction(() => /Couldn't reach Hugging Face/.test(document.querySelector('#pk-hf-status').textContent));
+  assert.equal(await page.evaluate(noOverflow), true);
+  await page.screenshot({ path: join(shots, 'ui-picker-mobile-offline.png') });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('model picker screenshots: dark desktop, mobile search', { timeout: 90000, skip: !localModel && 'needs the local model' }, async (t) => {
+  if (skip) return t.skip(skip);
+  for (const [opts, name] of [[{ colorScheme: 'dark' }, 'ui-picker-desktop-dark.png'], [{ viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, 'ui-picker-mobile.png']]) {
+    const { ctx, page } = await open(opts, 'mock=1&mockspeed=4');
+    await stubHF(page);
+    await page.click('#choose-model');
+    await page.waitForSelector('#pk-local-list .badge.ok');
+    await page.click('#pk-search button[type=submit]');
+    await page.click('.repo-btn:has-text("Qwen/Qwen3-0.6B-GGUF")');
+    await page.locator('#pk-hf-results .model-row:has-text("Qwen3-0.6B-Q8_0") .badge.ok').waitFor();
+    if (name.includes('mobile')) {
+      await page.locator('#pk-hf').scrollIntoViewIfNeeded();
+      assert.equal(await page.evaluate(noOverflow), true);
+    }
+    await page.screenshot({ path: join(shots, name) });
     await ctx.close();
   }
 });

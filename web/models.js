@@ -1,0 +1,209 @@
+// Model discovery for the chat UI: curated catalog, models served by the dev server (/api/models),
+// Hugging Face search, and GGUF compatibility checks that read only the file header (HTTP Range
+// requests / Blob.slice). No DOM here (unit-tested in Node).
+import { parseGGUFHeader, NeedMoreDataError, qwen3Config } from '../src/js/gguf.js';
+import { planMemory, chooseCtx, HARD_LIMIT } from '../src/js/model.js';
+
+export const HF = 'https://huggingface.co';
+const MB = 1e6;
+
+const QWEN3_BASE = { arch: 'qwen3', nHeads: 16, nKvHeads: 8, headDim: 128, valueDim: 128, vocabSize: 151936, ctxLen: 40960, tiedEmbeddings: true };
+
+/** Curated models known to work with this engine (cfg = dims from the GGUF, for RAM estimates). */
+export const CATALOG = [
+  {
+    id: 'qwen3-0.6b-q8_0', name: 'Qwen3-0.6B', quant: 'Q8_0', repo: 'Qwen/Qwen3-0.6B-GGUF', file: 'Qwen3-0.6B-Q8_0.gguf',
+    size: 639446688, supported: true, blurb: 'Fastest. Good for quick questions, rewriting and simple code.',
+    cfg: { ...QWEN3_BASE, nLayers: 28, dim: 1024, hiddenDim: 3072 },
+  },
+  {
+    id: 'qwen3-1.7b-q8_0', name: 'Qwen3-1.7B', quant: 'Q8_0', repo: 'Qwen/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q8_0.gguf',
+    size: 1834426016, supported: true, blurb: 'Noticeably smarter, about 3× slower; needs more memory.',
+    cfg: { ...QWEN3_BASE, nLayers: 28, dim: 2048, hiddenDim: 6144 },
+  },
+];
+
+export const hfFileUrl = (repo, file) => `${HF}/${repo}/resolve/main/${file.split('/').map(encodeURIComponent).join('/')}`;
+export const isRepoId = (s) => /^[\w.-]+\/[\w.-]+$/.test(s);
+export const fileName = (url) => decodeURIComponent(String(url).split(/[?#]/)[0].split('/').pop() || '');
+
+/** "Qwen/Qwen3-0.6B-GGUF" for HF URLs, "this server" for same-origin ones, else the host. */
+export function sourceLabel(url, origin = globalThis.location?.origin) {
+  try {
+    const u = new URL(url, origin);
+    if (u.origin === origin) return 'this server';
+    const m = /^\/([\w.-]+\/[\w.-]+)\/resolve\//.exec(u.pathname);
+    if (u.hostname === 'huggingface.co' && m) return m[1];
+    return u.hostname;
+  } catch { return ''; }
+}
+
+/** Quantization tag from a GGUF file name ("Q4_K_M", "Q8_0", "F16", "IQ4_XS"), or null. */
+export function quantFromName(name) {
+  const m = /(?:^|[-_.])((?:I?Q\d+(?:_[A-Z0-9]+)*)|BF16|F16|F32)(?=[-_.])/i.exec(name.replace(/\.gguf$/i, '.'));
+  return m ? m[1].toUpperCase() : null;
+}
+
+/**
+ * Cheap verdict from the file name alone (no download): { ok: false, reason } for files that are
+ * certainly unusable, or { ok: null } when the header has to be checked.
+ */
+export function quickVerdict(name) {
+  if (/mmproj/i.test(name)) return { ok: false, reason: 'Vision projector file, not a language model.' };
+  if (/-\d{5}-of-\d{5}\.gguf$/i.test(name)) return { ok: false, reason: 'Split GGUF files aren\'t supported.' };
+  const q = quantFromName(name);
+  if (q && q !== 'Q8_0') return { ok: false, reason: `${q} isn't supported yet (this engine runs Q8_0 weights).`, quant: q };
+  return { ok: null, quant: q };
+}
+
+const NORM = /(^|\.)(attn_norm|ffn_norm|attn_q_norm|attn_k_norm|output_norm)\.weight$/;
+
+/**
+ * Can this engine run the model? Mirrors the checks in src/js/model.js loadModel():
+ * architecture qwen3, Q8_0 weight matrices, F32 norms, all tensors present, fits in wasm32 memory.
+ * Returns { ok, reason?, cfg?, name?, quant? }.
+ */
+export function checkCompat(header) {
+  const md = header.metadata;
+  const arch = md.get('general.architecture');
+  const name = md.get('general.name') || undefined;
+  if (arch !== 'qwen3') return { ok: false, name, reason: `The ${arch || 'unknown'} architecture isn't supported (this engine runs Qwen3).` };
+  const cfg = qwen3Config(md, header.tensors);
+  const bad = new Map();
+  for (const t of header.tensors) {
+    const want = NORM.test(t.name) ? 'F32' : t.dims.length >= 2 ? 'Q8_0' : null;
+    if (want && t.typeName !== want) bad.set(t.typeName, (bad.get(t.typeName) || 0) + 1);
+  }
+  if (bad.size) {
+    const types = [...bad.keys()].join(', ');
+    return { ok: false, name, cfg, reason: `${types} weights aren't supported yet (this engine runs Q8_0 matrices with F32 norms).` };
+  }
+  const need = ['token_embd.weight', 'output_norm.weight'];
+  for (let l = 0; l < cfg.nLayers; l++) {
+    for (const s of ['attn_norm', 'attn_q', 'attn_k', 'attn_v', 'attn_q_norm', 'attn_k_norm', 'attn_output', 'ffn_norm', 'ffn_gate', 'ffn_up', 'ffn_down']) need.push(`blk.${l}.${s}.weight`);
+  }
+  const missing = need.find((n) => !header.tensorMap.has(n));
+  if (missing) return { ok: false, name, cfg, reason: `Missing tensor ${missing} (not a standard Qwen3 GGUF).` };
+  if ([cfg.dim, cfg.hiddenDim, cfg.nHeads * cfg.headDim].some((d) => !d || d % 32)) return { ok: false, name, cfg, reason: 'Unsupported model dimensions.' };
+  const min = planMemory(cfg, { ctx: 256, threads: 4 }).total;
+  if (min > HARD_LIMIT) return { ok: false, name, cfg, reason: `Too large for the browser: needs ${(min / 2 ** 30).toFixed(1)} GiB of WebAssembly memory (limit 4 GiB).` };
+  return { ok: true, name, cfg, quant: 'Q8_0' };
+}
+
+/** Wasm memory needed to run cfg: { bytes, ctx }. ctx = the requested one or the engine's default choice. */
+export function estimateMemory(cfg, ctx, threads = 4) {
+  let c = ctx;
+  if (!c) { try { c = chooseCtx(cfg, { tmax: 128, threads }); } catch { c = 256; } }
+  c = Math.min(c, cfg.ctxLen || c);
+  return { bytes: planMemory(cfg, { ctx: c, threads }).total, ctx: c };
+}
+
+/** Compact, JSON-safe copy of a config (for caching compatibility results). */
+export const slimCfg = (c) => c && {
+  arch: c.arch, nLayers: c.nLayers, dim: c.dim, nHeads: c.nHeads, nKvHeads: c.nKvHeads, headDim: c.headDim,
+  valueDim: c.valueDim, hiddenDim: c.hiddenDim, vocabSize: c.vocabSize, ctxLen: c.ctxLen, tiedEmbeddings: c.tiedEmbeddings,
+};
+
+// ---------------------------------------------------------------- header readers
+/** readRange(start, end) -> Uint8Array for a URL, via HTTP Range (falls back to a truncated plain GET). */
+export function urlRangeReader(url, { signal, fetch = globalThis.fetch } = {}) {
+  return async (start, end) => {
+    const res = await fetch(url, { headers: { Range: `bytes=${start}-${end - 1}` }, signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (res.status === 206) return new Uint8Array(await res.arrayBuffer());
+    // 200: the server ignored Range; read the prefix we need and cancel the rest
+    const reader = res.body.getReader();
+    const out = new Uint8Array(end - start);
+    let pos = 0, fill = 0;
+    while (fill < out.length) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const from = Math.max(0, start - pos), to = Math.min(value.length, end - pos);
+      if (to > from) { out.set(value.subarray(from, to), fill); fill += to - from; }
+      pos += value.length;
+    }
+    reader.cancel().catch(() => {});
+    return out.subarray(0, fill);
+  };
+}
+
+export const blobRangeReader = (blob) => async (start, end) => new Uint8Array(await blob.slice(start, end).arrayBuffer());
+
+/**
+ * Parse the GGUF header reading as little as possible: 4 MB first (Qwen tokenizers make the
+ * header ~6 MB), then more as parseGGUFHeader asks for it. Returns { header, bytesRead }.
+ */
+export async function readGGUFHeader(readRange, { size = Infinity, first = 4 * 2 ** 20, max = 64 * 2 ** 20 } = {}) {
+  let buf = new Uint8Array(0);
+  let want = Math.min(first, size);
+  for (;;) {
+    if (want > buf.length) {
+      const more = await readRange(buf.length, want);
+      const next = new Uint8Array(buf.length + more.length);
+      next.set(buf);
+      next.set(more, buf.length);
+      const eof = more.length < want - buf.length;
+      buf = next;
+      if (eof) size = buf.length;
+    }
+    try {
+      return { header: parseGGUFHeader(buf), bytesRead: buf.length };
+    } catch (e) {
+      if (!(e instanceof NeedMoreDataError)) throw e;
+      if (buf.length >= size) throw new Error('File ends inside the GGUF header (truncated download?)');
+      if (buf.length >= max) throw new Error('GGUF header is unusually large');
+      want = Math.min(size, max, Math.max(e.needed + 256 * 1024, buf.length * 2));
+    }
+  }
+}
+
+/** Check a URL or Blob/File: { ok, reason, cfg, name, bytesRead }. Network errors become ok:false with a reason. */
+export async function checkModel(source, { signal, fetch = globalThis.fetch, size } = {}) {
+  const isBlob = typeof Blob !== 'undefined' && source instanceof Blob;
+  const v = quickVerdict(isBlob ? source.name || '' : fileName(source));
+  if (v.ok === false) return { ...v, quick: true };
+  try {
+    const reader = isBlob ? blobRangeReader(source) : urlRangeReader(source, { signal, fetch });
+    const { header, bytesRead } = await readGGUFHeader(reader, { size: isBlob ? source.size : size });
+    return { ...checkCompat(header), bytesRead };
+  } catch (e) {
+    if (e?.name === 'AbortError') throw e;
+    const msg = String(e?.message || e);
+    const net = /fetch|network|cors|load failed|HTTP/i.test(msg) && !/GGUF/i.test(msg);
+    return { ok: false, error: true, reason: net ? `Couldn't read the file (${msg}).` : /magic/i.test(msg) ? 'Not a GGUF file.' : msg };
+  }
+}
+
+// ---------------------------------------------------------------- sources
+/** .gguf files served by scripts/serve.mjs (GET /api/models), or null when the endpoint is missing. */
+export async function fetchLocalModels({ fetch = globalThis.fetch, signal } = {}) {
+  try {
+    const res = await fetch('/api/models', { signal, headers: { Accept: 'application/json' } });
+    if (!res.ok || !/json/.test(res.headers.get('content-type') || '')) return null;
+    const j = await res.json();
+    return Array.isArray(j?.models) ? j.models.filter((m) => m && typeof m.url === 'string' && typeof m.name === 'string') : null;
+  } catch { return null; }
+}
+
+/** Hugging Face model search (GGUF repos, most downloaded first). */
+export async function searchHF(query, { fetch = globalThis.fetch, signal, limit = 20 } = {}) {
+  const url = `${HF}/api/models?search=${encodeURIComponent(query)}&filter=gguf&sort=downloads&direction=-1&limit=${limit}`;
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const list = await res.json();
+  return list.filter((m) => isRepoId(m.id)).map((m) => ({ id: m.id, downloads: m.downloads ?? 0, likes: m.likes ?? 0, tags: m.tags || [] }));
+}
+
+/** .gguf files of a Hugging Face repo: [{ name, size, url }]. */
+export async function listHFFiles(repo, { fetch = globalThis.fetch, signal } = {}) {
+  if (!isRepoId(repo)) throw new Error('bad repo id');
+  const res = await fetch(`${HF}/api/models/${repo}/tree/main?recursive=true`, { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const list = await res.json();
+  return list
+    .filter((f) => f.type === 'file' && /\.gguf$/i.test(f.path))
+    .map((f) => ({ name: f.path, size: f.lfs?.size ?? f.size ?? 0, url: hfFileUrl(repo, f.path) }))
+    .sort((a, b) => a.size - b.size);
+}
+
+export const fmtSize = (n) => (n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : Math.round(n / MB) + ' MB');

@@ -1,7 +1,8 @@
 // Zero-dependency static server with cross-origin isolation (needed for SharedArrayBuffer).
 // Usage: node scripts/serve.mjs [port]   (env PORT and HOST also honoured; binds 127.0.0.1 by default)
+// GET /api/models lists the .gguf files in models/ for the chat UI's model picker.
 import { createServer } from 'node:http';
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, statSync, readdirSync } from 'node:fs';
 import { join, extname, normalize, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,6 +25,22 @@ createServer((req, res) => {
   let path;
   try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname); }
   catch { res.writeHead(400, headers).end('bad request'); return; }
+  if (path === '/api/models') {
+    let models = [];
+    try {
+      models = readdirSync(join(root, 'models'), { withFileTypes: true })
+        .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.gguf'))
+        .map((d) => {
+          const st = statSync(join(root, 'models', d.name));
+          return { name: d.name, size: st.size, mtime: Math.floor(st.mtimeMs), url: '/models/' + encodeURIComponent(d.name) };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+    } catch { /* no models/ directory */ }
+    const body = JSON.stringify({ models });
+    res.writeHead(200, { ...headers, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+    res.end(req.method === 'HEAD' ? undefined : body);
+    return;
+  }
   if (path === '/') path = '/web/index.html';
   const file = normalize(join(root, path));
   if (file !== root && !file.startsWith(root + sep)) { res.writeHead(403, headers).end(); return; }

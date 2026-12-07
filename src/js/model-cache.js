@@ -68,8 +68,8 @@ async function removeAll(dir, key) {
   await Promise.all(names.map((n) => dir.removeEntry(n).catch(() => {})));
 }
 
-/** Complete cached copy as a Blob (composed of OPFS chunk Files), or null. */
-export async function getCachedModel(url) {
+/** Complete cached copy as a Blob (composed of OPFS chunk Files), or null. touch: record lastUsed. */
+export async function getCachedModel(url, { touch = true } = {}) {
   const dir = await opfsDir();
   if (!dir) return null;
   const key = cacheKey(url);
@@ -78,7 +78,31 @@ export async function getCachedModel(url) {
   const files = await chunkFiles(dir, key, meta);
   if (files.length !== Math.ceil(meta.size / meta.chunk)) return null;
   const blob = new Blob(files);
-  return blob.size === meta.size ? blob : null;
+  if (blob.size !== meta.size) return null;
+  if (touch) writeMeta(dir, key, { ...meta, lastUsed: Date.now() }).catch(() => {}); // for listCachedModels
+  return blob;
+}
+
+/**
+ * Models in the OPFS cache (complete and partial downloads), most recently used first:
+ * [{ url, size, downloaded, complete, date, lastUsed }]. size = full file size in bytes,
+ * downloaded = bytes committed so far (== size when complete).
+ */
+export async function listCachedModels() {
+  const dir = await opfsDir();
+  if (!dir) return [];
+  const out = [];
+  for await (const name of dir.keys()) {
+    if (!name.endsWith('.meta.json')) continue;
+    const key = name.slice(0, -'.meta.json'.length);
+    const meta = await readMeta(dir, key);
+    if (!meta?.url || !meta.size) continue;
+    const files = await chunkFiles(dir, key, meta);
+    const downloaded = files.reduce((n, f) => n + f.size, 0);
+    const complete = !!meta.complete && downloaded === meta.size;
+    out.push({ url: meta.url, size: meta.size, downloaded, complete, date: meta.date ?? null, lastUsed: meta.lastUsed ?? meta.date ?? null });
+  }
+  return out.sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0));
 }
 
 export async function deleteCachedModel(url) {

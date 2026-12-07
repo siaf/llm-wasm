@@ -5,6 +5,7 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const DEFAULT_MODEL = '/models/Qwen3-0.6B-Q8_0.gguf';
 const DEFAULT_SIZE = 639446688;
+const DEFAULT_NAME = 'Qwen3-0.6B';
 const STORE = 'llmwasm.settings.v1';
 
 const SAMPLING = {
@@ -21,6 +22,7 @@ const DEFAULTS = {
   ctx: 'auto',
   systemPrompt: '',
   modelUrl: DEFAULT_MODEL,
+  modelInfo: null, // { name, size, cfg } of the selected URL model (for size / RAM before loading)
 };
 
 // ---------- settings ----------
@@ -54,9 +56,11 @@ function fmtDur(s) {
 }
 const fmtRate = (r) => (isFinite(r) && r > 0 ? nf(r, r < 10 ? 2 : 1) : '—');
 const modelName = (src) => {
+  if (src.name) return src.name;
   const raw = src.kind === 'file' ? src.file.name : decodeURIComponent(src.url.split(/[?#]/)[0].split('/').pop() || 'model');
   return raw.replace(/\.gguf$/i, '');
 };
+const shortName = (src) => modelName(src).replace(/[-_.]Q8_0$/i, '');
 
 function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
@@ -126,7 +130,7 @@ async function loadBackend() {
       if (typeof eng.createEngine !== 'function') throw new Error('engine.js has no createEngine export');
       return {
         mock: false, createEngine: eng.createEngine, detectFeatures: feat.detectFeatures,
-        getCachedModel: cache.getCachedModel, deleteCachedModel: cache.deleteCachedModel,
+        getCachedModel: cache.getCachedModel, deleteCachedModel: cache.deleteCachedModel, listCachedModels: cache.listCachedModels,
         storageInfo: cache.storageInfo, requestPersistence: cache.requestPersistence,
       };
     } catch (e) {
@@ -141,7 +145,12 @@ async function loadBackend() {
 let features = {};
 let engine = null;
 let loadedWith = null; // {threads, ctx, source}
-let source = { kind: 'url', url: settings.modelUrl || DEFAULT_MODEL };
+let source = settings.modelUrl && settings.modelUrl !== DEFAULT_MODEL
+  ? { kind: 'url', url: settings.modelUrl, ...(settings.modelInfo || {}) }
+  : { kind: 'url', url: DEFAULT_MODEL, name: DEFAULT_NAME, size: DEFAULT_SIZE };
+let models = null; // web/models.js (loaded at boot; optional)
+let picker = null;
+let localModels = null; // GET /api/models (null: endpoint missing)
 let loading = false;
 let isCached = false;
 let gen = null; // {controller, entry, done: Promise}
@@ -199,39 +208,86 @@ function setOnboardMode(mode) { // 'intro' | 'progress' | 'error'
 async function refreshCacheState() {
   isCached = false;
   if (source.kind === 'url') {
-    try { isCached = !!(await backend.getCachedModel(source.url)); } catch { isCached = false; }
+    try {
+      const abs = new URL(source.url, location.href).href;
+      if (backend.listCachedModels) isCached = (await backend.listCachedModels()).some((c) => c.complete && c.url === abs);
+      else isCached = !!(await backend.getCachedModel(source.url));
+    } catch { isCached = false; }
   }
-  const isDefault = source.kind === 'url' && source.url === DEFAULT_MODEL;
-  $('load-btn').textContent = isCached ? 'Load model' : isDefault ? 'Download & start (640 MB)' : 'Download & start';
-  $('cache-note').replaceChildren(...(isCached
-    ? ['The model is already stored in this browser — loading takes a few seconds and needs no network.']
-    : isDefault
-      ? ['The model (', el('strong', { text: '≈ 640 MB' }), ', Q8_0) downloads once and is kept in this browser\'s private storage (OPFS), so later visits load it in seconds without the network.']
-      : [`Model: ${modelName(source)}. It downloads once and is kept in this browser's private storage (OPFS).`]));
+  updateModelSummary();
   updateRequirements();
   await refreshStorage();
 }
 
-// Memory: ~685 MB (weights + activations) + f32 KV cache of 28 layers x 8 heads x 128 x 2 x 4 B per token
-const KV_BYTES_PER_TOKEN = 229376;
+// served from the dev server's models/ folder (listed by GET /api/models)
+const isLocalUrl = (src) => src.kind === 'url' && !!localModels?.some((m) => new URL(m.url, location.href).href === new URL(src.url, location.href).href);
+const sizeText = (src) => (src.size ? fmtBytes(src.size) : '');
+
+/** Name, size and RAM of the selected model on the onboarding card; load button label. */
+function updateModelSummary() {
+  const name = shortName(source);
+  $('onboard-model').textContent = name;
+  $('ms-name').textContent = modelName(source);
+  const mem = memoryFor(source);
+  const where = source.kind === 'file' ? 'local file' : isCached ? 'downloaded' : isLocalUrl(source) ? 'on this machine' : models?.sourceLabel(source.url) || '';
+  $('ms-sub').textContent = [sizeText(source), mem && `~${fmtBytes(mem.bytes)} RAM`, where].filter(Boolean).join(' · ');
+  const size = sizeText(source);
+  $('load-btn').textContent = isCached || source.kind === 'file' ? 'Load model'
+    : isLocalUrl(source) ? `Load model${size ? ` (${size})` : ''}` : `Download & start${size ? ` (${size})` : ''}`;
+  $('cache-note').replaceChildren(...(source.kind === 'file'
+    ? ['The file is read directly from your disk; nothing is downloaded or copied into browser storage.']
+    : isCached
+      ? ['The model is already stored in this browser — loading takes a few seconds and needs no network.']
+      : isLocalUrl(source)
+        ? ['This model file is on this machine. On first load it is copied into the browser\'s private storage (OPFS), so later visits load it from there.']
+        : ['The model', size ? [' (', el('strong', { text: `≈ ${size}` }), ')'] : '', ' downloads once and is kept in this browser\'s private storage (OPFS), so later visits load it in seconds without the network.'].flat()));
+}
+
 const lowMemDevice = () => navigator.deviceMemory > 0 && navigator.deviceMemory <= 4;
 const effectiveCtx = () => (settings.ctx !== 'auto' ? Number(settings.ctx) : lowMemDevice() ? 2048 : undefined);
-const memEstimate = (ctx) => 684.7e6 + ctx * KV_BYTES_PER_TOKEN;
+
+/** Memory plan (weights + KV cache + scratch) for a source: { bytes, ctx } or null if dims are unknown. */
+function memoryFor(src) {
+  if (!models) return null;
+  const cat = models.CATALOG.find((e) => e.file === (src.kind === 'file' ? src.file.name : models.fileName(src.url || '')) && (!src.size || src.size === e.size));
+  const cfg = src.cfg || cat?.cfg;
+  return cfg ? models.estimateMemory(cfg, effectiveCtx()) : null;
+}
 
 function updateRequirements() {
-  const ctx = effectiveCtx() ?? 4096;
-  const items = [el('li', {}, `Uses about ${fmtBytes(memEstimate(ctx))} of memory while running (${nf(ctx)}-token context; adjustable in Settings).`)];
+  const items = [];
+  const mem = memoryFor(source);
+  if (mem) items.push(el('li', {}, `Uses about ${fmtBytes(mem.bytes)} of memory while running (${nf(mem.ctx)}-token context; adjustable in Settings).`));
   const conn = navigator.connection;
-  if (!isCached && source.kind === 'url' && source.url === DEFAULT_MODEL) {
+  if (!isCached && source.kind === 'url' && !isLocalUrl(source) && source.size) {
     const mbps = conn?.downlink;
-    if (mbps > 0 && mbps < 10) items.push(el('li', {}, `Download: about ${fmtDur((DEFAULT_SIZE * 8) / (mbps * 1e6))} on your connection (${nf(mbps, 1)} Mbps).`));
-    else items.push(el('li', {}, 'Download: about 1 minute at 100 Mbps, 10 minutes at 10 Mbps.'));
+    const at = (r) => fmtDur((source.size * 8) / (r * 1e6));
+    if (mbps > 0 && mbps < 10) items.push(el('li', {}, `Download: about ${at(mbps)} on your connection (${nf(mbps, 1)} Mbps).`));
+    else items.push(el('li', {}, `Download: about ${at(100)} at 100 Mbps, ${at(10)} at 10 Mbps.`));
     if (conn?.saveData || conn?.type === 'cellular') {
-      items.push(el('li', { class: 'warn' }, 'You seem to be on a cellular or data-saver connection — the download is 640 MB.'));
+      items.push(el('li', { class: 'warn' }, `You seem to be on a cellular or data-saver connection — the download is ${sizeText(source)}.`));
     }
   }
   if (lowMemDevice() && settings.ctx === 'auto') items.push(el('li', {}, 'This device reports 4 GB of memory or less, so a shorter 2,048-token context is used.'));
   $('requirements').replaceChildren(...items);
+  $('requirements').hidden = !items.length;
+}
+
+/** Picker callback: remember the choice; load right away unless it needs a download (then confirm on the card). */
+function chooseModel(src, { download }) {
+  source = src;
+  if (src.kind === 'url') {
+    settings.modelUrl = src.url;
+    settings.modelInfo = { name: src.name, size: src.size, cfg: models?.slimCfg(src.cfg) };
+    saveSettings();
+  }
+  if (!download) { loadModel(src); return; }
+  $('onboard').dataset.forced = '1';
+  setOnboardMode('intro');
+  showView();
+  refreshCacheState();
+  $('load-btn').focus();
+  announce(`${modelName(src)} selected. Review the download size and press ${$('load-btn').textContent}.`);
 }
 
 async function refreshStorage() {
@@ -396,10 +452,10 @@ function updateChip() {
   chip.hidden = false;
   chip.classList.toggle('busy', loading || !!gen);
   const info = engine?.info || {};
-  const text = loading ? `Loading ${modelName(source).replace(/-Q8_0$/i, '')}…`
-    : [modelName(source).replace(/-Q8_0$/i, ''), info.threads ? `${info.threads} thread${info.threads > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
-  chip.replaceChildren(el('span', { class: 'led', 'aria-hidden': 'true' }), el('span', { text }), el('span', { class: 'sr-only', text: ' — details' }));
-  chip.title = 'Model and system details';
+  const text = loading ? `Loading ${shortName(source)}…`
+    : [shortName(source), info.threads ? `${info.threads} thread${info.threads > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
+  chip.replaceChildren(el('span', { class: 'led', 'aria-hidden': 'true' }), el('span', { text }), el('span', { class: 'sr-only', text: ' — change model' }));
+  chip.title = 'Change model';
 }
 
 // ---------- chat rendering ----------
@@ -774,32 +830,13 @@ $('suggestions').replaceChildren(...SUGGESTIONS.map(([title, sub]) => {
 $('load-btn').addEventListener('click', () => loadModel(source));
 $('retry-btn').addEventListener('click', () => loadModel(source));
 $('back-btn').addEventListener('click', () => { delete $('onboard').dataset.forced; showView(); prompt.focus(); });
-$('error-sources').addEventListener('click', () => {
-  setOnboardMode('intro');
-  $('sources').open = true;
-  $('model-url').focus();
-});
-$('url-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const raw = $('model-url').value.trim();
-  let url;
-  try { url = new URL(raw, location.href); } catch { url = null; }
-  if (!url || !/^https?:$/.test(url.protocol)) {
-    $('model-url').setCustomValidity('Enter an http(s) URL to a .gguf file');
-    $('model-url').reportValidity();
-    return;
-  }
-  $('model-url').setCustomValidity('');
-  settings.modelUrl = url.origin === location.origin ? url.pathname + url.search : url.href;
-  saveSettings();
-  loadModel({ kind: 'url', url: settings.modelUrl });
-});
-$('model-url').addEventListener('input', () => $('model-url').setCustomValidity(''));
-$('file-input').addEventListener('change', (e) => {
-  const f = e.target.files?.[0];
-  if (f) loadModel({ kind: 'file', file: f });
-  e.target.value = '';
-});
+$('error-sources').addEventListener('click', () => openPicker());
+$('choose-model').addEventListener('click', () => openPicker());
+
+function openPicker(section) {
+  if (!picker) { alert('The model picker could not be loaded.'); return; }
+  picker.open(section);
+}
 
 async function clearCache() {
   if (source.kind !== 'url') return;
@@ -828,9 +865,9 @@ addEventListener('drop', (e) => {
   $('drop').hidden = true;
   const f = e.dataTransfer.files?.[0];
   if (!f) return;
-  if (!/\.gguf$/i.test(f.name)) { alert(`“${f.name}” is not a .gguf model file.`); return; }
   if (loading) return;
-  loadModel({ kind: 'file', file: f });
+  if (picker) picker.useFile(f); // checks the GGUF header first
+  else loadModel({ kind: 'file', file: f, name: f.name.replace(/\.gguf$/i, ''), size: f.size });
 });
 
 // ---------- settings dialog ----------
@@ -905,18 +942,7 @@ $('reset-sampling').addEventListener('click', () => {
   announce('Sampling settings reset to defaults.');
 });
 $('apply-reload').addEventListener('click', () => { $('settings').close(); loadModel(source); });
-$('change-source').addEventListener('click', () => {
-  $('settings').close();
-  $('onboard').dataset.forced = '1';
-  setOnboardMode('intro');
-  $('onboard').hidden = false;
-  $('messages').hidden = true;
-  $('empty').hidden = true;
-  $('sources').open = true;
-  refreshCacheState();
-  $('model-url').value = source.kind === 'url' && source.url !== DEFAULT_MODEL ? source.url : '';
-  $('model-url').focus();
-});
+$('change-source').addEventListener('click', () => { $('settings').close(); openPicker(); });
 
 $('open-settings').addEventListener('click', () => {
   editMode = settings.thinking ? 'thinking' : 'normal';
@@ -974,7 +1000,7 @@ function openSystem() {
   if (!$('system').open) $('system').showModal();
 }
 $('open-system').addEventListener('click', openSystem);
-$('model-chip').addEventListener('click', openSystem);
+$('model-chip').addEventListener('click', () => openPicker());
 
 // light-dismiss for dialogs (click on backdrop)
 for (const d of document.querySelectorAll('dialog')) {
@@ -992,12 +1018,30 @@ async function boot() {
   backend = await loadBackend();
   try { features = (await backend.detectFeatures()) || {}; } catch (e) { console.warn(e); features = {}; }
   if (typeof features.crossOriginIsolated !== 'boolean') features.crossOriginIsolated = globalThis.crossOriginIsolated === true;
+  try {
+    models = await import('./models.js');
+    const { createPicker } = await import('./picker.js');
+    picker = createPicker({
+      el, icon, fmtBytes, announce, backend,
+      getCtx: effectiveCtx,
+      current: () => (source.kind === 'url' ? { url: source.url } : { file: source.file }),
+      engineLoaded: () => !!engine && !loading,
+      choose: chooseModel,
+      onCacheChange: refreshCacheState,
+    });
+  } catch (e) { console.warn('Model picker unavailable:', e); $('choose-model').hidden = true; }
+  localModels = models ? await models.fetchLocalModels() : null;
+  // the default model isn't in this server's models/ folder: fetch it from Hugging Face instead
+  if (localModels && source.url === DEFAULT_MODEL && !localModels.some((m) => m.url === DEFAULT_MODEL)) {
+    const e = models.CATALOG[0];
+    source = { kind: 'url', url: models.hfFileUrl(e.repo, e.file), name: e.name, size: e.size, cfg: e.cfg };
+  }
   buildThreadOptions();
   updateBanner();
   setOnboardMode('intro');
   await refreshCacheState();
   showView();
-  window.llmUI = { get engine() { return engine; }, get backend() { return backend; }, settings, chat };
+  window.llmUI = { get engine() { return engine; }, get backend() { return backend; }, get source() { return source; }, settings, chat };
   document.body.dataset.ready = '1';
   if (isCached && params.get('autoload') !== '0') loadModel(source);
 }

@@ -27,6 +27,7 @@
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
   <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.01"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5z"/><path d="M14 3v5h5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
   <symbol id="i-wrap" viewBox="0 0 24 24"><path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4M4 18h5M14 15.5L11.5 18l2.5 2.5"/></symbol>
 </svg>
@@ -58,34 +59,20 @@
   <div id="scroller" class="scroller">
     <section id="onboard" class="onboard" aria-labelledby="onboard-title" hidden>
       <div class="card">
-        <h1 id="onboard-title">Chat with Qwen3‑0.6B, entirely in your browser</h1>
-        <p class="lead">A 0.6‑billion‑parameter language model running on your CPU through hand‑written WebAssembly kernels. Your messages never leave this device.</p>
+        <h1 id="onboard-title">Chat with <span id="onboard-model">Qwen3‑0.6B</span>, entirely in your browser</h1>
+        <p class="lead">A small language model running on your CPU through hand‑written WebAssembly kernels. Your messages never leave this device.</p>
 
         <div id="load-intro">
+          <div class="model-summary">
+            <div class="ms-text"><span class="ms-label">Model</span> <strong id="ms-name">Qwen3-0.6B</strong> <span id="ms-sub" class="muted"></span></div>
+            <button type="button" id="choose-model" class="btn">Choose a different model…</button>
+          </div>
           <p class="note" id="cache-note">The model (<strong>≈ 640 MB</strong>, Q8_0) downloads once and is kept in this browser's private storage (OPFS), so later visits load it in seconds without the network.</p>
           <ul class="facts" id="requirements"></ul>
           <div class="row">
             <button type="button" id="load-btn" class="btn primary lg">Download &amp; start</button>
             <button type="button" id="back-btn" class="btn lg" hidden>Back to chat</button>
           </div>
-          <details class="sources" id="sources">
-            <summary>Use a different model file</summary>
-            <form id="url-form" class="field-row">
-              <label for="model-url">Model URL</label>
-              <div class="inline">
-                <input id="model-url" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://huggingface.co/…/resolve/main/model.gguf">
-                <button type="submit" class="btn">Load</button>
-              </div>
-              <p class="hint">Must be a Qwen3 GGUF with Q8_0 weights. Other servers must allow cross‑origin requests (CORS) — Hugging Face <code>…/resolve/main/…</code> links do.</p>
-            </form>
-            <div class="field-row">
-              <span class="label-like">Local file</span>
-              <div class="inline">
-                <label class="btn file-btn"><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg> Choose a .gguf file…<input id="file-input" type="file" accept=".gguf" class="sr-only"></label>
-              </div>
-              <p class="hint">Or drop a .gguf file anywhere on this page. Local files are read directly and not copied to storage.</p>
-            </div>
-          </details>
         </div>
 
         <div id="load-progress" hidden>
@@ -105,7 +92,7 @@
           <details class="raw-error"><summary>Technical details</summary><pre id="error-raw"></pre></details>
           <div class="row">
             <button type="button" id="retry-btn" class="btn primary">Try again</button>
-            <button type="button" id="error-sources" class="btn">Choose another source</button>
+            <button type="button" id="error-sources" class="btn">Choose another model</button>
           </div>
         </div>
 
@@ -118,7 +105,7 @@
 
     <section id="empty" class="empty" hidden aria-labelledby="empty-title">
       <h1 id="empty-title">What can I help with?</h1>
-      <p class="muted">Qwen3‑0.6B is small: great for quick questions, rewriting and simple code — check important facts.</p>
+      <p class="muted">Small local models are great for quick questions, rewriting and simple code — check important facts.</p>
       <div class="suggestions" id="suggestions"></div>
     </section>
 
@@ -219,8 +206,62 @@
       <p id="model-source" class="mono-line"></p>
       <p id="storage-settings" class="hint"></p>
       <div class="row">
-        <button type="button" class="btn" id="change-source">Change model…</button>
+        <button type="button" class="btn" id="change-source">Choose model…</button>
         <button type="button" class="btn danger" id="clear-cache">Delete cached model</button>
+      </div>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="picker" class="sheet wide" aria-labelledby="picker-title">
+  <form method="dialog" class="sheet-head">
+    <h2 id="picker-title">Choose a model</h2>
+    <button class="btn ghost icon" value="close" aria-label="Close model picker"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </form>
+  <div class="sheet-body">
+    <p class="hint picker-intro">This engine runs <strong>Qwen3</strong> models with <strong>Q8_0</strong> weights. Every file is checked (by reading its header) before it can be started. RAM figures are for the context length in Settings.</p>
+    <section aria-labelledby="pk-rec-h" id="pk-rec">
+      <h3 id="pk-rec-h">Recommended</h3>
+      <ul class="model-list" id="pk-catalog"></ul>
+    </section>
+    <section aria-labelledby="pk-local-h" id="pk-local">
+      <h3 id="pk-local-h">On this machine</h3>
+      <p class="hint" id="pk-local-note">Looking for models…</p>
+      <ul class="model-list" id="pk-local-list"></ul>
+    </section>
+    <section aria-labelledby="pk-cached-h" id="pk-cached">
+      <h3 id="pk-cached-h">Downloaded in this browser</h3>
+      <p class="hint" id="pk-cached-note"></p>
+      <ul class="model-list" id="pk-cached-list"></ul>
+    </section>
+    <section aria-labelledby="pk-hf-h" id="pk-hf">
+      <h3 id="pk-hf-h">Search Hugging Face</h3>
+      <form id="pk-search" class="inline" role="search">
+        <label for="pk-q" class="sr-only">Search GGUF models on Hugging Face</label>
+        <input id="pk-q" type="search" value="Qwen3 GGUF" spellcheck="false" autocomplete="off" placeholder="e.g. Qwen3 GGUF">
+        <button type="submit" class="btn">Search</button>
+      </form>
+      <p id="pk-hf-status" class="hint" role="status"></p>
+      <ul class="repo-list" id="pk-hf-results"></ul>
+    </section>
+    <section aria-labelledby="pk-other-h" id="pk-other">
+      <h3 id="pk-other-h">Other sources</h3>
+      <form id="pk-url-form" class="field-row">
+        <label for="pk-url">Model URL</label>
+        <div class="inline">
+          <input id="pk-url" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://huggingface.co/…/resolve/main/model.gguf">
+          <button type="submit" class="btn">Check &amp; use</button>
+        </div>
+        <p class="hint">Servers other than Hugging Face must allow cross‑origin requests (CORS).</p>
+        <p class="hint result" id="pk-url-result" role="status"></p>
+      </form>
+      <div class="field-row">
+        <span class="label-like">Local file</span>
+        <div class="inline">
+          <label class="btn file-btn"><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg> Choose a .gguf file…<input id="pk-file" type="file" accept=".gguf" class="sr-only"></label>
+        </div>
+        <p class="hint">Or drop a .gguf file anywhere on the page. Local files are read in place, not copied to browser storage.</p>
+        <p class="hint result" id="pk-file-result" role="status"></p>
       </div>
     </section>
   </div>
