@@ -641,7 +641,9 @@ export async function createWebGPUBackend({
       onProgress({ phase: 'tune', loaded: 0, total: 2 });
       const L = layers[nLayers >> 1], test = [L.gate.chunks[0], L.down.chunks[0]];
       const kinds = new Set(test.map((c) => c.kind));
-      const T = Math.min(tmax, 128), ymax = T * Math.max(hid, dim);
+      const T = Math.min(tmax, 128), ymax = T * Math.max(hid, dim); // the matmul tile is tuned for 128-token batches
+      // matvec reps per measurement: ~128 MB of weights (timestamps are quantized to ~0.1 ms)
+      const mvReps = Math.max(4, Math.min(32, Math.round((128 * MiB) / (test[0].size + test[1].size))));
       let seed = 0x2545f491;
       const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 2 ** 32 - 0.5; };
       queue.writeBuffer(XB, 0, Float32Array.from({ length: T * dim }, rnd));
@@ -720,18 +722,19 @@ export async function createWebGPUBackend({
         return res;
       };
       const tmv = (c, m, i) => bg(pipes[mvKey(m.kind, 'set', c)], { 0: pmv[i], 1: m.buf, 2: i ? H : XB, 3: YT });
-      const mvC = [mvCfg, { wg: 256, tpr: 32 }, { wg: 128, tpr: 32 }, { wg: 64, tpr: 64 }, { wg: 256, tpr: 128 }, { wg: 128, tpr: 16 }, { wg: 64, tpr: 16 }]
+      const mvC = [mvCfg, { wg: 256, tpr: 32 }, { wg: 128, tpr: 32 }, { wg: 64, tpr: 64 }, { wg: 128, tpr: 16 }, { wg: 64, tpr: 16 }]
         .filter((c, i, a) => okMv(c) && a.findIndex((x) => x.wg === c.wg && x.tpr === c.tpr) === i);
-      const mmC = [mmCfg, { bm: 64, bn: 64, bk: 32 }, { bm: 64, bn: 128, bk: 32 }, { bm: 128, bn: 64, bk: 32 }, { bm: 32, bn: 32, bk: 32 }, { bm: 64, bn: 32, bk: 32 },
-        ...(features.includes('shader-f16') ? [{ bm: 64, bn: 64, bk: 32, f16: true }, { bm: 64, bn: 64, bk: 64, f16: true }, { bm: 64, bn: 128, bk: 32, f16: true }] : []),
-        ...(hasDot4 ? [{ bm: 64, bn: 64, bk: 32, i8: true }, { bm: 64, bn: 128, bk: 32, i8: true }, { bm: 128, bn: 64, bk: 32, i8: true }, { bm: 32, bn: 64, bk: 32, i8: true }] : [])]
+      const f16 = features.includes('shader-f16');
+      const mmC = [mmCfg, { bm: 64, bn: 128, bk: 32 }, ...(f16 || hasDot4 ? [] : [{ bm: 128, bn: 64, bk: 32 }, { bm: 32, bn: 32, bk: 32 }]),
+        ...(f16 ? [{ bm: 64, bn: 64, bk: 32, f16: true }, { bm: 64, bn: 128, bk: 32, f16: true }] : []),
+        ...(hasDot4 ? [{ bm: 64, bn: 64, bk: 32, i8: true }, { bm: 64, bn: 128, bk: 32, i8: true }, { bm: 32, bn: 64, bk: 32, i8: true }] : [])]
         .map((c) => ({ ...c, f16: !!c.f16, i8: !!c.i8 }))
         .filter((c, i, a) => okMm(c) && a.findIndex((x) => mmKey(0, '', x) === mmKey(0, '', c)) === i);
       const mvRes = fixedMv ? [] : await run(mvC, (c) => mvPipes(c, ['set'], kinds), (pass, c, m, i) => {
         pass.setPipeline(pipes[mvKey(m.kind, 'set', c)]);
         pass.setBindGroup(0, tmv(c, m, i));
         pass.dispatchWorkgroups(...nwgL(Math.ceil(m.rows / (c.wg / c.tpr))));
-      }, test[1].rows, 32, () => 1e-4); // 32 reps: Chrome quantizes timestamps (~0.1 ms)
+      }, test[1].rows, mvReps, () => 1e-4);
       onProgress({ phase: 'tune', loaded: 1, total: 2 });
       const mmRes = fixedMm ? [] : await run(mmC, (c) => mmPipes(c, ['set'], kinds), (pass, c, m, i) => {
         const p = pipes[mmKey(m.kind, 'set', c)];
@@ -743,7 +746,7 @@ export async function createWebGPUBackend({
         pass.setPipeline(p);
         pass.setBindGroup(0, bg(p, c.i8 ? { 0: pmm[i], 1: m.buf, 2: XQ, 3: YT, 4: STEP, 5: XSB } : { 0: pmm[i], 1: m.buf, 2: i ? H : XB, 3: YT, 4: STEP }));
         pass.dispatchWorkgroups(Math.ceil(m.rows / c.bm), Math.ceil(T / c.bn), 1);
-      }, T * test[1].rows, 2, (c) => (c.f16 || c.i8 ? 3e-2 : 1e-4));
+      }, T * test[1].rows, 1, (c) => (c.f16 || c.i8 ? 3e-2 : 1e-4));
       onProgress({ phase: 'tune', loaded: 2, total: 2 });
       for (const b of [YT, RBT, PT.buf, TQR, TQB]) b?.destroy();
       tq?.destroy();
