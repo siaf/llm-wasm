@@ -15,7 +15,7 @@
 //   llm-prof.wasm       llm + per-phase profiling timers (engine.raw.profile())
 //   vision[-simd][-st]  src/wat/vision.wat, the vision encoder (imports the matmul / quantizer / barrier of an llm module)
 //   wmem[-simd|-scalar][-st]  multi-memory weight kernels derived from llm.wat (scripts/lib/wmem.mjs): the kernel
-//                       table + repack_* with weights in a second memory, one instance per extra weight memory
+//                       table + repack_* with the weights in their own memory, one instance per extra weight memory
 //                       (models > 4 GiB; runtime.js addWeightMemories)
 // The loader (features.js wasmBuildName) picks the smallest set that covers a file's tensor types.
 // Every module is also written as dist/*.wasm.br (brotli, quality 11; scripts/serve.mjs sends it with

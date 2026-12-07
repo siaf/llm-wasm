@@ -36,7 +36,7 @@ function assertSame(a, b, what) {
 test('wmem modules: two imported memories, kernel table + repack exports', () => {
   for (const name of ['wmem', 'wmem-simd', 'wmem-scalar', 'wmem-st']) {
     const mod = new WebAssembly.Module(readFileSync(`dist/${name}.wasm`));
-    assert.deepEqual(WebAssembly.Module.imports(mod).map((i) => `${i.name}:${i.kind}`), ['mem:memory', 'wmem:memory'], name);
+    assert.deepEqual(WebAssembly.Module.imports(mod).map((i) => `${i.name}:${i.kind}`), ['wmem:memory', 'mem:memory'], name); // weights are memory 0 (scripts/lib/wmem.mjs)
     const ex = WebAssembly.Module.exports(mod).map((e) => e.name);
     assert.ok(ex.includes('kt') && ex.includes('repack_q8_0') && ex.includes('repack_q4_k'), `${name} exports ${ex}`);
   }
@@ -87,3 +87,13 @@ for (const { model, memories, build } of CASES) {
     if (!build) assertSame((await logitsOf({ model: path(model), threads: 1, memories })).out, a.out, '1 thread vs 4');
   });
 }
+
+test('without multi-memory a model over 4 GiB fails with a clear error', { skip: !has('Qwen3.5-4B-Q8_0') && 'needs models/Qwen3.5-4B-Q8_0.gguf' }, async () => {
+  const validate = WebAssembly.validate;
+  WebAssembly.validate = (b) => (b.length === 15 ? false : validate(b)); // the multi-memory probe (features.js)
+  try {
+    await assert.rejects(createEngine({ model: path('Qwen3.5-4B-Q8_0'), backend: 'wasm', threads: 1 }),
+      (e) => e.code === 'memory' && /multi-memory, which this engine lacks - use the WebGPU backend or a smaller quant/.test(e.message));
+    await assert.rejects(createEngine({ model: path('Qwen3-0.6B-Q8_0'), backend: 'wasm', threads: 1, memories: 2 }), (e) => e.code === 'multi-memory');
+  } finally { WebAssembly.validate = validate; }
+});

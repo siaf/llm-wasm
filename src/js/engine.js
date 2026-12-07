@@ -105,7 +105,13 @@ export async function createEngine({
     const multi = features.multiMemory;
     const memOpt = memories === 'auto' ? (multi ? 'auto' : 1) : Math.max(1, memories | 0);
     if (memOpt !== 1 && !multi) throw Object.assign(new Error(`memories: ${memories} needs WebAssembly multi-memory, which this engine lacks`), { code: 'multi-memory' });
-    let ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize, strict: ctxStrict, slots, memories: memOpt });
+    let ctxLen;
+    try {
+      ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize, strict: ctxStrict, slots, memories: memOpt });
+    } catch (e) {
+      if (!multi && e.code === 'memory') e.message = e.message.replace('need WebAssembly multi-memory', 'need WebAssembly multi-memory, which this engine lacks');
+      throw e;
+    }
     let headroom = cfg.arch === 'qwen35' && vision !== false ? VISION_HEADROOM_MB : 0;
     let memPlan;
     onProgress({ phase: 'compile', loaded: 0, total: 1 });
