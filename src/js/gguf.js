@@ -1,0 +1,306 @@
+// GGUF v2/v3 parser, Qwen3 config extraction and Q8_0 repacking.
+// Works in browsers and Node (only uses DataView/TextDecoder).
+
+export const GGML_TYPES = {
+  0: { name: 'F32', blockSize: 1, typeSize: 4 },
+  1: { name: 'F16', blockSize: 1, typeSize: 2 },
+  2: { name: 'Q4_0', blockSize: 32, typeSize: 18 },
+  3: { name: 'Q4_1', blockSize: 32, typeSize: 20 },
+  6: { name: 'Q5_0', blockSize: 32, typeSize: 22 },
+  7: { name: 'Q5_1', blockSize: 32, typeSize: 24 },
+  8: { name: 'Q8_0', blockSize: 32, typeSize: 34 },
+  9: { name: 'Q8_1', blockSize: 32, typeSize: 36 },
+  10: { name: 'Q2_K', blockSize: 256, typeSize: 84 },
+  11: { name: 'Q3_K', blockSize: 256, typeSize: 110 },
+  12: { name: 'Q4_K', blockSize: 256, typeSize: 144 },
+  13: { name: 'Q5_K', blockSize: 256, typeSize: 176 },
+  14: { name: 'Q6_K', blockSize: 256, typeSize: 210 },
+  15: { name: 'Q8_K', blockSize: 256, typeSize: 292 },
+  24: { name: 'I8', blockSize: 1, typeSize: 1 },
+  25: { name: 'I16', blockSize: 1, typeSize: 2 },
+  26: { name: 'I32', blockSize: 1, typeSize: 4 },
+  27: { name: 'I64', blockSize: 1, typeSize: 8 },
+  28: { name: 'F64', blockSize: 1, typeSize: 8 },
+  30: { name: 'BF16', blockSize: 1, typeSize: 2 },
+};
+
+export const GGML_TYPE = { F32: 0, F16: 1, Q4_0: 2, Q8_0: 8, Q4_K: 12, Q6_K: 14, BF16: 30 };
+
+export function ggmlTypeName(type) {
+  return GGML_TYPES[type]?.name ?? `unknown(${type})`;
+}
+
+// Thrown when the buffer ends before the header does; `needed` is a lower
+// bound on the total number of bytes required to make progress.
+export class NeedMoreDataError extends Error {
+  constructor(needed) {
+    super(`GGUF header incomplete: need at least ${needed} bytes`);
+    this.name = 'NeedMoreDataError';
+    this.needed = needed;
+  }
+}
+
+const GGUF_MAGIC = 0x46554747; // "GGUF" little-endian
+const VT = { U8: 0, I8: 1, U16: 2, I16: 3, U32: 4, I32: 5, F32: 6, BOOL: 7, STR: 8, ARR: 9, U64: 10, I64: 11, F64: 12 };
+const SCALAR_SIZE = { 0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8 };
+
+function toU8(bytes) {
+  if (bytes instanceof Uint8Array) return bytes;
+  if (ArrayBuffer.isView(bytes)) return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return new Uint8Array(bytes);
+}
+
+class Reader {
+  constructor(u8) {
+    this.u8 = u8;
+    this.dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    this.pos = 0;
+    this.td = new TextDecoder('utf-8');
+  }
+  need(n) {
+    if (this.pos + n > this.u8.length) throw new NeedMoreDataError(this.pos + n);
+  }
+  u32() { this.need(4); const v = this.dv.getUint32(this.pos, true); this.pos += 4; return v; }
+  u64() {
+    this.need(8);
+    const v = this.dv.getBigUint64(this.pos, true);
+    this.pos += 8;
+    if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`GGUF u64 value too large: ${v}`);
+    return Number(v);
+  }
+  str() {
+    const n = this.u64();
+    this.need(n);
+    const s = this.td.decode(this.u8.subarray(this.pos, this.pos + n));
+    this.pos += n;
+    return s;
+  }
+  scalar(t) {
+    const dv = this.dv, p = this.pos;
+    this.need(SCALAR_SIZE[t]);
+    this.pos += SCALAR_SIZE[t];
+    switch (t) {
+      case VT.U8: return dv.getUint8(p);
+      case VT.I8: return dv.getInt8(p);
+      case VT.U16: return dv.getUint16(p, true);
+      case VT.I16: return dv.getInt16(p, true);
+      case VT.U32: return dv.getUint32(p, true);
+      case VT.I32: return dv.getInt32(p, true);
+      case VT.F32: return dv.getFloat32(p, true);
+      case VT.BOOL: return dv.getUint8(p) !== 0;
+      case VT.U64: { const v = dv.getBigUint64(p, true); return v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v; }
+      case VT.I64: { const v = dv.getBigInt64(p, true); return v <= BigInt(Number.MAX_SAFE_INTEGER) && v >= BigInt(Number.MIN_SAFE_INTEGER) ? Number(v) : v; }
+      case VT.F64: return dv.getFloat64(p, true);
+    }
+    throw new Error(`GGUF: bad scalar type ${t}`);
+  }
+  value(t) {
+    if (t === VT.STR) return this.str();
+    if (t === VT.ARR) {
+      const et = this.u32();
+      const n = this.u64();
+      if (et === VT.STR) {
+        const out = new Array(n);
+        for (let i = 0; i < n; i++) out[i] = this.str();
+        return out;
+      }
+      if (et === VT.ARR) {
+        const out = new Array(n);
+        for (let i = 0; i < n; i++) out[i] = this.value(VT.ARR);
+        return out;
+      }
+      const size = SCALAR_SIZE[et];
+      if (size === undefined) throw new Error(`GGUF: bad array element type ${et}`);
+      this.need(n * size);
+      const out = typedArrayFor(et, n);
+      if (out) {
+        for (let i = 0; i < n; i++) out[i] = this.scalar(et);
+        return out;
+      }
+      const arr = new Array(n);
+      for (let i = 0; i < n; i++) arr[i] = this.scalar(et);
+      return arr;
+    }
+    return this.scalar(t);
+  }
+}
+
+function typedArrayFor(t, n) {
+  switch (t) {
+    case VT.U8: return new Uint8Array(n);
+    case VT.I8: return new Int8Array(n);
+    case VT.U16: return new Uint16Array(n);
+    case VT.I16: return new Int16Array(n);
+    case VT.U32: return new Uint32Array(n);
+    case VT.I32: return new Int32Array(n);
+    case VT.F32: return new Float32Array(n);
+    case VT.F64: return new Float64Array(n);
+  }
+  return null;
+}
+
+/**
+ * Parse the GGUF header (metadata + tensor infos). Throws NeedMoreDataError if
+ * `bytes` is a prefix that ends before the header is complete.
+ * Returns { version, metadata: Map, tensors, tensorMap: Map, alignment, dataOffset }.
+ * tensors[i] = { name, dims (ne0 first), type, typeName, offset (absolute), nbytes, nelements }.
+ */
+export function parseGGUFHeader(bytes) {
+  const r = new Reader(toU8(bytes));
+  if (r.u32() !== GGUF_MAGIC) throw new Error('Not a GGUF file (bad magic)');
+  const version = r.u32();
+  if (version < 2 || version > 3) throw new Error(`Unsupported GGUF version ${version}`);
+  const nTensors = r.u64();
+  const nKv = r.u64();
+
+  const metadata = new Map();
+  for (let i = 0; i < nKv; i++) {
+    const key = r.str();
+    const t = r.u32();
+    metadata.set(key, r.value(t));
+  }
+
+  const alignment = metadata.get('general.alignment') ?? 32;
+  const tensors = [];
+  for (let i = 0; i < nTensors; i++) {
+    const name = r.str();
+    const nd = r.u32();
+    const dims = [];
+    for (let d = 0; d < nd; d++) dims.push(r.u64());
+    const type = r.u32();
+    const offset = r.u64();
+    tensors.push({ name, dims, type, typeName: ggmlTypeName(type), offset, nbytes: 0, nelements: 0 });
+  }
+  const dataOffset = Math.ceil(r.pos / alignment) * alignment;
+
+  for (const t of tensors) {
+    const info = GGML_TYPES[t.type];
+    t.nelements = t.dims.reduce((a, b) => a * b, 1);
+    t.nbytes = info ? (t.nelements / info.blockSize) * info.typeSize : NaN;
+    t.offset += dataOffset;
+  }
+  return { version, metadata, tensors, tensorMap: new Map(tensors.map((t) => [t.name, t])), alignment, dataOffset };
+}
+
+/** Total file size implied by the header (end of the last tensor). */
+export function ggufFileSize(header) {
+  let end = header.dataOffset;
+  for (const t of header.tensors) end = Math.max(end, t.offset + t.nbytes);
+  return end;
+}
+
+function meta(md, key) {
+  return md instanceof Map ? md.get(key) : md[key];
+}
+
+/** Extract the model hyper-parameters for a Qwen3 GGUF. `tensors` (optional) is used to detect tied embeddings. */
+export function qwen3Config(metadata, tensors) {
+  const arch = meta(metadata, 'general.architecture') ?? 'qwen3';
+  const g = (k) => meta(metadata, `${arch}.${k}`);
+  const dim = g('embedding_length');
+  const nHeads = g('attention.head_count');
+  const tokens = meta(metadata, 'tokenizer.ggml.tokens');
+  let tied = undefined;
+  if (tensors) {
+    const names = tensors instanceof Map ? [...tensors.keys()] : tensors.map((t) => t.name);
+    tied = !names.includes('output.weight');
+  }
+  return {
+    arch,
+    nLayers: g('block_count'),
+    dim,
+    nHeads,
+    nKvHeads: g('attention.head_count_kv') ?? nHeads,
+    headDim: g('attention.key_length') ?? dim / nHeads,
+    valueDim: g('attention.value_length') ?? g('attention.key_length') ?? dim / nHeads,
+    hiddenDim: g('feed_forward_length'),
+    vocabSize: g('vocab_size') ?? tokens?.length,
+    ropeTheta: g('rope.freq_base') ?? 10000,
+    rmsEps: g('attention.layer_norm_rms_epsilon') ?? 1e-6,
+    ctxLen: g('context_length'),
+    bosId: meta(metadata, 'tokenizer.ggml.bos_token_id'),
+    eosId: meta(metadata, 'tokenizer.ggml.eos_token_id'),
+    padId: meta(metadata, 'tokenizer.ggml.padding_token_id'),
+    tiedEmbeddings: tied,
+  };
+}
+
+// ---- f16 / Q8_0 helpers ----
+
+const F16_TABLE = (() => {
+  const t = new Float32Array(65536);
+  for (let h = 0; h < 65536; h++) {
+    const s = h & 0x8000 ? -1 : 1;
+    const e = (h >> 10) & 0x1f;
+    const m = h & 0x3ff;
+    if (e === 0) t[h] = s * m * 2 ** -24;
+    else if (e === 31) t[h] = m ? NaN : s * Infinity;
+    else t[h] = s * (1 + m / 1024) * 2 ** (e - 15);
+  }
+  return t;
+})();
+
+export function f16ToF32(h) {
+  return F16_TABLE[h & 0xffff];
+}
+
+/** Convert a Uint16Array (or raw little-endian bytes) of f16 values to Float32Array. */
+export function f16ArrayToF32(src, out) {
+  const u16 = src instanceof Uint16Array ? src : null;
+  const n = u16 ? u16.length : src.length >> 1;
+  out ??= new Float32Array(n);
+  if (u16) for (let i = 0; i < n; i++) out[i] = F16_TABLE[u16[i]];
+  else for (let i = 0; i < n; i++) out[i] = F16_TABLE[src[2 * i] | (src[2 * i + 1] << 8)];
+  return out;
+}
+
+/**
+ * Repack GGUF Q8_0 blocks (per block: f16 scale + 32 int8) of a [rows][cols]
+ * matrix (GGUF dims [ne0=cols, ne1=rows]) into the kernel layout:
+ * dstQ: rows*cols int8 row-major; dstS: rows*(cols/32) f32 scales.
+ */
+export function repackQ8_0(src, rows, cols, dstQ, dstS) {
+  if (cols % 32 !== 0) throw new Error('Q8_0 cols must be a multiple of 32');
+  const nb = (rows * cols) / 32;
+  if (src.length < nb * 34) throw new Error('Q8_0 source too short');
+  dstQ ??= new Int8Array(rows * cols);
+  dstS ??= new Float32Array(nb);
+  const srcI8 = new Int8Array(src.buffer, src.byteOffset, nb * 34);
+  for (let b = 0; b < nb; b++) {
+    const o = b * 34;
+    dstS[b] = F16_TABLE[src[o] | (src[o + 1] << 8)];
+    dstQ.set(srcI8.subarray(o + 2, o + 34), b * 32);
+  }
+  return { q: dstQ, s: dstS };
+}
+
+/** Dequantize one row (cols values) of Q8_0 data starting at byte offset `byteOffset` of `src`. */
+export function dequantRowQ8_0(src, byteOffset, cols, out) {
+  out ??= new Float32Array(cols);
+  const nb = cols / 32;
+  for (let b = 0; b < nb; b++) {
+    const o = byteOffset + b * 34;
+    const d = F16_TABLE[src[o] | (src[o + 1] << 8)];
+    for (let j = 0; j < 32; j++) {
+      const q = src[o + 2 + j];
+      out[b * 32 + j] = d * (q > 127 ? q - 256 : q);
+    }
+  }
+  return out;
+}
+
+/** Read a full F32 or F16 tensor as Float32Array (copies; safe for unaligned offsets). */
+export function readF32Tensor(fileBytes, tensor) {
+  const u8 = toU8(fileBytes);
+  const n = tensor.nelements;
+  if (tensor.type === GGML_TYPE.F32) {
+    const out = new Float32Array(n);
+    new Uint8Array(out.buffer).set(u8.subarray(tensor.offset, tensor.offset + n * 4));
+    return out;
+  }
+  if (tensor.type === GGML_TYPE.F16) return f16ArrayToF32(u8.subarray(tensor.offset, tensor.offset + n * 2));
+  if (tensor.type === GGML_TYPE.Q8_0) {
+    return dequantRowQ8_0(u8, tensor.offset, n);
+  }
+  throw new Error(`readF32Tensor: unsupported type ${tensor.typeName} for ${tensor.name}`);
+}
