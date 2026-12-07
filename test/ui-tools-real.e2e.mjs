@@ -1,5 +1,5 @@
 // Real end-to-end check of tool calling in the chat UI (not part of `npm test`: needs the model and
-// a browser). Usage: node test/ui-tools-real.e2e.mjs [--headed] [--model Qwen3-0.6B-Q8_0.gguf]
+// a browser). Usage: node test/ui-tools-real.e2e.mjs [--headed] [--model Qwen3-0.6B-Q8_0.gguf | Qwen3.5-0.8B-Q8_0.gguf]
 // Starts the static server and the MCP test server on free ports, loads the real model in
 // headless Chromium, turns Tools on, adds the MCP server through the Tools panel (cross-origin:
 // exercises CORS incl. the Mcp-Session-Id header), then asks a calculator, a current_time and an
@@ -15,6 +15,7 @@ import { startMcpTestServer } from '../scripts/mcp-test-server.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i >= 0 ? process.argv[i + 1] : d; };
 const MODEL = arg('model', 'Qwen3-0.6B-Q8_0.gguf');
+const TAG = MODEL === 'Qwen3-0.6B-Q8_0.gguf' ? '' : '-' + MODEL.replace(/\.gguf$/i, ''); // screenshot name suffix for other models
 mkdirSync(join(root, 'results'), { recursive: true });
 
 const freePort = () => new Promise((resolve) => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
@@ -61,7 +62,7 @@ try {
   const srvTools = await page.$$eval('#tools-servers .srv-tools .tool-name', (els) => els.map((e) => e.textContent));
   check('MCP server connected from the page (CORS)', !srvError && srvTools.includes('get_weather'), srvError || srvTools.join(', '));
   await page.locator('#tools-servers').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(root, 'results', 'ui-tools-panel.png') });
+  await page.screenshot({ path: join(root, 'results', `ui-tools-panel${TAG}.png`) });
   await page.keyboard.press('Escape');
   console.log('tools count badge:', await page.textContent('#tools-count'));
 
@@ -83,7 +84,7 @@ try {
     // open the cards so the screenshot shows arguments and results
     await page.$$eval(`${last} .tool-card`, (els) => els.forEach((d) => { d.open = true; }));
     await page.locator(last).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: join(root, 'results', `ui-tools-${name}.png`) });
+    await page.screenshot({ path: join(root, 'results', `ui-tools-${name}${TAG}.png`) });
     check(`${name}: called ${tool}`, cards.some((c) => c.name === tool && c.ok), cards.map((c) => c.name).join(', ') || 'no tool card');
     check(`${name}: answer uses the result`, answer.test(text), text.slice(0, 120));
   };

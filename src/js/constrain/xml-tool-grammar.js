@@ -17,7 +17,9 @@ import { paramText35 } from '../tools-template.js';
 
 const enc = new TextEncoder();
 const TERM = enc.encode('\n</parameter>\n');
-const VALUE_TEXT = textNode(TERM);
+// `\n</parameter>` must be followed by the final `\n` (else a model that writes `</parameter></function>`
+// would stay inside the free-text value forever)
+const VALUE_TEXT = textNode(TERM, { commitAt: TERM.length - 1 });
 const isIdent = (b) => (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || b === 0x5f || b === 0x2d || b === 0x2e;
 
 function valueKind(s, root) {

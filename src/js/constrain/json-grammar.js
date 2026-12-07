@@ -139,9 +139,10 @@ const finishLit = (f, ci) => {
 /**
  * Free text ended by a terminator (`term`, bytes; its first byte must be a control byte such as
  * `\n`, so other bytes never start a match): any bytes, then the terminator, then `up` continues.
- * The first occurrence of the terminator ends the text.
+ * The first occurrence of the terminator ends the text. With `commitAt`, once that many bytes of the
+ * terminator are matched the rest is required (the text cannot contain that prefix otherwise).
  */
-export const textNode = (term) => mk('text', { term, free: term[0] < 0x20 });
+export const textNode = (term, { commitAt = term.length } = {}) => mk('text', { term, free: term[0] < 0x20, commitAt });
 export const textState = (n, up) => frame(K.TEXT, n, up, 0, { m: 0 });
 
 function advText(f, b) {
@@ -151,6 +152,7 @@ function advText(f, b) {
     const up = f.up;
     return up.k === K.EXT && up.n.settle ? up.n.settle(up) : up;
   }
+  if (f.m >= f.n.commitAt) return null;
   // mismatch: longest suffix of (matched prefix + b) that is a prefix of the terminator
   for (let k = f.m; k > 0; k--) {
     let ok = t[k - 1] === b;

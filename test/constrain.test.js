@@ -313,6 +313,8 @@ test('XML grammar: parameters in any order, typed values, required ones before <
     '<function=current_time>\n</function>\n',
   ]) assert.ok(!done(bad), JSON.stringify(bad));
   assert.ok(done(xbody('add', [['a', '1'], ['b', '2']]), 'add') && !done(xbody('calculator', [['expression', '1']]), 'add'));
+  // after `\n</parameter>` only the closing newline may follow (a free-text value cannot swallow `</parameter></function>`)
+  assert.equal(advBytes(g.start(), enc.encode('\n<function=calculator>\n<parameter=expression>\n1\n</parameter><')), null);
 });
 
 // shortest byte string that completes the call from state f (BFS over printable ASCII + newline)
