@@ -96,3 +96,23 @@ test('stripThinking removes the think block', () => {
   assert.equal(stripThinking('<think>\nhmm\n</think>\n\nParis.'), 'Paris.');
   assert.equal(stripThinking('Paris.'), 'Paris.');
 });
+
+// Qwen3.5: pre-tokenizer "qwen35" (letters + combining marks), 248k vocab, its chat template
+const MODEL35 = new URL('../models/Qwen3.5-0.8B-Q8_0.gguf', import.meta.url);
+const skip35 = existsSync(MODEL35) ? false : 'model not downloaded (models/Qwen3.5-0.8B-Q8_0.gguf)';
+const fixture35 = JSON.parse(readFileSync(new URL('./fixtures/tokenizer-cases-qwen35.json', import.meta.url), 'utf8'));
+test('Qwen3.5 tokenizer (pre-tokenizer qwen35) and chat template match the HF oracle', { skip: skip35 }, () => {
+  const buf = new Uint8Array(16 << 20);
+  const fd = openSync(MODEL35, 'r');
+  readSync(fd, buf, 0, buf.length, 0);
+  closeSync(fd);
+  const t = Tokenizer.fromGGUF(parseGGUFHeader(buf).metadata);
+  assert.equal(t.pre, 'qwen35');
+  assert.equal(t.tokenToId('<|im_end|>'), 248046);
+  for (const c of fixture35.cases) assert.deepEqual(t.encode(c.text), c.ids, `mismatch for ${JSON.stringify(c.text.slice(0, 60))}`);
+  for (const c of fixture35.chats) {
+    const text = formatChat(c.messages, { enableThinking: !!c.enable_thinking, template: 'qwen35' });
+    assert.equal(text, c.text);
+    assert.deepEqual(t.encode(text), c.ids);
+  }
+});

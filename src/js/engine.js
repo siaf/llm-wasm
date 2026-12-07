@@ -13,7 +13,7 @@ import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError }
 import { qwen3Config } from './gguf.js';
 import { quantSetFor, headerKinds } from './quants.js';
 import { Tokenizer } from './tokenizer.js';
-import { formatChat } from './chat-template.js';
+import { formatChat, templateFor } from './chat-template.js';
 import { sample, createRng } from './sampler.js';
 
 const MiB = 1 << 20;
@@ -46,7 +46,7 @@ const now = () => performance.now();
  */
 export async function createEngine({
   model, backend = 'auto', gpu = {}, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
-  decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16,
+  decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16, stateCheckpoints = 4,
 } = {}) {
   const tStart = now(), timings = {};
   const userProgress = onProgress;
@@ -69,7 +69,7 @@ export async function createEngine({
     timings.headerMs = now() - t; // read + parse the GGUF header, build the tokenizer
     let gpuFallback = null;
     if (backend === 'webgpu' || backend === 'auto') {
-      const r = await createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict: backend === 'webgpu', gpu });
+      const r = await createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict: backend === 'webgpu', gpu, stateSlots: stateCheckpoints });
       if (r.engine) {
         await src.close();
         const e = r.engine;
@@ -80,7 +80,7 @@ export async function createEngine({
       }
       gpuFallback = r.reason;
     } else if (backend !== 'wasm') throw new Error(`unknown backend ${backend} (auto, wasm, webgpu)`);
-    const buildName = build ?? wasmBuildName(features, { set: quantSetFor(headerKinds(header)) });
+    const buildName = build ?? wasmBuildName(features, { set: quantSetFor(headerKinds(header), cfg.arch), arch: cfg.arch });
     const shared = !buildName.endsWith('-st');
     const hc = features.hardwareConcurrency || 1;
     const poolSize = !shared ? 1 : threads === 'auto' ? Math.max(1, Math.min(hc, 16)) : Math.max(1, threads | 0);
@@ -111,7 +111,7 @@ export async function createEngine({
     timings.loadMs = now() - t; // all tensors + RoPE table + descriptor
     Object.assign(timings, m.timings); // readMs, repackMs (overlapping sums), tensorsMs, ropeMs
     await src.close();
-    const engine = await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode, warmupTokens });
+    const engine = await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode, warmupTokens, stateSlots: stateCheckpoints });
     timings.tuneMs = engine.info.tuning?.ms ?? 0;
     timings.totalMs = now() - tStart;
     engine.info.timings = timings;
@@ -126,7 +126,7 @@ export async function createEngine({
   }
 }
 
-async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode = 'cache', warmupTokens = 16 }) {
+async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode = 'cache', warmupTokens = 16, stateSlots = 4 }) {
   const V = cfg.vocabSize, poolSize = rt.pool?.size ?? 1;
   const thr = { decode: 1, prefill: 1 };
 
@@ -138,12 +138,12 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   };
   // K/V for tokens at pos0.. ; logits of the last one end up in logits().
   // Returns how many tokens were processed (fewer than tokens.length if aborted between chunks).
-  async function prefill(tokens, pos0, signal) {
+  async function prefill(tokens, pos0, signal, want = 'logits') {
     for (let i = 0; i < tokens.length; i += tmax) {
       if (signal?.aborted) return i;
       const part = tokens.slice(i, i + tmax), last = i + tmax >= tokens.length;
       if (part.length === 1) await forward(part[0], pos0 + i);
-      else await forwardBatch(part, pos0 + i, last);
+      else await forwardBatch(part, pos0 + i, last && want !== 'none');
     }
     return tokens.length;
   }
@@ -220,10 +220,17 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   const info = {
     backend: 'wasm', features, build: rt.buildName, variant: rt.variant, threads: thr.decode, prefillThreads: thr.prefill, poolSize,
     ctx: ctxLen, batch: tmax, chunk, prefillChunk, config: cfg, memoryBytes: m.memoryBytes, weightBytes: m.weightBytes, scratchBytes: m.scratchBytes,
-    kvBytes: m.kvBytes, wasmBytes: rt.wasmBytes, tuning,
+    kvBytes: m.kvBytes, stateBytes: m.stateBytes, wasmBytes: rt.wasmBytes, tuning,
   };
   const be = { forward, prefill, logits, close: () => rt.close() };
-  const engine = finishEngine({ be, tokenizer, ctxLen, info });
+  if (m.stateBytes) {
+    // Gated DeltaNet states (one contiguous region): checkpoints are copies in JS memory (main thread,
+    // between calls; generate() calls are serialized so no worker touches the states meanwhile)
+    const saved = [], region = () => new Uint8Array(rt.memory.buffer, m.plan.stateBase, m.stateBytes);
+    be.saveState = async (slot) => { (saved[slot] ??= new Uint8Array(m.stateBytes)).set(region()); };
+    be.loadState = async (slot) => { region().set(saved[slot]); };
+  }
+  const engine = finishEngine({ be, tokenizer, ctxLen, info, template: templateFor(cfg), stateSlots });
   Object.assign(engine.raw, {
     rt, desc: m.desc, plan: m.plan,
     forwardBatch: (tokens, pos0, want = true) => { engine.raw.invalidate(); return forwardBatch(tokens, pos0, want); },
@@ -251,7 +258,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
  * WebGPU engine (dynamic import of webgpu.js). Returns { engine } or, unless `strict`, { reason } when
  * there is no usable adapter or anything fails (the caller falls back to wasm). Abort errors propagate.
  */
-async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict, gpu = {} }) {
+async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict, gpu = {}, stateSlots = 4 }) {
   const fail = (reason, e) => {
     if (strict || e?.name === 'AbortError') throw e ?? new Error(reason);
     return { reason };
@@ -269,10 +276,10 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
     const g = be.info;
     const info = {
       backend: 'webgpu', gpu: g, features, build: 'webgpu', variant: 'webgpu', threads: null, prefillThreads: null, poolSize: 0,
-      ctx: g.ctx, batch: g.batch, config: cfg, memoryBytes: 0, weightBytes: g.weightBytes, kvBytes: g.kvBytes,
+      ctx: g.ctx, batch: g.batch, config: cfg, memoryBytes: 0, weightBytes: g.weightBytes, kvBytes: g.kvBytes, stateBytes: g.stateBytes,
       scratchBytes: g.activationBytes, gpuBytes: g.weightBytes + g.kvBytes + g.activationBytes, timings: { ...g.timings },
     };
-    const engine = finishEngine({ be, tokenizer, ctxLen: g.ctx, info });
+    const engine = finishEngine({ be, tokenizer, ctxLen: g.ctx, info, template: templateFor(cfg), stateSlots });
     Object.assign(engine.raw, {
       rt: null,
       forwardBatch: (tokens, pos0, want = true) => { engine.raw.invalidate(); return be.prefill(tokens, pos0, null, want ? 'logits' : 'none'); },
@@ -292,12 +299,33 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
 /**
  * The backend-independent part: prompt handling, prefix reuse (multi-turn KV cache), sampling,
  * streaming. be: { forward(token, pos, want), prefill(tokens, pos0, signal, want) -> processed,
- * logits() -> Float32Array, close(), argmaxOnDevice?, argmax?() } with want 'logits' | 'argmax' | 'none'.
+ * logits() -> Float32Array, close(), argmaxOnDevice?, argmax?(), saveState?(slot, pos), loadState?(slot, pos) } with
+ * want 'logits' | 'argmax' | 'none'.
+ *
+ * Recurrent models (Qwen3.5 Gated DeltaNet layers: be.saveState exists): the KV-prefix trick alone can't
+ * rewind - the recurrent state after token p can't be recovered from the state after later tokens.
+ * So the engine keeps up to `stateSlots` checkpoints (state copies, LRU) taken while prefilling a prompt:
+ * at its last two <|im_start|> tokens and before its last token. A new prompt that shares a prefix with
+ * the cached tokens continues from the live state if the prefix covers everything cached (append-only
+ * chats and agent loops, raw continuations), else from the latest checkpoint inside the shared prefix
+ * (regenerate: n-1; edited last message: its <|im_start|>; next turn, whose template re-renders the
+ * previous answer without its <think> block: the assistant header), else from scratch. The attention layers'
+ * KV cache stays valid for every position of the shared prefix, so a checkpoint at c <= prefix is enough.
  */
-function finishEngine({ be, tokenizer, ctxLen, info }) {
+function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSlots = 4 }) {
   let kvTokens = []; // tokens whose K/V are in the cache at positions 0..length-1
   let busy = null, disposed = false;
   const stopIds = new Set([tokenizer.tokenToId('<|im_end|>'), tokenizer.tokenToId('<|endoftext|>'), tokenizer.eosId].filter((x) => x != null));
+  const recurrent = !!be.saveState && stateSlots > 0;
+  let checkpoints = [], clock = 0; // {slot, pos, tokens: the prompt prefix [0, pos), used}
+  const samePrefix = (a, b, n) => { for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false; return true; };
+  async function saveCheckpoint(tokens, pos) {
+    if (checkpoints.some((c) => c.pos === pos && samePrefix(c.tokens, tokens, pos))) return;
+    const c = checkpoints.length < stateSlots ? { slot: checkpoints.length } : checkpoints.reduce((a, b) => (b.used < a.used ? b : a));
+    if (!checkpoints.includes(c)) checkpoints.push(c);
+    Object.assign(c, { pos, tokens: tokens.slice(0, pos), used: ++clock });
+    await be.saveState(c.slot, pos);
+  }
 
   async function* run(input, {
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
@@ -309,8 +337,9 @@ function finishEngine({ be, tokenizer, ctxLen, info }) {
     busy = new Promise((r) => { release = r; });
     try {
       const isIds = ArrayBuffer.isView(input) || (Array.isArray(input) && typeof input[0] === 'number');
-      const tokens = isIds ? Array.from(input) : tokenizer.encode(typeof input !== 'string' ? formatChat(input, { enableThinking })
-        : raw ? input : formatChat([{ role: 'user', content: input }], { enableThinking }));
+      const chat = (msgs) => formatChat(msgs, { enableThinking, template });
+      const tokens = isIds ? Array.from(input) : tokenizer.encode(typeof input !== 'string' ? chat(input)
+        : raw ? input : chat([{ role: 'user', content: input }]));
       const stats = { promptTokens: tokens.length, cachedTokens: 0, genTokens: 0, prefillMs: 0, decodeMs: 0, prefillTokS: 0, decodeTokS: 0, stopReason: '' };
       if (logitsProcessor) stats.processorMs = 0;
       if (!tokens.length) throw new Error('empty prompt');
@@ -327,11 +356,46 @@ function finishEngine({ be, tokenizer, ctxLen, info }) {
       let p = 0;
       const lim = Math.min(kvTokens.length, tokens.length - 1);
       while (p < lim && kvTokens[p] === tokens[p]) p++;
+      if (recurrent && p < kvTokens.length) {
+        // the live recurrent state is past p: resume from the latest checkpoint inside the shared prefix
+        let best = null;
+        for (const c of checkpoints) if (c.pos <= p && (!best || c.pos > best.pos) && samePrefix(c.tokens, tokens, c.pos)) best = c;
+        if (best) { await be.loadState(best.slot, best.pos); best.used = ++clock; }
+        p = best?.pos ?? 0;
+      }
       kvTokens.length = p;
       stats.cachedTokens = p;
       let t0 = now();
-      const done = await be.prefill(tokens.slice(p), p, signal, want);
-      kvTokens.push(...tokens.slice(p, p + done));
+      let done;
+      if (recurrent) {
+        // Prefill in segments that end at checkpoint positions: the last two <|im_start|> of the prompt
+        // (start of the last user turn: an edited last message; start of the assistant header: the next
+        // turn, whose re-rendered history drops this turn's empty <think> block) and n-1 (regenerate),
+        // save the state at each, then run the last token for its logits.
+        const n = tokens.length, ims = tokenizer.tokenToId('<|im_start|>'), marks = [n - 1];
+        for (let i = n - 2; i >= p && marks.length < 3; i--) if (tokens[i] === ims) marks.unshift(i);
+        let at = p;
+        done = 0;
+        for (const c of marks) {
+          if (c > at) {
+            const k = await be.prefill(tokens.slice(at, c), at, signal, 'none');
+            kvTokens.push(...tokens.slice(at, at + k));
+            done += k;
+            if (k < c - at) break;
+            at = c;
+          }
+          if (signal?.aborted) break;
+          await saveCheckpoint(tokens, c);
+        }
+        if (at === n - 1 && !signal?.aborted) {
+          await be.forward(tokens[n - 1], n - 1, want);
+          kvTokens.push(tokens[n - 1]);
+          done++;
+        }
+      } else {
+        done = await be.prefill(tokens.slice(p), p, signal, want);
+        kvTokens.push(...tokens.slice(p, p + done));
+      }
       stats.prefillMs = now() - t0;
       stats.prefillTokS = done ? (done * 1000) / stats.prefillMs : 0;
       if (done < tokens.length - p) {
@@ -394,18 +458,21 @@ function finishEngine({ be, tokenizer, ctxLen, info }) {
      * opts.logitsProcessor(logits, generatedIds) runs before each sample and may edit the logits in place.
      */
     generate: (input, opts) => run(input, opts),
-    /** Forget the KV cache (next generate re-prefills everything). */
-    reset() { kvTokens = []; },
+    /** Forget the KV cache and the recurrent-state checkpoints (next generate re-prefills everything). */
+    reset() { kvTokens = []; checkpoints = []; },
     /** Release the backend (wasm: terminate the workers and drop the memory; WebGPU: destroy the device). Idempotent. */
     async dispose() {
       if (disposed) return;
       disposed = true;
       kvTokens = [];
+      checkpoints = [];
       await be.close();
     },
     /** Low-level access (tests, benchmarks). forward/prefill invalidate the generate() prefix cache. */
     raw: {
       invalidate() { kvTokens = []; },
+      /** Recurrent-state checkpoints held (Qwen3.5): [{slot, pos}] */
+      checkpoints: () => checkpoints.map(({ slot, pos }) => ({ slot, pos })),
       forward: (token, pos) => { kvTokens = []; return be.forward(token, pos, 'logits'); },
       prefill: (tokens, pos0 = 0) => { kvTokens = []; return be.prefill(tokens, pos0, null, 'logits'); },
       logits: () => be.logits(),

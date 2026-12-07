@@ -57,6 +57,20 @@ export function dequantRow(type, u8, off, n, out = new Float32Array(n)) {
         }
       }
       return out;
+    case 13: // Q5_K: as Q4_K with a fifth bit per weight from qh (bit 2j / 2j+1 for the two sub-blocks of 64-chunk j)
+      for (let i = 0; i < n / 256; i++) {
+        const o = off + i * 176, d = h16(u8, o), dmin = h16(u8, o + 2);
+        for (let j = 0; j < 4; j++) {
+          const [s1, m1] = scaleMinK4(u8, o + 4, 2 * j), [s2, m2] = scaleMinK4(u8, o + 4, 2 * j + 1);
+          const d1 = f(d * s1), mm1 = f(dmin * m1), d2 = f(d * s2), mm2 = f(dmin * m2);
+          for (let l = 0; l < 32; l++) {
+            const q = u8[o + 48 + 32 * j + l], H = u8[o + 16 + l];
+            out[i * 256 + 64 * j + l] = f(f(d1 * ((q & 0xf) + ((H >> (2 * j)) & 1) * 16)) - mm1);
+            out[i * 256 + 64 * j + 32 + l] = f(f(d2 * ((q >> 4) + ((H >> (2 * j + 1)) & 1) * 16)) - mm2);
+          }
+        }
+      }
+      return out;
     case 14: // Q6_K: y = d * sc * (q - 32), 16 sub-blocks of 16
       for (let i = 0; i < n / 256; i++) {
         const o = off + i * 210, d = h16(u8, o + 208);
@@ -99,17 +113,18 @@ function decodeRow(type, u8, o, cols) {
     }
     return { q, d, m };
   }
-  if (type === 12) {
+  if (type === 12 || type === 13) {
+    const q5 = type === 13, bs = q5 ? 176 : 144, qo = q5 ? 48 : 16;
     const ns = cols / 256, d = new Uint16Array(ns), dm = new Uint16Array(ns), sc = new Uint8Array(ns * 8), m = new Uint8Array(ns * 8);
     for (let i = 0; i < ns; i++) {
-      const p = o + i * 144;
+      const p = o + i * bs;
       d[i] = dv(p); dm[i] = dv(p + 2);
       for (let j = 0; j < 8; j++) [sc[i * 8 + j], m[i * 8 + j]] = scaleMinK4(u8, p + 4, j);
       for (let j = 0; j < 4; j++) {
         for (let l = 0; l < 32; l++) {
-          const x = u8[p + 16 + 32 * j + l];
-          q[i * 256 + 64 * j + l] = x & 0xf;
-          q[i * 256 + 64 * j + 32 + l] = x >> 4;
+          const x = u8[p + qo + 32 * j + l], H = q5 ? u8[p + 16 + l] : 0;
+          q[i * 256 + 64 * j + l] = (x & 0xf) | (((H >> (2 * j)) & 1) << 4);
+          q[i * 256 + 64 * j + 32 + l] = (x >> 4) | (((H >> (2 * j + 1)) & 1) << 4);
         }
       }
     }
@@ -152,6 +167,7 @@ export function repackRows(type, src, rows, cols) {
       const b = c >> 5, cc = c & 31, k = cc >> 2, j = cc & 3, gb = (g * nb + b) * K.qb, v = R.q[c];
       q[gb + k * 16 + rr * 4 + j] |= (v & 0xf) << (4 * h);
       if (kind === KIND.Q6_K) q[gb + 128 + (k >> 1) * 16 + rr * 4 + j] |= (v >> 4) << ((k & 1) * 4 + h * 2);
+      if (kind === KIND.Q5_K) q[gb + 128 + (k >> 2) * 16 + rr * 4 + j] |= (v >> 4) << ((k & 3) * 2 + h);
     }
     if (kind === KIND.Q4_0 || kind === KIND.Q4_1) {
       for (let b = 0; b < nb; b++) {
@@ -163,7 +179,7 @@ export function repackRows(type, src, rows, cols) {
       for (let i = 0; i < cols / 256; i++) {
         const p = (g * (cols / 256) + i) * K.sb * 8;
         s16(p + r8 * 2, R.d[i]);
-        if (kind === KIND.Q4_K) {
+        if (kind === KIND.Q4_K || kind === KIND.Q5_K) {
           s16(p + 16 + r8 * 2, R.dm[i]);
           for (let jb = 0; jb < 8; jb++) { s[p + 32 + jb * 16 + r8] = R.sc[i * 8 + jb]; s[p + 40 + jb * 16 + r8] = R.m[i * 8 + jb]; }
         } else {
@@ -188,7 +204,7 @@ export function randomRows(type, rows, cols, rnd, { f16 } = {}) {
   for (let o = 0; o < u8.length; o += bs) {
     if (type === 2 || type === 3 || type === 8) put(o, f16(true));
     if (type === 3) put(o + 2, f16(true));
-    if (type === 12) { put(o, f16(false)); put(o + 2, f16(false)); }
+    if (type === 12 || type === 13) { put(o, f16(false)); put(o + 2, f16(false)); }
     if (type === 14) put(o + 208, f16(true));
   }
   return u8;

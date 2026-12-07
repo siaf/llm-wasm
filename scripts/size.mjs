@@ -48,6 +48,10 @@ const wasmVariants = Object.fromEntries(readdirSync(join(root, 'dist')).filter((
 const perModel = Object.keys(wasmVariants).filter((f) => /^llm-qwen3-\w+\.wasm$/.test(f));
 const aName = perModel.reduce((x, y) => (wasmVariants[y].raw > wasmVariants[x].raw ? y : x));
 const a = wasmVariants[aName], all = wasmVariants['llm.wasm'];
+// Qwen3.5 modules (Gated DeltaNet layer program on top of the qwen3 code): their own budget
+const perModel35 = Object.keys(wasmVariants).filter((f) => /^llm-qwen35-\w+\.wasm$/.test(f));
+const a35Name = perModel35.length ? perModel35.reduce((x, y) => (wasmVariants[y].raw > wasmVariants[x].raw ? y : x)) : null;
+const a35 = a35Name ? wasmVariants[a35Name] : { raw: 0, gzip: 0, brotli: 0 };
 
 // (b) minimal runtime JS alone; main-thread runtime + the worker script are separate entry points
 const rt = await bundle(['src/js/engine.js', 'src/js/worker.js'], { external: ['/webgpu\\.js'] });
@@ -65,12 +69,12 @@ const c = sum([a, ...page.files, ...staticFiles]);
 const gpuBundle = await bundle(['src/js/webgpu.js'], { external: ['/gguf\\.js', '/quants\\.js'] });
 const d = sum(gpuBundle.files);
 
-const report = { aName, a, all, js, b, c, d, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
+const report = { aName, a, a35Name, a35, all, js, b, c, d, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
 const margin = (n) => Math.ceil(n * 1.1 / 256) * 256;
 if (args.includes('--update-budget')) {
   const prev = existsSync(budgetFile) ? JSON.parse(readFileSync(budgetFile, 'utf8')) : {};
   const budget = { note: prev.note ?? 'bytes; update with: npm run size -- --update-budget', justification: prev.justification,
-    wasmRaw: margin(a.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli) };
+    wasmRaw: margin(a.raw), wasm35Raw: margin(a35.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli) };
   writeFileSync(budgetFile, JSON.stringify(budget, null, 2) + '\n');
 }
 const budget = JSON.parse(readFileSync(budgetFile, 'utf8'));
@@ -82,6 +86,7 @@ if (args.includes('--json')) {
   const row = (name, s) => console.log(`${name.padEnd(48)}${kb(s.raw)}${kb(s.gzip)}${kb(s.brotli)}`);
   console.log(`${''.padEnd(48)}${'raw'.padStart(10)}${'gzip'.padStart(10)}${'brotli'.padStart(10)}`);
   row(`(a) wasm: dist/${aName} (largest per-model)`, a);
+  if (a35Name) row(`(a') wasm: dist/${a35Name} (largest Qwen3.5)`, a35);
   row('(b) minimal runtime JS (esbuild, minified)', js);
   row('(a)+(b) total for CLI-equivalent inference', b);
   row('(c) full chat demo page', c);
@@ -89,11 +94,12 @@ if (args.includes('--json')) {
   console.log('\nwasm build variants:');
   for (const [n, s] of Object.entries(wasmVariants)) row(`    ${n}`, s);
   console.log(`\nbaseline: llm.asm inference binary ~14.7 KB (reported upstream; to be measured under WSL2)`);
-  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B, llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B`);
+  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B (Qwen3.5 <= ${budget.wasm35Raw} B), llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B`);
 }
 
 const fails = [];
 if (a.raw > budget.wasmRaw) fails.push(`(a) wasm ${aName} ${a.raw} B > budget ${budget.wasmRaw} B`);
+if (a35.raw > (budget.wasm35Raw ?? Infinity)) fails.push(`(a') wasm ${a35Name} ${a35.raw} B > budget ${budget.wasm35Raw} B`);
 if (all.raw > budget.wasmAllRaw) fails.push(`llm.wasm ${all.raw} B > budget ${budget.wasmAllRaw} B`);
 if (js.brotli > budget.jsBrotli) fails.push(`(b) runtime JS ${js.brotli} B brotli > budget ${budget.jsBrotli} B`);
 if (b.brotli > budget.totalBrotli) fails.push(`total ${b.brotli} B brotli > budget ${budget.totalBrotli} B`);

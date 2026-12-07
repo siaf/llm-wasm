@@ -61,11 +61,11 @@ export function detectFeatures() {
   return f;
 }
 
-// Which dist/*.wasm to load: llm[-simd|-scalar][-st] (every quant type), or with `set` (a
-// quants.js QUANT_SETS key, e.g. from quantSetFor(headerKinds(header))) llm-qwen3-<set>[...].
-export function wasmBuildName(f, { set = 'all' } = {}) {
+// Which dist/*.wasm to load: llm[-simd|-scalar][-st] (every quant type and arch), or with `set` (a
+// quants.js QUANT_SETS key, e.g. from quantSetFor(headerKinds(header), arch)) llm-<arch>-<set>[...].
+export function wasmBuildName(f, { set = 'all', arch = 'qwen3' } = {}) {
   const tier = f.relaxedSimd && f.simd ? 'relaxed' : f.simd ? 'simd' : 'scalar';
-  return buildFileName({ set, tier, st: !f.threads });
+  return buildFileName({ set, tier, st: !f.threads, arch });
 }
 
 // Kernels compiled into a build, best first (relaxed_signed is never auto-listed).

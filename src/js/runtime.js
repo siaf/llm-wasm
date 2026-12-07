@@ -12,18 +12,18 @@ export const CTL_SPIN = 256;
 // memory.atomic.wait32. Workers spin only inside a wasm call (e.g. one forward pass);
 // waking a sleeper costs ~50 us, far more than a matvec on small matrices.
 
-export async function createRuntime({ build, set, auto = !build, threads, initialMB = 64, maxMB = 2048, spin = 1 << 22, features } = {}) {
+export async function createRuntime({ build, set, arch, auto = !build, threads, initialMB = 64, maxMB = 2048, spin = 1 << 22, features } = {}) {
   features ??= detectFeatures();
   // Compile the preferred build; if the engine rejects it (e.g. a SIMD/relaxed/threads opcode it
   // does not support despite the probes) or it is missing, fall back: per-model module -> the
   // all-quants module of the same tier -> the next tier (relaxed -> simd -> scalar).
-  let buildName = build ?? wasmBuildName(features, { set }), module, wasmBytes;
+  let buildName = build ?? wasmBuildName(features, { set, arch }), module, wasmBytes;
   const timings = {}, tick = (k, t0) => { timings[k] = performance.now() - t0; return performance.now(); };
   let t = performance.now();
   const want = parseBuildName(buildName);
   const tiers = ['relaxed', 'simd', 'scalar'];
   const chain = want.prof ? [buildName] : tiers.slice(tiers.indexOf(want.tier)).flatMap((tier) => [...new Set([want.set, 'all'])]
-    .map((s) => buildFileName({ set: s, tier, st: want.st })));
+    .map((s) => buildFileName({ set: s, tier, st: want.st, arch: want.arch })));
   for (let i = 0; ; i++) {
     try {
       const bytes = await loadWasmBytes(buildName);

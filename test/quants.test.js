@@ -13,7 +13,7 @@ import { KINDS, kindOfType, matBytes, quantSetFor, headerKinds, buildFileName, p
 import { dequantRow, ggufRowBytes, repackRows, randomRows } from '../src/js/quants-ref.js';
 import { quantizeQ8Ref } from '../src/js/q8.js';
 
-const TYPES = { Q4_0: 2, Q4_1: 3, Q4_K: 12, Q6_K: 14 };
+const TYPES = { Q4_0: 2, Q4_1: 3, Q4_K: 12, Q6_K: 14, Q5_K: 13 };
 
 async function instantiate(build) {
   const module = await loadWasm(build);
@@ -67,7 +67,8 @@ function quantize(ex, arena, x) {
 }
 
 const SHAPES = { Q4_0: [[1, 32], [5, 96], [8, 160], [37, 1024], [13, 3072]], Q4_1: [[3, 64], [9, 256], [37, 1024]],
-  Q4_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], Q6_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]] };
+  Q4_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], Q6_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]],
+  Q5_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]] };
 
 test('quantize_q8 writes the block sums of xq (i16 per 16-half, f32 xs * sum; all tiers)', async () => {
   for (const build of ['llm', 'llm-simd', 'llm-scalar']) {
@@ -170,16 +171,22 @@ test('per-model module choice: quant sets, names, kinds() of every build', async
   assert.equal(quantSetFor([1, 2, 4]), 'q40');
   assert.equal(quantSetFor([4]), 'q6k');
   assert.equal(quantSetFor([0, 3]), 'all');
+  assert.equal(quantSetFor([3, 5, 4, 0], 'qwen35'), 'q4km5');
+  assert.equal(quantSetFor([0], 'qwen35'), 'q8');
+  assert.equal(quantSetFor([3, 5, 4]), 'all');
+  assert.equal(buildFileName({ set: 'q4km5', arch: 'qwen35', tier: 'simd' }), 'llm-qwen35-q4km5-simd');
+  assert.deepEqual(parseBuildName('llm-qwen35-q8-st'), { set: 'q8', arch: 'qwen35', tier: 'relaxed', st: true, prof: false });
   assert.equal(buildFileName({ set: 'q4km', tier: 'simd', st: true }), 'llm-qwen3-q4km-simd-st');
   assert.equal(buildFileName({ set: 'all', tier: 'relaxed' }), 'llm');
   assert.deepEqual(parseBuildName('llm-qwen3-q40-scalar'), { set: 'q40', arch: 'qwen3', tier: 'scalar', st: false, prof: false });
   assert.deepEqual(parseBuildName('llm-simd-st'), { set: 'all', arch: null, tier: 'simd', st: true, prof: false });
-  const masks = { all: 31, q8: 1, q4km: 24, q40: 22, q6k: 16 };
-  for (const [set, mask] of Object.entries(masks)) {
+  const masks = { all: 63, q8: 1, q4km: 24, q40: 22, q6k: 16, 'qwen35:q8': 1, 'qwen35:q4km5': 57 };
+  for (const [key, mask] of Object.entries(masks)) {
+    const [arch, set] = key.includes(':') ? key.split(':') : ['qwen3', key];
     for (const tier of ['relaxed', 'simd', 'scalar']) {
       for (const st of [false, true]) {
-        const { ex } = await instantiate(buildFileName({ set, tier, st }));
-        assert.equal(ex.kinds(), mask, buildFileName({ set, tier, st }));
+        const { ex } = await instantiate(buildFileName({ set, tier, st, arch }));
+        assert.equal(ex.kinds(), mask, buildFileName({ set, tier, st, arch }));
       }
     }
   }

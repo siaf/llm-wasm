@@ -201,9 +201,19 @@ export const FILE_TYPES = {
   29: 'IQ2_M', 30: 'IQ4_XS', 31: 'IQ1_M', 32: 'BF16', 36: 'TQ1_0', 37: 'TQ2_0', 38: 'MXFP4_MOE',
 };
 
-/** Extract the model hyper-parameters for a Qwen3 GGUF. `tensors` (optional) is used to detect tied
- *  embeddings and the per-tensor weight types (cfg.types: name -> GGML type, non-enumerable). */
-export function qwen3Config(metadata, tensors) {
+/** Architectures the engines run (GGUF general.architecture). */
+export const ARCHS = ['qwen3', 'qwen35'];
+
+/**
+ * Model hyper-parameters of a Qwen3 / Qwen3.5 GGUF. `tensors` (optional) is used to detect tied
+ * embeddings and the per-tensor weight types (cfg.types: name -> GGML type, non-enumerable).
+ * Qwen3.5 (arch qwen35, a Gated DeltaNet hybrid) adds:
+ *   layerTypes: per layer 'attn' (full attention) | 'deltanet' (linear attention, recurrent state)
+ *   ssm: { convKernel, headK (= state size), headV, nK (key heads), nV (value heads), inner (= nV*headV),
+ *          convDim (= 2*nK*headK + inner) }   ropeDims: rotary dims of a head (partial RoPE)
+ *   ropeSections (M-RoPE t/h/w/e sections, used for images), attnGate: q projection = [q | gate] per head
+ */
+export function modelConfig(metadata, tensors) {
   const arch = meta(metadata, 'general.architecture') ?? 'qwen3';
   const g = (k) => meta(metadata, `${arch}.${k}`);
   const dim = g('embedding_length');
@@ -235,9 +245,21 @@ export function qwen3Config(metadata, tensors) {
     tiedEmbeddings: tied,
     fileType: ft != null ? FILE_TYPES[ft] ?? `ftype ${ft}` : undefined,
   };
+  if (arch === 'qwen35') {
+    const n = cfg.nLayers, rec = g('attention.recurrent_layers'), every = g('full_attention_interval') ?? 4;
+    cfg.layerTypes = Array.from({ length: n }, (_, i) => ((rec ? !!rec[i] : (i + 1) % every !== 0) ? 'deltanet' : 'attn'));
+    const headK = g('ssm.state_size'), nK = g('ssm.group_count'), nV = g('ssm.time_step_rank'), inner = g('ssm.inner_size');
+    cfg.ssm = { convKernel: g('ssm.conv_kernel'), headK, headV: inner / nV, nK, nV, inner, convDim: 2 * nK * headK + inner };
+    cfg.ropeDims = g('rope.dimension_count') ?? cfg.headDim;
+    const sec = g('rope.dimension_sections');
+    if (sec) cfg.ropeSections = Array.from(sec);
+    cfg.attnGate = true;
+  }
   if (types) Object.defineProperty(cfg, 'types', { value: types, enumerable: false });
   return cfg;
 }
+/** @deprecated name kept for callers written before Qwen3.5; same as modelConfig. */
+export const qwen3Config = modelConfig;
 
 // ---- f16 / Q8_0 helpers ----
 

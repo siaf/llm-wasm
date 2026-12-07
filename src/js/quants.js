@@ -10,10 +10,12 @@
 //   Q6_Kx8                    q: 192 B per group-block: 128 B low nibbles as above, then 4 x 16 B high
 //                                bits: vector k2 holds the 2 high bits of V[0][2k2] (bits 0-1),
 //                                V[1][2k2] (2-3), V[0][2k2+1] (4-5), V[1][2k2+1] (6-7); values 0..63
+//   Q5_Kx8                    q: 160 B per group-block: 128 B low nibbles as above, then 2 x 16 B fifth
+//                                bits: vector k4 holds bit 4 of V[h][4k4 + i] at bit 2i + h; values 0..31
 //   s (scales, f16 bits as in GGUF, row order inside each 8-row group):
 //     Q4_0x8 per group-block 16 B: d[8]                     w = d * (q - 8)
 //     Q4_1x8 per group-block 32 B: d[8] m[8]                w = d * q + m
-//     Q4_Kx8 per group and 256-column super-block 160 B: d[8] dmin[8], then per 32-block
+//     Q4_Kx8 / Q5_Kx8 per group and 256-column super-block 160 B: d[8] dmin[8], then per 32-block
 //            sc[8] m[8] (u8, the decoded 6-bit values)  w = d*sc * q - dmin*m
 //     Q6_Kx8 per group-super-block 144 B: d[8], then per 32-block sc0[8] sc1[8] (int8, the scales
 //            of its two 16-column halves)                  w = d*sc * (q - 32)
@@ -21,7 +23,7 @@
 import { GGML_TYPES } from './gguf.js';
 
 /** WAT matrix kinds (index into the kernel table: kind*8 + variant, see src/wat/llm.wat). */
-export const KIND = { Q8_0: 0, Q4_0: 1, Q4_1: 2, Q4_K: 3, Q6_K: 4 };
+export const KIND = { Q8_0: 0, Q4_0: 1, Q4_1: 2, Q4_K: 3, Q6_K: 4, Q5_K: 5 };
 /** Per kind: GGML type, repacked bytes per 8-row x 32-column group-block (qb weights, sb scales),
  *  GGUF block size, and the build flag whose wasm modules contain its kernels. */
 export const KINDS = [
@@ -30,6 +32,7 @@ export const KINDS = [
   { name: 'Q4_1', ggml: 3, qb: 128, sb: 32, block: 32, flag: 'q40' },
   { name: 'Q4_K', ggml: 12, qb: 128, sb: 20, block: 256, flag: 'q4k' },
   { name: 'Q6_K', ggml: 14, qb: 192, sb: 18, block: 256, flag: 'q6k' },
+  { name: 'Q5_K', ggml: 13, qb: 160, sb: 20, block: 256, flag: 'q5k' },
 ];
 const KIND_BY_GGML = new Map(KINDS.map((k, i) => [k.ggml, i]));
 
@@ -39,29 +42,35 @@ export const SUPPORTED_TYPES = KINDS.map((k) => k.name);
 export const pad8 = (n) => (n + 7) & ~7;
 
 // ---------------------------------------------------------------- per-model wasm modules
-/** Build flags per quant set (scripts/build.mjs emits one module per set x SIMD tier x threads). */
+/** Build flags per quant set (scripts/build.mjs emits one module per arch x set x SIMD tier x threads). */
 export const QUANT_SETS = {
-  all: ['q8', 'q40', 'q4k', 'q6k'],
+  all: ['q8', 'q40', 'q4k', 'q5k', 'q6k'],
   q8: ['q8'],
   q4km: ['q4k', 'q6k'],
   q40: ['q40', 'q6k'],
   q6k: ['q6k'],
+  q4km5: ['q8', 'q4k', 'q5k', 'q6k'], // Qwen3.5 Q4_K_M: Q5_K qkv / ssm_out, Q8_0 ssm_alpha / ssm_beta
 };
-/** Module name (dist/<name>.wasm): llm[-simd|-scalar][-st] for the all-quants set, else llm-qwen3-<set>[...]. */
+/** Per-model module sets per architecture (llm.wasm, the 'all' set, has every arch and kind). */
+export const ARCH_SETS = { qwen3: ['q8', 'q4km', 'q40', 'q6k'], qwen35: ['q8', 'q4km5'] };
+/** Extra build flags per architecture: qwen35 adds the Gated DeltaNet layer program (;;#if qwen35). */
+export const ARCH_FLAGS = { qwen3: [], qwen35: ['qwen35'] };
+/** Module name (dist/<name>.wasm): llm[-simd|-scalar][-st] for the all-quants set, else llm-<arch>-<set>[...]. */
 export function buildFileName({ set = 'all', tier = 'relaxed', st = false, arch = 'qwen3' } = {}) {
-  return (set === 'all' ? 'llm' : `llm-${arch}-${set}`) + (tier === 'relaxed' ? '' : '-' + tier) + (st ? '-st' : '');
+  return (set === 'all' ? 'llm' : `llm-${arch ?? 'qwen3'}-${set}`) + (tier === 'relaxed' ? '' : '-' + tier) + (st ? '-st' : '');
 }
-/** Inverse of buildFileName (also accepts llm-prof): { set, tier, st, prof }. */
+/** Inverse of buildFileName (also accepts llm-prof): { set, arch, tier, st, prof }. */
 export function parseBuildName(name) {
-  const m = /^llm(?:-(qwen3)-(\w+?))?(-simd|-scalar)?(-st|-prof)?$/.exec(name);
+  const m = /^llm(?:-(qwen35|qwen3)-(\w+?))?(-simd|-scalar)?(-st|-prof)?$/.exec(name);
   if (!m) throw new Error(`unknown wasm build ${name}`);
   return { set: m[2] ?? 'all', arch: m[1] ?? null, tier: m[3]?.slice(1) ?? 'relaxed', st: m[4] === '-st', prof: m[4] === '-prof' };
 }
-/** Smallest quant set whose modules have kernels for every kind in `kinds` (iterable of kind ids). */
-export function quantSetFor(kinds) {
+/** Smallest quant set of `arch` whose modules have kernels for every kind in `kinds` (iterable of kind ids). */
+export function quantSetFor(kinds, arch = 'qwen3') {
   const need = new Set([...kinds].filter((k) => k >= 0).map((k) => KINDS[k].flag));
   let best = 'all';
-  for (const [set, flags] of Object.entries(QUANT_SETS)) {
+  for (const set of ARCH_SETS[arch] ?? []) {
+    const flags = QUANT_SETS[set];
     if ([...need].every((f) => flags.includes(f)) && flags.length < QUANT_SETS[best].length) best = set;
   }
   return best;
@@ -86,6 +95,24 @@ export function guessTypes(cfg, fileType = cfg.fileType) {
   const main = { Q4_K_M: T.Q4_K, Q4_0: T.Q4_0, Q6_K: T.Q6_K }[fileType] ?? T.Q8_0;
   types['token_embd.weight'] = main === T.Q8_0 ? T.Q8_0 : T.Q6_K;
   if (cfg.tiedEmbeddings === false) types['output.weight'] = types['token_embd.weight'];
+  if (cfg.arch === 'qwen35') {
+    // unsloth Qwen3.5 Q4_K_M: Q5_K attn_qkv / ssm_out, Q8_0 ssm_alpha / ssm_beta, Q6_K attn_v (4 of 6) and
+    // ffn_down in the "more bits" layers (the estimate takes Q6_K for every attn_v)
+    const k4 = fileType === 'Q4_K_M';
+    for (let i = 0; i < n; i++) {
+      const b = `blk.${i}.`, put = (s, t) => { types[b + s + '.weight'] = t; };
+      if (cfg.layerTypes?.[i] === 'attn') {
+        for (const s of ['attn_q', 'attn_k', 'attn_output']) put(s, main);
+        put('attn_v', k4 ? T.Q6_K : main);
+      } else {
+        put('attn_qkv', k4 ? 13 : main); put('attn_gate', main); put('ssm_out', k4 ? 13 : main);
+        put('ssm_alpha', k4 ? T.Q8_0 : main); put('ssm_beta', k4 ? T.Q8_0 : main);
+      }
+      put('ffn_gate', main); put('ffn_up', main);
+      put('ffn_down', k4 && more(i) ? T.Q6_K : main);
+    }
+    return types;
+  }
   for (let i = 0; i < n; i++) {
     for (const s of ['attn_q', 'attn_k', 'attn_v', 'attn_output', 'ffn_gate', 'ffn_up', 'ffn_down']) {
       types[`blk.${i}.${s}.weight`] = fileType === 'Q4_K_M' && (s === 'attn_v' || s === 'ffn_down') && more(i) ? T.Q6_K

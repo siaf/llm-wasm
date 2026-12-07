@@ -7,9 +7,11 @@
 //     -simd       simd + shared             (engines without relaxed SIMD)
 //     -scalar     shared                    (engines without SIMD128)
 //     -st         same, non-shared memory   (single thread, page not crossOriginIsolated)
-//   quant set (kernels for these matrix kinds only; src/js/quants.js QUANT_SETS):
-//     llm[-tier][-st]              every kind (Q8_0, Q4_0/Q4_1, Q4_K, Q6_K): the fallback for any file
+//   quant set (kernels for these matrix kinds only; src/js/quants.js QUANT_SETS) x architecture:
+//     llm[-tier][-st]              every kind (Q8_0, Q4_0/Q4_1, Q4_K, Q5_K, Q6_K) and every arch: the fallback
 //     llm-qwen3-<set>[-tier][-st]  q8 (Q8_0), q4km (Q4_K + Q6_K), q40 (Q4_0/Q4_1 + Q6_K), q6k (Q6_K)
+//     llm-qwen35-<set>[-tier][-st] Qwen3.5 (;;#if qwen35: Gated DeltaNet layers): q8, q4km5 (Q4_K + Q5_K + Q6_K + Q8_0)
+//   (ARCH_SETS lists the sets built per arch; qwen3 modules carry no qwen35 code.)
 //   llm-prof.wasm       llm + per-phase profiling timers (engine.raw.profile())
 // The loader (features.js wasmBuildName) picks the smallest set that covers a file's tensor types.
 // Every module is also written as dist/*.wasm.br (brotli, quality 11; scripts/serve.mjs sends it with
@@ -22,7 +24,7 @@ import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 import { brotliCompressSync, constants } from 'node:zlib';
-import { QUANT_SETS, buildFileName } from '../src/js/quants.js';
+import { QUANT_SETS, ARCH_SETS, ARCH_FLAGS, buildFileName } from '../src/js/quants.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = join(root, 'src', 'wat');
@@ -38,14 +40,16 @@ const TIERS = [
   { tier: 'scalar', defs: [] },
 ];
 const VARIANTS = [];
-for (const [set, quants] of Object.entries(QUANT_SETS)) {
+const sets = [['all', null], ...Object.entries(ARCH_SETS).flatMap(([arch, ss]) => ss.map((s) => [s, arch]))];
+for (const [set, arch] of sets) {
+  const archDefs = arch ? ARCH_FLAGS[arch] : Object.values(ARCH_FLAGS).flat(); // llm.wasm runs every arch
   for (const { tier, defs } of TIERS) {
     for (const st of [false, true]) {
-      VARIANTS.push({ name: buildFileName({ set, tier, st }), defs: [...defs, ...(st ? [] : ['shared']), ...quants] });
+      VARIANTS.push({ name: buildFileName({ set, tier, st, arch }), defs: [...defs, ...(st ? [] : ['shared']), ...QUANT_SETS[set], ...archDefs] });
     }
   }
 }
-VARIANTS.push({ name: 'llm-prof', defs: ['simd', 'relaxed', 'shared', 'prof', ...QUANT_SETS.all] }); // per-phase timers (thread 0)
+VARIANTS.push({ name: 'llm-prof', defs: ['simd', 'relaxed', 'shared', 'prof', ...QUANT_SETS.all, ...Object.values(ARCH_FLAGS).flat()] }); // per-phase timers (thread 0)
 
 // Keep/drop lines according to ;;#if/;;#else/;;#endif. Dropped lines become blank so
 // wat2wasm error line numbers still match the source.

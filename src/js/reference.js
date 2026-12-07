@@ -1,7 +1,13 @@
-// Slow but straightforward pure-JS Qwen3 forward pass operating directly on
-// GGUF bytes (Q8_0 / Q4_0 / Q4_1 / Q4_K / Q6_K rows dequantized on the fly, as llama.cpp's
+// Slow but straightforward pure-JS Qwen3 / Qwen3.5 forward pass operating directly on
+// GGUF bytes (Q8_0 / Q4_0 / Q4_1 / Q4_K / Q5_K / Q6_K rows dequantized on the fly, as llama.cpp's
 // dequantize_row_*). Correctness oracle for the WAT kernels; not meant to be fast.
-import { qwen3Config, f16ToF32, readF32Tensor, GGML_TYPE } from './gguf.js';
+// Qwen3.5 (arch qwen35) follows llama.cpp's src/models/qwen35.cpp + delta-net-base.cpp + the
+// ggml CPU ops (ssm_conv, gated_delta_net): Gated DeltaNet layers (causal conv1d over the qkv
+// projection, SiLU, L2-normalized q / k, decay g = ssm_a * softplus(alpha + dt_bias), beta =
+// sigmoid(beta), delta rule on a per-head [dv][dk] state, gated RMSNorm with silu(z), ssm_out) and
+// full-attention layers with a sigmoid output gate (q projection = [q | gate] per head), QK-norm and
+// partial NeoX RoPE (M-RoPE with equal t/h/w positions for text = plain RoPE on the rotary dims).
+import { modelConfig, f16ToF32, readF32Tensor, GGML_TYPE } from './gguf.js';
 import { dequantRow, ggufRowBytes } from './quants-ref.js';
 import { kindOfType } from './quants.js';
 
@@ -26,11 +32,14 @@ function rmsnorm(out, x, w, eps, off = 0, n = x.length) {
 export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
   const u8 = toU8(ggufBytes);
   const i8 = new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength);
-  const config = qwen3Config(header.metadata, header.tensors);
+  const config = modelConfig(header.metadata, header.tensors);
   const { nLayers, dim, nHeads, nKvHeads, headDim, hiddenDim, vocabSize, rmsEps: eps, ropeTheta } = config;
+  const qwen35 = config.arch === 'qwen35';
   const qDim = nHeads * headDim;
   const kvDim = nKvHeads * headDim;
-  const half = headDim / 2;
+  const ropeDims = config.ropeDims ?? headDim;
+  const half = ropeDims / 2;
+  const S = config.ssm;
 
   const tensor = (name) => {
     const t = header.tensorMap.get(name);
@@ -51,24 +60,41 @@ export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
   const layers = [];
   for (let l = 0; l < nLayers; l++) {
     const p = `blk.${l}.`;
-    layers.push({
+    const L = {
       attnNorm: f32(p + 'attn_norm.weight'),
-      wq: q8(p + 'attn_q.weight', dim, qDim),
-      wk: q8(p + 'attn_k.weight', dim, kvDim),
-      wv: q8(p + 'attn_v.weight', dim, kvDim),
-      qNorm: f32(p + 'attn_q_norm.weight'),
-      kNorm: f32(p + 'attn_k_norm.weight'),
-      wo: q8(p + 'attn_output.weight', qDim, dim),
-      ffnNorm: f32(p + 'ffn_norm.weight'),
+      ffnNorm: f32(p + (qwen35 ? 'post_attention_norm.weight' : 'ffn_norm.weight')),
       wGate: q8(p + 'ffn_gate.weight', dim, hiddenDim),
       wUp: q8(p + 'ffn_up.weight', dim, hiddenDim),
       wDown: q8(p + 'ffn_down.weight', hiddenDim, dim),
-    });
+    };
+    if (qwen35 && config.layerTypes[l] === 'deltanet') {
+      Object.assign(L, {
+        type: 'deltanet',
+        wqkv: q8(p + 'attn_qkv.weight', dim, S.convDim),
+        wz: q8(p + 'attn_gate.weight', dim, S.inner),
+        wBeta: q8(p + 'ssm_beta.weight', dim, S.nV),
+        wAlpha: q8(p + 'ssm_alpha.weight', dim, S.nV),
+        conv: f32(p + 'ssm_conv1d.weight'), // [convDim][convKernel]
+        a: f32(p + 'ssm_a'), dtBias: f32(p + 'ssm_dt.bias'), ssmNorm: f32(p + 'ssm_norm.weight'),
+        wOut: q8(p + 'ssm_out.weight', S.inner, dim),
+      });
+    } else {
+      Object.assign(L, {
+        type: 'attn',
+        wq: q8(p + 'attn_q.weight', dim, qwen35 ? 2 * qDim : qDim),
+        wk: q8(p + 'attn_k.weight', dim, kvDim),
+        wv: q8(p + 'attn_v.weight', dim, kvDim),
+        qNorm: f32(p + 'attn_q_norm.weight'),
+        kNorm: f32(p + 'attn_k_norm.weight'),
+        wo: q8(p + 'attn_output.weight', qDim, dim),
+      });
+    }
+    layers.push(L);
   }
 
   // out[r] = sum_c W[r][c] * x[c], W a GGUF matrix (dims [cols, rows]): Q8_0 directly, other
   // types through a dequantized row.
-  const wrow = new Float32Array(Math.max(dim, qDim, hiddenDim));
+  const wrow = new Float32Array(Math.max(dim, qDim, hiddenDim, S?.inner ?? 0));
   function matvec(out, t, x) {
     const cols = t.dims[0], rows = t.dims[1] ?? 1;
     if (t.type !== GGML_TYPE.Q8_0) {
@@ -97,11 +123,12 @@ export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
   }
 
   const invFreq = new Float64Array(half);
-  for (let i = 0; i < half; i++) invFreq[i] = Math.pow(ropeTheta, (-2 * i) / headDim);
-  // NeoX-style RoPE: rotate pairs (i, i + headDim/2) within each head.
-  function rope(v, nh, pos) {
+  for (let i = 0; i < half; i++) invFreq[i] = Math.pow(ropeTheta, (-2 * i) / ropeDims);
+  // NeoX-style RoPE: rotate pairs (i, i + ropeDims/2) of the first ropeDims dims of each head
+  // (heads `stride` floats apart).
+  function rope(v, nh, pos, stride = headDim) {
     for (let h = 0; h < nh; h++) {
-      const base = h * headDim;
+      const base = h * stride;
       for (let i = 0; i < half; i++) {
         const a = pos * invFreq[i];
         const c = Math.cos(a), s = Math.sin(a);
@@ -115,71 +142,129 @@ export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
   const x = new Float32Array(dim);
   const xb = new Float32Array(dim);
   const xb2 = new Float32Array(dim);
-  const q = new Float32Array(qDim);
+  const qg = new Float32Array(qwen35 ? 2 * qDim : qDim); // qwen35: [q | gate] per head
   const k = new Float32Array(kvDim);
   const v = new Float32Array(kvDim);
-  const att = new Float32Array(qDim);
+  const att = new Float32Array(Math.max(qDim, S?.inner ?? 0));
   const scores = new Float32Array(maxSeq);
   const hb = new Float32Array(hiddenDim);
   const hb2 = new Float32Array(hiddenDim);
-  const keyCache = layers.map(() => new Float32Array(maxSeq * kvDim));
-  const valCache = layers.map(() => new Float32Array(maxSeq * kvDim));
+  const keyCache = layers.map((L) => (L.type === 'attn' ? new Float32Array(maxSeq * kvDim) : null));
+  const valCache = layers.map((L) => (L.type === 'attn' ? new Float32Array(maxSeq * kvDim) : null));
   const scale = 1 / Math.sqrt(headDim);
   const group = nHeads / nKvHeads;
+  const qs = qwen35 ? 2 * headDim : headDim; // stride of q heads in qg
+  // Gated DeltaNet: conv state = the last convKernel-1 inputs per channel (oldest first), ssm state
+  // per value head [dv][dk] (row j = value dim j, as ggml's transposed s_out)
+  const nk1 = S ? S.convKernel - 1 : 0;
+  const convState = layers.map((L) => (L.type === 'deltanet' ? new Float32Array(nk1 * S.convDim) : null));
+  const ssmState = layers.map((L) => (L.type === 'deltanet' ? new Float32Array(S.nV * S.headV * S.headK) : null));
+  const qkvc = S ? new Float32Array(S.convDim) : null, convOut = S ? new Float32Array(S.convDim) : null;
+  const z = S ? new Float32Array(S.inner) : null, ba = S ? new Float32Array(S.nV) : null, al = S ? new Float32Array(S.nV) : null;
+  const silu = (g) => g / (1 + Math.exp(-g));
+  const softplus = (u) => (u > 20 ? u : Math.log1p(Math.exp(u)));
+
+  function attention(l, L, pos) {
+    matvec(qg, L.wq, xb);
+    matvec(k, L.wk, xb);
+    matvec(v, L.wv, xb);
+    for (let h = 0; h < nHeads; h++) rmsnorm(qg, qg, L.qNorm, eps, h * qs, headDim);
+    for (let h = 0; h < nKvHeads; h++) rmsnorm(k, k, L.kNorm, eps, h * headDim, headDim);
+    rope(qg, nHeads, pos, qs);
+    rope(k, nKvHeads, pos);
+    keyCache[l].set(k, pos * kvDim);
+    valCache[l].set(v, pos * kvDim);
+
+    const kc = keyCache[l], vc = valCache[l];
+    for (let h = 0; h < nHeads; h++) {
+      const qo = h * qs, ao = h * headDim;
+      const kvo = Math.floor(h / group) * headDim;
+      let max = -Infinity;
+      for (let t = 0; t <= pos; t++) {
+        let s = 0;
+        const ko = t * kvDim + kvo;
+        for (let i = 0; i < headDim; i++) s += qg[qo + i] * kc[ko + i];
+        s *= scale;
+        scores[t] = s;
+        if (s > max) max = s;
+      }
+      let sum = 0;
+      for (let t = 0; t <= pos; t++) { scores[t] = Math.exp(scores[t] - max); sum += scores[t]; }
+      for (let i = 0; i < headDim; i++) att[ao + i] = 0;
+      for (let t = 0; t <= pos; t++) {
+        const w = scores[t] / sum;
+        const vo = t * kvDim + kvo;
+        for (let i = 0; i < headDim; i++) att[ao + i] += w * vc[vo + i];
+      }
+      if (qwen35) for (let i = 0; i < headDim; i++) att[ao + i] *= 1 / (1 + Math.exp(-qg[qo + headDim + i]));
+    }
+    matvec(xb2, L.wo, att.subarray(0, qDim));
+  }
+
+  function deltanet(l, L) {
+    const { convDim, headK: dk, headV: dv, nK, nV, inner, convKernel: K } = S;
+    matvec(qkvc, L.wqkv, xb);
+    matvec(z, L.wz, xb);
+    matvec(ba, L.wBeta, xb);
+    matvec(al, L.wAlpha, xb);
+    // causal depthwise conv over [state | x] (ggml_ssm_conv), then SiLU; state <- last K-1 inputs
+    const cs = convState[l];
+    for (let c = 0; c < convDim; c++) {
+      let s = 0;
+      for (let i = 0; i < nk1; i++) s += cs[i * convDim + c] * L.conv[c * K + i];
+      s += qkvc[c] * L.conv[c * K + nk1];
+      convOut[c] = silu(s);
+      for (let i = 0; i < nk1 - 1; i++) cs[i * convDim + c] = cs[(i + 1) * convDim + c];
+      cs[(nk1 - 1) * convDim + c] = qkvc[c];
+    }
+    // q = conv[0, nK*dk), k = conv[nK*dk, 2*nK*dk), v = conv[2*nK*dk, convDim); L2-normalize q, k per head
+    const l2 = (o, n) => {
+      let ss = 0;
+      for (let i = 0; i < n; i++) ss += convOut[o + i] * convOut[o + i];
+      const r = 1 / Math.sqrt(ss + eps);
+      for (let i = 0; i < n; i++) convOut[o + i] *= r;
+    };
+    for (let h = 0; h < 2 * nK; h++) l2(h * dk, dk);
+    const st = ssmState[l], sc = 1 / Math.sqrt(dv);
+    for (let h = 0; h < nV; h++) {
+      const kh = h % nK, qo = kh * dk, ko = nK * dk + kh * dk, vo = 2 * nK * dk + h * dv;
+      const beta = 1 / (1 + Math.exp(-ba[h]));
+      const decay = Math.exp(L.a[h] * softplus(al[h] + L.dtBias[h]));
+      for (let j = 0; j < dv; j++) {
+        const row = h * dv * dk + j * dk;
+        let kv = 0;
+        for (let i = 0; i < dk; i++) { st[row + i] *= decay; kv += st[row + i] * convOut[ko + i]; }
+        const delta = (convOut[vo + j] - kv) * beta;
+        let o = 0;
+        for (let i = 0; i < dk; i++) { st[row + i] += convOut[ko + i] * delta; o += st[row + i] * convOut[qo + i]; }
+        att[h * dv + j] = o * sc;
+      }
+      // gated RMSNorm: norm(o) * ssm_norm * silu(z)
+      rmsnorm(att, att, L.ssmNorm, eps, h * dv, dv);
+      for (let j = 0; j < dv; j++) att[h * dv + j] *= silu(z[h * dv + j]);
+    }
+    matvec(xb2, L.wOut, att.subarray(0, inner));
+  }
 
   /**
-   * Run one token at position `pos` (positions must be fed in order from 0).
-   * `onLayer(l, x)` optionally observes the residual stream after each layer.
+   * Run one token at position `pos` (positions must be fed in order from 0; pos 0 clears the
+   * recurrent states). `onLayer(l, x)` optionally observes the residual stream after each layer.
    */
   function forward(token, pos, { onLayer } = {}) {
     if (pos >= maxSeq) throw new Error(`pos ${pos} >= maxSeq ${maxSeq}`);
+    if (pos === 0) resetStates();
     dequantRow(tokEmbd.type, u8, tokEmbd.offset + token * ggufRowBytes(tokEmbd.type, dim), dim, x);
 
     for (let l = 0; l < nLayers; l++) {
       const L = layers[l];
       rmsnorm(xb, x, L.attnNorm, eps);
-      matvec(q, L.wq, xb);
-      matvec(k, L.wk, xb);
-      matvec(v, L.wv, xb);
-      for (let h = 0; h < nHeads; h++) rmsnorm(q, q, L.qNorm, eps, h * headDim, headDim);
-      for (let h = 0; h < nKvHeads; h++) rmsnorm(k, k, L.kNorm, eps, h * headDim, headDim);
-      rope(q, nHeads, pos);
-      rope(k, nKvHeads, pos);
-      keyCache[l].set(k, pos * kvDim);
-      valCache[l].set(v, pos * kvDim);
-
-      const kc = keyCache[l], vc = valCache[l];
-      for (let h = 0; h < nHeads; h++) {
-        const qo = h * headDim;
-        const kvo = Math.floor(h / group) * headDim;
-        let max = -Infinity;
-        for (let t = 0; t <= pos; t++) {
-          let s = 0;
-          const ko = t * kvDim + kvo;
-          for (let i = 0; i < headDim; i++) s += q[qo + i] * kc[ko + i];
-          s *= scale;
-          scores[t] = s;
-          if (s > max) max = s;
-        }
-        let sum = 0;
-        for (let t = 0; t <= pos; t++) { scores[t] = Math.exp(scores[t] - max); sum += scores[t]; }
-        for (let i = 0; i < headDim; i++) att[qo + i] = 0;
-        for (let t = 0; t <= pos; t++) {
-          const w = scores[t] / sum;
-          const vo = t * kvDim + kvo;
-          for (let i = 0; i < headDim; i++) att[qo + i] += w * vc[vo + i];
-        }
-      }
-      matvec(xb2, L.wo, att);
+      if (L.type === 'deltanet') deltanet(l, L); else attention(l, L, pos);
       for (let i = 0; i < dim; i++) x[i] += xb2[i];
 
       rmsnorm(xb, x, L.ffnNorm, eps);
       matvec(hb, L.wGate, xb);
       matvec(hb2, L.wUp, xb);
-      for (let i = 0; i < hiddenDim; i++) {
-        const g = hb[i];
-        hb[i] = (g / (1 + Math.exp(-g))) * hb2[i];
-      }
+      for (let i = 0; i < hiddenDim; i++) hb[i] = silu(hb[i]) * hb2[i];
       matvec(xb2, L.wDown, hb);
       for (let i = 0; i < dim; i++) x[i] += xb2[i];
       onLayer?.(l, x);
@@ -191,9 +276,14 @@ export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
     return logits;
   }
 
+  function resetStates() {
+    for (const c of convState) c?.fill(0);
+    for (const c of ssmState) c?.fill(0);
+  }
   function reset() {
-    for (const c of keyCache) c.fill(0);
-    for (const c of valCache) c.fill(0);
+    for (const c of keyCache) c?.fill(0);
+    for (const c of valCache) c?.fill(0);
+    resetStates();
   }
 
   return { config, forward, reset };

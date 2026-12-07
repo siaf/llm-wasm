@@ -5,15 +5,21 @@ const TOKEN_TYPE = { NORMAL: 1, UNKNOWN: 2, CONTROL: 3, USER_DEFINED: 4, UNUSED:
 // Qwen2 pre-tokenizer split pattern (HF tokenizer.json / llama.cpp "qwen2"):
 //   (?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
 // rewritten without inline (?i:) and with \s as Unicode White_Space (Oniguruma semantics).
+// Qwen3.5 ("qwen35") puts combining marks into letter runs: [^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+ and
+// ?[^\s\p{L}\p{M}\p{N}]+[\r\n]* (llama.cpp LLAMA_VOCAB_PRE_TYPE_QWEN35).
 const S = '\\p{White_Space}';
-const PRETOKENIZE_SOURCE =
-  "'(?:[sS]|[tT]|[rR][eE]|[vV][eE]|[mM]|[lL][lL]|[dD])" +
-  '|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+' +
-  '|\\p{N}' +
-  `| ?[^${S}\\p{L}\\p{N}]+[\\r\\n]*` +
-  `|${S}*[\\r\\n]+` +
-  `|${S}+(?!\\P{White_Space})` +
-  `|${S}+`;
+const preSource = (marks) => {
+  const L = marks ? '[\\p{L}\\p{M}]' : '\\p{L}', M = marks ? '\\p{M}' : '';
+  return "'(?:[sS]|[tT]|[rR][eE]|[vV][eE]|[mM]|[lL][lL]|[dD])" +
+    `|[^\\r\\n\\p{L}\\p{N}]?${L}+` +
+    '|\\p{N}' +
+    `| ?[^${S}\\p{L}${M}\\p{N}]+[\\r\\n]*` +
+    `|${S}*[\\r\\n]+` +
+    `|${S}+(?!\\P{White_Space})` +
+    `|${S}+`;
+};
+const PRETOKENIZE_SOURCE = preSource(false);
+const PRETOKENIZERS = { qwen2: PRETOKENIZE_SOURCE, qwen35: preSource(true) };
 
 function bytesToUnicode() {
   const bs = [];
@@ -81,7 +87,8 @@ export class Tokenizer {
    * @param {{tokens: string[], merges: string[], tokenTypes?: ArrayLike<number>, pre?: string}} opts
    */
   constructor({ tokens, merges, tokenTypes, pre = 'qwen2', eosId, bosId }) {
-    if (pre !== 'qwen2') throw new Error(`Unsupported pre-tokenizer "${pre}" (expected qwen2)`);
+    if (!PRETOKENIZERS[pre]) throw new Error(`Unsupported pre-tokenizer "${pre}" (expected ${Object.keys(PRETOKENIZERS).join(' or ')})`);
+    this.pre = pre;
     this.tokens = tokens;
     this.tokenTypes = tokenTypes ?? new Uint8Array(tokens.length).fill(TOKEN_TYPE.NORMAL);
     this.eosId = eosId;
@@ -109,7 +116,7 @@ export class Tokenizer {
     };
     this.specialRe = mk([...control, ...userDefined]);
     this.userDefinedRe = mk(userDefined);
-    this.preRe = new RegExp(PRETOKENIZE_SOURCE, 'gu');
+    this.preRe = new RegExp(PRETOKENIZERS[pre], 'gu');
     this.cache = new Map();
     this.decodeCache = new Array(tokens.length);
     this.utf8 = new TextEncoder();
@@ -250,4 +257,4 @@ export class Tokenizer {
   }
 }
 
-export { TOKEN_TYPE, PRETOKENIZE_SOURCE };
+export { TOKEN_TYPE, PRETOKENIZE_SOURCE, PRETOKENIZERS };

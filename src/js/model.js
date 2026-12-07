@@ -4,7 +4,7 @@
 // tensor data is read in ~32 MB slabs (Blob.slice in browsers, fs reads in Node), SLOTS of them in
 // flight, into a staging area inside wasm memory (the not-yet-used KV cache), and repacked there by
 // the workers (repack_q8_0 / repack_q4_k / ...) while the next slabs are being read.
-import { parseGGUFHeader, NeedMoreDataError, qwen3Config, GGML_TYPE, GGML_TYPES } from './gguf.js';
+import { parseGGUFHeader, NeedMoreDataError, modelConfig, ARCHS, GGML_TYPE, GGML_TYPES } from './gguf.js';
 import { isNode, VARIANTS } from './features.js';
 import { KIND, KINDS, kindOfType, matBytes, rowOffsets, ggufRowBytes, SUPPORTED_TYPES, guessTypes } from './quants.js';
 
@@ -74,7 +74,16 @@ export async function readHeader(src) {
 export function modelDims(cfg) {
   const { nLayers, dim, nHeads, nKvHeads, headDim, hiddenDim, vocabSize } = cfg;
   const qdim = nHeads * headDim, kvdim = nKvHeads * headDim;
-  return { nLayers, dim, nHeads, nKvHeads, headDim, hidden: hiddenDim, vocab: vocabSize, qdim, kvdim, qkvRows: qdim + 2 * kvdim, maxCols: Math.max(dim, qdim, hiddenDim) };
+  // Qwen3.5: each q head is followed by its output gate in the q projection (qstride = 2 * head_dim)
+  const qstride = cfg.attnGate ? 2 * headDim : headDim, qkvRows = nHeads * qstride + 2 * kvdim;
+  const types = cfg.layerTypes ?? Array(nLayers).fill('attn');
+  const S = cfg.ssm;
+  const inner = S ? S.nV * S.headV : 0, inprojRows = S ? S.convDim + inner + 2 * S.nV : 0;
+  return {
+    nLayers, dim, nHeads, nKvHeads, headDim, hidden: hiddenDim, vocab: vocabSize, qdim, kvdim, qstride, qkvRows,
+    ropeDims: cfg.ropeDims ?? headDim, types, nAttn: types.filter((t) => t === 'attn').length, ssm: S, inner, inprojRows,
+    maxCols: Math.max(dim, qdim, hiddenDim, inner),
+  };
 }
 
 // All allocations of the model, in order. `alloc(bytes, align)` returns a pointer; run once
@@ -107,23 +116,43 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   const f32 = (n, align = 64) => alloc(n * 4, align);
   const p = { m, ctx, tmax, threads };
   p.desc = alloc(256, 64);
-  p.layerRecs = alloc(m.nLayers * 128, 64);
+  p.layerRecs = alloc(m.nLayers * 256, 64);
   p.prof = alloc(16 * 8, 64); // f64 per-phase timers (llm-prof build)
   p.tok = mat(m.dim, [['token_embd.weight', m.vocab]]);
   p.out = cfg.tiedEmbeddings === false ? mat(m.dim, [['output.weight', m.vocab]]) : p.tok; // lm_head
   p.outNorm = f32(m.dim);
   p.layers = [];
+  const S = m.ssm;
+  let kvl = 0;
   for (let l = 0; l < m.nLayers; l++) {
-    const b = `blk.${l}.`;
-    p.layers.push({
-      attnNorm: f32(m.dim), qkv: mat(m.dim, [[b + 'attn_q.weight', m.qdim], [b + 'attn_k.weight', m.kvdim], [b + 'attn_v.weight', m.kvdim]]),
-      qNorm: f32(m.headDim), kNorm: f32(m.headDim), o: mat(m.qdim, [[b + 'attn_output.weight', m.dim]]), ffnNorm: f32(m.dim),
+    const b = `blk.${l}.`, ffnNorm = cfg.arch === 'qwen35' ? 'post_attention_norm.weight' : 'ffn_norm.weight';
+    const common = {
+      attnNorm: f32(m.dim), ffnNorm: f32(m.dim), ffnNormName: b + ffnNorm,
       gu: mat(m.dim, [[b + 'ffn_gate.weight', m.hidden], [b + 'ffn_up.weight', m.hidden]]), down: mat(m.hidden, [[b + 'ffn_down.weight', m.dim]]),
-    });
+    };
+    if (m.types[l] === 'deltanet') {
+      // in-proj = [Wqkv (conv channels); Wz (inner); Wbeta (nV); Walpha (nV)]; states: conv [3][convDim], ssm [nV][dv][dk]
+      p.layers.push({
+        ...common, type: 1, kvl: 0,
+        inproj: mat(m.dim, [[b + 'attn_qkv.weight', S.convDim], [b + 'attn_gate.weight', m.inner], [b + 'ssm_beta.weight', S.nV], [b + 'ssm_alpha.weight', S.nV]]),
+        o: mat(m.inner, [[b + 'ssm_out.weight', m.dim]]),
+        conv: f32(4 * S.convDim), a: f32(S.nV), dtb: f32(S.nV), ssmNorm: f32(S.headV),
+      });
+    } else {
+      p.layers.push({
+        ...common, type: 0, kvl: kvl++,
+        qkv: mat(m.dim, [[b + 'attn_q.weight', m.nHeads * m.qstride], [b + 'attn_k.weight', m.kvdim], [b + 'attn_v.weight', m.kvdim]]),
+        qNorm: f32(m.headDim), kNorm: f32(m.headDim), o: mat(m.qdim, [[b + 'attn_output.weight', m.dim]]),
+      });
+    }
   }
   p.weightsEnd = alloc(0, 64);
-  p.rope = f32(ctx * m.headDim);
-  p.qkv = f32(pad8(m.qkvRows)); p.att = f32(m.qdim); p.proj = f32(pad8(m.dim)); p.gu = f32(pad8(2 * m.hidden));
+  // Gated DeltaNet recurrent states (fixed size, independent of ctx), contiguous so a checkpoint is one copy
+  p.stateBase = alloc(0, 64);
+  for (const L of p.layers) if (L.type === 1) { L.convState = f32(3 * S.convDim); L.ssmState = f32(S.nV * S.headV * S.headK); }
+  p.stateBytes = alloc(0, 64) - p.stateBase;
+  p.rope = f32(ctx * m.ropeDims);
+  p.qkv = f32(pad8(Math.max(m.qkvRows, m.inprojRows))); p.att = f32(Math.max(m.qdim, m.inner)); p.proj = f32(pad8(m.dim)); p.gu = f32(pad8(2 * m.hidden));
   p.logits = f32(pad8(m.vocab));
   // per-thread region: x | xb | xq | xs | scores
   const a64 = (n) => Math.ceil(n / 64) * 64;
@@ -135,10 +164,10 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   p.tbase = alloc(threads * p.tstride, 256);
   // batched prefill buffers
   p.bx = f32(tmax * m.dim); p.bxq = alloc(tmax * 4 * m.maxCols, 64); p.bxs = alloc(tmax * m.maxCols / 8, 64);
-  p.bqkv = f32(tmax * m.qkvRows); p.batt = f32(tmax * m.qdim); p.bproj = f32(tmax * m.dim);
+  p.bqkv = f32(tmax * Math.max(m.qkvRows, m.inprojRows)); p.batt = f32(tmax * Math.max(m.qdim, m.inner)); p.bproj = f32(tmax * m.dim);
   p.bgu = f32(tmax * 2 * m.hidden); p.btok = alloc(tmax * 4, 64);
-  // KV cache [layer][kv_head][pos][head_dim] bf16; doubles as the load staging area when big enough
-  p.kvBytes = m.nLayers * ctx * m.kvdim * 2;
+  // KV cache [attention layer][kv_head][pos][head_dim] bf16; doubles as the load staging area when big enough
+  p.kvBytes = m.nAttn * ctx * m.kvdim * 2;
   p.kc = alloc(p.kvBytes, 4096);
   p.vc = alloc(p.kvBytes, 4096);
   p.stage = stageBytes(2 * p.kvBytes);
@@ -152,7 +181,7 @@ export function planMemory(cfg, { ctx, tmax = 128, threads = 1, base = 8192 } = 
   let top = base;
   const alloc = (bytes, align = 64) => { const p = Math.ceil(top / align) * align; top = p + bytes; return p; };
   const p = layout(cfg, { ctx, tmax, threads }, alloc);
-  return { total: p.end, weights: p.weightsEnd - p.desc, kv: 2 * p.kvBytes, ctx, tmax, threads };
+  return { total: p.end, weights: p.weightsEnd - p.desc, kv: 2 * p.kvBytes, state: p.stateBytes, ctx, tmax, threads };
 }
 
 export const SOFT_LIMIT = 2048 * MiB; // prefer staying under 2 GiB (Safari, small devices)
@@ -198,8 +227,10 @@ export function memoryError(cfg, ctx, tmax, threads, limit) {
  * onProgress({phase:'load', loaded, total}) with byte counts of tensor data.
  */
 export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress = () => {}, signal } = {}) {
-  const cfg = qwen3Config(header.metadata, header.tensors);
-  if (cfg.arch !== 'qwen3') throw new Error(`unsupported architecture ${cfg.arch}`);
+  const cfg = modelConfig(header.metadata, header.tensors);
+  if (!ARCHS.includes(cfg.arch)) throw new Error(`unsupported architecture ${cfg.arch}`);
+  if (cfg.arch === 'qwen35' && !rt.exports.qwen35) throw new Error(`wasm build ${rt.buildName} has no Qwen3.5 (Gated DeltaNet) layers`);
+  if (cfg.ssm && (cfg.ssm.convKernel !== 4 || cfg.ssm.headK % 16 || cfg.ssm.headV % 32)) throw new Error(`unsupported Gated DeltaNet shape ${JSON.stringify(cfg.ssm)}`);
   const threads = rt.pool?.size ?? 1;
   const p = layout(cfg, { ctx, tmax, threads }, (bytes, align) => rt.arena.alloc(bytes, align));
   const { m } = p;
@@ -248,13 +279,26 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   for (let l = 0; l < m.nLayers; l++) {
     const L = p.layers[l], b = `blk.${l}.`;
     f32(b + 'attn_norm.weight', L.attnNorm, m.dim);
-    q8(b + 'attn_q.weight', m.qdim, m.dim, L.qkv);
-    q8(b + 'attn_k.weight', m.kvdim, m.dim, L.qkv);
-    q8(b + 'attn_v.weight', m.kvdim, m.dim, L.qkv);
-    f32(b + 'attn_q_norm.weight', L.qNorm, m.headDim);
-    f32(b + 'attn_k_norm.weight', L.kNorm, m.headDim);
-    q8(b + 'attn_output.weight', m.dim, m.qdim, L.o);
-    f32(b + 'ffn_norm.weight', L.ffnNorm, m.dim);
+    if (L.type === 1) {
+      const S = m.ssm;
+      q8(b + 'attn_qkv.weight', S.convDim, m.dim, L.inproj);
+      q8(b + 'attn_gate.weight', m.inner, m.dim, L.inproj);
+      q8(b + 'ssm_beta.weight', S.nV, m.dim, L.inproj);
+      q8(b + 'ssm_alpha.weight', S.nV, m.dim, L.inproj);
+      q8(b + 'ssm_out.weight', m.dim, m.inner, L.o);
+      f32(b + 'ssm_conv1d.weight', L.conv, 4 * S.convDim); // [convDim][4], transposed below
+      f32(b + 'ssm_a', L.a, S.nV);
+      f32(b + 'ssm_dt.bias', L.dtb, S.nV);
+      f32(b + 'ssm_norm.weight', L.ssmNorm, S.headV);
+    } else {
+      q8(b + 'attn_q.weight', m.nHeads * m.qstride, m.dim, L.qkv);
+      q8(b + 'attn_k.weight', m.kvdim, m.dim, L.qkv);
+      q8(b + 'attn_v.weight', m.kvdim, m.dim, L.qkv);
+      f32(b + 'attn_q_norm.weight', L.qNorm, m.headDim);
+      f32(b + 'attn_k_norm.weight', L.kNorm, m.headDim);
+      q8(b + 'attn_output.weight', m.dim, m.qdim, L.o);
+    }
+    f32(L.ffnNormName, L.ffnNorm, m.dim);
     q8(b + 'ffn_gate.weight', m.hidden, m.dim, L.gu);
     q8(b + 'ffn_up.weight', m.hidden, m.dim, L.gu);
     q8(b + 'ffn_down.weight', m.dim, m.hidden, L.down);
@@ -295,15 +339,22 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   if (failed) throw failed;  timings.tensorsMs = now() - tLoad;
   let t1 = now();
 
-  // RoPE table: row pos = [cos(pos*f_i) | sin(pos*f_i)], f_i = theta^(-2i/hd), NeoX pairs (i, i+hd/2)
-  const half = m.headDim / 2, rope = new Float32Array(mem(), p.rope, ctx * m.headDim);
-  const freq = Float64Array.from({ length: half }, (_, i) => Math.pow(cfg.ropeTheta, (-2 * i) / m.headDim));
+  // RoPE table: row pos = [cos(pos*f_i) | sin(pos*f_i)], f_i = theta^(-2i/rd), NeoX pairs (i, i+rd/2) of the
+  // first rd dims of a head (rd = head_dim unless partial; Qwen3.5 text: M-RoPE with t = h = w = pos)
+  const rd = m.ropeDims, half = rd / 2, rope = new Float32Array(mem(), p.rope, ctx * rd);
+  const freq = Float64Array.from({ length: half }, (_, i) => Math.pow(cfg.ropeTheta, (-2 * i) / rd));
   for (let pos = 0; pos < ctx; pos++) {
     for (let i = 0; i < half; i++) {
       const a = pos * freq[i];
-      rope[pos * m.headDim + i] = Math.cos(a);
-      rope[pos * m.headDim + half + i] = Math.sin(a);
+      rope[pos * rd + i] = Math.cos(a);
+      rope[pos * rd + half + i] = Math.sin(a);
     }
+  }
+  // Gated DeltaNet conv taps: GGUF [channel][4] -> [4][channel] (the kernel runs over channels)
+  for (const L of p.layers) {
+    if (L.type !== 1) continue;
+    const cd = m.ssm.convDim, w = new Float32Array(mem(), L.conv, 4 * cd), raw = w.slice();
+    for (let c = 0; c < cd; c++) for (let i = 0; i < 4; i++) w[i * cd + c] = raw[c * 4 + i];
   }
 
   timings.ropeMs = now() - t1;
@@ -318,6 +369,8 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   di[21] = p.tbase; di[22] = p.tstride; di[23] = p.layerRecs; df[24] = 1 / Math.sqrt(m.headDim);
   di.set([p.bx, p.bxq, p.bxs, p.bqkv, p.batt, p.bproj, p.bgu, tmax, p.t.xb, p.t.xq, p.t.xs, p.t.sc, p.btok], 25);
   di[40] = p.prof;
+  di.set([m.qstride, m.qkvRows, m.ropeDims], 52); // 208..
+  if (m.ssm) di.set([m.ssm.nK, m.ssm.nV, m.ssm.headK, m.ssm.headV, m.ssm.convDim, m.inprojRows], 55); // 220..
   // matrix records: one 16-byte {kind, q, s, end row} per segment, `slots` slots (see llm.wat)
   const rec = (M, slots = 1) => {
     if (M.segs.length > slots) throw new Error('too many segments');
@@ -325,12 +378,22 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   };
   di.set(rec(p.tok), 44); // 176: token_embd
   di.set(rec(p.out), 48); // 192: lm_head
-  const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 32);
-  p.layers.forEach((L, l) => lr.set([L.attnNorm, L.qNorm, L.kNorm, L.ffnNorm, ...rec(L.qkv, 3), ...rec(L.o), ...rec(L.gu, 2), ...rec(L.down)], l * 32));
+  const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 64);
+  p.layers.forEach((L, l) => {
+    const o = l * 64;
+    lr.set([L.attnNorm, L.qNorm ?? 0, L.kNorm ?? 0, L.ffnNorm], o);
+    if (L.qkv) lr.set(rec(L.qkv, 3), o + 4);
+    lr.set([...rec(L.o), ...rec(L.gu, 2), ...rec(L.down)], o + 16);
+    lr.set([L.type, L.kvl], o + 32);
+    if (L.type === 1) {
+      lr.set([L.conv, L.a, L.dtb, L.ssmNorm, L.convState, L.ssmState], o + 34);
+      lr.set(rec(L.inproj, 4), o + 40);
+    }
+  });
 
   const memoryBytes = mem().byteLength, weightBytes = p.weightsEnd - p.desc, kvBytes = 2 * p.kvBytes;
   return {
     cfg, plan: p, desc: p.desc, logits: p.logits, btok: p.btok, timings, bytesRead: loaded,
-    memoryBytes, weightBytes, kvBytes, scratchBytes: memoryBytes - weightBytes - kvBytes,
+    memoryBytes, weightBytes, kvBytes, stateBytes: p.stateBytes, scratchBytes: memoryBytes - weightBytes - kvBytes,
   };
 }

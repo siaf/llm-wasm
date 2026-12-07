@@ -1,6 +1,7 @@
 // Generate test/fixtures/tokenizer-cases.json using the Hugging Face Qwen3
 // tokenizer (transformers.js) as the reference oracle. Needs network once.
-// Usage: node scripts/tokenizer-oracle.mjs
+// Usage: node scripts/tokenizer-oracle.mjs            Qwen/Qwen3-0.6B   -> tokenizer-cases.json
+//        node scripts/tokenizer-oracle.mjs qwen35     Qwen/Qwen3.5-0.8B -> tokenizer-cases-qwen35.json (pre-tokenizer qwen35, its template)
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { AutoTokenizer } from '@huggingface/transformers';
 
@@ -46,7 +47,10 @@ const cases = [
   '',
 ];
 
-const tok = await AutoTokenizer.from_pretrained('Qwen/Qwen3-0.6B');
+const q35 = process.argv[2] === 'qwen35';
+const repo = q35 ? 'Qwen/Qwen3.5-0.8B' : 'Qwen/Qwen3-0.6B';
+if (q35) cases.push('Marks: \u0915\u093f\u0924\u093e\u092c \u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35 Vie\u0323\u0302t a\u0300 x\u0301y\u0308z', ' \u0301lone mark', '-\u0303- !\u20dd?');
+const tok = await AutoTokenizer.from_pretrained(repo);
 const encode = (text) => Array.from(tok.encode(text, { add_special_tokens: false }));
 
 const chats = [
@@ -69,10 +73,12 @@ const chats = [
     ],
     enable_thinking: true,
   },
+  ...(process.argv[2] === 'qwen35' ? [{ messages: [{ role: 'system', content: '  Be brief.  ' }, { role: 'user', content: ' Hi ' }, { role: 'assistant', content: 'Hello!' }, { role: 'user', content: 'Bye' }] },
+    { messages: [{ role: 'user', content: 'Q1' }, { role: 'assistant', content: 'A1' }, { role: 'user', content: 'Q2' }, { role: 'assistant', content: '<think>\nhmm\n</think>\n\nA2' }, { role: 'user', content: 'Q3' }] }] : []),
 ];
 
 const out = {
-  oracle: 'transformers.js AutoTokenizer Qwen/Qwen3-0.6B',
+  oracle: `transformers.js AutoTokenizer ${repo}`,
   cases: cases.map((text) => ({ text, ids: encode(text) })),
   chats: chats.map((c) => {
     const text = tok.apply_chat_template(c.messages, {
@@ -84,5 +90,5 @@ const out = {
   }),
 };
 mkdirSync('test/fixtures', { recursive: true });
-writeFileSync('test/fixtures/tokenizer-cases.json', JSON.stringify(out, null, 1) + '\n');
+writeFileSync(q35 ? 'test/fixtures/tokenizer-cases-qwen35.json' : 'test/fixtures/tokenizer-cases.json', JSON.stringify(out, null, 1) + '\n');
 console.log(`wrote ${out.cases.length} cases + ${out.chats.length} chats`);
