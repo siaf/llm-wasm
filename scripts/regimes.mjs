@@ -116,6 +116,8 @@ async function llmAsmSuite(asm) {
     const r = await wslShAsync(`cat '${asmbin}' > /dev/null; /root/llm.asm/build/asm-llm -m '${asmbin}' --tokens "$(cat '${winToWsl(idsFile)}')" -n ${gen} -t ${opts.threads} --temp 0 -c ${ctx} 2>&1 >/dev/null`);
     const p = parseLlmAsm('', r.stdout + r.stderr);
     if (p.prefillMs == null) return { error: (r.stdout + r.stderr).slice(-300).trim() };
+    // asm-llm silently keeps only the first MAX_PROMPT_TOKENS (8192) ids of --tokens
+    if (p.promptTokens !== ids.length) return { error: `prompt truncated to ${p.promptTokens} tokens (llm.asm MAX_PROMPT_TOKENS)` };
     return p;
   };
   try {

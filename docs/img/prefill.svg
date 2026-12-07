@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 460" width="860" height="460" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+<rect width="860" height="460" fill="#fff"/>
+<text x="70" y="28" font-size="18" font-weight="600" fill="#111">Prefill throughput, 128-token prompt (tokens/s, higher is better)</text>
+<text x="70" y="49" font-size="12" fill="#555">Qwen3-0.6B-Q8_0.gguf, 128-token raw prompt, 128 greedy tokens, 5 runs per config, 2026-12-07, AMD Ryzen AI 7 PRO 350 w/ Radeon 860M</text>
+<line x1="70" x2="840" y1="345" y2="345" stroke="#e5e7eb"/>
+<text x="62" y="349" font-size="11" text-anchor="end" fill="#555">0</text>
+<line x1="70" x2="840" y1="290" y2="290" stroke="#e5e7eb"/>
+<text x="62" y="294" font-size="11" text-anchor="end" fill="#555">200</text>
+<line x1="70" x2="840" y1="235" y2="235" stroke="#e5e7eb"/>
+<text x="62" y="239" font-size="11" text-anchor="end" fill="#555">400</text>
+<line x1="70" x2="840" y1="180" y2="180" stroke="#e5e7eb"/>
+<text x="62" y="184" font-size="11" text-anchor="end" fill="#555">600</text>
+<line x1="70" x2="840" y1="125" y2="125" stroke="#e5e7eb"/>
+<text x="62" y="129" font-size="11" text-anchor="end" fill="#555">800</text>
+<line x1="70" x2="840" y1="70" y2="70" stroke="#e5e7eb"/>
+<text x="62" y="74" font-size="11" text-anchor="end" fill="#555">1000</text>
+<text transform="translate(18 207.5) rotate(-90)" font-size="12" text-anchor="middle" fill="#333">prefill tok/s</text>
+<rect x="90.25" y="316.9231076014933" width="28.8" height="28.076892398506686" fill="#2563eb"><title>llm.wasm (Chromium) 1 thread: 102 (98–104)</title></rect>
+<line x1="104.65" x2="104.65" y1="316.4361065465728" y2="318.02640653496564" stroke="#111" stroke-width="1"/>
+<line x1="100.65" x2="108.65" y1="316.4361065465728" y2="316.4361065465728" stroke="#111"/>
+<line x1="100.65" x2="108.65" y1="318.02640653496564" y2="318.02640653496564" stroke="#111"/>
+<text x="104.65" y="312.4361065465728" font-size="9.5" text-anchor="middle" fill="#222">102</text>
+<rect x="121.05" y="327.5816817683156" width="28.8" height="17.418318231684395" fill="#f59e0b"><title>wllama 4.0 (Chromium) 1 thread: 63 (62–64)</title></rect>
+<line x1="135.45" x2="135.45" y1="327.4900797845484" y2="327.85986134991253" stroke="#111" stroke-width="1"/>
+<line x1="131.45" x2="139.45" y1="327.4900797845484" y2="327.4900797845484" stroke="#111"/>
+<line x1="131.45" x2="139.45" y1="327.85986134991253" y2="327.85986134991253" stroke="#111"/>
+<text x="135.45" y="323.4900797845484" font-size="9.5" text-anchor="middle" fill="#222">63</text>
+<rect x="151.85" y="301.831093725" width="28.8" height="43.16890627499998" fill="#16a34a"><title>llama.cpp native (Windows) 1 thread: 157 (155–157)</title></rect>
+<line x1="166.25" x2="166.25" y1="301.797571225" y2="302.251861875" stroke="#111" stroke-width="1"/>
+<line x1="162.25" x2="170.25" y1="301.797571225" y2="301.797571225" stroke="#111"/>
+<line x1="162.25" x2="170.25" y1="302.251861875" y2="302.251861875" stroke="#111"/>
+<text x="166.25" y="297.797571225" font-size="9.5" text-anchor="middle" fill="#222">157</text>
+<rect x="182.65" y="279.01072325747066" width="28.8" height="65.98927674252934" fill="#dc2626"><title>llm.asm (WSL2) 1 thread: 240 (228–251)</title></rect>
+<line x1="197.05" x2="197.05" y1="276.06419646704006" y2="282.3810328571683" stroke="#111" stroke-width="1"/>
+<line x1="193.05" x2="201.05" y1="276.06419646704006" y2="276.06419646704006" stroke="#111"/>
+<line x1="193.05" x2="201.05" y1="282.3810328571683" y2="282.3810328571683" stroke="#111"/>
+<text x="197.05" y="272.06419646704006" font-size="9.5" text-anchor="middle" fill="#222">240</text>
+<rect x="213.45" y="297.326938025" width="28.8" height="47.673061974999996" fill="#86efac"><title>llama.cpp native (WSL2) 1 thread: 173 (169–175)</title></rect>
+<line x1="227.85" x2="227.85" y1="296.968368825" y2="298.464633925" stroke="#111" stroke-width="1"/>
+<line x1="223.85" x2="231.85" y1="296.968368825" y2="296.968368825" stroke="#111"/>
+<line x1="223.85" x2="231.85" y1="298.464633925" y2="298.464633925" stroke="#111"/>
+<text x="227.85" y="292.968368825" font-size="9.5" text-anchor="middle" fill="#222">173</text>
+<text x="166.25" y="363" font-size="12.5" text-anchor="middle" fill="#111">1 thread</text>
+<rect x="282.75" y="258.16360765736306" width="28.8" height="86.83639234263694" fill="#2563eb"><title>llm.wasm (Chromium) 4 threads: 316 (271–331)</title></rect>
+<line x1="297.15" x2="297.15" y1="254.0944307425757" y2="270.557000708473" stroke="#111" stroke-width="1"/>
+<line x1="293.15" x2="301.15" y1="254.0944307425757" y2="254.0944307425757" stroke="#111"/>
+<line x1="293.15" x2="301.15" y1="270.557000708473" y2="270.557000708473" stroke="#111"/>
+<text x="297.15" y="250.0944307425757" font-size="9.5" text-anchor="middle" fill="#222">316</text>
+<rect x="313.55" y="294.4573122489917" width="28.8" height="50.542687751008316" fill="#f59e0b"><title>wllama 4.0 (Chromium) 4 threads: 184 (171–198)</title></rect>
+<line x1="327.95" x2="327.95" y1="290.4234796873013" y2="298.07861597913063" stroke="#111" stroke-width="1"/>
+<line x1="323.95" x2="331.95" y1="290.4234796873013" y2="290.4234796873013" stroke="#111"/>
+<line x1="323.95" x2="331.95" y1="298.07861597913063" y2="298.07861597913063" stroke="#111"/>
+<text x="327.95" y="286.4234796873013" font-size="9.5" text-anchor="middle" fill="#222">184</text>
+<rect x="344.35" y="196.40534060000002" width="28.8" height="148.59465939999998" fill="#16a34a"><title>llama.cpp native (Windows) 4 threads: 540 (365–559)</title></rect>
+<line x1="358.75" x2="358.75" y1="191.256415775" y2="244.562647325" stroke="#111" stroke-width="1"/>
+<line x1="354.75" x2="362.75" y1="191.256415775" y2="191.256415775" stroke="#111"/>
+<line x1="354.75" x2="362.75" y1="244.562647325" y2="244.562647325" stroke="#111"/>
+<text x="358.75" y="187.256415775" font-size="9.5" text-anchor="middle" fill="#222">540</text>
+<rect x="375.15" y="162.86194763530995" width="28.8" height="182.13805236469005" fill="#dc2626"><title>llm.asm (WSL2) 4 threads: 662 (566–679)</title></rect>
+<line x1="389.54999999999995" x2="389.54999999999995" y1="158.39129512802842" y2="189.24089561485022" stroke="#111" stroke-width="1"/>
+<line x1="385.54999999999995" x2="393.54999999999995" y1="158.39129512802842" y2="158.39129512802842" stroke="#111"/>
+<line x1="385.54999999999995" x2="393.54999999999995" y1="189.24089561485022" y2="189.24089561485022" stroke="#111"/>
+<text x="389.54999999999995" y="154.39129512802842" font-size="9.5" text-anchor="middle" fill="#222">662</text>
+<rect x="405.95" y="229.207428325" width="28.8" height="115.792571675" fill="#86efac"><title>llama.cpp native (WSL2) 4 threads: 421 (402–568)</title></rect>
+<line x1="420.34999999999997" x2="420.34999999999997" y1="188.788344125" y2="234.5861217" stroke="#111" stroke-width="1"/>
+<line x1="416.34999999999997" x2="424.34999999999997" y1="188.788344125" y2="188.788344125" stroke="#111"/>
+<line x1="416.34999999999997" x2="424.34999999999997" y1="234.5861217" y2="234.5861217" stroke="#111"/>
+<text x="420.34999999999997" y="184.788344125" font-size="9.5" text-anchor="middle" fill="#222">421</text>
+<text x="358.75" y="363" font-size="12.5" text-anchor="middle" fill="#111">4 threads</text>
+<rect x="475.25" y="240.93803583042916" width="28.8" height="104.06196416957084" fill="#2563eb"><title>llm.wasm (Chromium) 8 threads: 378 (346–410)</title></rect>
+<line x1="489.65" x2="489.65" y1="232.3329599103953" y2="249.83657303526024" stroke="#111" stroke-width="1"/>
+<line x1="485.65" x2="493.65" y1="232.3329599103953" y2="232.3329599103953" stroke="#111"/>
+<line x1="485.65" x2="493.65" y1="249.83657303526024" y2="249.83657303526024" stroke="#111"/>
+<text x="489.65" y="228.3329599103953" font-size="9.5" text-anchor="middle" fill="#222">378</text>
+<rect x="506.05" y="276.4628400085671" width="28.8" height="68.53715999143287" fill="#f59e0b"><title>wllama 4.0 (Chromium) 8 threads: 249 (219–272)</title></rect>
+<line x1="520.45" x2="520.45" y1="270.1732494366736" y2="284.8773634857465" stroke="#111" stroke-width="1"/>
+<line x1="516.45" x2="524.45" y1="270.1732494366736" y2="270.1732494366736" stroke="#111"/>
+<line x1="516.45" x2="524.45" y1="284.8773634857465" y2="284.8773634857465" stroke="#111"/>
+<text x="520.45" y="266.1732494366736" font-size="9.5" text-anchor="middle" fill="#222">249</text>
+<rect x="536.85" y="186.817865175" width="28.8" height="158.182134825" fill="#16a34a"><title>llama.cpp native (Windows) 8 threads: 575 (535–605)</title></rect>
+<line x1="551.25" x2="551.25" y1="178.71048485" y2="197.744762475" stroke="#111" stroke-width="1"/>
+<line x1="547.25" x2="555.25" y1="178.71048485" y2="178.71048485" stroke="#111"/>
+<line x1="547.25" x2="555.25" y1="197.744762475" y2="197.744762475" stroke="#111"/>
+<text x="551.25" y="174.71048485" font-size="9.5" text-anchor="middle" fill="#222">575</text>
+<rect x="567.65" y="130.2348993288591" width="28.8" height="214.7651006711409" fill="#dc2626"><title>llm.asm (WSL2) 8 threads: 781 (693–838)</title></rect>
+<line x1="582.05" x2="582.05" y1="114.58826994828829" y2="154.3587521663778" stroke="#111" stroke-width="1"/>
+<line x1="578.05" x2="586.05" y1="114.58826994828829" y2="114.58826994828829" stroke="#111"/>
+<line x1="578.05" x2="586.05" y1="154.3587521663778" y2="154.3587521663778" stroke="#111"/>
+<text x="582.05" y="110.58826994828829" font-size="9.5" text-anchor="middle" fill="#222">781</text>
+<rect x="598.45" y="180.735213875" width="28.8" height="164.264786125" fill="#86efac"><title>llama.cpp native (WSL2) 8 threads: 597 (558–605)</title></rect>
+<line x1="612.85" x2="612.85" y1="178.520279175" y2="191.568127175" stroke="#111" stroke-width="1"/>
+<line x1="608.85" x2="616.85" y1="178.520279175" y2="178.520279175" stroke="#111"/>
+<line x1="608.85" x2="616.85" y1="191.568127175" y2="191.568127175" stroke="#111"/>
+<text x="612.85" y="174.520279175" font-size="9.5" text-anchor="middle" fill="#222">597</text>
+<text x="551.25" y="363" font-size="12.5" text-anchor="middle" fill="#111">8 threads</text>
+<rect x="667.75" y="226.08911560030475" width="28.8" height="118.91088439969525" fill="#2563eb"><title>llm.wasm (Chromium) auto: 432 (315–452)</title></rect>
+<line x1="682.15" x2="682.15" y1="220.6798756798307" y2="258.43907537192166" stroke="#111" stroke-width="1"/>
+<line x1="678.15" x2="686.15" y1="220.6798756798307" y2="220.6798756798307" stroke="#111"/>
+<line x1="678.15" x2="686.15" y1="258.43907537192166" y2="258.43907537192166" stroke="#111"/>
+<text x="682.15" y="216.6798756798307" font-size="9.5" text-anchor="middle" fill="#222">432</text>
+<rect x="698.55" y="280.093073213907" width="28.8" height="64.90692678609298" fill="#f59e0b"><title>wllama 4.0 (Chromium) auto: 236 (202–247)</title></rect>
+<line x1="712.9499999999999" x2="712.9499999999999" y1="277.184450588088" y2="289.4935032168538" stroke="#111" stroke-width="1"/>
+<line x1="708.9499999999999" x2="716.9499999999999" y1="277.184450588088" y2="277.184450588088" stroke="#111"/>
+<line x1="708.9499999999999" x2="716.9499999999999" y1="289.4935032168538" y2="289.4935032168538" stroke="#111"/>
+<text x="712.9499999999999" y="273.184450588088" font-size="9.5" text-anchor="middle" fill="#222">236</text>
+<rect x="729.35" y="185.8299395" width="28.8" height="159.1700605" fill="#16a34a"><title>llama.cpp native (Windows) auto: 579 (563–585)</title></rect>
+<line x1="743.75" x2="743.75" y1="183.9916316" y2="190.254805825" stroke="#111" stroke-width="1"/>
+<line x1="739.75" x2="747.75" y1="183.9916316" y2="183.9916316" stroke="#111"/>
+<line x1="739.75" x2="747.75" y1="190.254805825" y2="190.254805825" stroke="#111"/>
+<text x="743.75" y="179.9916316" font-size="9.5" text-anchor="middle" fill="#222">579</text>
+<rect x="760.15" y="205.2564611536782" width="28.8" height="139.7435388463218" fill="#dc2626"><title>llm.asm (WSL2) auto: 508 (85–555)</title></rect>
+<line x1="774.55" x2="774.55" y1="192.3547267996531" y2="321.76245552188755" stroke="#111" stroke-width="1"/>
+<line x1="770.55" x2="778.55" y1="192.3547267996531" y2="192.3547267996531" stroke="#111"/>
+<line x1="770.55" x2="778.55" y1="321.76245552188755" y2="321.76245552188755" stroke="#111"/>
+<text x="774.55" y="188.3547267996531" font-size="9.5" text-anchor="middle" fill="#222">508</text>
+<rect x="790.95" y="182.75993355" width="28.8" height="162.24006645" fill="#86efac"><title>llama.cpp native (WSL2) auto: 590 (565–618)</title></rect>
+<line x1="805.35" x2="805.35" y1="175.120519075" y2="189.565600825" stroke="#111" stroke-width="1"/>
+<line x1="801.35" x2="809.35" y1="175.120519075" y2="175.120519075" stroke="#111"/>
+<line x1="801.35" x2="809.35" y1="189.565600825" y2="189.565600825" stroke="#111"/>
+<text x="805.35" y="171.120519075" font-size="9.5" text-anchor="middle" fill="#222">590</text>
+<text x="743.75" y="363" font-size="12.5" text-anchor="middle" fill="#111">auto</text>
+<line x1="70" x2="840" y1="345" y2="345" stroke="#333"/>
+<rect x="70" y="402" width="12" height="12" fill="#2563eb"/>
+<text x="87" y="412" font-size="12" fill="#222">llm.wasm (Chromium)</text>
+<rect x="229.39999999999998" y="402" width="12" height="12" fill="#f59e0b"/>
+<text x="246.39999999999998" y="412" font-size="12" fill="#222">wllama 4.0 (Chromium)</text>
+<rect x="402" y="402" width="12" height="12" fill="#16a34a"/>
+<text x="419" y="412" font-size="12" fill="#222">llama.cpp native (Windows)</text>
+<rect x="607.6" y="402" width="12" height="12" fill="#dc2626"/>
+<text x="624.6" y="412" font-size="12" fill="#222">llm.asm (WSL2)</text>
+<rect x="70" y="422" width="12" height="12" fill="#86efac"/>
+<text x="87" y="432" font-size="12" fill="#222">llama.cpp native (WSL2)</text>
+<text x="70" y="452" font-size="10.5" fill="#666">bars: median; whiskers: min–max over runs. Thread label: requested (auto = each engine's own default).</text>
+</svg>

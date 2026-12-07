@@ -9,6 +9,9 @@ WAT for Q8_0 LLM inference (Qwen3-0.6B) in the browser. No C, no Rust, no Emscri
 - Milestone 2: full Qwen3-0.6B Q8_0 inference: WAT forward pass (decode + batched prefill)
   running on all workers in lockstep over one shared memory, streaming model loader with OPFS
   cache, a generation engine (`src/js/engine.js`), a streaming chat UI, end-to-end benchmarks.
+- Milestone 3: honest comparison with wllama, native llama.cpp and llm.asm on the same GGUF
+  (decode, prefill, TTFT, load/lifecycle, memory, code size, long context, kernels) —
+  [docs/benchmark-report-v1.md](docs/benchmark-report-v1.md) — and a portable benchmark kit.
 
 Parked ideas for later (not implemented): [docs/future-ideas.md](docs/future-ideas.md).
 
@@ -274,6 +277,9 @@ npm run bench:node   # same bench in Node (worker_threads) -> results/bench-node
 npm run bench:e2e    # end-to-end generation bench (Chromium + Node) -> results/bench-e2e.json
 npm run bench:compare    # M3: llm.wasm vs wllama vs native llama.cpp (vs llm.asm) -> results/compare-<date>.json|md
 npm run bench:lifecycle  # M3: storage / load / OPFS / TTFT / memory / unload per model file -> results/lifecycle-<date>.json|md
+npm run bench:regimes    # M3: in-cache kernels, prefill sweep, decode at depth, batched decode -> results/regimes-<date>.json|md
+npm run report:charts    # docs/img/*.svg from the newest results JSON (docs/benchmark-report-v1.md)
+npm run pack:bench       # benchmark kit zip for other machines (see 'Benchmarking on other machines')
 npm run size         # wasm, minimal runtime JS and chat page sizes (raw / gzip / brotli) vs budgets
 npm run serve        # http://localhost:8080/web/bench.html, /web/bench-e2e.html, /web/smoke.html
 ```
@@ -425,148 +431,129 @@ shuffle on read): half the memory and attention bandwidth of f32 at the same tes
 
 ## Results (M3): comparison
 
-> **PRELIMINARY.** The numbers below are single runs from validating the harness on 2026-12-06
-> (the full interleaved medians were postponed by a reboot). They will be replaced by
-> `npm run bench:compare -- --runs 5` medians (min–max). Treat differences < 15% as noise.
+Full report with methodology, charts and analysis: **[docs/benchmark-report-v1.md](docs/benchmark-report-v1.md)**.
+Raw data: `results/compare-2026-12-07.json|md`, `results/lifecycle-2026-12-07.json|md`,
+`results/regimes-2026-12-07.json|md`.
 
-**Setup.** AMD Ryzen AI 7 PRO 350 laptop (4 Zen 5 + 4 Zen 5c, 16 threads, 2× DDR5-5600, 56 GB),
-Windows 11 Enterprise 10.0.26300, on AC. Same file for every engine: `Qwen3-0.6B-Q8_0.gguf`
-(639,446,688 B). Engines:
-- **llm.wasm** (this repo) in Chromium 159.0.8154.33 (Playwright, `channel: 'chromium'` = new headless).
-- **wllama 4.0.0** (`@wllama/wllama`, llama.cpp b12637-0b51bb2 compiled to wasm with SIMD + relaxed
-  SIMD; multi-thread build, `crossOriginIsolated`) in the same Chromium, served from `node_modules`
-  by the same COOP/COEP server; `n_gpu_layers: 0` (CPU only), `n_parallel: 1`, defaults otherwise
-  (f16 KV cache, n_batch 2048 / n_ubatch 512).
-- **llama.cpp native**, prebuilt CPU build b13041 (56354d960, Clang 22.1.8); it loads
-  `ggml-cpu-zen4.dll` (AVX-512, AVX512-VNNI, AVX512-BF16), OpenMP, model mmapped.
-- **llm.asm**: pending WSL2 (Linux x86-64 only); the adapter slot exists (`scripts/lib/engines/llmasm.mjs`).
+**Setup.** AMD Ryzen AI 7 PRO 350 laptop (4 Zen 5 + 4 Zen 5c, 16 threads, 2 × DDR5-5600 = 89.6 GB/s
+theoretical, 64 GB), Windows 11 Enterprise 10.0.26300, on AC; 2026-12-07. Same file for every engine:
+`Qwen3-0.6B-Q8_0.gguf` (llm.asm reads a bit-exact .asmbin conversion of it). Engines:
+- **llm.wasm** (this repo) and **wllama 4.0.0** (llama.cpp b12637 compiled to wasm, multi-thread build)
+  in Chromium 159.0.8154.33 (Playwright, new headless), one fresh browser per measurement;
+- **llama.cpp** b13041 native (Windows, Clang 22.1.8, `ggml-cpu-zen4.dll`: AVX-512 VNNI);
+- **llm.asm** 4329d9d (`FAST_Q8=1`, AVX2) and the same **llama.cpp** b13041 Linux release, both in
+  WSL2 (Ubuntu 26.04, Hyper-V VM) — the WSL2 llama.cpp shows the VM costs nothing measurable in decode.
 
-**Method** (`scripts/compare.mjs`, engine adapters in `scripts/lib/engines/`). Prompt:
-`bench/prompts/prompt-128.txt`, raw text (no chat template, no BOS — Qwen3 adds none), exactly 128
-tokens with our tokenizer and with `llama-tokenize`. 128 greedy tokens (temperature 0 / top-k 1),
-EOS ignored, ctx 4096, threads {1, 4, 8, auto}. Every browser run is a fresh Chromium that loads
-the model from a local `File` (`<input type=file>`; no network, no OPFS), generates 8 warm-up
-tokens, then one measured generation (wllama: `cache_prompt: false`; ours: `reset()`). Runs are
-interleaved (run r: each thread count, each engine, engine order rotated per run) and every
-measurement waits for system CPU < 10% first.
-- *decode tok/s*: browser engines: engine-reported (ours: 127 forward passes / time; wllama:
-  llama-server `predicted_per_second`), positions 128–255. Native: `llama-bench -n 128 -r 3`
-  (positions 0–127) and, in brackets, the `llama-completion` run (positions 128–255).
-- *prefill tok/s*: 128-token prompt. Native: `llama-bench -p 128 -r 3` [llama-completion].
-- *TTFT*: browser: wall time from calling `generate()` with the **untokenized** string (model
-  loaded, no cached prefix) until the first token reaches page JS = tokenization + prefill + first
-  sampling + worker messaging. Native: llama-completion's `prompt eval time` (tokenization, < 1 ms, excluded).
-- *load*: browser: `File` → ready (ours includes the ~0.5 s thread autotune when `threads: auto`);
-  native: llama-completion `load time` (mmap; the file is in the OS page cache).
-- *peak memory*: browser: exact `PeakWorkingSet64` of the renderer process (it holds the wasm
-  memory and the workers) — the Chromium total (browser + GPU + utility processes) adds ~150 MiB;
-  native: `PeakWorkingSet64` of llama-completion (mmapped weights count as resident) and peak
-  private bytes. Sampled by `scripts/lib/procmon.mjs` (PowerShell, 100–200 ms).
-- *greedy match*: llama-completion and wllama expose text only, so every engine's text is
-  re-tokenized with our tokenizer and the first 64 ids are compared (first divergence index).
+**Method** (`scripts/compare.mjs`, adapters in `scripts/lib/engines/`): `bench/prompts/prompt-128.txt`
+(exactly 128 tokens with every engine's tokenizer, raw text, no BOS), 128 greedy tokens, EOS ignored,
+ctx 4096; threads 1/4/8 and each engine's default ("auto"); 5 runs per config, interleaved (engine
+order rotated per run, system CPU < 10 % before each measurement); median (min–max). TTFT for the
+browser engines = `generate()` with the untokenized prompt → first token in page JS; for the native
+engines their prompt-eval time. llama.cpp throughput is `llama-bench -p 128 -n 128 -r 3`. Peak memory
+= the Chromium renderer process (browser), the process (native; mmapped weights count).
 
-Preliminary single runs (t = 4: harness smoke run with 32 generated tokens; t = 1: first configs of
-the interrupted full run, 128 tokens; native t = 8: adapter test):
+| engine | decode tok/s 1t / 4t / 8t / auto | prefill tok/s 1t / 4t / 8t / auto | TTFT ms 4t | load ms | peak MiB |
+|---|---|---|---:|---:|---:|
+| llm.wasm | 49.3 / **57.5** / 55.6 / 59.0 | 102 / 316 / 378 / **432** | 406 | 1400 (fixed threads), 2990 (auto) | 1505–1558 |
+| wllama 4.0.0 | 29.8 / 47.7 / 46.2 / 46.6 | 63 / 184 / 249 / 236 | 719 | 1960–2150 | 1348–1488 |
+| llama.cpp (Windows) | 54.6 / 63.9 / 58.4 / 60.7 | 157 / 540 / 575 / 579 | 223 | 290 | 1142 (887 private) |
+| llama.cpp (WSL2) | 55.5 / 63.9 / 57.6 / 58.7 | 173 / 421 / 597 / 590 | – | – | – |
+| llm.asm (WSL2) | 61.9 / **65.1** / 59.5 / 42.7 | 240 / 662 / **781** / 508 | 193 | 13 | 664 |
 
-| engine | threads | decode tok/s | prefill tok/s | TTFT ms | load ms | peak RSS MiB | peak private MiB |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| llm.wasm | 1 | 53 | 104 | 1236 | 1353 | 1508 | |
-| wllama 4.0.0 | 1 | 31 | 64 | 2043 | 1932 | 1347 | |
-| llm.wasm | 4 | 67 | 343 | 373 | 1386 | 1511 | 1875 |
-| wllama 4.0.0 | 4 | 55 | 219 | 605 | 1952 | 1379 | 2495 |
-| llama.cpp b13041 native | 4 | 77 [74] | 590 [412] | 310 | 291 | 1142 | 887 |
-| llama.cpp b13041 native | 8 | 68 [75] | 620 [565] | 226 | 311 | 1143 | 888 |
-| llm.asm | – | pending WSL2 | | | | | |
+llm.asm's "auto" is its default of 15 threads, which is unstable under WSL2 (decode 20–47 tok/s).
 
-Greedy outputs: llm.wasm, wllama and llama.cpp produce the same text for every token compared so far
-(32): `" the evolution of computing has led to the development of the Internet and the Internet of
-Things (IoT).\nAnswer:\n\nThe evolution of computing has led to the development"`. Different int8
-activation quantization means near-tie divergences later in the sequence are expected; the full run
-reports the first divergence index for 64 tokens.
+Ranges (min–max over the 5 runs) are in the report; typical spread ±5 %, llm.asm at 8/auto threads
+much wider. **Greedy output: identical for all five engines over the 64 compared tokens** (exact ids
+for llm.wasm vs llm.asm, re-tokenized text for wllama / llama.cpp), and stable across runs and
+thread counts.
 
-**Interpretation (preliminary, to be confirmed by the medians):**
-- *Decode is bandwidth-bound for everyone.* 670 MB of weights per token: llm.wasm ~67–74 tok/s is
-  ~0.9× native llama.cpp (77) at 4 threads — the gap is roughly the wasm read ceiling (~60 GB/s,
-  see M1) vs native code. wllama is ~0.7–0.8× of us at 4 threads and ~0.6× single-threaded.
-- *Prefill is compute-bound and native wins clearly* (~1.7× at 4 threads): llama.cpp uses 512-bit
-  AVX-512 VNNI (`vpdpbusd` on 64 int8 lanes), wasm is limited to 128-bit SIMD (relaxed dot ≈
-  `vpdpbusd` on 16 lanes, plus the sign trick). Our tiled matmul still beats wllama's wasm build ~1.6×.
-- *TTFT* follows prefill: 373 ms (ours) vs 605 ms (wllama) vs 310 ms (native) for 128 tokens at 4 threads.
-- *Load*: native mmaps (0.3 s); browser engines must copy the weights into wasm memory (ours also
-  repacks to Q8_0x4 and autotunes threads).
-- *Memory*: our renderer peaks higher than wllama's during load (see Model lifecycle) while its
-  private commit is lower (hypothesis: wllama reserves a larger wasm heap up front).
+**Interpretation.**
+- *Decode is DRAM-bound for everyone*: ~670 MB of weights per token; the native engines peak at
+  64–65 tok/s (≈ 43 GB/s), llm.wasm at 57.5–59 (0.88–0.90×), wllama at 47.7. More than 4 threads does
+  not help any engine (SMT siblings and Zen 5c cores only add contention).
+- *Prefill is compute-bound and follows SIMD width*: per core llm.asm (256-bit AVX2) ~106 GMAC/s,
+  llama.cpp ~69, llm.wasm ~45 (128-bit wasm SIMD + the x86 sign trick), wllama ~28. llm.wasm is 1.5×
+  wllama and 0.48–0.66× native at 8 threads.
+- *TTFT* follows prefill (128 tokens: llm.wasm 296–406 ms, wllama 538–719, native 164–223).
+- *Load*: native engines mmap (llama.cpp 0.3 s, llm.asm ~10 ms + lazy paging); llm.wasm spends 1.1 s
+  streaming + repacking and, with `threads: 'auto'`, 0.5–1.2 s on autotune every load (see lifecycle).
+
+### Regimes that are not bandwidth-bound
+
+`npm run bench:regimes -- --runs 3` (8 threads everywhere, same token ids; details and the kernel
+micro-benchmarks in the report):
+
+| engine | prefill tok/s at 32 / 128 / 512 / 2048 tokens | decode tok/s at depth 2K / 8K / 16K |
+|---|---|---|
+| llm.wasm | 324 / 329 / 285 / 186 | 40.8 / **22.2** / **12.7** |
+| wllama | 187 / 201 / 187 / 136 | 18.4 / 6.0 / 3.1 |
+| llama.cpp (Windows) | 543 / 600 / 516 / 423 | **42.7** / 18.9 / 8.4 |
+| llama.cpp (WSL2) | 535 / 578 / 543 / 417 | 37.4 / 16.7 / 6.0 |
+| llm.asm (WSL2) | **869** / **771** / **609** / 349 | 38.5 / 16.9 / n/a (max 8192 prompt tokens) |
+
+- *In-cache kernels* (weights in L1–L3, compute-bound): llm.wasm int8 GEMM 47 GMAC/s on one core,
+  167–178 GMAC/s on 8 threads; llama.cpp's AVX-512 GEMM (`test-backend-ops`, n = 512) 294 GMAC/s.
+- *Long context*: from 8K tokens on, llm.wasm decodes fastest (fused GQA-pair attention over a bf16
+  KV cache); its batched prefill attention (no query tiling) falls off faster with prompt length.
+- *Batched decode* (llama.cpp only; the others decode one sequence): 58.5 tok/s for 1 sequence →
+  260 tok/s aggregate for 16 — sharing each weight read across sequences turns decode compute-bound.
 
 ### Size (vs llm.asm)
 
 llm.asm is the size baseline as well as the speed baseline. `npm run size` (`scripts/size.mjs`,
-budgets in `scripts/size-budget.json`, enforced by `test/size.test.js`; KB = 1024 B; numbers as of
-2026-12-06, they move a little with every change — run the script):
+budgets in `scripts/size-budget.json`, enforced by `test/size.test.js`; KB = 1024 B; commit 39d4a26):
 
 | artifact | raw | gzip | brotli | contents |
 |---|---:|---:|---:|---|
 | (a) wasm `dist/llm.wasm` (relaxed SIMD + threads) | 11.2 KB | 4.3 KB | 3.8 KB | all kernels + the whole forward pass (decode + batched prefill), repack, barriers |
-| (b) runtime JS (esbuild, minified) | 38.2 KB | 15.5 KB | 14.1 KB | engine, GGUF parser, BPE tokenizer, chat template, sampler, loader, worker pool + worker |
-| (a) + (b): CLI-equivalent inference | 49.4 KB | 19.7 KB | 17.9 KB | everything needed to load a GGUF and generate |
-| (c) full chat demo page | 157.8 KB | 59.0 KB | 52.6 KB | + UI, markdown, model picker, OPFS cache |
+| (b) runtime JS (esbuild, minified) | 38.4 KB | 15.6 KB | 14.2 KB | engine, GGUF parser, BPE tokenizer, chat template, sampler, loader, worker pool + worker |
+| (a) + (b): everything to load a GGUF and generate | **49.6 KB** | 19.8 KB | **18.0 KB** | |
+| (c) full chat demo page | 219.7 KB | 83.8 KB | 74.9 KB | + UI, markdown, model picker, OPFS cache, tools / MCP |
 | wasm variants | | | | `llm-scalar-st` 5.8 KB, `llm-simd` 10.1 KB, `llm-st` 11.0 KB raw |
-| **llm.asm** | ~14.7 KB | | | reported upstream; **to be measured under WSL2**: binary size and what it includes (tokenizer? sampling? chat loop?) |
+| **llm.asm** `build/asm-llm` (4329d9d, `FAST_Q8=1`, measured) | **45.9 KB** (47,048 B) | 22.0 KB | | static ELF, no libc: forward pass + kernels, BPE tokenizer (+ regex pre-tokenizer), Qwen3 chat template, greedy + top-p sampling, clone/futex thread pool, chat loop. (The "~14.7 KB" quoted in articles is an older build; its README says 33,248 B.) |
 | wllama 4.0.0 | 10,701 KB | 3,115 KB | | `wllama.wasm` (worker JS embedded) + `index.min.js` |
 | llama.cpp b13041 (CPU, Windows) | 16,478 KB | 6,021 KB | | `llama-completion` + the DLLs it loads incl. `ggml-cpu-zen4.dll`; the whole prebuilt folder is 64.2 MiB |
 
 ## Model lifecycle
 
-> **PRELIMINARY.** Single runs at ctx 512 from validating `scripts/lifecycle.mjs` on 2026-12-06,
-> to be replaced by `npm run bench:lifecycle -- --runs 3` medians at ctx 4096 and 512.
+For the router use case (a tiny always-on model that loads a bigger one on demand): what each model
+costs on disk, in OPFS, in RAM, and how long it takes to become usable.
+`npm run bench:lifecycle -- --models a.gguf,b.gguf --ctx 4096,512 --runs 3` measures per model file ×
+ctx × engine (threads `auto`): storage (OPFS bytes, `navigator.storage.estimate()` delta, profile
+folder bytes); load from a local `File` (fresh browser, network excluded) with llm.wasm's per-phase
+breakdown; first visit through the URL loader (localhost download → OPFS → ready); load from OPFS
+after a browser restart (persistent profile); TTFT right after load
+(`"Question: What is the capital of France?\nAnswer:"`); memory (renderer peak, steady RSS after load
++ first generation + GC, JS heap, wasm memory split); unload (`dispose()` / `exit()`) + GC → RSS,
+then reload from OPFS in the same page. Native engines: one process with a 1-token generation.
+A cold OS cache is **not** measured: evicting the Windows standby list needs admin rights, so every
+load here hits the page cache. Results (`results/lifecycle-2026-12-07.json`, 3 runs, Qwen3-0.6B):
 
-For the router use case (a tiny always-on model that loads a bigger one on demand):
-what each model costs on disk, in OPFS, in RAM, and how long it takes to become usable.
-`npm run bench:lifecycle -- --models a.gguf,b.gguf --ctx 4096,512 --runs 3` measures, per model
-file × ctx × engine (threads `auto` everywhere):
-- **storage**: file size; OPFS bytes after caching (`navigator.storage.estimate()` delta, sum of
-  the OPFS files, bytes in the profile's `File System` folder);
-- **load from File** (first visit, network excluded): fresh browser, `<input type=file>` → ready,
-  with our per-phase breakdown (`engine.info.timings`);
-- **first visit through the URL loader**: download from the localhost server into OPFS + load;
-- **load from OPFS after a browser restart** (Playwright persistent profile: populate, close, relaunch);
-- **TTFT right after load**: raw prompt `"Question: What is the capital of France?\nAnswer:"`;
-- **memory**: renderer peak (exact) and steady RSS / private bytes after load + first generation +
-  GC, JS heap, `measureUserAgentSpecificMemory`, our wasm memory split (weights / KV / scratch);
-- **unload → reload**: `dispose()` (wllama: `exit()`) + GC → RSS, then load again from OPFS in the same page.
-- *Cold OS cache is not measured*: evicting the file from the Windows standby list needs admin
-  rights (SeProfileSingleProcessPrivilege), which this machine's account does not have; every load
-  here hits the OS page cache, so disk read speed is not part of these numbers.
+| engine | ctx | OPFS | load from File | first visit | from OPFS after restart | reload same page | TTFT | peak RSS | steady RSS | after unload |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| llm.wasm | 4096 | 610 MiB | 2603 ms | 4552 ms | 2257 ms | 2643 ms | 35 ms | 1528 MiB | 1026 MiB | 261 MiB |
+| llm.wasm | 512 | 610 MiB | 2651 ms | 4359 ms | 2204 ms | 2739 ms | 39 ms | 1526 MiB | 1027 MiB | 264 MiB |
+| wllama | 4096 | 610 MiB | 1953 ms | 3565 ms | 894 ms | 676 ms | 99 ms | 1459 MiB | 1368 MiB | 1363 MiB |
+| wllama | 512 | 610 MiB | 2197 ms | 3421 ms | 777 ms | 578 ms | 104 ms | 1107 MiB | 978 MiB | 975 MiB |
+| llama.cpp (mmap) | 4096 / 512 | (file) | 284 / 247 ms | | | | 29 ms | 1135 / 743 MiB (888 / 490 private) | | process exits |
+| llm.asm (mmap, WSL2) | 4096 / 512 | (file) | 9 / 10 ms | | | | 31 / 27 ms | 609 MiB | | process exits |
 
-Preliminary (1 run each, ctx 512, threads auto):
+llm.wasm wasm memory: 1101 MiB = 640 weights + 448 KV + 13 scratch at ctx 4096; 739 = 640 + 56 + 43 at
+ctx 512. Load from File, ctx 4096: header + tokenizer 254 ms, compile 25, workers 42, tensors 1130
+(read 1013 / repack 84, overlapped), **autotune 1182**; from OPFS: tensors 1283, autotune 566.
+Earlier single runs (ctx 512) for **Qwen3-1.7B** (1749 MiB): llm.wasm File 4108 ms / OPFS 5580 ms
+(autotune 2.2 s) / peak 2982 MiB / after unload 268 MiB; wllama 3456 / 1296 ms / 2250 MiB / 2112 MiB
+after exit; llama.cpp 441 ms / 1883 MiB.
 
-| model (file) | engine | OPFS | load from File | first visit (localhost → OPFS → ready) | OPFS after restart | reload same page | TTFT | peak RSS | steady RSS | RSS after unload |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0.6B (610 MiB) | llm.wasm | 610 MiB | 2038 ms | 4497 ms | 2161 ms | 2835 ms | 30 ms | 1523 MiB | 1023 MiB | 259 MiB |
-| 0.6B | wllama | 610 MiB | 1889 ms | 3627 ms | 798 ms | 616 ms | 90 ms | 1129 MiB | 977 MiB | 975 MiB |
-| 0.6B | llama.cpp native | (file) | 272 ms | | | | 29 ms | 743 MiB (490 private) | | process exits |
-| 1.7B (1749 MiB) | llm.wasm | 1749 MiB | 4108 ms | 11742 ms | 5580 ms | 4591 ms | 79 ms | 2982 MiB | 2239 MiB | 268 MiB |
-| 1.7B | wllama | 1749 MiB | 3456 ms | 9065 ms | 1296 ms | 1086 ms | 190 ms | 2250 MiB | 2114 MiB | 2112 MiB |
-| 1.7B | llama.cpp native | (file) | 441 ms | | | | 88 ms | 1883 MiB (502 private) | | process exits |
-
-Our wasm memory at ctx 512: 0.6B 739 MiB = 640 weights + 56 KV + 43 scratch; 1.7B 1950 MiB =
-1846 + 56 + 48 (at ctx 4096 the KV cache is 448 MiB for both). Page baseline (empty harness page) ≈ 180 MiB.
-llm.wasm load from File, 0.6B: header + tokenizer 240 ms, compile 7, memory 19, workers 38,
-tensors 1151 (read 1037 / repack 86, overlapped), **autotune 578**, total 2038 ms; 1.7B: tensors
-2471 ms, autotune 1293 ms.
-
-Observations (preliminary):
-- *Storage*: OPFS holds exactly the file size (no repacked copy); both browser engines store the
-  .gguf once per origin.
-- *Load*: our OPFS load is ~2.7× (0.6B) to 4× (1.7B) slower than wllama's. Two known causes:
-  the thread autotune (0.6–2.2 s; it re-measures on every load) and the Blob-slice reads of the
-  OPFS chunk files (wllama reads OPFS with a sync access handle straight into wasm memory).
-  Skipping/caching the autotune result is the cheap fix.
-- *Unload*: our `dispose()` returns the memory (renderer back to ~260 MiB); wllama's `exit()` keeps
-  the whole model resident (975 / 2112 MiB after exit + GC) — relevant for on-demand loading.
-- *Peak vs steady*: our renderer peaks ~500–750 MiB above steady while loading (probably the
-  File/Blob read path: 16 MB chunk ArrayBuffers that GC frees late; to be profiled); wllama's peak is close to its steady state.
-- *Native* mmaps the file: load is 0.3–0.4 s and the weights are shared page-cache memory (private
-  bytes ≈ KV + compute buffers only).
+Observations:
+- *Storage*: OPFS holds exactly the .gguf (no repacked copy) for both browser engines.
+- *Load*: wllama is 2.5× faster from OPFS (sync access handle straight into wasm memory; no
+  autotune). llm.wasm's autotune (0.5–2.2 s per load) and Blob-slice reads are the fix targets.
+- *Unload*: llm.wasm's `dispose()` returns the memory (renderer back to ~260 MiB); wllama's `exit()`
+  keeps the model resident (975 / 1363 MiB) — relevant for on-demand loading.
+- *Peak vs steady*: llm.wasm peaks ~500 MiB above steady during load (transient in the streamed read
+  path, not yet profiled); ctx drives the KV cache (56 MiB at 512 vs 448 MiB at 4096).
+- *Native* engines mmap the file: weights are shared page-cache memory, load is 0.01–0.3 s.
 
 ## Results (M2, end to end)
 
@@ -681,10 +668,14 @@ web/index.html, app.js, markdown.js, style.css   streaming chat UI (?mock=1 uses
 web/smoke.html       minimal browser check (fetchModel + OPFS + greedy answer);  web/bench*.html  bench pages
 scripts/bench.mjs, bench-node.mjs, bench-e2e.mjs   Playwright / Node drivers;  scripts/pack.mjs  portable zip
 scripts/compare.mjs, lifecycle.mjs   M3 engine comparison / model lifecycle drivers (bench/STATUS.md: run status)
-scripts/lib/engines/*.mjs   engine adapters: browser.mjs (llm.wasm, wllama), llamacpp.mjs (native), llmasm.mjs (pending WSL2)
+scripts/regimes.mjs, report-charts.mjs   M3 regime benchmarks; SVG charts for docs/benchmark-report-v1.md
+scripts/lib/engines/*.mjs   engine adapters: browser.mjs (llm.wasm, wllama), llamacpp.mjs (native), llmasm.mjs (llm.asm + llama.cpp in WSL2)
+scripts/gguf-to-asmbin.py   GGUF Q8_0 -> llm.asm .asmbin v2, bit-exact weights (runs in WSL2, imports llm.asm's exporter)
+web/bench-kit.html, bench-kit.js, scripts/native-bench.mjs, kit-report.mjs, lib/machine.mjs   portable benchmark kit (npm run pack:bench)
 scripts/lib/procmon.mjs, common.mjs   process-tree memory sampler (Windows PowerShell / Linux /proc), shared helpers
 web/compare-llmwasm.html, compare-wllama.html, compare-common.js   identical page API for the browser engines
-bench/prompts/       fixed prompts (prompt-128.txt: exactly 128 Qwen3 tokens; prompt-short.txt: TTFT after load)
+bench/prompts/       fixed prompts (prompt-128.txt: exactly 128 Qwen3 tokens; prompt-short.txt: TTFT after load; *.ids: token ids; long.ids: 16.9K ids for the regimes)
+docs/benchmark-report-v1.md, docs/img/   M3 benchmark report + charts
 test/forward.test.js   WAT vs reference logits, thread/batch bit-identity, engine (chat, multi-turn, ctx, abort, seeds), -st / scalar builds
 test/smoke-browser.test.js   web/smoke.html in Chromium: download -> OPFS -> answer, reload from OPFS
 test/model-cache.test.js, ui.test.js, ui-markdown.test.js   OPFS resume/verify; chat UI flows (mock engine) + markdown safety

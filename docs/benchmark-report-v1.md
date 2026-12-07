@@ -15,15 +15,17 @@ scripts named in each section. Every number in this report comes from those file
 - **Prefill is compute-bound, and there the SIMD width decides.** At 8 threads (128-token prompt):
   llm.asm 781 tok/s (AVX2, 256-bit), llama.cpp 575 (AVX-512 VNNI build), llm.wasm 378 (128-bit wasm
   SIMD), wllama 249. llm.wasm is 1.5× wllama and 0.48–0.66× the native engines; single-threaded,
-  its int8 GEMM runs at ~44 GMAC/s vs ~106 GMAC/s for llm.asm's AVX2 code.
+  its int8 GEMM runs at ~45–47 GMAC/s vs ~106 GMAC/s for llm.asm's AVX2 code.
+- **Long context is where llm.wasm leads.** Decoding at 8K / 16K tokens of context (attention- and
+  KV-bound), llm.wasm runs 22.2 / 12.7 tok/s vs 18.9 / 8.4 for native llama.cpp, 16.9 / n/a for
+  llm.asm and 6.0 / 3.1 for wllama. All five engines produce the same greedy text for the 64
+  compared tokens of the benchmark prompt.
 - **The code is as small as the assembly baseline.** llm.wasm's wasm module is 11.2 KB and the
   complete inference runtime (wasm + minified JS: GGUF parser, BPE tokenizer, chat template,
-  sampler, loader, thread pool) is 49.4 KB raw / 17.9 KB brotli, vs 47.0 KB for the measured
-  llm.asm binary (46 KB raw / 22 KB gzip) and 10.7 MB for wllama, 16.5 MB for llama.cpp's CLI + DLLs.
-- **All five engines produce the same greedy text** for the 64 compared tokens of the benchmark
-  prompt (same GGUF weights; llm.asm via a bit-exact GGUF → .asmbin conversion). The largest
-  practical gaps for llm.wasm are model load time (2.2–2.6 s vs wllama's 0.6–0.9 s from OPFS,
-  mostly a per-load thread autotune), prefill (SIMD width), and long-context decode.
+  sampler, loader, thread pool) is 49.6 KB raw / 19.8 KB gzip / 18.0 KB brotli, vs 45.9 KB raw /
+  22.0 KB gzip for the measured llm.asm binary, 10.5 MiB for wllama and 16.1 MiB for llama.cpp's
+  CLI + DLLs. The largest practical gaps for llm.wasm are model load time (2.2–2.6 s vs wllama's
+  0.6–0.9 s from OPFS, half of it a per-load thread autotune) and prefill (SIMD width).
 
 ## 2. Test setup
 
@@ -40,7 +42,7 @@ scripts named in each section. Every number in this report comes from those file
 | llama.cpp (Windows) | prebuilt release b13041 (commit 56354d960), Clang 22.1.8; selected backend `ggml-cpu-zen4.dll` (AVX-512, AVX512_VNNI, AVX512_BF16, OpenMP, REPACK); f16 KV cache |
 | llama.cpp (WSL2) | prebuilt Linux release b13041 (same commit), GCC 11.4.0, backend `libggml-cpu-zen4.so` — used as the reference for the VM overhead of llm.asm |
 | llm.asm | github.com/alesha-pro/llm.asm commit 4329d9d (2026-12-06), `make inference FAST_Q8=1` (AVX2 + FMA + F16C, INT8 × INT8 activations), NASM 3.01, GNU ld 2.46; `build/asm-llm` = 47,048 B stripped static ELF |
-| Model | `Qwen3-0.6B-Q8_0.gguf`, 639,446,688 B, SHA-256 `SHA256_GGUF` (Qwen/Qwen3-0.6B-GGUF on Hugging Face) |
+| Model | `Qwen3-0.6B-Q8_0.gguf`, 639,446,688 B, SHA-256 `9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031` (Qwen/Qwen3-0.6B-GGUF on Hugging Face) |
 | llm.asm model | `Qwen3-0.6B-Q8_0.asmbin` (.asmbin v2, fp16 block scales), 643,469,504 B, SHA-256 `6b81346b82853014e449d5947fab92eec3d526b3176708b4ed4954aab3f7bf41`, made from the GGUF by `scripts/gguf-to-asmbin.py`: the int8 weights and fp16 scales are copied bit for bit (0 values needed the -128 → -127 clamp), the tokenizer blob is byte-identical to the one llm.asm's own exporter builds from Hugging Face `tokenizer.json`, and the file size equals the upstream exporter's. Stored on the WSL2 ext4 disk |
 | Prompt | `bench/prompts/prompt-128.txt`: 608 bytes of English, exactly 128 tokens with our tokenizer, `llama-tokenize`, and llm.asm's `--raw` tokenizer (ids identical); raw text, no chat template, no BOS |
 | Generation | 128 tokens, greedy (temperature 0 / top-k 1), EOS ignored (llm.asm has no ignore-EOS flag; it did not emit EOS in 128 tokens) |
@@ -193,16 +195,17 @@ file, so "load" is ~0.3 s (llama.cpp, which repacks weights) or ~10 ms (llm.asm,
 
 ### 4.3 Code size
 
-`npm run size` (llm.wasm) and the harness's size report (others). KB = 1024 bytes.
+`npm run size` (llm.wasm; `results/size-2026-12-07.json`, measured at commit 39d4a26) and the
+harness's size report (others). KB = 1024 bytes.
 
 ![code size](img/code-size.svg)
 
 | artifact | raw | gzip -9 | brotli | contents |
 |---|---:|---:|---:|---|
 | llm.wasm: `dist/llm.wasm` | 11.2 KB | 4.3 KB | 3.8 KB | all kernels + the whole forward pass (decode + batched prefill), repack, barriers |
-| llm.wasm: runtime JS (esbuild, minified) | 38.2 KB | 15.5 KB | 14.1 KB | engine, GGUF parser, BPE tokenizer, chat template, sampler, streaming loader, worker pool + worker |
-| **llm.wasm: wasm + runtime JS** | **49.4 KB** | **19.7 KB** | **17.9 KB** | everything needed to load a GGUF and generate (the browser provides the JIT, threads, OPFS) |
-| llm.wasm: full chat page | 157.8 KB | 59.0 KB | 52.6 KB | + UI, markdown, model picker, OPFS cache |
+| llm.wasm: runtime JS (esbuild, minified) | 38.4 KB | 15.6 KB | 14.2 KB | engine, GGUF parser, BPE tokenizer, chat template, sampler, streaming loader, worker pool + worker |
+| **llm.wasm: wasm + runtime JS** | **49.6 KB** | **19.8 KB** | **18.0 KB** | everything needed to load a GGUF and generate (the browser provides the JIT, threads, OPFS) |
+| llm.wasm: full chat page | 219.7 KB | 83.8 KB | 74.9 KB | + UI, markdown, model picker, OPFS cache, tool calling / MCP (M3.5) |
 | **llm.asm: `build/asm-llm`** | **45.9 KB (47,048 B)** | 22.0 KB | – | static ELF, no libc: forward pass + int8 kernels, BPE tokenizer, Qwen3 chat template, greedy + temperature/top-p sampling, clone/futex thread pool, interactive chat loop (`.text` 35,453 B, `.rodata` 10,981 B, `.bss` 699,720 B not stored) |
 | wllama 4.0.0 | 10,701 KB | 3,115 KB | – | `wllama.wasm` (worker JS embedded) + `index.min.js` |
 | llama.cpp b13041 (Windows) | 16,478 KB | 6,021 KB | – | `llama-completion` + the DLLs it loads incl. `ggml-cpu-zen4.dll` (the full prebuilt folder is 64.2 MiB) |
@@ -210,16 +213,101 @@ file, so "load" is ~0.3 s (llama.cpp, which repacks weights) or ~10 ms (llm.asm,
 The "~14.7 KB" figure that circulates for llm.asm is not reproduced at commit 4329d9d: its README
 quotes 33,248 B for `FAST_Q8=1`, and the binary measured here is 47,048 B (newer features, e.g. the
 regex pre-tokenizer). The functional scope of llm.asm's binary and of llm.wasm's wasm + runtime JS is
-similar (both include tokenizer, chat template and sampling), and their sizes are within ~8 %.
+similar (both include tokenizer, chat template and sampling): llm.wasm is 8 % larger raw and 10 %
+smaller gzipped. Neither number includes what each relies on (the browser's wasm JIT and workers;
+the Linux kernel).
 
 ### 4.4 Regimes that are not bandwidth-bound
 
-REGIMES_SECTION
+`npm run bench:regimes -- --runs 3` → `results/regimes-2026-12-07.json|md`; llm.asm's depth numbers come
+from `results/regimes-llmasm-ctx32k-2026-12-07.json` (see below). Fixed 8 threads for every engine (no
+autotune), the same token ids for every engine (`bench/prompts/long.ids`: the README tokenized and
+repeated), raw ids, greedy. Each browser run loads the model once (ctx 16 672) and runs all tests;
+native engines use `llama-bench` (`-p 32,128,512,2048 -n 0`, and `-p 0 -n 32 -d 2048,8192,16384`)
+and `asm-llm --tokens`.
+
+**(a) In-cache kernels** — raw int8 multiply-add throughput with the weights in L1–L3, i.e. the
+compute ceiling of the kernel, not of DRAM. llm.wasm: `matmul_mt` (the prefill GEMM: L1-sized
+weight tiles × 128 tokens) and `bench_matvec` with a single matrix copy (GEMV, weights stay in
+L2/L3), in Chromium. llama.cpp: `test-backend-ops perf -o MUL_MAT` for q8_0 × f32, built from the
+same commit with `GGML_NATIVE=ON` (GCC, WSL2; the tool is not in the release archives; it uses its
+own thread count and fixed shapes m = 4096, k = 14336). wllama and llm.asm have no kernel-level
+entry point: not measured (their per-core prefill rates in §5 are the closest proxy).
+
+| kernel | 1 thread | 4 threads | 8 threads |
+|---|---:|---:|---:|
+| llm.wasm GEMM, gate 3072×1024, 128 tokens | 47 (47–48) | 144 (141–146) | 178 (162–186) |
+| llm.wasm GEMM, down 1024×3072, 128 tokens | 32 (30–44) | 111 (93–119) | 167 (166–170) |
+| llm.wasm GEMV in cache, gate 3072×1024 | 47 (46–48) | 126 (107–132) | 118 (110–121) |
+| llm.wasm GEMV in cache, down 1024×3072 | 35 (28–46) | 70 (69–89) | 111 (110–118) |
+| llama.cpp MUL_MAT q8_0, n = 512 (GEMM) | – | – | 294 (default threads, 1 run) |
+| llama.cpp MUL_MAT q8_0, n = 1 / 4 / 8 (62 MB of weights: DRAM-bound) | – | – | 50 / 169 / 253 |
+
+GMAC/s, median (min–max) of 3 runs. llm.wasm's multi-threaded GEMM reaches ~0.6× llama.cpp's
+AVX-512 GEMM; one wasm core does ~47 GMAC/s whether the weights are in cache or not (GEMM vs GEMV
+at 1 thread), i.e. the single-core rate is bounded by the 128-bit relaxed-dot pipeline.
+
+**(b) Prefill vs prompt length** (tok/s, empty cache, 8 threads):
+
+![prefill sweep](img/prefill-sweep.svg)
+
+| engine | 32 tokens | 128 tokens | 512 tokens | 2048 tokens |
+|---|---:|---:|---:|---:|
+| llm.wasm | 324 (320–329) | 329 (307–334) | 285 (271–292) | 186 (183–191) |
+| wllama | 187 (177–191) | 201 (192–205) | 187 (176–187) | 136 (132–140) |
+| llama.cpp, Windows | 543 (538–549) | 600 (595–609) | 516 (506–522) | 423 (406–427) |
+| llama.cpp, WSL2 | 535 (475–609) | 578 (552–582) | 543 (525–548) | 417 (417–427) |
+| llm.asm, WSL2 | 869 (811–895) | 771 (764–836) | 609 (434–666) | 349 (329–354) |
+
+From 128 to 2048 tokens, prefill drops by 43 % for llm.wasm, 32 % for wllama, 30 % for llama.cpp and
+55 % for llm.asm: attention over the causal prefix grows quadratically, and llama.cpp's batched
+attention (flash-attention path, 512-token ubatches) holds up best.
+
+**(c) Decode at context depth** (tok/s for 32 tokens after a prefilled context, 8 threads):
+
+![depth decode](img/depth-decode.svg)
+
+| engine | depth 2048 | depth 8192 | depth 16384 |
+|---|---:|---:|---:|
+| llm.wasm | 40.8 (40.6–41.4) | **22.2** (21.7–22.2) | **12.7** (12.6–12.8) |
+| wllama | 18.4 (17.8–18.5) | 6.0 (5.4–6.2) | 3.1 (2.8–3.2) |
+| llama.cpp, Windows | **42.7** (36.2–43.3) | 18.9 (16.8–19.1) | 8.4 (8.2–8.7) |
+| llama.cpp, WSL2 | 37.4 (36.1–38.1) | 16.7 (14.0–17.0) | 6.0 (5.4–6.1) |
+| llm.asm, WSL2 | 38.5 (38.4–39.2) | 16.9 (16.2–17.1) | n/a |
+
+llm.asm caps the context at the .asmbin header's `max_seq_len` (4096, the exporter's default) and
+`--tokens` keeps at most 8192 prompt tokens (`MAX_PROMPT_TOKENS`), so its row uses a second .asmbin
+with `max_seq_len = 32768` (same weights; SHA-256 `555ad31ddff65bed59e632f37c72edc64817d7d50728b2c40564e8eccab6b4e5`)
+and depth 16 384 is not possible. Note that llm.wasm's numbers here include a JS argmax per token
+but no sampler; the others use their normal greedy path.
+
+At 16K tokens of context the KV cache read per token (bf16/f16: 16 384 × 112 KiB = 1.75 GiB) is
+~2.8× the weights, so decode is bound by attention and KV bandwidth. llm.wasm is the fastest engine
+from 8K on (1.17× llama.cpp at 8K, 1.5× at 16K).
+
+**(d) Batched decode** (several independent sequences decoded together, so each weight read serves
+all of them): only llama.cpp supports it (`llama-batched-bench`, 128 prompt + 128 generated tokens
+per sequence, 8 threads, Windows build). llm.wasm, wllama (through its API) and llm.asm decode one
+sequence at a time: N/A.
+
+| sequences | 1 | 2 | 4 | 8 | 16 |
+|---|---:|---:|---:|---:|---:|
+| llama.cpp decode tok/s (all sequences) | 58.5 | 101.3 | 166.2 | 204.4 | 260.0 |
+| per sequence | 58.5 | 50.7 | 41.5 | 25.5 | 16.2 |
+
+With 16 sequences the aggregate is 4.4× single-sequence decode: once weights are shared across
+sequences, decode turns from bandwidth-bound into compute-bound.
 
 ## 5. Analysis
 
-REGIMES_ANALYSIS
-
+- **Long context (attention).** At depth ≥ 8K llm.wasm decodes faster than every other engine
+  (12.7 tok/s at 16K vs 8.4 for llama.cpp and 3.1 for wllama). Its decode attention handles both
+  query heads of a GQA pair in one pass over K and V (bf16 KV, SIMD exp), so each KV byte is read
+  once per kv head. Its batched *prefill* attention, by contrast, runs per token over the causal
+  prefix without query tiling, which is why its prefill falls off faster with prompt length (−43 %
+  from 128 to 2048 tokens) than llama.cpp's (−30 %). wllama's long-context decode is 2.7–4× slower
+  than native llama.cpp; we did not investigate why (hypothesis: a different attention path in its
+  wasm build).
 - **Bandwidth ceiling (decode).** Every decoded token reads all 670 MB of Q8_0 weights (int8 + fp16
   or f32 scales). At 4 threads the native engines reach 43–44 GB/s effective, llm.wasm 38.5 GB/s, i.e.
   0.88–0.90× native. The gap is consistent with the wasm read ceiling measured in M1 (~60 GB/s for

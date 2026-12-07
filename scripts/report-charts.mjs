@@ -32,8 +32,10 @@ function niceMax(v) {
 }
 
 /** Grouped vertical bars: groups = x categories, series = engines; values {median,min,max}. */
-function groupedBars({ title, subtitle, yLabel, groups, series, get, digits = 0 }) {
-  const W = 860, H = 440, L = 70, R = 20, T = 70, B = 95;
+function groupedBars({ title, subtitle, yLabel, groups, series, get, digits = 0, note = 'bars: median; whiskers: min–max over runs. Thread label: requested (auto = each engine\'s own default).' }) {
+  const legendW = (s) => 34 + LABELS[s].length * 6.6;
+  const legendRows = series.reduce((acc, s) => { if (acc.x + legendW(s) > 790) { acc.rows++; acc.x = 0; } acc.x += legendW(s); return acc; }, { rows: 1, x: 0 }).rows;
+  const W = 860, H = 420 + legendRows * 20, L = 70, R = 20, T = 70, B = 75 + legendRows * 20;
   const pw = W - L - R, ph = H - T - B;
   let vmax = 0;
   for (const g of groups) for (const s of series) { const v = get(s, g); if (v) vmax = Math.max(vmax, v.max ?? v.median); }
@@ -68,12 +70,13 @@ function groupedBars({ title, subtitle, yLabel, groups, series, get, digits = 0 
     out.push(`<text x="${L + gi * gw + gw / 2}" y="${T + ph + 18}" font-size="12.5" text-anchor="middle" fill="#111">${esc(g.label)}</text>`);
   });
   out.push(`<line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" stroke="#333"/>`);
-  let lx = L;
+  let lx = L, ly = H - 18 - legendRows * 20;
   series.forEach((s) => {
-    out.push(`<rect x="${lx}" y="${H - 38}" width="12" height="12" fill="${COLORS[s]}"/>`, `<text x="${lx + 17}" y="${H - 28}" font-size="12" fill="#222">${esc(LABELS[s])}</text>`);
-    lx += 34 + LABELS[s].length * 6.6;
+    if (lx > L && lx - L + legendW(s) > 790) { lx = L; ly += 20; }
+    out.push(`<rect x="${lx}" y="${ly}" width="12" height="12" fill="${COLORS[s]}"/>`, `<text x="${lx + 17}" y="${ly + 10}" font-size="12" fill="#222">${esc(LABELS[s])}</text>`);
+    lx += legendW(s);
   });
-  out.push(`<text x="${L}" y="${H - 8}" font-size="10.5" fill="#666">bars: median; whiskers: min–max over runs. Thread label: requested (auto = each engine's own default).</text>`);
+  out.push(`<text x="${L}" y="${H - 8}" font-size="10.5" fill="#666">${esc(note)}</text>`);
   out.push('</svg>');
   return out.join('\n');
 }
@@ -152,8 +155,22 @@ if (lifecyclePath) {
     save(`lifecycle${tag}.svg`, groupedBars({
       title: `Model lifecycle: time to ready (ms, lower is better), ctx ${ctx}`, subtitle: `${M.file}, ${R.opts.runs} runs, ${R.date.slice(0, 10)}; native engines mmap the file (no OPFS)`,
       yLabel: 'ms', groups: phases.map((p) => ({ key: p.key, label: p.label })), series: engines,
+      note: 'bars: median; whiskers: min–max over runs; threads auto; n/a = not applicable (native engines read the file directly)',
       get: (e, g) => rows.find((r) => r.engine === e)?.[g.key] ?? null,
     }));
   }
+}
+const regimesPath = a.regimes ?? (() => { const f = readdirSync(join(root, 'results')).filter((x) => /^regimes-\d{4}-\d\d-\d\d\.json$/.test(x)).sort().pop(); return f ? join(root, 'results', f) : null; })();
+if (regimesPath) {
+  const R = JSON.parse(readFileSync(regimesPath, 'utf8'));
+  // llm.asm's depth numbers come from the run with a 32K-context .asmbin header when present
+  const extraAsm = readdirSync(join(root, 'results')).filter((x) => /^regimes-llmasm-ctx32k-.*\.json$/.test(x)).sort().pop();
+  if (extraAsm) R.summary.depth.llmasm = JSON.parse(readFileSync(join(root, 'results', extraAsm), 'utf8')).summary.depth.llmasm;
+  const engines = Object.keys(R.summary.prefill).filter((e) => COLORS[e]);
+  const sub = `${R.opts.model}, ${R.opts.threads} threads, ${R.opts.runs} runs, ${R.date.slice(0, 10)}`;
+  save('prefill-sweep.svg', groupedBars({ title: 'Prefill throughput by prompt length (tokens/s, higher is better)', subtitle: sub, yLabel: 'prefill tok/s', note: 'bars: median; whiskers: min–max over runs; empty cache; same token ids for every engine',
+    groups: R.opts.prefill.map((n) => ({ key: n, label: `${n} tokens` })), series: engines, get: (e, g) => R.summary.prefill[e]?.[g.key] }));
+  save('depth-decode.svg', groupedBars({ title: 'Decode throughput at context depth (tokens/s, higher is better)', subtitle: `${sub}; llm.asm keeps at most 8192 prompt tokens`, yLabel: 'decode tok/s', note: 'bars: median; whiskers: min–max over runs; 32 tokens decoded after the prefilled context',
+    groups: R.opts.depths.map((d) => ({ key: d, label: `depth ${d}` })), series: engines, get: (e, g) => R.summary.depth[e]?.[g.key], digits: 1 }));
 }
 console.log(`wrote ${written.map((w) => join(a.out ?? 'docs/img', w)).join(', ')}`);

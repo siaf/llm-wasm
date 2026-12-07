@@ -9,9 +9,15 @@ test-results/*
 !results/compare-*.md
 !results/lifecycle-*.json
 !results/lifecycle-*.md
+!results/regimes-*.json
+!results/regimes-*.md
+!results/size-*.json
 playwright-report/
 results/*
 !results/compare-*.json
 !results/compare-*.md
 !results/lifecycle-*.json
 !results/lifecycle-*.md
+!results/regimes-*.json
+!results/regimes-*.md
+!results/size-*.json

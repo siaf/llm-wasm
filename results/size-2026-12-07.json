@@ -1,0 +1,67 @@
+{
+  "a": {
+    "raw": 11446,
+    "gzip": 4352,
+    "brotli": 3869
+  },
+  "js": {
+    "raw": 39333,
+    "gzip": 15950,
+    "brotli": 14520
+  },
+  "b": {
+    "raw": 50779,
+    "gzip": 20302,
+    "brotli": 18389
+  },
+  "c": {
+    "raw": 224997,
+    "gzip": 85837,
+    "brotli": 76706
+  },
+  "wasmVariants": {
+    "llm-prof.wasm": {
+      "raw": 11570,
+      "gzip": 4438,
+      "brotli": 3951
+    },
+    "llm-scalar-st.wasm": {
+      "raw": 5962,
+      "gzip": 2887,
+      "brotli": 2667
+    },
+    "llm-scalar.wasm": {
+      "raw": 6115,
+      "gzip": 2978,
+      "brotli": 2764
+    },
+    "llm-simd-st.wasm": {
+      "raw": 10166,
+      "gzip": 4047,
+      "brotli": 3620
+    },
+    "llm-simd.wasm": {
+      "raw": 10320,
+      "gzip": 4139,
+      "brotli": 3720
+    },
+    "llm-st.wasm": {
+      "raw": 11292,
+      "gzip": 4259,
+      "brotli": 3778
+    },
+    "llm.wasm": {
+      "raw": 11446,
+      "gzip": 4352,
+      "brotli": 3869
+    }
+  },
+  "runtimeInputs": 13,
+  "forbidden": [],
+  "budget": {
+    "note": "bytes; wasm raw, runtime JS brotli, total (wasm + JS) brotli. Update with: npm run size -- --update-budget",
+    "wasmRaw": 12800,
+    "jsBrotli": 15872,
+    "totalBrotli": 20224
+  }
+}
