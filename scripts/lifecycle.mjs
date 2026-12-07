@@ -11,14 +11,18 @@
 //             generation), JS heap, measureUserAgentSpecificMemory, wasm memory split (weights / KV / scratch)
 //   unload    dispose (+ GC) -> RSS after; reload from OPFS in the same page -> time + RSS
 // Native llama.cpp: llama-completion -n 1 (load time, TTFT, peak working set / private bytes).
+// llm.asm (WSL2): asm-llm --tokens <ids> -n 1 (exec + mmap + init, TTFT, peak RSS; .asmbin bytes on disk).
 //
 //   npm run bench:lifecycle -- [--models models/a.gguf,models/b.gguf] [--ctx 4096,512] [--runs 3]
-//     [--engines llmwasm,wllama,llamacpp] [--threads auto] [--out results/lifecycle-<date>.json] [--headed]
+//     [--engines llmwasm,wllama,llamacpp,llmasm] [--threads auto] [--out results/lifecycle-<date>.json] [--headed]
 import { mkdirSync, writeFileSync, readFileSync, statSync, existsSync, rmSync, readdirSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { root, parseArgs, list, stats, sleep, startServer, resolveModel, modelUrl, machineInfo, fmtStat, today, waitForIdle } from './lib/common.mjs';
 import { launchBrowser, openHarness, browserMonitor, rendererOf, ENGINE_PAGES } from './lib/engines/browser.mjs';
 import { createLlamaCpp } from './lib/engines/llamacpp.mjs';
+import { createLlmAsm } from './lib/engines/llmasm.mjs';
+import { openSource, readHeader } from '../src/js/model.js';
+import { Tokenizer } from '../src/js/tokenizer.js';
 import { createBrowserEngine } from './lib/engines/browser.mjs';
 
 const a = parseArgs();
@@ -26,7 +30,7 @@ const opts = {
   models: list(a.models, ['models/Qwen3-0.6B-Q8_0.gguf']).map(resolveModel),
   ctx: list(a.ctx, ['4096', '512']).map(Number),
   runs: Number(a.runs ?? 3),
-  engines: list(a.engines, ['llmwasm', 'wllama', 'llamacpp']),
+  engines: list(a.engines, ['llmwasm', 'wllama', 'llamacpp', 'llmasm']),
   threads: a.threads && a.threads !== 'auto' ? Number(a.threads) : 'auto',
   shortPromptFile: resolveModel(a['prompt-file'] ?? 'bench/prompts/prompt-short.txt'),
   idle: Number(a.idle ?? 0.1),
@@ -141,10 +145,10 @@ async function opfsCycle(engine, model, ctx, origin) {
 }
 
 const server = await startServer();
-const llamacpp = opts.engines.includes('llamacpp') ? createLlamaCpp() : null;
+const natives = { llamacpp: opts.engines.includes('llamacpp') ? createLlamaCpp() : null, llmasm: opts.engines.includes('llmasm') ? createLlmAsm() : null };
 const versions = {};
 for (const e of opts.engines) {
-  if (e === 'llamacpp') versions[e] = await llamacpp.probe();
+  if (natives[e]) versions[e] = await natives[e].probe();
   else versions[e] = await createBrowserEngine(e, { origin: server.origin }).probe();
   log(`${e}: ${versions[e].available ? versions[e].version : 'UNAVAILABLE — ' + versions[e].reason}`);
 }
@@ -159,6 +163,9 @@ const results = {
 try {
   for (const model of opts.models) {
     const M = results.models[basename(model)] = { file: basename(model), bytes: statSync(model).size, runs: [] };
+    const src = await openSource(model);
+    const promptIds = Tokenizer.fromGGUF((await readHeader(src)).metadata).encode(shortPrompt);
+    await src.close();
     log(`\n== ${M.file} (${(M.bytes / MiB).toFixed(0)} MiB), ctx ${opts.ctx.join(',')}, ${opts.runs} runs`);
     for (let r = 0; r < opts.runs; r++) {
       for (const ctx of opts.ctx) {
@@ -167,8 +174,8 @@ try {
           const idle = await waitForIdle({ threshold: opts.idle });
           const row = { engine, ctx, run: r, idle };
           try {
-            if (engine === 'llamacpp') {
-              row.native = await llamacpp.load({ model, ctx, threads: opts.threads, promptFile: opts.shortPromptFile });
+            if (natives[engine]) {
+              row.native = await natives[engine].load({ model, ctx, threads: opts.threads, promptFile: opts.shortPromptFile, promptIds });
             } else {
               row.cold = await coldFromFile(engine, model, ctx, server.origin);
               await waitForIdle({ threshold: opts.idle });
@@ -207,8 +214,8 @@ function summarize(M) {
     const runs = M.runs.filter((x) => x.engine === engine && x.ctx === ctx && !x.error);
     if (!runs.length) continue;
     const S = (f) => stats(runs.map((x) => { try { return f(x); } catch { return null; } }));
-    if (engine === 'llamacpp') {
-      rows.push({ engine, ctx, n: runs.length, fileLoadMs: S((x) => x.native.loadMs), ttftMs: S((x) => x.native.ttftMs), peakWs: S((x) => x.native.peakWs), peakPriv: S((x) => x.native.peakPriv), buffers: runs[0].native.buffers });
+    if (natives[engine]) {
+      rows.push({ engine, ctx, n: runs.length, asmbinBytes: runs[0].native.asmbinBytes ?? null, fileLoadMs: S((x) => x.native.loadMs), ttftMs: S((x) => x.native.ttftMs), peakWs: S((x) => x.native.peakWs), peakPriv: S((x) => x.native.peakPriv), buffers: runs[0].native.buffers });
       continue;
     }
     const T = (k) => S((x) => x.cold.info.timings?.[k]);
@@ -247,12 +254,14 @@ function markdown(R) {
     L.push('|---|---:|---:|---:|---:|---:|---:|---:|');
     for (const r of M.summary) {
       if (r.engine === 'llamacpp') { L.push(`| llama.cpp (native, mmap) | ${r.ctx} | – (reads the .gguf) | ${f(r.fileLoadMs)} | – | – | – | ${f(r.ttftMs)} |`); continue; }
+      if (r.engine === 'llmasm') { L.push(`| llm.asm (WSL2, mmap; exec + mmap + init) | ${r.ctx} | – (.asmbin ${r.asmbinBytes ? (r.asmbinBytes / MiB).toFixed(0) + ' MiB' : '?'} on disk) | ${f(r.fileLoadMs)} | – | – | – | ${f(r.ttftMs)} |`); continue; }
       L.push(`| ${r.engine} | ${r.ctx} | ${mb(r.opfsBytes)} | ${f(r.fileLoadMs)} | ${f(r.firstVisitMs)} | ${f(r.opfsLoadMs)} | ${f(r.reloadMs)} | ${f(r.ttftMs)} |`);
     }
     L.push('');
     L.push('| engine | ctx | peak RSS MiB | steady RSS MiB | steady private MiB | RSS after dispose + GC MiB | after reload MiB | page baseline MiB | JS heap MiB | wasm memory (weights + KV + scratch) MiB |');
     L.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|---|');
     for (const r of M.summary) {
+      if (r.engine === 'llmasm') { L.push(`| llm.asm (process, WSL2) | ${r.ctx} | ${mb(r.peakWs)} (max RSS) | – | – | 0 (process exits) | – | – | – | – |`); continue; }
       if (r.engine === 'llamacpp') { L.push(`| llama.cpp (process) | ${r.ctx} | ${mb(r.peakWs)} | – | ${mb(r.peakPriv)} (peak) | 0 (process exits) | – | – | – | ${r.buffers?.filter((b) => /buffer size/.test(b)).map((b) => b.replace(/^.*?(\w+)\s+(\w+) buffer size =\s*/, '$2 ').replace(/\s+/g, ' ')).join(', ') || '–'} |`); continue; }
       const w = r.wasm ? `${(r.wasm.memoryBytes / MiB).toFixed(0)} = ${(r.wasm.weightBytes / MiB).toFixed(0)} + ${(r.wasm.kvBytes / MiB).toFixed(0)} + ${(r.wasm.scratchBytes / MiB).toFixed(0)}` : (r.wllama?.buffers?.length ? r.wllama.buffers.filter((b) => /buffer size/.test(b)).map((b) => b.replace(/^.*?(\w+)\s+(\w+) buffer size =\s*/, '$2 ').replace(/\s+/g, ' ')).join(', ') : '–');
       L.push(`| ${r.engine} (renderer) | ${r.ctx} | ${mb(r.peakWs)} | ${mb(r.steadyWs)} | ${mb(r.steadyPriv)} | ${mb(r.afterDisposeWs)} | ${mb(r.afterReloadWs)} | ${mb(r.baselineWs)} | ${fmtStat(r.jsHeap, 1, MiB)} | ${w} |`);

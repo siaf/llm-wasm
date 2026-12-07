@@ -62,7 +62,8 @@ try {
     const src = await openSource(model);
     const tok = Tokenizer.fromGGUF((await readHeader(src)).metadata);
     await src.close();
-    const promptTokens = tok.encode(prompt).length;
+    const promptIds = tok.encode(prompt);
+    const promptTokens = promptIds.length;
     const M = results.models[basename(model)] = { file: basename(model), bytes: statSync(model).size, promptTokens, runs: [] };
     log(`\n== ${basename(model)} (${(M.bytes / 2 ** 20).toFixed(0)} MiB), prompt ${promptTokens} tokens, ${opts.gen} generated, threads ${opts.threads.join(',')}, ${opts.runs} runs`);
     for (let r = 0; r < opts.runs; r++) {
@@ -73,7 +74,7 @@ try {
           const t0 = Date.now();
           let res;
           try {
-            res = await e.bench({ model, threads, prompt, promptFile: opts.promptFile, gen: opts.gen, ctx: opts.ctx, benchReps: opts.benchReps, nPrompt: promptTokens });
+            res = await e.bench({ model, threads, prompt, promptIds, promptFile: opts.promptFile, gen: opts.gen, ctx: opts.ctx, benchReps: opts.benchReps, nPrompt: promptTokens });
           } catch (err) {
             res = { engine: e.name, error: String(err?.stack || err) };
           }
@@ -145,12 +146,14 @@ function compareOutputs(M, tok) {
   const names = Object.keys(per);
   const pairs = [];
   for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) {
-    const x = per[names[i]].ids, y = per[names[j]].ids;
+    const A = per[names[i]], B = per[names[j]];
+    const exact = !!(A.exactIds && B.exactIds);
+    const x = exact ? A.exactIds : A.ids, y = exact ? B.exactIds : B.ids;
     const n = Math.min(N, x.length, y.length);
     const d = firstDiff(x, y, n);
-    pairs.push({ a: names[i], b: names[j], firstDivergence: d === n ? null : d, compared: n });
+    pairs.push({ a: names[i], b: names[j], firstDivergence: d === n ? null : d, compared: n, basis: exact ? 'exact ids' : 're-tokenized text' });
   }
-  return { compareTokens: N, idsNote: 'ids = our Qwen3 tokenizer applied to each engine\'s generated text (wllama / llama-completion expose text only); llm.wasm exact ids are also kept', per, pairs };
+  return { compareTokens: N, idsNote: 'exact generated ids where both engines report them (llm.wasm, llm.asm); otherwise our Qwen3 tokenizer applied to each engine\'s generated text (wllama and llama-completion expose text only)', per, pairs };
 }
 
 function markdown(R) {
@@ -172,7 +175,7 @@ function markdown(R) {
     L.push('|---|---|---:|---:|---:|---:|---:|---:|');
     for (const r of M.summary) {
       if (r.error) { L.push(`| ${label[r.engine]} | ${r.threads} | error: ${r.error.split('\n')[0].slice(0, 80)} |||||`); continue; }
-      const native = engines.find((e) => e.name === r.engine)?.kind === 'native';
+      const native = r.engine === 'llamacpp'; // llama-bench numbers + [the llama-completion generation run]
       L.push(`| ${label[r.engine]} | ${r.threads} (${r.threadsUsed}) | ${fmtStat(r.decodeTokS, 1)}${native ? ` [gen ${fmtStat(r.genDecodeTokS, 1)}]` : ''} | ${fmtStat(r.prefillTokS)}${native ? ` [gen ${fmtStat(r.genPrefillTokS)}]` : ''} | ${fmtStat(r.ttftMs)} | ${fmtStat(r.loadMs)} | ${fmtStat(r.peakWs, 0, MiB)} | ${fmtStat(r.peakPriv, 0, MiB)} |`);
     }
     for (const [n, p] of Object.entries(R.probes)) if (!p.available) L.push(`| ${n} | – | ${p.reason} | | | | | |`);
@@ -180,7 +183,7 @@ function markdown(R) {
     const o = M.outputs;
     if (o) {
       L.push(`Greedy outputs (first ${o.compareTokens} tokens; ${o.idsNote}):`);
-      for (const p of o.pairs) L.push(`- ${p.a} vs ${p.b}: ${p.firstDivergence == null ? `identical for all ${p.compared} compared tokens` : `first divergence at generated token ${p.firstDivergence}`}`);
+      for (const p of o.pairs) L.push(`- ${p.a} vs ${p.b} (${p.basis}): ${p.firstDivergence == null ? `identical for all ${p.compared} compared tokens` : `first divergence at generated token ${p.firstDivergence}`}`);
       for (const [n, v] of Object.entries(o.per)) L.push(`- ${n}${v.stable ? '' : ' (NOT stable across runs/threads)'}: ${JSON.stringify(v.text)}`);
     }
   }
