@@ -76,7 +76,17 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
      models; arithmetic accuracy before → after: 0.8B 36 → 82%, 2B 55 → 100%, 4B 82 → 91% (100% with run_js),
      Qwen3-1.7B 27 → 64%. README "Arithmetic and dates", "run_js (sandboxed JavaScript)". Open: a security
      review of run_js; memory caps for run_js in browsers without process-isolated sandboxed iframes.
-5. wasm multi-memory only for models > 4 GB.
+5. ~~wasm multi-memory only for models > 4 GB~~ — done (3176aa1, 8450c19, 07d86aa + bench/docs commit): weight segments
+   packed over extra 32-bit memories (memory 0 keeps embedding, norms, records, KV, state, scratch);
+   `dist/wmem*.wasm` (45 KB, derived from llm.wat by `scripts/lib/wmem.mjs`: kernels + repack with the weight
+   accesses in their own memory) instantiated per weight memory on every thread, its kernel table appended to llm's
+   (record kind + 6·mem), forward pass unchanged; `createEngine({ memories: 'auto' | n })`; picker "Tight fit" /
+   "Needs multi-memory". Logits bit-identical with weights forced into 2–3 memories (every kind, Qwen3 +
+   Qwen3.5, -st, thread counts); Qwen3.5-4B Q8_0 (2 memories): " Paris", PPL +0.13% vs llama-perplexity;
+   decode 10.3 tok/s at 4 threads (46 GB/s, 1.03–1.12× llama.cpp CPU); single-memory speed unchanged; weights in
+   3 memories: same decode, prefill −1–3%; 4B Q8_0 also runs on WebGPU unchanged (15.2 tok/s). Results:
+   `results/compare-2026-12-07-multimemory-summary.md` (+ `-q8-final`, `-q8`, `quant-…-4b-q8-multimemory`);
+   README "Multi-memory (models > 4 GiB)". **Next: M6.**
 6. M6 large MoE models: primarily unsloth/Qwen4-35B-A3B-GGUF (arch qwen4exp: MoE ~3.8B active, Gated
    DeltaNet + Qwen Sparse Attention, n-gram embeddings, MTP) plus a few strong unsloth picks. Needs MoE
    routing/expert kernels, the K-quant/IQ formats of unsloth UD files, > 4 GB memory (multi-memory / WebGPU /

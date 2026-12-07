@@ -1,0 +1,80 @@
+{
+ "date": "2026-12-07T17:00:30.755Z",
+ "opts": {
+  "models": [
+   "Qwen3.5-4B-Q8_0.gguf"
+  ],
+  "threads": [
+   4,
+   "auto"
+  ],
+  "runs": 3,
+  "gen": 128,
+  "ctx": 4096,
+  "promptFile": ".\\bench\\prompts\\prompt-128.txt",
+  "pplText": ".\\bench\\ppl\\alice-ch1-2.txt",
+  "pplCtx": 512,
+  "pplThreads": 8,
+  "skip": [
+   "speed",
+   "tools"
+  ],
+  "idle": 0.1
+ },
+ "machine": {
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "ramBytes": 59749613568,
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 build 26300",
+  "node": "v22.23.5",
+  "batteryStatus": "2",
+  "date": "2026-12-07T17:00:34.961Z"
+ },
+ "models": {
+  "Qwen3.5-4B-Q8_0.gguf": {
+   "file": "Qwen3.5-4B-Q8_0.gguf",
+   "bytes": 4482403488,
+   "quant": "Q8_0",
+   "typeBytes": {
+    "Q8_0": 4467589120,
+    "F32": 3145728
+   },
+   "module": "llm-qwen3-q8",
+   "weightBytes": 4471443840,
+   "params": 4205751296,
+   "runs": [],
+   "ppl": {
+    "ppl": 1.6114032402758856,
+    "pplErr": 0.034856446834493945,
+    "nll": 0.4771053772040936,
+    "count": 2805,
+    "chunks": 11,
+    "perChunk": [
+     1.0800219395766097,
+     1.155146916530549,
+     1.3474357927741556,
+     1.3841870196447101,
+     1.4130852592459937,
+     1.4559604053071333,
+     1.4717942620724285,
+     1.5184598715469753,
+     1.582996792971862,
+     1.603170389463824,
+     1.6114032402758856
+    ],
+    "ms": 757548.9517999999,
+    "tokens": 5821,
+    "build": "llm-qwen35-q8"
+   },
+   "llamaPpl": {
+    "ppl": 1.6093,
+    "pplErr": 0.03473,
+    "chunks": 11
+   },
+   "summary": {
+    "4": null,
+    "auto": null
+   }
+  }
+ }
+}

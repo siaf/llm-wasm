@@ -31,6 +31,9 @@ Q8_0 files, **31.7 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 
 - M5: **Qwen3.5 tool calling** (the XML-style `<function=…><parameter=…>` calls: template, streaming
   parser, schema-constrained decoding) and **Qwen3.5-2B / 4B** (Q4_K_M) — Qwen3.5-4B calls the right
   tool with the right arguments on all 24 eval prompts — see [Qwen3.5 tool calls](#qwen35-xml-tool-calls).
+- Step 5: **multi-memory** — models over one 4 GiB wasm memory (Qwen3.5-4B Q8_0) run on the wasm
+  backend with their weights spread over several memories, kernels unchanged — see
+  [Multi-memory](#multi-memory-models--4-gib).
 
 Parked ideas for later (not implemented): [docs/future-ideas.md](docs/future-ideas.md).
 
@@ -132,10 +135,11 @@ const engine = await createEngine({
   onProgress,       // ({phase: 'download'|'compile'|'load'|'tune', loaded, total, cached, elapsedMs})
   // advanced: batch (prefill tokens per call, 128), chunk (decode split, 0 = static),
   //           prefillChunk (1 = dynamic), build (force a module: 'llm' | 'llm-simd' | 'llm-scalar' | '*-st' | 'llm-prof'
-  //           | 'llm-qwen3-<q8|q4km|q40|q6k>[-simd|-scalar][-st]'; default: chosen from the file's tensor types), signal
+  //           | 'llm-qwen3-<q8|q4km|q40|q6k>[-simd|-scalar][-st]'; default: chosen from the file's tensor types), signal,
+  //           memories ('auto': several wasm memories only for models over 4 GiB, see "Multi-memory"; n: force n)
 });
 engine.info  // {backend: 'wasm' | 'webgpu', features, build, variant, threads, prefillThreads, poolSize, ctx, batch, chunk, prefillChunk,
-             //  config, memoryBytes, weightBytes, kvBytes, scratchBytes, wasmBytes, tuning, gpuFallback (auto: why not WebGPU),
+             //  config, memoryBytes, memories, memorySizes, weightBytes, kvBytes, scratchBytes, wasmBytes, tuning, gpuFallback (auto: why not WebGPU),
              //  gpu (WebGPU: adapter, deviceFeatures, kernels, tuning, chunks, timings), gpuBytes,
              //  timings: {downloadMs, headerMs, compileMs, memoryMs, instantiateMs, workersMs, loadMs,
              //            readMs, repackMs (overlapping sums), tensorsMs, ropeMs, tuneMs, totalMs}}
@@ -1457,13 +1461,140 @@ images are attached or in the chat.
 - No video. No tools in image chats.
 - Images above 2,116 tokens are downscaled (`loadVision(…, { maxTokens: 4096 })` raises the cap).
 
+## Multi-memory (models > 4 GiB)
+
+Roadmap step 5. One wasm32 memory holds at most 4 GiB (65,536 pages). Qwen3.5-4B Q8_0 has 4.16 GiB of
+weights and needs 4.5 GiB with its KV cache, recurrent state and scratch at ctx 4096, so it can't load into
+one memory. Memory64 would lift the limit, but a 64-bit memory has no guard regions: every access gets an
+explicit bounds check, which slows the kernels. With **multi-memory** the engine keeps 32-bit memories (free
+bounds checks through guard pages) and spreads the weights over several of them.
+
+**The problem.** A wasm instruction names its memory with a static immediate (`v128.load 1 offset=…`), so a
+kernel can't take "which memory" as an argument. Options:
+
+| option | code size | speed | verdict |
+|---|---|---|---|
+| (a) a copy of the kernels per memory index inside `llm.wasm` | × N (45 KB per memory, all kinds), N fixed at build time, every module grows | ok, but the whole module becomes multi-memory (see the V8 note) | no |
+| **(b) one weight-kernel module, instantiated once per weight memory** | **+45 KB once (`wmem.wasm`), any N** | **kernels unchanged; decode as single memory** | **chosen** |
+| (c) copy each layer's weights into memory 0 before use | none | every weight byte written + read again per token: ~half the decode speed | no |
+
+**How it works.**
+- `scripts/lib/wmem.mjs` derives `dist/wmem[-simd|-scalar][-st].wasm` from `llm.wat` at build time. The module
+  holds the kernel table (decode and 4-token prefill kernels of all six kinds, every variant) and the
+  `repack_*` functions, with every access to weight bytes moved to their own memory (`"env" "wmem"`, memory
+  0 of `wmem`). Activations and outputs are read from and written to the LLM's memory (`"env" "mem"`, memory 1
+  of `wmem`). The weight accesses are found by a taint
+  analysis: the kernel parameters `q`, `s` are weights and `xq`, `xs`, `y` are activations; the roles follow
+  `local.set` / `local.tee` and helper-call arguments. Every load / store must resolve to exactly one side, or
+  the build fails. `wmem.wasm` has 351 weight and 642 activation accesses.
+- `llm.wasm` exports its kernel table `kt` (now growable). For n extra memories, the runtime instantiates
+  `wmem` once per memory on every thread (the main thread and each worker; instances are per thread). It then
+  appends each instance's 48 table entries, so entry `48m + 8·kind + variant` is memory m's kernel. A matrix
+  segment record stores `kind + 6m`. The `$range` / `$mm_tile` index math (`kind·8 + variant`) reaches the
+  right kernel, and the forward pass is unchanged. A `call_indirect` into another instance costs the same as
+  a local one.
+- **Memory plan** (`planMemory(cfg, { memories: 'auto' | n })`). Memory 0 keeps everything the forward pass
+  reads directly: the token embedding (`$embed`), norms, records, Gated DeltaNet vectors and states, KV
+  cache, RoPE table and scratch. Weight segments (the `q` + `s` arrays of one segment stay together) are
+  packed in tensor order, which is layer order. Memory 0 is filled up to 4 GiB minus a 1.5 GiB reserve for
+  a vision projector, then each extra memory up to 4 GiB. `memories: n` forces n memories, split evenly
+  (tests). Weight memories are allocated whole (initial = maximum) and are shared like memory 0.
+- **Loader.** A segment in memory m is repacked by `repack_*` of `wmem` instance m on every worker
+  (`rt.run(fn, args, n, 'w' + m)`). It reads the staging slab in memory 0 and writes memory m; nothing else
+  in the loader changes.
+- **Policy.** `createEngine({ memories: 'auto' })` (the default) uses several memories only when the model
+  doesn't fit one memory even at ctx 256, i.e. "models > 4 GB". A long context on a model that does fit
+  is clamped as before.
+- **Size.** The main modules grow by 4 B (the exported table). `wmem.wasm` is 45 KB raw / 4.5 KB brotli
+  (every kind; `-simd` 17 KB, `-scalar` 6 KB; budget `wmemRaw`) and is fetched only for models over 4 GiB.
+  The runtime JS grew by 1.6 KB brotli.
+- **V8 note.** An access to a second memory costs a little more than one to a module's only memory: V8
+  keeps the base of a single memory in a register, and in a multi-memory module it reloads bases from the
+  instance (Node 22 / V8 12.4: 37 extra loads in the loop of `matvec_q8_relaxed`; Chrome 159: 1–9% more
+  machine code per kernel). One-thread kernel micro-bench in Chromium 159, weights in `wmem` vs in memory 0:
+  4-token prefill 70–72 vs 74 GMAC/s with the weights as `wmem`'s memory 0 (64–67 with them as memory 1, so
+  the weights go first), decode in cache −11%. End to end (below) decode is DRAM-bound and the difference
+  disappears; prefill loses 1–3%. This is also why `llm.wasm` stays single-memory: declaring a second
+  memory there would make every access of the forward pass pay this.
+
+**Browser support** (feature-detected: `features.multiMemory`). Chrome / Edge 120+, Firefox 125+. Safari
+doesn't support it yet (caniuse, Dec 2026). Each memory holds up to 4 GiB; total address space and RAM are
+the practical limit. A weight memory the browser refuses fails the load with a clear error (`error.code`
+`'multi-memory'`). Without multi-memory a model over 4 GiB fails with "…larger models need WebAssembly
+multi-memory, which this engine lacks - use the WebGPU backend or a smaller quant, e.g. Q4_K_M"
+(`error.code` `'memory'`). The model picker marks such files **Tight fit**
+("the weights are split across 2 memories (multi-memory)") or, without support, **Not supported**
+("Needs multi-memory…").
+
+**Correctness** (`test/multi-memory.test.js` + manual runs):
+- **Bit-identical logits** with the weights forced into 2–3 memories vs one, after a 37-token prefill
+  (4-token blocks + tail) and 3 decode steps:
+  - Qwen3-0.6B Q8_0 (3 memories), Q4_0 (Q4_0 + Q4_1 + Q6_K), Q4_K_M (also the `llm-st` build) and Q6_K;
+  - Qwen3-1.7B Q8_0 (2 memories);
+  - Qwen3.5-0.8B Q4_K_M (Q4_K + Q5_K + Q6_K + Q8_0, Gated DeltaNet, 3 memories);
+  - Qwen3.5-4B Q4_K_M (2 and 3 memories);
+  - also 1 vs 4 threads with the weights in several memories, and the SIMD128 / scalar builds.
+- **Qwen3.5-4B Q8_0** (memory 0 2.49 GiB + memory 1 2.03 GiB at ctx 4096):
+  - greedy "The capital of France is" → " Paris.\nA. True\nB. False\n\n<think>…" (as the Q4_K_M file);
+  - the 128-token bench prompt: 64 / 64 greedy tokens identical to llama.cpp CPU and to the WebGPU backend;
+  - perplexity (Alice ch. I–II, n_ctx 512, 11 chunks) 1.6114 ± 0.035 vs llama-perplexity 1.6093 (+0.13%).
+
+**Speed** (Chromium 159, 128-token prompt, 128 greedy tokens, median (min–max) of 3, quiet machine;
+`results/compare-2026-12-07-multimemory-q8-final.md`, WebGPU and Q4_K_M rows from
+`results/compare-2026-12-07-multimemory*.md`, summary in `results/compare-2026-12-07-multimemory-summary.md`):
+
+| model | engine | threads | decode tok/s | prefill tok/s | TTFT ms | peak RSS MiB |
+|---|---|---|---:|---:|---:|---:|
+| 4B Q8_0 (2 memories) | **llm.wasm** | 4 | **10.3** (10.1–10.3) | 57 | 2228 | 6047 |
+| | **llm.wasm** | auto (2 / 12) | **10.5** (10.3–10.6) | 76 | 1690 | 5929 |
+| | llama.cpp CPU (native) | 4 | 10.0 (9.7–10.0) | 64 | 1953 | 4585 |
+| | llama.cpp CPU (native) | auto (8) | 9.4 (9.3–9.5) | 69 | 1841 | 4587 |
+| | llm.wasm WebGPU | gpu | 15.2 (15.0–15.5) | 227 | 564 | 693 |
+| 4B Q4_K_M (1 memory) | llm.wasm | 4 | 13.9 (13.0–14.8) | 69 | 1862 | 4055 |
+| | llm.wasm | auto | 15.2 (14.8–15.3) | 90 | 1417 | 4131 |
+| | llama.cpp CPU (native) | 4 / auto (8) | 14.6 / 14.5 | 115 / 144 | 1110 / 895 | 4225 |
+| | llm.wasm WebGPU | gpu | 20.9 | 234 | 548 | 789 |
+
+- 4B Q8_0 on wasm decodes at the bandwidth ceiling: 10.3 tok/s × 4.47 GB of weights per token ≈ 46 GB/s,
+  1.03–1.12× native llama.cpp CPU. Prefill is 0.9–1.1× llama.cpp (Q8_0 has the cheapest kernels).
+- Q4_K_M decodes 1.35–1.45× faster for 1.6× fewer weight bytes.
+- The renderer peaks at ~6 GiB: 4.5 GiB of wasm memories plus the File reads while loading.
+- **Single memory, unchanged path** (Qwen3-0.6B Q8_0, Chromium, 4 threads, 11 interleaved rounds):
+  decode 67.4 vs 68.1 tok/s before this step, prefill 492 vs 484. Within noise.
+- **The same model with its weights forced into 3 memories vs 1** (9 interleaved rounds):
+  - Qwen3-0.6B Q8_0: decode 77.8 vs 79.9 tok/s (ranges overlap), prefill −2.8%;
+  - Qwen3-0.6B Q4_K_M: decode 100.8 vs 99.9, prefill −0.8%.
+
+**WebGPU.** 4B Q8_0 needs no change on WebGPU. The loader already gives every weight tensor its own
+buffer(s), split by rows under `maxStorageBufferBindingSize` / `maxBufferSize`, so 4.3 GB of weights is
+many < 2 GiB buffers. On the Radeon 860M iGPU (shared memory) it loads in 5.9 s and runs at 15.2 tok/s
+decode / 227 tok/s prefill, with the same greedy tokens as wasm and llama.cpp. The renderer stays at
+~0.7 GiB; the weights live in GPU allocations.
+
+**M6 carry-over** (Qwen4-35B-A3B UD-Q4_K_M: 22 GB of main weights, 256 experts × 41 layers, plus a 10.7 GB
+IQ4_NL n-gram embedding table):
+- Any number of memories. A plan is a list of segments → memory; the record encoding `kind + 6m` and the
+  table copies scale to 6–8+ memories (48 entries each). The kind stride is the table length / 8, so new
+  kinds (e.g. IQ4_NL) only change the stride.
+- Expert matrices are just more segments: a router picks experts and passes their records (memory + offset)
+  to the same `$range` / `$mm_tile` path. Packing experts layer by layer keeps a layer's experts in one or
+  two memories.
+- Lookup tables such as the n-gram embedding are read row by row (a few rows per token), like `$embed`.
+  They don't need to be resident in wasm memory: a JS-side row fetch (OPFS `FileSystemSyncAccessHandle` in
+  a worker) can copy the rows into a memory-0 scratch region before the forward pass. Only the matmul
+  weights need the bandwidth path.
+- The token embedding must stay in memory 0 (or `$embed` gets per-memory copies too, a small change).
+- Address space: 22 GB of weights = 6 weight memories, each a 4 GiB reservation plus guard regions (V8
+  reserves ~8 GiB+ of virtual space per 32-bit memory). That is fine on 64-bit desktops; RAM is the real
+  limit (and wasm memories can't be freed piecemeal).
+
 ## Build / test / bench
 
 Portable Node lives in `tools/node` (prefix PowerShell commands with
 `$env:PATH="$PWD\tools\node;$env:PATH";`).
 
 ```
-npm run build        # src/wat/*.wat -> dist/*.wasm + .wasm.br (wabt CLI, 31 modules: quant set x SIMD tier x threads)
+npm run build        # src/wat/*.wat -> dist/*.wasm + .wasm.br (wabt CLI, 53 modules: arch x quant set x SIMD tier x threads, vision, wmem)
 npm test             # build + node:test (kernels, threads, races, forward pass, engine, browser smoke; WebGPU in the
                      #   installed Chrome - test/webgpu.test.js skips without Chrome or a hardware adapter; LLM_WASM_GPU_CHANNEL=msedge)
 npm run bench        # M1 matvec bench, headless Chromium via Playwright -> results/bench-chromium.json
@@ -1657,6 +1788,8 @@ from OPFS (smoke test, 4 threads), ~1.5 s with `threads: 'auto'` when the tuning
 
 The KV cache is bf16 (f32 → bf16 round-to-nearest-even on write, bf16 → f32 is a single byte
 shuffle on read): half the memory and attention bandwidth of f32 at the same test accuracy.
+Models over 4 GiB keep this map in memory 0 and put the remaining weight matrices in extra memories
+(see [Multi-memory](#multi-memory-models--4-gib)).
 
 ## Optimizations (v2)
 
