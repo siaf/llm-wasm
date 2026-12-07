@@ -7,7 +7,7 @@
 //
 //   node scripts/tool-eval.mjs [--model models/Qwen3-0.6B-Q8_0.gguf] [--n 24] [--configs unconstrained,constrained]
 //        [--thinking] [--system none|default|v1|<text>] [--toolset v1|v2|v2js|js] [--subset all|orig|arith]
-//        [--max-tokens 128] [--ctx 2048] [--threads N] [--json results/tool-eval-....json]
+//        [--max-tokens 128] [--ctx 2048] [--threads N] [--backend wasm|webgpu] [--json results/tool-eval-....json]
 //        [--dry-run]   (no model: a scripted engine emits the expected calls; checks the harness)
 // toolsets: v1 = the 8 tools of the original eval (current_time with its old output); v2 = + date_math and the
 // richer current_time; v2js = v2 + run_js; js = run_js instead of calculator / date_math. --system v1 = the old
@@ -76,6 +76,11 @@ const COMPUTE = new Set(['calculator', 'date_math', 'current_time', 'run_js']);
 // ---- engine ----
 async function loadEngine() {
   if (!dryRun) {
+    if (opt('backend') === 'webgpu') {
+      // the WebGPU backend in the installed Chrome, driven from here (models that need the GPU: Qwen4-35B-A3B)
+      const { createRemoteGpuEngine } = await import('./lib/remote-gpu-engine.mjs');
+      return createRemoteGpuEngine({ model: MODEL, ctx: Number(opt('ctx', 2048)) });
+    }
     const { createEngine } = await import('../src/js/engine.js');
     const threads = opt('threads') ? Number(opt('threads')) : 'auto';
     return createEngine({ model: MODEL, threads, ctx: Number(opt('ctx', 2048)) });
@@ -96,7 +101,7 @@ async function loadEngine() {
     async *generate(prompt, { logitsProcessor } = {}) {
       const c = this.current;
       const call = c.tool && { name: c.tool, arguments: Object.fromEntries(Object.entries(c.args ?? {}).map(([k, m]) => [k, example(m)]).filter(([, v]) => v !== undefined)) };
-      const text = !call ? 'Here is my answer.' : arch === 'qwen35' ? renderToolCall35(call) : `<tool_call>\n${toJson(call)}\n</tool_call>`;
+      const text = !call ? 'Here is my answer.' : arch === 'qwen35' || arch === 'qwen4exp' ? renderToolCall35(call) : `<tool_call>\n${toJson(call)}\n</tool_call>`;
       let p = 0;
       while (p < Math.min(kv.length, prompt.length - 1) && kv[p] === prompt[p]) p++;
       kv = [...prompt];
@@ -114,7 +119,7 @@ async function loadEngine() {
 
 const engine = await loadEngine();
 const template = templateFor(engine.info.config);
-const modelName = dryRun ? 'dry-run' : basename(MODEL, '.gguf');
+const modelName = dryRun ? 'dry-run' : basename(MODEL, '.gguf').replace(/-\d{5}-of-\d{5}$/, '');
 console.log(`model ${modelName}  template ${template}  system ${systemOpt}  cases ${cases.length}  thinking ${thinking}  maxTokens ${maxTokens}  ${engine.info.threads ? `threads ${engine.info.threads}/${engine.info.prefillThreads} ctx ${engine.info.ctx}` : ''}`);
 
 // Warm-up: prefill the shared system/tools block once (and JIT the decode path), so per-call
