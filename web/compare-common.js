@@ -107,6 +107,22 @@ export function installHarness(adapter) {
     await adapter.unload();
     return { unloadMs: now() - t0 };
   };
+  // Regime benchmarks (scripts/regimes.mjs). prefillIds: time to process `ids` from an empty
+  // cache -> {ms, tokS}. depthDecode: fill the cache with `ids` (untimed), then decode `steps`
+  // tokens -> {ms, tokS}. kernel: engine-specific in-cache kernel micro-bench (optional).
+  window.benchPrefillIds = async (o) => {
+    if (!adapter.prefillIds) throw new Error(`${adapter.name}: prefillIds not supported`);
+    const r = await adapter.prefillIds(o.ids);
+    return { ...r, tokS: (o.ids.length * 1000) / r.ms };
+  };
+  window.benchDepthDecode = async (o) => {
+    if (!adapter.depthDecode) throw new Error(`${adapter.name}: depthDecode not supported`);
+    return adapter.depthDecode(o.ids, o.steps ?? 32);
+  };
+  window.benchKernel = async (o) => {
+    if (!adapter.kernel) return null;
+    return adapter.kernel(o);
+  };
   window.benchMemory = memory;
   window.benchStorage = opfsUsage;
   window.benchClearStorage = clearOpfs;

@@ -44,6 +44,64 @@ installHarness({
     return { ...stats, raw: stats };
   },
   async unload() { await engine?.dispose(); engine = null; },
+  async prefillIds(ids) {
+    engine.reset();
+    const t0 = performance.now();
+    await engine.raw.prefill(ids, 0);
+    return { ms: performance.now() - t0 };
+  },
+  async depthDecode(ids, steps) {
+    engine.reset();
+    await engine.raw.prefill(ids, 0);
+    const V = engine.info.config.vocabSize;
+    const argmax = () => { const l = engine.raw.logits(); let b = 0; for (let i = 1; i < V; i++) if (l[i] > l[b]) b = i; return b; };
+    let tok = argmax();
+    const t0 = performance.now();
+    for (let i = 0; i < steps; i++) {
+      await engine.raw.forward(tok, ids.length + i);
+      tok = argmax(); // greedy pick, standing in for the sampler
+    }
+    const ms = performance.now() - t0;
+    return { ms, tokS: (steps * 1000) / ms };
+  },
+  // In-cache kernel micro-bench on a separate runtime (no model): int8 GEMM (matmul_mt, the
+  // prefill kernel: L1-sized weight tiles x n tokens) and GEMV (bench_matvec with one matrix copy,
+  // so the weights stay in L2/L3). Returns GMAC/s (1 MAC = one int8 x int8 multiply-add).
+  async kernel({ threads = [1, 4, 8], n = 128, minMs = 400 } = {}) {
+    const { createRuntime, VARIANTS } = await import('../src/js/runtime.js');
+    const maxT = Math.max(...threads);
+    const rt = await createRuntime({ threads: maxT, initialMB: 96, maxMB: 96 });
+    try {
+      const a = rt.arena, v = VARIANTS[rt.variant];
+      const shapes = [{ name: 'gate 3072x1024', rows: 3072, cols: 1024 }, { name: 'down 1024x3072', rows: 1024, cols: 3072 }];
+      const maxW = 3072 * 1024;
+      const q = a.alloc(maxW), s = a.alloc(maxW / 8), x = a.alloc(n * 3072 * 4), xq = a.alloc(n * 3072), xs = a.alloc(n * 3072 / 8), y = a.alloc(n * 3072 * 4);
+      let seed = 0x1234567;
+      const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 2 ** 32; };
+      a.i8(q, maxW).forEach((_, i, arr) => { arr[i] = Math.floor(rnd() * 255) - 127; });
+      a.f32(s, maxW / 32).forEach((_, i, arr) => { arr[i] = 0.001 + rnd() * 0.01; });
+      a.f32(x, n * 3072).forEach((_, i, arr) => { arr[i] = rnd() * 2 - 1; });
+      const out = [];
+      for (const sh of shapes) {
+        for (let t = 0; t < n; t++) rt.exports.quantize_q8(x + t * sh.cols * 4, xq + t * sh.cols, xs + t * (sh.cols >> 3), sh.cols);
+        for (const nt of threads.filter((k) => k <= rt.maxThreads)) {
+          const mm = () => rt.run('matmul_mt', [v, q, s, xq, xs, y, sh.rows, sh.cols, sh.rows * 4, n, '$tid', '$n', rt.ctl, 1], nt);
+          await mm(); await mm();
+          let calls = 0;
+          const t0 = performance.now();
+          while (performance.now() - t0 < minMs) { await mm(); calls++; }
+          const gemm = (sh.rows * sh.cols * n * calls) / ((performance.now() - t0) * 1e6);
+          const mv = async (iters) => (await rt.run('bench_matvec', [v, q, s, sh.rows * sh.cols, (sh.rows * sh.cols) / 8, 1, x, xq, xs, y, sh.rows, sh.cols, iters, '$tid', '$n', rt.ctl, 0], nt))[0];
+          await mv(20);
+          const est = (await mv(20)) / 20;
+          const iters = Math.max(20, Math.ceil(minMs / Math.max(est, 1e-3)));
+          const gemv = (sh.rows * sh.cols * iters) / ((await mv(iters)) * 1e6);
+          out.push({ shape: sh.name, threads: nt, n, gemmGmacs: gemm, gemvGmacs: gemv, gemvGBs: (gemv * 1.125) });
+        }
+      }
+      return { kernel: rt.variant, build: rt.buildName, results: out };
+    } finally { await rt.close(); }
+  },
   info() {
     if (!engine) return null;
     const i = engine.info;

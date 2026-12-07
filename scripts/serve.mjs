@@ -1,14 +1,16 @@
 // Zero-dependency static server with cross-origin isolation (needed for SharedArrayBuffer).
 // Usage: node scripts/serve.mjs [port]   (env PORT and HOST also honoured; binds 127.0.0.1 by default)
 // GET /api/models lists the .gguf files in models/ for the chat UI's model picker.
+// GET /api/machine and POST /api/bench-results serve the benchmark kit (web/bench-kit.html).
 import { createServer } from 'node:http';
-import { createReadStream, statSync, readdirSync } from 'node:fs';
+import { createReadStream, statSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, extname, normalize, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const port = Number(process.argv[2] || process.env.PORT || 8080);
 const host = process.env.HOST || '127.0.0.1';
+let machineInfo = null;
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -39,6 +41,28 @@ createServer((req, res) => {
     const body = JSON.stringify({ models });
     res.writeHead(200, { ...headers, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
     res.end(req.method === 'HEAD' ? undefined : body);
+    return;
+  }
+  if (path === '/api/machine' || path === '/api/bench-results') {
+    // Benchmark kit (web/bench-kit.html): machine description, and saving results to results/kit-*.json
+    import('./lib/machine.mjs').then(async ({ describeMachine }) => {
+      const send = (code, obj) => {
+        const body = JSON.stringify(obj);
+        res.writeHead(code, { ...headers, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }).end(body);
+      };
+      machineInfo ??= describeMachine();
+      if (path === '/api/machine') { send(200, machineInfo); return; }
+      if (req.method !== 'POST') { send(405, { error: 'POST only' }); return; }
+      const chunks = [];
+      let size = 0;
+      for await (const c of req) { size += c.length; if (size > 32 << 20) { send(413, { error: 'too large' }); return; } chunks.push(c); }
+      let data;
+      try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { send(400, { error: 'invalid JSON' }); return; }
+      const name = `kit-browser-${String(data.label || machineInfo.hostname).replace(/[^\w.-]+/g, '_').slice(0, 60)}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+      mkdirSync(join(root, 'results'), { recursive: true });
+      writeFileSync(join(root, 'results', name), JSON.stringify({ ...data, machine: machineInfo }, null, 1));
+      send(200, { file: `results/${name}` });
+    }).catch((e) => { res.writeHead(500, headers).end(String(e)); });
     return;
   }
   if (path === '/') path = '/web/index.html';

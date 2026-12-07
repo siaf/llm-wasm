@@ -68,6 +68,19 @@ installHarness({
     };
   },
   async unload() { await wllama?.exit(); wllama = null; },
+  // prompt given as token ids (llama-server accepts an id array); timings come from llama.cpp itself
+  async prefillIds(ids) {
+    const r = await wllama.createCompletion({ prompt: ids, max_tokens: 1, n_predict: 1, temperature: 0, top_k: 1, cache_prompt: false, ignore_eos: true, seed: 1 });
+    const t = r?.timings ?? {};
+    if (t.prompt_n !== ids.length) throw new Error(`wllama processed ${t.prompt_n} prompt tokens, expected ${ids.length}`);
+    return { ms: t.prompt_ms, engineTokS: t.prompt_per_second };
+  },
+  async depthDecode(ids, steps) {
+    const r = await wllama.createCompletion({ prompt: ids, max_tokens: steps, n_predict: steps, temperature: 0, top_k: 1, cache_prompt: false, ignore_eos: true, seed: 1 });
+    const t = r?.timings ?? {};
+    if (t.prompt_n !== ids.length) throw new Error(`wllama processed ${t.prompt_n} prompt tokens, expected ${ids.length}`);
+    return { ms: t.predicted_ms, tokS: t.predicted_per_second, steps: t.predicted_n, prefillMs: t.prompt_ms };
+  },
   info() {
     if (!wllama) return null;
     const c = wllama.getLoadedContextInfo();
