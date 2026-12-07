@@ -188,6 +188,9 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
 
   // double-buffered pipeline: read chunk i+1 while chunk i is being repacked
   let pending = Promise.resolve(), buf = 0;
+  const now = () => performance.now(), tLoad = now();
+  const timings = { readMs: 0, repackMs: 0 }; // summed per chunk; the two overlap
+  const timed = (key, promise) => { const t0 = now(); return promise.then((v) => { timings[key] += now() - t0; return v; }); };
   async function loadQ8(name, rows, cols, mat, rowOffset = 0) {
     const t = tensor(name);
     if (t.type !== GGML_TYPE.Q8_0) throw new Error(`${name}: expected Q8_0, got ${t.typeName}`);
@@ -197,10 +200,10 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
     for (let r0 = 0; r0 < rows; r0 += chunkRows) {
       signal?.throwIfAborted();
       const n = Math.min(chunkRows, rows - r0), st = p.staging + buf * STAGE;
-      const read = src.readInto(t.offset + r0 * rowBytes, u8(st, n * rowBytes));
+      const read = timed('readMs', src.readInto(t.offset + r0 * rowBytes, u8(st, n * rowBytes)));
       await Promise.all([read, pending]);
       const r = rowOffset + r0;
-      pending = run('repack_q8_0', [st, n, cols, mat.q + r * cols, mat.s + r * (cols / 8), '$tid', '$n']);
+      pending = timed('repackMs', run('repack_q8_0', [st, n, cols, mat.q + r * cols, mat.s + r * (cols / 8), '$tid', '$n']));
       buf ^= 1;
       progress(n * rowBytes);
     }
@@ -208,7 +211,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   async function loadF32(name, ptr, n) {
     const t = tensor(name);
     if (t.type !== GGML_TYPE.F32 || t.nelements !== n) throw new Error(`${name}: expected F32[${n}], got ${t.typeName}[${t.nelements}]`);
-    await src.readInto(t.offset, u8(ptr, n * 4));
+    await timed('readMs', src.readInto(t.offset, u8(ptr, n * 4)));
     progress(n * 4);
   }
 
@@ -230,6 +233,8 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
     await loadQ8(b + 'ffn_down.weight', m.dim, m.hidden, L.down);
   }
   await pending;
+  timings.tensorsMs = now() - tLoad;
+  let t1 = now();
 
   // RoPE table: row pos = [cos(pos*f_i) | sin(pos*f_i)], f_i = theta^(-2i/hd), NeoX pairs (i, i+hd/2)
   const half = m.headDim / 2, rope = new Float32Array(mem(), p.rope, ctx * m.headDim);
@@ -241,6 +246,8 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
       rope[pos * m.headDim + half + i] = Math.sin(a);
     }
   }
+
+  timings.ropeMs = now() - t1;
 
   // descriptor
   const di = new Int32Array(mem(), p.desc, 64), df = new Float32Array(mem(), p.desc, 64);
@@ -258,5 +265,9 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 32);
   p.layers.forEach((L, l) => lr.set([L.attnNorm, L.qNorm, L.kNorm, L.ffnNorm, ...rec(L.qkv), ...rec(L.o), ...rec(L.gu), ...rec(L.down)], l * 32));
 
-  return { cfg, plan: p, desc: p.desc, logits: p.logits, btok: p.btok, memoryBytes: mem().byteLength, weightBytes: p.weightsEnd - p.desc, kvBytes: 2 * p.kvBytes };
+  const memoryBytes = mem().byteLength, weightBytes = p.weightsEnd - p.desc, kvBytes = 2 * p.kvBytes;
+  return {
+    cfg, plan: p, desc: p.desc, logits: p.logits, btok: p.btok, timings, bytesRead: loaded,
+    memoryBytes, weightBytes, kvBytes, scratchBytes: memoryBytes - weightBytes - kvBytes,
+  };
 }

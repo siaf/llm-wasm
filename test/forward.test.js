@@ -136,6 +136,21 @@ test('abort signal stops generation', { skip }, async () => {
   assert.equal(stats.genTokens, 3);
 });
 
+test('dispose() terminates the workers and releases the runtime; info exposes timings + memory split', { skip }, async () => {
+  const e = await createEngine({ model: MODEL, threads: 2, ctx: 128, batch: 16 });
+  const { timings: tm, memoryBytes, weightBytes, kvBytes, scratchBytes } = e.info;
+  for (const k of ['headerMs', 'compileMs', 'memoryMs', 'instantiateMs', 'workersMs', 'loadMs', 'readMs', 'repackMs', 'totalMs']) {
+    assert.ok(tm[k] >= 0, `timings.${k}`);
+  }
+  assert.equal(weightBytes + kvBytes + scratchBytes, memoryBytes);
+  const rt = e.raw.rt;
+  await e.dispose();
+  await e.dispose(); // idempotent
+  assert.equal(rt.memory, null);
+  assert.equal(rt.pool, null);
+  await assert.rejects(async () => { for await (const ev of e.generate('hi')) void ev; }, /disposed/);
+});
+
 test('single-thread fallback build (llm-st, no workers, no atomics) gives the same greedy tokens', { skip }, async () => {
   const st = await createEngine({ model: MODEL, build: 'llm-st', ctx: 128, batch: 16 });
   try {

@@ -16,6 +16,8 @@ export async function createRuntime({ build, threads, initialMB = 64, maxMB = 20
   // Compile the preferred build; if the engine rejects it (e.g. a SIMD/relaxed/threads opcode
   // it does not support despite the probes), fall back along llm -> llm-simd -> llm-scalar.
   let buildName = build ?? wasmBuildName(features), module, wasmBytes;
+  const timings = {}, tick = (k, t0) => { timings[k] = performance.now() - t0; return performance.now(); };
+  let t = performance.now();
   const st = buildName.endsWith('-st') ? '-st' : '';
   const chain = ['llm', 'llm-simd', 'llm-scalar'].map((b) => b + st);
   for (let i = Math.max(0, chain.indexOf(buildName)); ; i++) {
@@ -30,16 +32,20 @@ export async function createRuntime({ build, threads, initialMB = 64, maxMB = 20
       buildName = chain[i + 1];
     }
   }
+  t = tick('compileMs', t); // fetch/read + compile
   const shared = !buildName.endsWith('-st');
-  const memory = createMemory({ shared, initialMB, maxMB });
-  const instance = await WebAssembly.instantiate(module, { env: { mem: memory, now: () => performance.now() } });
+  let memory = createMemory({ shared, initialMB, maxMB });
+  t = tick('memoryMs', t);
+  let instance = await WebAssembly.instantiate(module, { env: { mem: memory, now: () => performance.now() } });
+  t = tick('instantiateMs', t);
   const arena = new Arena(memory);
   const ctl = arena.alloc(CTL_BYTES, 64);
   arena.u8(ctl, CTL_BYTES).fill(0);
   arena.i32(ctl + CTL_SPIN, 1)[0] = spin;
   const maxThreads = shared ? Math.max(1, threads ?? features.hardwareConcurrency) : 1;
   const pool = shared ? await Pool.create({ module, memory, size: maxThreads }) : null;
-  const rt = { features, buildName, shared, module, wasmBytes, memory, instance, exports: instance.exports, arena, ctl, pool, maxThreads };
+  tick('workersMs', t); // spawn + instantiate in every worker
+  const rt = { features, buildName, shared, module, wasmBytes, memory, instance, exports: instance.exports, arena, ctl, pool, maxThreads, timings };
   rt.signed = buildName === 'llm' ? qualifySignedKernel(features, rt) : { ok: false, reason: 'build has no relaxed SIMD' };
   rt.variant = pickVariant(buildName, { signedQualified: rt.signed.ok });
   // Run an export on n threads ('$tid'/'$n' placeholders); falls back to the main thread
@@ -47,7 +53,16 @@ export async function createRuntime({ build, threads, initialMB = 64, maxMB = 20
   rt.run = (fn, args, n = pool?.threads ?? 1) => pool
     ? pool.run(fn, args, n)
     : Promise.resolve([instance.exports[fn](...args.map((a) => (a === '$tid' ? 0 : a === '$n' ? 1 : a)))]);
-  rt.close = () => pool?.terminate();
+  // Terminate the workers and drop every reference this runtime holds to the module, instance
+  // and memory, so the (up to GBs of) wasm memory can be garbage-collected. Idempotent.
+  rt.close = async () => {
+    const p = pool?.terminate();
+    for (const k of ['module', 'memory', 'instance', 'exports', 'pool']) rt[k] = null;
+    module = memory = instance = null; // closures share this scope: release it too
+    arena.memory = null;
+    rt.run = () => Promise.reject(new Error('runtime closed'));
+    await p;
+  };
   return rt;
 }
 

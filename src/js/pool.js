@@ -78,10 +78,14 @@ export class Pool {
     return { threads: this.threads, timings };
   }
 
+  // Terminates every worker; resolves when they are gone (Node: worker.terminate() is async).
   terminate() {
-    for (const w of this.workers) w?.terminate();
+    const done = this.workers.map((w) => w?.terminate());
     this.workers = [];
     this.broken ??= new Error('pool terminated');
+    for (const p of this.pending.values()) p.reject(this.broken);
+    this.pending.clear();
+    return Promise.all(done).then(() => {});
   }
 }
 

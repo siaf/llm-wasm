@@ -30,12 +30,14 @@ const engine = await createEngine({
   threads: 'auto',  // or a number; 'auto' = hardwareConcurrency workers + ~0.5 s autotune of the
                     // decode / prefill thread counts (override: decodeThreads, prefillThreads)
   ctx,              // default: 4096 if the memory plan stays < 2 GiB (else 2048, ...), capped by the model
-  onProgress,       // ({phase: 'download'|'compile'|'load'|'tune', loaded, total, cached})
+  onProgress,       // ({phase: 'download'|'compile'|'load'|'tune', loaded, total, cached, elapsedMs})
   // advanced: batch (prefill tokens per call, 128), chunk (decode split, 0 = static),
   //           prefillChunk (1 = dynamic), build ('llm' | 'llm-simd' | 'llm-scalar' | '*-st' | 'llm-prof'), signal
 });
 engine.info  // {features, build, variant, threads, prefillThreads, poolSize, ctx, batch, chunk, prefillChunk,
-             //  config, memoryBytes, weightBytes, kvBytes, wasmBytes, tuning}
+             //  config, memoryBytes, weightBytes, kvBytes, scratchBytes, wasmBytes, tuning,
+             //  timings: {downloadMs, headerMs, compileMs, memoryMs, instantiateMs, workersMs, loadMs,
+             //            readMs, repackMs (overlapping sums), tensorsMs, ropeMs, tuneMs, totalMs}}
 const stream = engine.generate(messagesOrPrompt, {
   maxTokens: 1024, temperature: 0.7, topK: 20, topP: 0.8, minP: 0, repetitionPenalty: 1,
   seed, enableThinking: false, signal, raw: false,   // raw: the string is the exact prompt (no chat template)
@@ -46,7 +48,7 @@ for await (const ev of stream) {
   //   prefillMs, decodeMs, prefillTokS, decodeTokS, stopReason: 'eos'|'length'|'ctx'|'abort'}}
 }
 engine.reset();          // forget the KV cache
-await engine.dispose();  // terminate workers
+await engine.dispose();  // terminate workers, drop every reference to the wasm Memory (idempotent)
 ```
 - A string without `raw` is one user message; an array is a chat (`formatChat`, Qwen3 ChatML).
   Greedy when `temperature <= 0`; otherwise repetition penalty (last 64 tokens) → temperature →

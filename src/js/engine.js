@@ -34,18 +34,25 @@ export async function createEngine({
   model, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
   decodeThreads, prefillThreads, spin, signal,
 } = {}) {
+  const tStart = now(), timings = {};
+  const userProgress = onProgress;
+  onProgress = (p) => userProgress({ ...p, elapsedMs: now() - tStart });
   const features = detectFeatures();
   let input = model;
+  let t = now();
   if ((typeof model === 'string' || model instanceof URL) && !(isNode && !/^https?:/i.test(String(model)))) {
     const { fetchModel } = await import('./model-cache.js');
     input = await fetchModel(String(model), { signal, onProgress: (p) => onProgress({ phase: 'download', ...p }) });
   }
+  timings.downloadMs = now() - t; // OPFS lookup / download (0 for Node paths and Blobs)
   const src = await openSource(input);
   let rt;
   try {
+    t = now();
     const header = await readHeader(src);
     const cfg = qwen3Config(header.metadata, header.tensors);
     const tokenizer = Tokenizer.fromGGUF(header.metadata);
+    timings.headerMs = now() - t; // read + parse the GGUF header, build the tokenizer
     const buildName = build ?? wasmBuildName(features);
     const shared = !buildName.endsWith('-st');
     const hc = features.hardwareConcurrency || 1;
@@ -71,11 +78,19 @@ export async function createEngine({
       }
     }
     onProgress({ phase: 'compile', loaded: 1, total: 1 });
+    Object.assign(timings, rt.timings); // compileMs, memoryMs, instantiateMs, workersMs
+    t = now();
     const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, onProgress, signal });
+    timings.loadMs = now() - t; // all tensors + RoPE table + descriptor
+    Object.assign(timings, m.timings); // readMs, repackMs (overlapping sums), tensorsMs, ropeMs
     await src.close();
-    return await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress });
+    const engine = await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress });
+    timings.tuneMs = engine.info.tuning?.ms ?? 0;
+    timings.totalMs = now() - tStart;
+    engine.info.timings = timings;
+    return engine;
   } catch (e) {
-    rt?.close();
+    await rt?.close();
     await src.close();
     throw e;
   }
@@ -85,7 +100,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   const V = cfg.vocabSize, poolSize = rt.pool?.size ?? 1;
   const thr = { decode: 1, prefill: 1 };
   let kvTokens = []; // tokens whose K/V are in the cache at positions 0..length-1
-  let busy = null;
+  let busy = null, disposed = false;
 
   const logits = () => new Float32Array(rt.memory.buffer, m.logits, V);
   const forward = (token, pos) => rt.run('forward', [m.desc, token, pos, '$tid', '$n', rt.ctl, chunk], thr.decode);
@@ -160,6 +175,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false,
   } = {}) {
     while (busy) await busy;
+    if (disposed) throw new Error('engine disposed');
     let release;
     busy = new Promise((r) => { release = r; });
     try {
@@ -223,7 +239,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   const engine = {
     info: {
       features, build: rt.buildName, variant: rt.variant, threads: thr.decode, prefillThreads: thr.prefill, poolSize,
-      ctx: ctxLen, batch: tmax, chunk, prefillChunk, config: cfg, memoryBytes: m.memoryBytes, weightBytes: m.weightBytes,
+      ctx: ctxLen, batch: tmax, chunk, prefillChunk, config: cfg, memoryBytes: m.memoryBytes, weightBytes: m.weightBytes, scratchBytes: m.scratchBytes,
       kvBytes: m.kvBytes, wasmBytes: rt.wasmBytes, tuning,
     },
     tokenizer,
@@ -231,7 +247,14 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     generate: (input, opts) => run(input, opts),
     /** Forget the KV cache (next generate re-prefills everything). */
     reset() { kvTokens = []; },
-    async dispose() { rt.close(); },
+    /** Terminate the workers and release the wasm memory (all references dropped). Idempotent. */
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      kvTokens = [];
+      await rt.close();
+      engine.raw.rt = null;
+    },
     /** Low-level access (tests, benchmarks). forward/prefill invalidate the generate() prefix cache. */
     raw: {
       rt, desc: m.desc, plan: m.plan,
