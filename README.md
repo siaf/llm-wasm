@@ -1,9 +1,10 @@
 # llm.wasm
 
 A WebAssembly port of the [llm.asm](https://github.com/alesha-pro/llm.asm) design: hand-written
-WAT for Q8_0 LLM inference (Qwen3-0.6B) in the browser. No C, no Rust, no Emscripten:
-`src/wat/llm.wat` is the whole compute module — kernels **and** the complete forward pass — in
-**22 KB** of wasm (11 KB before the v2 optimization pass).
+WAT for quantized LLM inference (Qwen3-0.6B / 1.7B; Q8_0, Q6_K, Q4_K_M and Q4_0 weights) in the
+browser. No C, no Rust, no Emscripten: `src/wat/llm.wat` is the whole compute module — kernels
+**and** the complete forward pass. A page loads one per-model module: **22.7 KB** of wasm for
+Q8_0 files, **31.5 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 only).
 
 - Milestone 1: the go/no-go gate — Q8_0 matvec kernels, threading primitives, honest numbers.
 - Milestone 2: full Qwen3-0.6B Q8_0 inference: WAT forward pass (decode + batched prefill)
@@ -15,6 +16,10 @@ WAT for Q8_0 LLM inference (Qwen3-0.6B) in the browser. No C, no Rust, no Emscri
 - Optimization pass (v2): Q8_0x8 weight layout + 8×4 prefill kernel, work-stealing decode split,
   faster load path with cached thread tuning, query-tiled prefill attention, fused decode
   q/k/v + attention — [docs/benchmark-report-v2.md](docs/benchmark-report-v2.md) (before/after).
+- M3.5: tool calling + MCP (schema-constrained decoding, agent loop, eval).
+- Step 2: **4-bit weights** (Q4_K_M = Q4_K + Q6_K, Q4_0 = Q4_0 + Q4_1 + Q6_K, Q6_K) with their own
+  WAT kernels, per-tensor quant dispatch, per-model wasm modules and a quantization comparison
+  harness — see [4-bit weights](#4-bit-weights-q4_k_m-q4_0-q6_k).
 
 Parked ideas for later (not implemented): [docs/future-ideas.md](docs/future-ideas.md).
 
@@ -32,7 +37,10 @@ npm test                           # kernels, threads, forward vs reference, eng
 npm run pack                       # results/llm-wasm-*.zip: self-contained copy for another machine
 ```
 The model is expected at `models/Qwen3-0.6B-Q8_0.gguf` (gitignored; served as
-`/models/Qwen3-0.6B-Q8_0.gguf`). The chat page can also load a `.gguf` from a URL (e.g. the
+`/models/Qwen3-0.6B-Q8_0.gguf`). 4-bit files work the same way, e.g.
+`curl -L -C - -o models/Qwen3-0.6B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf`
+(the model picker lists them, and the catalog has Qwen3-0.6B / 1.7B in Q8_0 and Q4_K_M). The chat
+page can also load a `.gguf` from a URL (e.g. the
 Hugging Face link above — it sends CORS headers) or a local file (picker / drag and drop). The
 download is cached in the browser (OPFS) so it happens once.
 
@@ -41,7 +49,7 @@ without it the engine falls back to a single thread (`-st` builds), and the UI s
 
 ## Benchmarking on other machines (Intel + NVIDIA laptop, Apple Silicon Mac, …)
 
-One `.wasm` runs everywhere; the differences are detected at load and shown in the chat UI's
+The same `.wasm` modules run everywhere; the differences are detected at load and shown in the chat UI's
 **System** panel and on `/web/bench.html`:
 - **Relaxed SIMD dot semantics.** x86 lowers `i32x4.relaxed_dot_i8x16_i7x16_add_s` to
   `pmaddubsw` (unsigned × signed), ARM to `SDOT` (signed × signed). The portable sign-trick kernel
@@ -97,7 +105,8 @@ const engine = await createEngine({
   ctx,              // default: 4096 if the memory plan stays < 2 GiB (else 2048, ...), capped by the model
   onProgress,       // ({phase: 'download'|'compile'|'load'|'tune', loaded, total, cached, elapsedMs})
   // advanced: batch (prefill tokens per call, 128), chunk (decode split, 0 = static),
-  //           prefillChunk (1 = dynamic), build ('llm' | 'llm-simd' | 'llm-scalar' | '*-st' | 'llm-prof'), signal
+  //           prefillChunk (1 = dynamic), build (force a module: 'llm' | 'llm-simd' | 'llm-scalar' | '*-st' | 'llm-prof'
+  //           | 'llm-qwen3-<q8|q4km|q40|q6k>[-simd|-scalar][-st]'; default: chosen from the file's tensor types), signal
 });
 engine.info  // {features, build, variant, threads, prefillThreads, poolSize, ctx, batch, chunk, prefillChunk,
              //  config, memoryBytes, weightBytes, kvBytes, scratchBytes, wasmBytes, tuning,
@@ -354,13 +363,180 @@ on, adds the MCP server through the Tools panel (a cross-origin call from the pa
   characters per result card.
 - MCP: no stdio (needs a bridge), no OAuth, CORS required in browsers (see above).
 
+## 4-bit weights (Q4_K_M, Q4_0, Q6_K)
+
+Step 2 of the roadmap: 4-bit (and 6-bit) GGUF files run with their own WAT kernels, chosen per
+tensor. GGUF quantizations mix types; the unsloth Qwen3 files contain:
+
+| file | weight matrices |
+|---|---|
+| Q4_K_M | Q4_K (q, k, o, gate, up; attn_v / ffn_down in 14 of 28 layers) + Q6_K (token_embd = the tied lm_head; attn_v / ffn_down in llama.cpp's "more bits" layers 0–2, 5, 8, …, 23–27) |
+| Q4_0 | Q4_0 + Q4_1 (ffn_down of layers 0–2) + Q6_K (token_embd) |
+| Q6_K | Q6_K |
+
+So Q4_K_M needs Q4_K **and** Q6_K kernels and Q4_0 needs Q4_0, Q4_1 and Q6_K: four new kinds.
+
+**Repacked layouts** (spec in `src/js/quants.js`; WAT `repack_*` at load, checked byte for byte
+against the JS versions in `src/js/quants-ref.js`). Same geometry as Q8_0x8 — 8-row groups, 32-column
+blocks, 16-byte vectors of 4 rows × 4 columns — but the codes stay packed: nothing is expanded to
+int8 at load, so a token streams ~4.6 (Q4_K) / 6.6 (Q6_K) bits per weight, which is where decode
+gets its speed. A `v128` load plus and/shift (and an or with the 2-bit plane for Q6_K) yields 16
+lanes ready for the dot.
+
+| kind | weights per group-block (8 rows × 32 columns) | scales | bits / weight in memory (GGUF) |
+|---|---|---|---:|
+| Q4_0x8 | 128 B: byte *i* of vector *k* = rows 0–3 (low nibble) / rows 4–7 (high nibble) of column quad *k* | f16 *d* per row and block | 4.5 (4.5) |
+| Q4_1x8 | same | f16 *d*, *m* | 5.0 (5.0) |
+| Q4_Kx8 | same | per 8 rows × 256 columns: f16 *d*, *dmin*; per block u8 scale + u8 min (the 6-bit values, widened) | 4.625 (4.5) |
+| Q6_Kx8 | 128 B low nibbles + 64 B of 2-bit planes (one vector holds the high bits of 4 weight vectors) | f16 *d* per row and 256 columns; int8 scale per 16-column half | 6.5625 (6.5625) |
+
+**Kernels — no sign trick needed.** The codes are unsigned (0..15, 0..63), i.e. valid `i7`
+operands, so `i32x4.relaxed_dot_i8x16_i7x16_add_s(x, codes)` with the signed int8 activation as the
+`i8` operand is exact on x86 (`pmaddubsw` / `vpdpbusd` read that operand as unsigned) and on ARM
+(`sdot`) alike — these kernels are portable by construction and need no `|x|` / sign-mask copy. The
+offsets and mins are applied with per-block sums of the int8 activations, which `quantize_q8` now
+writes next to them (i16 sums of both 16-column halves and f32 `xs·sum` per 32-block):
+- Q4_0: Σ *d*(*q*−8)*x* = *d*·(dot − 8·S₃₂)  ·  Q4_1: *d*·dot + *m*·(xs·S₃₂)  ·  Q4_K: *d*·sc·dot − *dmin*·*m*·(xs·S₃₂)
+- Q6_K: *d*·(sc₀·(dot₀ − 32·S₁₆ₐ) + sc₁·(dot₁ − 32·S₁₆ᵦ)) — both halves combined in integers (< 2²⁴, exact in f32).
+
+Activations stay the per-32-block int8 of the Q8_0 path (finer than llama.cpp's per-256 Q8_K for
+K-quants). Each (row, 32-block) contributes one i32 → f32 multiply-add (Q4_1 / Q4_K: + the min term),
+in the same order in the decode kernel (8 rows per pass) and the 8 rows × 4 tokens prefill kernel, so
+batched prefill stays bit-identical to token-by-token decode. Tiers as for Q8_0: relaxed (decode +
+4-token prefill, unrolled by `scripts/gen-kernels.mjs`), SIMD128 (i16 dots on codes widened as
+unsigned) and scalar. Two details mattered for speed (Chromium, 1 thread): keeping `v128` constants
+in locals (V8 re-materializes a `v128.const` at every use: Q4_0 decode in cache 51 → 67 Gweights/s),
+and converting the Q4_K / Q6_K super-scales exactly instead of with the `(bits << 13) · 2¹¹²` trick
+of the Q8_0 path: Q6_K's *d* is often an f16 subnormal (~1e-5), which that trick turns into an f32
+denormal, and x86 multiplies with denormal operands are ~10× slower (lm_head took 12.9 instead of
+4.5 ms per token at 1 thread).
+
+Kernel bench (`npm run bench:quants-kernels`, Chromium, 1 thread, random blocks):
+
+| kind | bits / weight | decode from DRAM, GB/s (Gweights/s) | decode in cache, Gweights/s | prefill GEMM (64 tokens), GMAC/s |
+|---|---:|---:|---:|---:|
+| Q8_0 | 8.5 | 45.4 (42.7) | 59.6 | 73.9 |
+| Q4_0 | 4.5 | 33.8 (60.1) | 66.6 | 106.4 |
+| Q4_1 | 5.0 | 33.0 (52.8) | 57.1 | 89.8 |
+| Q4_K | 4.625 | 27.5 (47.6) | 53.8 | 90.2 |
+| Q6_K | 6.5625 | 28.2 (34.3) | 36.9 | 71.7 |
+
+4-bit prefill GEMMs beat Q8_0's (no sign trick, one unpack per 4 tokens). One decoding thread is
+compute-bound on unpacking (24–34 GB/s), so the 4-bit gain needs ≥ 2 threads to reach the DRAM
+ceiling (~57–60 GB/s, which the profile shows every 4-bit matrix reaching at 4 threads).
+
+**Per-tensor dispatch.** A weight matrix is a list of `{kind, q, s, end row}` segments: the fused
+`[Wq; Wk; Wv]` of a Q4_K_M layer whose `attn_v` is Q6_K is two segments, and the row ranges of a
+matvec / prefill tile are split at segment boundaries (`$range` / `$mm_tile` in `llm.wat`). The loader
+takes every tensor's type from the header, plans memory from the real types (`guessTypes()` predicts
+them for header-less estimates — catalog, cached picker checks — exactly for these files) and repacks
+each piece with `repack_<type>`; the embedding row of token *t* is dequantized exactly as llama.cpp's
+`dequantize_row_*`.
+
+**Per-model wasm modules.** `scripts/build.mjs` composes `llm.wat` with `;;#if q8 / q40 / q4k / q6k`
+sections into one module per quant set × SIMD tier × threads; the engine reads the GGUF header
+(architecture + tensor types) and the feature probes, then fetches only the matching module
+(`llm-qwen3-<set>[-simd|-scalar][-st].wasm`; `llm.wasm` with every type is the fallback). Sizes
+(`npm run size`, KB = 1024 B; the `-st` twins are ~0.2 KB smaller; `serve.mjs` sends the `.wasm.br`):
+
+| module | weight types | raw | gzip | brotli | `-simd` raw | `-scalar` raw |
+|---|---|---:|---:|---:|---:|---:|
+| `llm-qwen3-q8` | Q8_0 | 22.7 | 7.0 | 5.9 | 16.6 | 7.3 |
+| `llm-qwen3-q4km` | Q4_K, Q6_K | 31.5 | 8.2 | 7.0 | 22.1 | 9.6 |
+| `llm-qwen3-q40` | Q4_0, Q4_1, Q6_K | 34.4 | 8.4 | 7.1 | 23.2 | 10.0 |
+| `llm-qwen3-q6k` | Q6_K | 23.1 | 7.5 | 6.4 | 18.5 | 8.2 |
+| `llm` (fallback) | all five | 51.1 | 10.5 | 8.6 | 28.7 | 12.1 |
+
+### Quantization comparison
+
+`npm run bench:quant -- --models a.gguf,b.gguf,...` (`scripts/quant-bench.mjs`;
+`results/quant-2026-12-07.md|json`, measured at adc8df3 — the later bcec86a only made the Q4_K
+prefill kernel ~4 % faster and left every logit bit-identical). Speed: Chromium, a fresh browser per
+run, model from a local `File`, the 128-token raw prompt, 128 greedy tokens, ctx 4096, median of 3
+runs interleaved across models (min–max in the .md), threads 4 / auto. Peak = the Chromium
+renderer's peak working set, wasm = the engine's wasm memory at ctx 4096. PPL: Alice in Wonderland
+ch. I–II (`bench/ppl/alice-ch1-2.txt`, Project Gutenberg #11, public domain; 5,741 tokens),
+llama-perplexity's method (11 chunks of 512, second half scored) — ours, and llama.cpp's
+`llama-perplexity` on the same file. Tools: the 24-prompt eval, constrained, thinking off, tool system
+prompt (selection / argument accuracy).
+
+| model | quant | file MiB | module | weights in memory MiB | wasm MiB | renderer peak MiB | prefill tok/s 4t / auto | decode tok/s 4t / auto | PPL (ours) | PPL (llama.cpp) | tools sel. / args |
+|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Qwen3-0.6B | Q8_0 | 610 | q8 | 604 | 1066 | 1574 | 502 / 690 | 72.1 / 69.2 | 23.07 ± 1.27 | 23.00 | 79% / 62% |
+| Qwen3-0.6B | Q6_K | 472 | q6k | 466 | 929 | 1298 | 477 / 630 | 81.1 / 79.4 | 22.83 ± 1.26 | 23.09 | 79% / 62% |
+| Qwen3-0.6B | Q4_K_M | 378 | q4km | 378 | 841 | 1114 | 549 / 713 | **97.5 / 93.3** | 24.60 ± 1.37 | 24.74 | 79% / 57% |
+| Qwen3-0.6B | Q4_0 | 364 | q40 | 359 | 821 | 1080 | 683 / 774 | **102.0 / 98.7** | 25.11 ± 1.38 | 25.11 | 58% / 38% |
+| Qwen3-1.7B | Q8_0 | 1749 | q8 | 1744 | 2212 | 3250 | 162 / 226 | 25.0 / 25.0 | 15.28 ± 0.92 | 15.37 | 92% / 90% |
+| Qwen3-1.7B | Q4_K_M | 1056 | q4km | 1068 | 1536 | 2494 | 181 / 261 | **38.5 / 38.4** | 15.31 ± 0.89 | 15.32 | **92% / 90%** |
+
+Relative to the same model's Q8_0 file:
+
+| model | quant | file size | decode 4t / auto | prefill 4t / auto | PPL |
+|---|---|---:|---:|---:|---:|
+| Qwen3-0.6B | Q6_K | 0.77× | 1.12× / 1.15× | 0.95× / 0.91× | −1.0 % |
+| Qwen3-0.6B | Q4_K_M | 0.62× | **1.35× / 1.35×** | 1.09× / 1.03× | +6.6 % |
+| Qwen3-0.6B | Q4_0 | 0.60× | 1.41× / 1.43× | 1.36× / 1.12× | +8.8 % |
+| Qwen3-1.7B | Q4_K_M | 0.60× | **1.54× / 1.53×** | 1.11× / 1.16× | +0.2 % |
+
+**Our perplexity matches llama.cpp's** within 1.1 % on every file (the error bars are ±5–6 %), which
+validates the 4-bit paths end to end; the small differences come from per-32 vs per-256 (Q8_K)
+activation quantization and the bf16 vs f16 KV cache.
+
+**vs native llama.cpp** (`npm run bench:compare -- --models … --engines llmwasm,llamacpp --threads 4
+--runs 3`, `results/compare-2026-12-07-q4km.md`, same session; llama.cpp b13041, AVX-512 VNNI):
+
+| model | decode tok/s llm.wasm / llama.cpp | prefill tok/s llm.wasm / llama.cpp |
+|---|---:|---:|
+| Qwen3-0.6B Q4_K_M | 92.1 / 98.8 (**0.93×**) | 538 / 988 (0.54×) |
+| Qwen3-1.7B Q4_K_M | 36.8 / 39.4 (**0.93×**) | 172 / 322 (0.53×) |
+| Qwen3-0.6B Q8_0 (reference) | 64.9 / 67.5 (0.96×) | 477 / 552 (0.86×) |
+
+**Against the ~1.7× expectation.** Weight bytes per token drop 1.60× (0.6B: 633 → 396 MB incl.
+scales) and 1.63× (1.7B: 1.83 → 1.12 GB), so ~1.6× is the ceiling for the bandwidth-bound part.
+Measured decode: **1.35× for 0.6B Q4_K_M, 1.54× for 1.7B Q4_K_M**, 1.41–1.43× for Q4_0 (fewest
+bytes, cheapest unpack), 1.12–1.15× for Q6_K. The matrices themselves run at the wasm read ceiling
+(4 threads, llm-prof profile of 0.6B Q4_K_M: ~6.9 of 8.6 ms of wasm time per token, at ~57 GB/s); what does not shrink with
+the weights — attention, barriers, norms / quantization, the per-token JS round trip, ~1.7 ms — is a
+larger share of a 0.6B token than of a 1.7B one, hence 1.35× vs 1.54×. Prefill is compute-bound: the
+4-bit kernels are faster per MAC than Q8_0's (+3–36 %; Q6_K −5–9 %), but llama.cpp's repacked
+AVX-512 Q4_K GEMM is 1.8× ours, while for Q8_0 we are at 0.86×. Decode stays at 0.93× native. Quality:
+1.7B Q4_K_M keeps the 1.7B Q8_0 perplexity (+0.2 %) and tool accuracy (92 % / 90 %) at 0.6× the
+download, 1.54× the decode speed and 0.77× the peak memory — the best default where 2.5 GB fit; 0.6B
+Q4_K_M costs +6.6 % PPL and some argument accuracy; Q4_0 hurts the 0.6B model (PPL +8.8 %, tool
+selection 79 → 58 %).
+
+**Tests** (`npm test`): `test/quants.test.js` — WAT repack == JS spec on random blocks and on real
+tensors of each file; every kernel (relaxed / SIMD128 / scalar) against a reference built from
+llama.cpp's dequantization (row ranges, edge shapes); prefill kernels == decode kernels bit for bit;
+embedding rows exactly equal to `dequantize_row_*`; activation block sums; module choice and
+`kinds()` of all 31 modules; `guessTypes` vs the files. `test/forward-quants.test.js` — per file
+(0.6B Q4_K_M / Q4_0 / Q6_K): logits vs the JS reference forward on the same GGUF (top-5 within 0.21 /
+0.22 / 0.20 at positions 1–9, argmax equal unless the reference gap is < 0.25), bit-identical logits
+for 1–8 threads and static / dynamic splits and batched vs token-by-token, greedy " Paris" + chat,
+SIMD128 and scalar builds, the per-model module; 1.7B Q4_K_M answers " Paris". Q8_0 logits are
+bit-identical to before step 2.
+
+**Limitations / known issues**
+- Supported: Q8_0, Q6_K, Q4_K_M, Q4_0 (Q4_1) files. Q4_K_S (has Q5_K tensors), Q5_K_*, Q3_K_*,
+  Q2_K, IQ* and F16 / BF16 are rejected by the header check with the reason.
+- Greedy text of 4-bit files diverges from llama.cpp's earlier than for Q8_0 (0.6B Q4_K_M: at the
+  first generated token of the compare prompt; 1.7B: token 17; Q8_0: identical for 64 tokens). Both
+  are within int8-activation noise of the f32 reference (llama.cpp quantizes K-quant activations per
+  256, we per 32).
+- Prefill is 0.53–0.54× native llama.cpp for Q4_K_M (128-bit SIMD vs AVX-512). Per-256 activation
+  scales for K-quants (integer accumulation across a super-block, fewer float ops per token-block)
+  are parked in [docs/future-ideas.md](docs/future-ideas.md).
+- One decoding thread is compute-bound on 4-bit (58 vs 56 tok/s for Q8_0); ≥ 2 threads needed.
+- Q4_K's 6-bit scales are widened to bytes in memory (+2.8 % weight bytes vs the file).
+- `scripts/serve.mjs` now serves `.wasm.br`: an already running dev server needs a restart to use it.
+
 ## Build / test / bench
 
 Portable Node lives in `tools/node` (prefix PowerShell commands with
 `$env:PATH="$PWD\tools\node;$env:PATH";`).
 
 ```
-npm run build        # src/wat/*.wat -> dist/*.wasm (wabt CLI, 7 variants of llm.wat)
+npm run build        # src/wat/*.wat -> dist/*.wasm + .wasm.br (wabt CLI, 31 modules: quant set x SIMD tier x threads)
 npm test             # build + node:test (kernels, threads, races, forward pass, engine, browser smoke)
 npm run bench        # M1 matvec bench, headless Chromium via Playwright -> results/bench-chromium.json
 npm run bench:node   # same bench in Node (worker_threads) -> results/bench-node.json
@@ -371,6 +547,8 @@ npm run bench:regimes    # M3: in-cache kernels, prefill sweep, decode at depth,
 npm run report:charts    # docs/img/*.svg from the newest results JSON (docs/benchmark-report-v1.md)
 npm run pack:bench       # benchmark kit zip for other machines (see 'Benchmarking on other machines')
 npm run size         # wasm, minimal runtime JS and chat page sizes (raw / gzip / brotli) vs budgets
+npm run bench:quant  # quantization comparison: speed, memory, perplexity (+ llama-perplexity check), tool eval -> results/quant-<date>.json|md
+npm run bench:quants-kernels  # 1-thread kernel bench per weight kind (Chromium, web/bench-quants.html)
 npm run serve        # http://localhost:8080/web/bench.html, /web/bench-e2e.html, /web/smoke.html
 ```
 
@@ -398,7 +576,8 @@ f16 scales cut the bytes per token by 5.5 %.
 
 **Activations** are quantized once per matvec (`quantize_q8`, SIMD): per 32-block `d = amax/127`,
 `xq = nearest(x/d)` — bit-exact with the JS reference; the relaxed builds also store `|xq|` and the
-sign masks so the kernels load 4-byte splats. `y[r] = Σ_b s(r,b)·xs[b]·dot_i32(q(r,b), xq_b)`.
+sign masks so the kernels load 4-byte splats, and every build stores per-block sums of `xq` (for the
+offsets / mins of the 4-bit kinds). `y[r] = Σ_b s(r,b)·xs[b]·dot_i32(q(r,b), xq_b)`.
 
 **Kernels** (8 rows = one group per pass sharing the x loads; per 32-column block each row's i32
 dot is converted to f32 once and accumulated with `ws·xs`; the unrolled kernel region is generated
@@ -420,14 +599,19 @@ set → `'signed'` / `'unsigned-b'` / `'other'`; `relaxed_signed` is enabled onl
 `'signed'`, it matches the scalar kernel bit-for-bit on a random matrix, **and** it wins a
 micro-bench. On this x86 machine: probe = `unsigned-b` → rejected (and a test proves it is wrong here).
 
-**Builds.** `scripts/build.mjs` preprocesses `;;#if simd|relaxed|shared|prof` and emits
-`llm.wasm` (simd+relaxed+shared, 22.0 KB), `llm-simd.wasm` (15.8 KB), `llm-scalar.wasm` (6.7 KB),
-`-st` twins (non-shared memory) for pages that are not `crossOriginIsolated` — they run
+**Builds.** `scripts/build.mjs` preprocesses `;;#if simd|relaxed|shared|prof|q8|q40|q4k|q6k` and
+emits one module per SIMD tier (relaxed / simd / scalar) × threads (shared / `-st`) × quant set:
+`llm-qwen3-q8`, `llm-qwen3-q4km` (Q4_K + Q6_K), `llm-qwen3-q40` (Q4_0 + Q4_1 + Q6_K),
+`llm-qwen3-q6k`, and `llm` (every type: the fallback for unusual files), 31 modules incl.
+`llm-prof.wasm` (per-phase timers) — sizes in [4-bit weights](#4-bit-weights-q4_k_m-q4_0-q6_k). The
+engine reads the GGUF header first and loads the smallest set that covers the file's tensor types
+(`wasmBuildName(features, { set: quantSetFor(headerKinds(header)) })`); `createRuntime` falls back
+per-model → all-quants → the next tier if a module is missing or fails to compile. Every module is
+also written as `.wasm.br`, which `scripts/serve.mjs` sends with `Content-Encoding: br`. The `-st`
+twins (non-shared memory) are for pages that are not `crossOriginIsolated` — they run
 single-threaded on the main thread with the same entry points (barrier = no-op) and contain **no
-atomic opcodes** (Firefox rejects any atomic op on such pages; the build fails if one slips in) —
-and `llm-prof.wasm` (per-phase timers). `wasmBuildName(features)` picks one; `createRuntime`
-falls back llm → llm-simd → llm-scalar if a build fails to compile. Missing kernels are
-`unreachable` stubs.
+atomic opcodes** (Firefox rejects any atomic op on such pages; the build fails if one slips in).
+Missing kernels are `unreachable` stubs (the kernel table keeps its indices).
 
 **Threads (llm.asm SMP style).** JS owns one (shared) `WebAssembly.Memory` and a bump
 allocator (`alloc.js`); `pool.js` spawns N module Workers (or Node `worker_threads`) that
@@ -458,8 +642,9 @@ message per worker per call and the workers do the whole step, synchronising onl
 barriers. All model state is described by a 256-byte descriptor in linear memory written by
 `model.js` (dims, eps, kernel variant, pointers to per-layer records, buffers, KV cache, RoPE
 table; layout documented at the top of the forward section of `llm.wat`). Each weight matrix is a
-16-byte `{kind, q, s}` record and the matvec/matmul dispatch goes through `table[kind*4 +
-variant]` (only kind 0 = Q8_0x4 today; other quant types slot in as new kinds).
+list of 16-byte `{kind, q, s, end row}` segment records (fused q/k/v or gate/up whose parts have
+different quant types get one segment per type) and the matvec/matmul dispatch goes through
+`table[kind*8 + variant]` (kinds: 0 Q8_0x8, 1 Q4_0x8, 2 Q4_1x8, 3 Q4_Kx8, 4 Q6_Kx8).
 
 Decode step (one token), per layer:
 
@@ -681,6 +866,16 @@ the complete runtime is now 36 % larger than llm.asm's binary raw (62.4 vs 45.9 
 same gzipped (23.0 vs 22.0 KB). Budgets were raised in 4cc2436 and e89f051 with the measured
 speed/size trade-off (rolled kernels are smaller but slower).
 
+**Step 2 (4-bit weights)** replaced the single `llm.wasm` by per-model modules
+(`results/size-2026-12-07-v3.json`, per-variant table in [4-bit weights](#4-bit-weights-q4_k_m-q4_0-q6_k)):
+a Q8_0 page loads `llm-qwen3-q8.wasm`, 22.7 KB raw / 5.9 KB brotli (+0.7 KB vs v2: segment
+records, activation sums, the bigger kernel table); a Q4_K_M page `llm-qwen3-q4km.wasm`, 31.5 KB /
+7.0 KB. The runtime JS grew to 44.2 KB raw / 16.4 KB brotli (quant kinds, module choice, file-type
+names), so everything to load a GGUF and generate is 67–79 KB raw, **21.5–23.5 KB brotli**. The
+budgets (`scripts/size-budget.json`, with the justification) are per largest per-model module
+(38,912 B), `llm.wasm` with every type (57,856 B), runtime JS (18,432 B brotli) and their total
+(26,368 B brotli).
+
 
 ## Model lifecycle
 
@@ -855,7 +1050,7 @@ scripts/lib/procmon.mjs, common.mjs   process-tree memory sampler (Windows Power
 web/compare-llmwasm.html, compare-wllama.html, compare-common.js   identical page API for the browser engines
 bench/prompts/       fixed prompts (prompt-128.txt: exactly 128 Qwen3 tokens; prompt-short.txt: TTFT after load; *.ids: token ids; long.ids: 16.9K ids for the regimes)
 docs/benchmark-report-v1.md, -v2.md, docs/img/   M3 benchmark report, v2 before/after report (docs/img/v2-*.svg) + charts
-scripts/gen-kernels.mjs   generates the unrolled Q8_0x8 kernel region of llm.wat (--check: up to date)
+scripts/gen-kernels.mjs   generates the unrolled kernel region of llm.wat (Q8_0x8 + the 4/6-bit kinds, repack, embedding rows, kernel table; --check: up to date)
 test/forward.test.js   WAT vs reference logits, thread/batch bit-identity, engine (chat, multi-turn, ctx, abort, seeds), -st / scalar builds
 test/smoke-browser.test.js   web/smoke.html in Chromium: download -> OPFS -> answer, reload from OPFS
 test/model-cache.test.js, ui.test.js, ui-markdown.test.js   OPFS resume/verify; chat UI flows (mock engine) + markdown safety
@@ -868,5 +1063,10 @@ scripts/mcp-test-server.mjs   zero-dep MCP test server;  scripts/tool-eval.mjs +
 scripts/tools-template-oracle.mjs   HF apply_chat_template fixtures (test/fixtures/tools-template-cases.json)
 test/tools-template, tool-parser, constrain, builtin-tools, agent, mcp .test.js;  test/agent-real.test.js (real model + MCP)
 test/ui-tools-real.e2e.mjs   chat UI + real model + tools + MCP in Chromium (manual; screenshots in results/)
+src/js/quants.js          weight kinds, repacked sizes, quant sets / per-model module names, guessTypes   [step 2]
+src/js/quants-ref.js      llama.cpp dequantize_row_* ports (Q8_0, Q4_0, Q4_1, Q4_K, Q6_K) + JS repack spec of the x8 layouts
+scripts/quant-bench.mjs, lib/perplexity.mjs, bench/ppl/   quantization comparison (npm run bench:quant), llama-perplexity-style PPL
+scripts/bench-quants.mjs, web/bench-quants.html   1-thread kernel bench per weight kind
+test/quants.test.js, forward-quants.test.js   4/6-bit kernels, repack, module choice; forward per quant file (fixtures reference-logits-<quant>.json)
 docs/future-ideas.md   parked ideas
 ```

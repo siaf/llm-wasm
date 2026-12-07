@@ -9,7 +9,8 @@ Decode is memory-bandwidth bound, so fewer bytes per token ≈ proportionally fa
 | Technique | What it is | Fit for llm.wasm | Effort |
 |---|---|---|---|
 | KV-cache quantization (int8 / 4-bit, TurboQuant-style mixed precision) | Store keys/values in fewer bits; e.g. higher precision in early layers, 4-bit in late layers | Best quick win. Current f32 cache ≈ 460 MB at 2K context; int8 → ~4× smaller and faster attention on long chats | Low–medium |
-| Lower-bit weights: K-quants (Q4_K_M, Q5_K_M, Q6_K), Q4_0 | Standard GGUF variants | Needed for 4B/9B in-browser; one WAT kernel per format | Medium per format |
+| Lower-bit weights: K-quants (Q4_K_M, Q5_K_M, Q6_K), Q4_0 | Standard GGUF variants | **Done for Q4_K_M / Q4_0 / Q6_K (step 2, see README "4-bit weights")**; Q5_K / Q3_K / Q2_K would each need their own kernels | Medium per format |
+| Per-256 activation scales for K-quants (llama.cpp's Q8_K) | Quantize activations per 256 instead of per 32 for K-quant matrices: the 8 sub-block dots of a super-block accumulate in integers, one float multiply-add per super-block instead of per block | Prefill of Q4_K_M is 0.53× native llama.cpp; ~30 % fewer ops per token-block in the 4-token kernel; costs a second activation quantization per K-quant matvec and slightly coarser activations | Medium |
 | IQ quants (IQ2/IQ3, importance-matrix) | 2–3-bit GGUF variants | Big size win; lookup-table dequant is awkward in Wasm SIMD | High |
 | Ternary weights (BitNet b1.58) | Weights in {-1, 0, +1}, ~1.6 bits | Largest speedup; needs natively-trained models, few strong ones | Medium kernel, model-limited |
 | Speculative decoding | Small model drafts tokens, large model verifies in a batch | 0.6B drafting for Qwen3/3.5 4B–9B → ~2–3× decode | Medium |

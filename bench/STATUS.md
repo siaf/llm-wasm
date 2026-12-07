@@ -28,9 +28,13 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
 ## Roadmap after M3 (user-approved)
 1. ~~Finish M3.5 tools/MCP~~ — done (b815660, 89c5607): real-model e2e in `npm test`, 24-prompt eval
    (constrained decoding → 100% valid JSON; 1.7B + tool system prompt 92% selection / 90% args), MCP e2e + browser check.
-2. 4-bit weights: Q4_K_M first, then Q4_0 / Q6_K if cheap — WAT kernels, tests, quant-comparison
-   harness; expect ~1.7× decode (fewer bytes per token). Per-model wasm variants start here.
-3. WebGPU backend (high priority for the RTX 4090 laptop and the M4 Mac).
+2. ~~4-bit weights~~ — done (a1ee62f … bcec86a): Q4_K / Q6_K / Q4_0 / Q4_1 WAT kernels (no sign trick:
+   unsigned codes), per-tensor dispatch with segment records, per-model wasm modules (`llm-qwen3-<set>`,
+   brotli served), UI support + catalog, `npm run bench:quant` (speed, memory, PPL validated against
+   llama-perplexity, tool eval). Decode vs Q8_0: 0.6B Q4_K_M 1.35×, 1.7B Q4_K_M 1.54× (bytes: 1.6×);
+   0.93× native llama.cpp decode, 0.53× prefill. Results: `results/quant-2026-12-07.md`,
+   `results/compare-2026-12-07-q4km.md`; README "4-bit weights".
+3. **Next: WebGPU backend** (high priority for the RTX 4090 laptop and the M4 Mac).
 4. M5 Qwen3.5: 0.8B text → vision → 2B → 4B Q4.
 5. wasm multi-memory only for models > 4 GB.
 6. M6 large MoE models: primarily unsloth/Qwen4-35B-A3B-GGUF (arch qwen4exp: MoE ~3.8B active, Gated
@@ -38,3 +42,5 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
    routing/expert kernels, the K-quant/IQ formats of unsloth UD files, > 4 GB memory (multi-memory / WebGPU /
    wasmtime host) and possibly expert streaming. Design steps 2–5 (quant dispatch, DeltaNet kernels,
    multi-memory, per-model wasm variants) so they carry forward. Ask before any download > 5 GB.
+   Step 2 carried forward: quant kinds + segment records + build-time `;;#if` composition per quant set
+   (add an arch dimension to `buildFileName` / `QUANT_SETS` for new architectures).

@@ -1,0 +1,195 @@
+{
+  "aName": "llm-qwen3-q40.wasm",
+  "a": {
+    "raw": 35193,
+    "gzip": 8556,
+    "brotli": 7259
+  },
+  "all": {
+    "raw": 52290,
+    "gzip": 10725,
+    "brotli": 8764
+  },
+  "js": {
+    "raw": 45251,
+    "gzip": 18514,
+    "brotli": 16805
+  },
+  "b": {
+    "raw": 80444,
+    "gzip": 27070,
+    "brotli": 24064
+  },
+  "c": {
+    "raw": 256819,
+    "gzip": 93856,
+    "brotli": 83493
+  },
+  "wasmVariants": {
+    "llm-prof.wasm": {
+      "raw": 52414,
+      "gzip": 10809,
+      "brotli": 8881
+    },
+    "llm-qwen3-q40-scalar-st.wasm": {
+      "raw": 10087,
+      "gzip": 4222,
+      "brotli": 3784
+    },
+    "llm-qwen3-q40-scalar.wasm": {
+      "raw": 10268,
+      "gzip": 4340,
+      "brotli": 3914
+    },
+    "llm-qwen3-q40-simd-st.wasm": {
+      "raw": 23536,
+      "gzip": 7086,
+      "brotli": 6095
+    },
+    "llm-qwen3-q40-simd.wasm": {
+      "raw": 23718,
+      "gzip": 7206,
+      "brotli": 6222
+    },
+    "llm-qwen3-q40-st.wasm": {
+      "raw": 35011,
+      "gzip": 8439,
+      "brotli": 7149
+    },
+    "llm-qwen3-q40.wasm": {
+      "raw": 35193,
+      "gzip": 8556,
+      "brotli": 7259
+    },
+    "llm-qwen3-q4km-scalar-st.wasm": {
+      "raw": 9664,
+      "gzip": 4235,
+      "brotli": 3835
+    },
+    "llm-qwen3-q4km-scalar.wasm": {
+      "raw": 9845,
+      "gzip": 4353,
+      "brotli": 3959
+    },
+    "llm-qwen3-q4km-simd-st.wasm": {
+      "raw": 22400,
+      "gzip": 7061,
+      "brotli": 6131
+    },
+    "llm-qwen3-q4km-simd.wasm": {
+      "raw": 22582,
+      "gzip": 7175,
+      "brotli": 6229
+    },
+    "llm-qwen3-q4km-st.wasm": {
+      "raw": 32045,
+      "gzip": 8326,
+      "brotli": 7058
+    },
+    "llm-qwen3-q4km.wasm": {
+      "raw": 32227,
+      "gzip": 8443,
+      "brotli": 7172
+    },
+    "llm-qwen3-q6k-scalar-st.wasm": {
+      "raw": 8256,
+      "gzip": 3943,
+      "brotli": 3570
+    },
+    "llm-qwen3-q6k-scalar.wasm": {
+      "raw": 8437,
+      "gzip": 4057,
+      "brotli": 3682
+    },
+    "llm-qwen3-q6k-simd-st.wasm": {
+      "raw": 18750,
+      "gzip": 6607,
+      "brotli": 5752
+    },
+    "llm-qwen3-q6k-simd.wasm": {
+      "raw": 18932,
+      "gzip": 6722,
+      "brotli": 5815
+    },
+    "llm-qwen3-q6k-st.wasm": {
+      "raw": 23510,
+      "gzip": 7516,
+      "brotli": 6434
+    },
+    "llm-qwen3-q6k.wasm": {
+      "raw": 23692,
+      "gzip": 7631,
+      "brotli": 6520
+    },
+    "llm-qwen3-q8-scalar-st.wasm": {
+      "raw": 7305,
+      "gzip": 3560,
+      "brotli": 3272
+    },
+    "llm-qwen3-q8-scalar.wasm": {
+      "raw": 7486,
+      "gzip": 3673,
+      "brotli": 3355
+    },
+    "llm-qwen3-q8-simd-st.wasm": {
+      "raw": 16776,
+      "gzip": 5949,
+      "brotli": 5170
+    },
+    "llm-qwen3-q8-simd.wasm": {
+      "raw": 16958,
+      "gzip": 6065,
+      "brotli": 5307
+    },
+    "llm-qwen3-q8-st.wasm": {
+      "raw": 23113,
+      "gzip": 7067,
+      "brotli": 5928
+    },
+    "llm-qwen3-q8.wasm": {
+      "raw": 23295,
+      "gzip": 7182,
+      "brotli": 6070
+    },
+    "llm-scalar-st.wasm": {
+      "raw": 12244,
+      "gzip": 4785,
+      "brotli": 4259
+    },
+    "llm-scalar.wasm": {
+      "raw": 12425,
+      "gzip": 4898,
+      "brotli": 4370
+    },
+    "llm-simd-st.wasm": {
+      "raw": 29206,
+      "gzip": 8025,
+      "brotli": 6849
+    },
+    "llm-simd.wasm": {
+      "raw": 29388,
+      "gzip": 8138,
+      "brotli": 6951
+    },
+    "llm-st.wasm": {
+      "raw": 52108,
+      "gzip": 10613,
+      "brotli": 8689
+    },
+    "llm.wasm": {
+      "raw": 52290,
+      "gzip": 10725,
+      "brotli": 8764
+    }
+  },
+  "runtimeInputs": 14,
+  "forbidden": [],
+  "budget": {
+    "note": "bytes; wasmRaw = largest per-model module (dist/llm-qwen3-<set>.wasm, relaxed SIMD + threads), wasmAllRaw = dist/llm.wasm (every quant type, fallback), runtime JS brotli, total (per-model wasm + JS) brotli. Update with: npm run size -- --update-budget",
+    "justification": "step 2 (4-bit weights): per-model modules keep a page at one quant set: q8 22.8 KB (v2 llm.wasm was 22.0 KB; +segments, activation sums, kernel table), q4km 30 KB and q40 34.5 KB (Q4_K + Q6_K / Q4_0 + Q4_1 + Q6_K kernels: unrolled decode + 4-token prefill, scalar, SIMD128, repack, embedding); llm.wasm with every kind 50 KB. Runtime JS +1.4 KB brotli (quant kinds, module choice, file-type names).",
+    "wasmRaw": 38912,
+    "wasmAllRaw": 57856,
+    "jsBrotli": 18432,
+    "totalBrotli": 26368
+  }
+}
