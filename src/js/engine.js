@@ -31,10 +31,14 @@ const now = () => performance.now();
  * @param {number} [o.prefillChunk=1]  prefill split: >0 = dynamic (L1-sized row tiles from a shared counter; evens out P/E cores), 0 = static
  * @param {string} [o.build]  force a wasm build (llm, llm-simd, llm-scalar, *-st)
  * @param {AbortSignal} [o.signal]  aborts download/load
+ * @param {'cache'|'always'|false} [o.autotune='cache']  threads 'auto': reuse the decode/prefill thread
+ *   counts tuned on an earlier load (localStorage, keyed by CPU count, pool size, build and model shape),
+ *   or always re-tune, or never tune (use the whole pool)
+ * @param {number} [o.warmupTokens=16]  JIT warm-up batch run before tuning (a smaller one mis-tunes)
  */
 export async function createEngine({
   model, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
-  decodeThreads, prefillThreads, spin, signal, ctxStrict = false,
+  decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16,
 } = {}) {
   const tStart = now(), timings = {};
   const userProgress = onProgress;
@@ -86,7 +90,7 @@ export async function createEngine({
     timings.loadMs = now() - t; // all tensors + RoPE table + descriptor
     Object.assign(timings, m.timings); // readMs, repackMs (overlapping sums), tensorsMs, ropeMs
     await src.close();
-    const engine = await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress });
+    const engine = await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode, warmupTokens });
     timings.tuneMs = engine.info.tuning?.ms ?? 0;
     timings.totalMs = now() - tStart;
     engine.info.timings = timings;
@@ -100,7 +104,7 @@ export async function createEngine({
   }
 }
 
-async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress }) {
+async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode = 'cache', warmupTokens = 16 }) {
   const V = cfg.vocabSize, poolSize = rt.pool?.size ?? 1;
   const thr = { decode: 1, prefill: 1 };
   let kvTokens = []; // tokens whose K/V are in the cache at positions 0..length-1
@@ -130,7 +134,18 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   thr.prefill = Math.min(poolSize, prefillThreads ?? fixed ?? poolSize);
   let tuning = null;
   if (poolSize > 1 && threads === 'auto' && (decodeThreads == null || prefillThreads == null)) {
-    tuning = await autotune();
+    const key = `llm-wasm:tune:v2:${features.hardwareConcurrency}:${poolSize}:${rt.buildName}:${cfg.nLayers}x${cfg.dim}x${cfg.hiddenDim}x${cfg.vocabSize}`;
+    const cached = autotuneMode === 'cache' ? readTune(key) : null;
+    if (cached && cached.decode <= poolSize && cached.prefill <= poolSize) {
+      // no JIT warm-up needed here: TTFT of the first generation after load was measured equal
+      // with and without it (~175 ms, 128-token prompt); the warm-up only matters for tuning
+      thr.decode = cached.decode;
+      thr.prefill = cached.prefill;
+      tuning = { cached: true, decode: [], prefill: [], ms: 0, date: cached.date };
+    } else if (autotuneMode !== false) {
+      tuning = await autotune();
+      writeTune(key, { decode: thr.decode, prefill: thr.prefill, date: Date.now() });
+    }
     kvTokens = [];
   }
   // autotune's warm-up runs on the whole pool; restore explicitly requested counts
@@ -149,12 +164,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     const decCands = [1, 2, 3, 4, 6, 8].filter((n) => n <= Math.max(2, Math.min(poolSize, Math.ceil(poolSize / 2))));
     // prefill is compute-bound: try a quarter .. all of the pool
     const preCands = [...new Set([Math.max(2, poolSize >> 1), (3 * poolSize) >> 2, poolSize])].filter((n) => n >= 2 && n <= poolSize).sort((a, b) => a - b);
-    // warm-up on every worker first (V8 tiers wasm up lazily: the first calls run baseline code)
-    const warm = Array.from({ length: Math.min(16, tmax) }, (_, i) => 1000 + i);
-    thr.prefill = poolSize;
-    await forwardBatch(warm, 0, true);
-    thr.decode = poolSize;
-    await forward(0, 0);
+    const warm = await warmup();
     onProgress({ phase: 'tune', loaded: 0, total: 2 });
     if (decodeThreads == null) {
       for (const n of decCands) {
@@ -176,6 +186,16 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     onProgress({ phase: 'tune', loaded: 2, total: 2 });
     res.ms = now() - t0;
     return res;
+  }
+
+  // Warm-up on every worker (V8 tiers wasm up lazily: the first calls run baseline code).
+  async function warmup() {
+    const warm = Array.from({ length: Math.max(4, Math.min(warmupTokens, tmax)) }, (_, i) => 1000 + i);
+    thr.prefill = poolSize;
+    if (warmupTokens > 0) await forwardBatch(warm, 0, true);
+    thr.decode = poolSize;
+    if (warmupTokens > 0) await forward(0, 0);
+    return warm;
   }
 
   const stopIds = new Set([tokenizer.tokenToId('<|im_end|>'), tokenizer.tokenToId('<|endoftext|>'), tokenizer.eosId].filter((x) => x != null));
@@ -305,4 +325,15 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     },
   };
   return engine;
+}
+
+// Thread-tuning cache (browser main thread only; Node and workers have no localStorage).
+function readTune(key) {
+  try {
+    const v = JSON.parse(globalThis.localStorage?.getItem(key) ?? 'null');
+    return v && Number.isInteger(v.decode) && Number.isInteger(v.prefill) && v.decode > 0 && v.prefill > 0 ? v : null;
+  } catch { return null; }
+}
+function writeTune(key, v) {
+  try { globalThis.localStorage?.setItem(key, JSON.stringify(v)); } catch { /* storage unavailable */ }
 }

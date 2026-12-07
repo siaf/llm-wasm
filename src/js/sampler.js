@@ -30,17 +30,22 @@ export function applyRepetitionPenalty(logits, ids, penalty) {
 }
 
 // Indices of the k largest logits, sorted descending (k small: insertion into a sorted list).
+// The hot path is a tight skip loop over values <= the current k-th best (same shape as an
+// argmax scan); insertions are rare (~k ln(n/k)).
 function topKIndices(logits, n, k) {
-  const ids = new Int32Array(k), vals = new Float32Array(k).fill(-Infinity);
-  let size = 0;
-  for (let i = 0; i < n; i++) {
+  const ids = new Int32Array(k), vals = new Float64Array(k);
+  let size = 0, th = -Infinity, i = 0;
+  for (;;) {
+    while (i < n && !(logits[i] > th)) i++;
+    if (i >= n) break;
     const v = logits[i];
-    if (size === k && v <= vals[k - 1]) continue;
     let j = size < k ? size++ : k - 1;
     while (j > 0 && vals[j - 1] < v) { vals[j] = vals[j - 1]; ids[j] = ids[j - 1]; j--; }
     vals[j] = v; ids[j] = i;
+    if (size === k) th = vals[k - 1];
+    i++;
   }
-  return Array.from(ids.subarray(0, size));
+  return size ? Array.from(ids.subarray(0, size)) : [argmax(logits, n)];
 }
 
 /**

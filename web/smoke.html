@@ -28,7 +28,7 @@ try {
   let lastPhase = '';
   const engine = await createEngine({
     model: q.get('model') ?? '/models/Qwen3-0.6B-Q8_0.gguf',
-    threads: q.has('threads') ? Number(q.get('threads')) : 'auto',
+    threads: q.has('threads') && q.get('threads') !== 'auto' ? Number(q.get('threads')) : 'auto',
     ctx: q.has('ctx') ? Number(q.get('ctx')) : 1024,
     onProgress: (p) => {
       if (p.phase === 'download' && p.cached) result.cached = true;
@@ -36,7 +36,7 @@ try {
     },
   });
   result.loadMs = performance.now() - t0;
-  result.info = { build: engine.info.build, variant: engine.info.variant, threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, memoryBytes: engine.info.memoryBytes, tuneMs: engine.info.tuning?.ms };
+  result.info = { build: engine.info.build, variant: engine.info.variant, threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, memoryBytes: engine.info.memoryBytes, tuneMs: engine.info.tuning?.ms, tuneCached: !!engine.info.tuning?.cached };
   status(`ready in ${result.loadMs.toFixed(0)} ms (${result.cached ? 'OPFS cache' : 'downloaded'}): ${JSON.stringify(result.info)}`);
   const prompt = q.get('prompt') ?? 'What is the capital of France?';
   out.textContent = '';

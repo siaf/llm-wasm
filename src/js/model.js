@@ -1,14 +1,16 @@
 // Qwen3 Q8_0 model loader: memory plan, streaming tensor reads + repack into wasm memory,
 // and the model descriptor the WAT forward pass reads (layout documented in src/wat/llm.wat).
-// The GGUF file is never held in one JS ArrayBuffer: tensors are read slice by slice (Blob.slice
-// in browsers, fs reads in Node) into a staging area inside wasm memory and repacked there by
-// the workers (repack_q8_0), double-buffered so reading and repacking overlap.
+// The GGUF file is never held in one JS ArrayBuffer: the tensor data is read in ~32 MB slabs
+// (Blob.slice in browsers, fs reads in Node), SLOTS of them in flight, into a staging area inside
+// wasm memory (the not-yet-used KV cache), and repacked there by the workers (repack_q8_0) while
+// the next slabs are being read.
 import { parseGGUFHeader, NeedMoreDataError, qwen3Config, GGML_TYPE } from './gguf.js';
 import { isNode, VARIANTS } from './features.js';
 
 const MiB = 1 << 20;
 export const HEADER_PREFIX = 8 * MiB;
-const STAGE = 16 * MiB; // per staging buffer (two of them)
+const SLOTS = 4; // staging slabs in flight (4 concurrent Blob reads: 1.0 s -> 0.3 s for 610 MiB)
+const stageBytes = (kvTotal) => (kvTotal >= SLOTS * 32 * MiB ? 32 * MiB : 16 * MiB); // per slab
 const pad8 = (n) => (n + 7) & ~7;
 /** Matrix kinds understood by the WAT matrix records (src/wat/llm.wat, $mv / $mm). */
 export const KIND = { Q8_0x8: 0 };
@@ -115,7 +117,8 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   p.kvBytes = m.nLayers * ctx * m.kvdim * 2;
   p.kc = alloc(p.kvBytes, 4096);
   p.vc = alloc(p.kvBytes, 4096);
-  p.staging = p.kvBytes >= 2 * STAGE ? p.kc : alloc(2 * STAGE, 4096);
+  p.stage = stageBytes(2 * p.kvBytes);
+  p.staging = 2 * p.kvBytes >= SLOTS * p.stage ? p.kc : alloc(SLOTS * p.stage, 4096); // kc and vc are contiguous
   p.end = alloc(0, 64);
   return p;
 }
@@ -190,55 +193,80 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   let loaded = 0;
   const progress = (n) => { loaded += n; onProgress({ phase: 'load', loaded, total }); };
 
-  // double-buffered pipeline: read chunk i+1 while chunk i is being repacked
-  let pending = Promise.resolve(), buf = 0;
   const now = () => performance.now(), tLoad = now();
-  const timings = { readMs: 0, repackMs: 0 }; // summed per chunk; the two overlap
+  const timings = { readMs: 0, repackMs: 0 }; // summed over slabs / pieces; they overlap
   const timed = (key, promise) => { const t0 = now(); return promise.then((v) => { timings[key] += now() - t0; return v; }); };
-  async function loadQ8(name, rows, cols, mat, rowOffset = 0) {
+
+  // Pieces in file order: Q8_0 tensors in chunks of whole 8-row groups (repacked from staging into
+  // their place in a fused matrix), F32 tensors (copied).
+  const pieces = [];
+  function q8(name, rows, cols, mat, rowOffset = 0) {
     const t = tensor(name);
     if (t.type !== GGML_TYPE.Q8_0) throw new Error(`${name}: expected Q8_0, got ${t.typeName}`);
     if (t.dims[0] !== cols || (t.dims[1] ?? 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
     const rowBytes = (cols / 32) * 34;
-    const chunkRows = Math.max(8, Math.floor(STAGE / (rowBytes * 8)) * 8);
+    const chunkRows = Math.max(8, Math.floor(p.stage / (rowBytes * 8)) * 8);
     for (let r0 = 0; r0 < rows; r0 += chunkRows) {
-      signal?.throwIfAborted();
-      const n = Math.min(chunkRows, rows - r0), st = p.staging + buf * STAGE;
-      const read = timed('readMs', src.readInto(t.offset + r0 * rowBytes, u8(st, n * rowBytes)));
-      await Promise.all([read, pending]);
-      const r = rowOffset + r0;
-      pending = timed('repackMs', run('repack_q8_0', [st, n, cols, mat.q + r * cols, mat.s + r * (cols / 16), '$tid', '$n']));
-      pending.catch(() => {}); // awaited later; avoid an unhandled rejection if loading fails in between
-      buf ^= 1;
-      progress(n * rowBytes);
+      const n = Math.min(chunkRows, rows - r0), r = rowOffset + r0;
+      pieces.push({ off: t.offset + r0 * rowBytes, len: n * rowBytes, repack: [n, cols, mat.q + r * cols, mat.s + r * (cols / 16)] });
     }
   }
-  async function loadF32(name, ptr, n) {
+  function f32(name, ptr, n) {
     const t = tensor(name);
     if (t.type !== GGML_TYPE.F32 || t.nelements !== n) throw new Error(`${name}: expected F32[${n}], got ${t.typeName}[${t.nelements}]`);
-    await timed('readMs', src.readInto(t.offset, u8(ptr, n * 4)));
-    progress(n * 4);
+    pieces.push({ off: t.offset, len: n * 4, dst: ptr });
   }
-
-  await loadQ8('token_embd.weight', m.vocab, m.dim, p.tok);
-  if (p.out !== p.tok) await loadQ8('output.weight', m.vocab, m.dim, p.out);
-  await loadF32('output_norm.weight', p.outNorm, m.dim);
+  q8('token_embd.weight', m.vocab, m.dim, p.tok);
+  if (p.out !== p.tok) q8('output.weight', m.vocab, m.dim, p.out);
+  f32('output_norm.weight', p.outNorm, m.dim);
   for (let l = 0; l < m.nLayers; l++) {
     const L = p.layers[l], b = `blk.${l}.`;
-    await loadF32(b + 'attn_norm.weight', L.attnNorm, m.dim);
-    await loadQ8(b + 'attn_q.weight', m.qdim, m.dim, L.qkv, 0);
-    await loadQ8(b + 'attn_k.weight', m.kvdim, m.dim, L.qkv, m.qdim);
-    await loadQ8(b + 'attn_v.weight', m.kvdim, m.dim, L.qkv, m.qdim + m.kvdim);
-    await loadF32(b + 'attn_q_norm.weight', L.qNorm, m.headDim);
-    await loadF32(b + 'attn_k_norm.weight', L.kNorm, m.headDim);
-    await loadQ8(b + 'attn_output.weight', m.dim, m.qdim, L.o);
-    await loadF32(b + 'ffn_norm.weight', L.ffnNorm, m.dim);
-    await loadQ8(b + 'ffn_gate.weight', m.hidden, m.dim, L.gu, 0);
-    await loadQ8(b + 'ffn_up.weight', m.hidden, m.dim, L.gu, m.hidden);
-    await loadQ8(b + 'ffn_down.weight', m.dim, m.hidden, L.down);
+    f32(b + 'attn_norm.weight', L.attnNorm, m.dim);
+    q8(b + 'attn_q.weight', m.qdim, m.dim, L.qkv, 0);
+    q8(b + 'attn_k.weight', m.kvdim, m.dim, L.qkv, m.qdim);
+    q8(b + 'attn_v.weight', m.kvdim, m.dim, L.qkv, m.qdim + m.kvdim);
+    f32(b + 'attn_q_norm.weight', L.qNorm, m.headDim);
+    f32(b + 'attn_k_norm.weight', L.kNorm, m.headDim);
+    q8(b + 'attn_output.weight', m.dim, m.qdim, L.o);
+    f32(b + 'ffn_norm.weight', L.ffnNorm, m.dim);
+    q8(b + 'ffn_gate.weight', m.hidden, m.dim, L.gu, 0);
+    q8(b + 'ffn_up.weight', m.hidden, m.dim, L.gu, m.hidden);
+    q8(b + 'ffn_down.weight', m.dim, m.hidden, L.down);
   }
-  await pending;
-  timings.tensorsMs = now() - tLoad;
+  // Slabs: consecutive pieces (file order) whose span fits a staging slot are read with one call.
+  pieces.sort((x, y) => x.off - y.off);
+  const slabs = [];
+  for (const pc of pieces) {
+    const s = slabs.at(-1);
+    if (s && pc.off >= s.end && pc.off + pc.len - s.off <= p.stage) { s.pieces.push(pc); s.end = pc.off + pc.len; } else slabs.push({ off: pc.off, end: pc.off + pc.len, pieces: [pc] });
+  }
+  // SLOTS slabs in flight: read into a free slot, then repack / copy its pieces (the workers run
+  // repacks in submission order; a slot is reused once all repacks reading it are done).
+  const free = Array.from({ length: SLOTS }, (_, i) => p.staging + i * p.stage), waiters = [];
+  const acquire = () => (free.length ? Promise.resolve(free.pop()) : new Promise((r) => waiters.push(r)));
+  const release = (slot) => (waiters.length ? waiters.shift()(slot) : free.push(slot));
+  const inflight = new Set();
+  let failed = null;
+  for (const s of slabs) {
+    if (failed) break;
+    signal?.throwIfAborted();
+    const slot = await acquire();
+    const job = (async () => {
+      await timed('readMs', src.readInto(s.off, u8(slot, s.end - s.off)));
+      const reps = [];
+      for (const pc of s.pieces) {
+        const at = slot + (pc.off - s.off);
+        if (pc.repack) reps.push(timed('repackMs', run('repack_q8_0', [at, ...pc.repack, '$tid', '$n'])));
+        else u8(pc.dst, pc.len).set(u8(at, pc.len));
+      }
+      await Promise.all(reps);
+      progress(s.pieces.reduce((a, pc) => a + pc.len, 0));
+    })().catch((e) => { failed ??= e; }).finally(() => release(slot));
+    inflight.add(job);
+    job.finally(() => inflight.delete(job));
+  }
+  await Promise.all([...inflight]);
+  if (failed) throw failed;  timings.tensorsMs = now() - tLoad;
   let t1 = now();
 
   // RoPE table: row pos = [cos(pos*f_i) | sin(pos*f_i)], f_i = theta^(-2i/hd), NeoX pairs (i, i+hd/2)

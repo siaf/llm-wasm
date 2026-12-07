@@ -41,8 +41,8 @@ test('web/smoke.html: download -> OPFS -> greedy answer; reload uses the OPFS ca
   try {
     const page = await ctx.newPage();
     page.on('pageerror', (e) => console.error('[page error]', e.message));
-    const run = async () => {
-      await page.goto(`${base}/web/smoke.html?threads=4`);
+    const run = async (threads = '4') => {
+      await page.goto(`${base}/web/smoke.html?threads=${threads}`);
       await page.waitForFunction(() => window.smokeResult !== null && window.smokeResult !== undefined, null, { timeout: 240e3, polling: 250 });
       return page.evaluate(() => window.smokeResult);
     };
@@ -58,6 +58,13 @@ test('web/smoke.html: download -> OPFS -> greedy answer; reload uses the OPFS ca
     console.log(`reload ${second.loadMs.toFixed(0)} ms (cached=${second.cached})`);
     assert.equal(second.cached, true, 'second load must come from OPFS');
     assert.equal(second.text, first.text);
+    // threads=auto: the first load tunes the thread counts, the next one reuses them (localStorage)
+    const tuned = await run('auto'), reused = await run('auto');
+    console.log(`auto: tuned in ${tuned.info.tuneMs?.toFixed(0)} ms (load ${tuned.loadMs.toFixed(0)}), cached tuning ${reused.info.tuneMs?.toFixed(0)} ms (load ${reused.loadMs.toFixed(0)})`);
+    assert.equal(tuned.info.tuneCached, false);
+    assert.equal(reused.info.tuneCached, true);
+    assert.equal(reused.info.threads, tuned.info.threads);
+    assert.equal(reused.text, first.text);
   } finally {
     await ctx.close();
   }
