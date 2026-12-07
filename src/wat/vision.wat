@@ -19,6 +19,7 @@
 ;;   56 QKV [n][3D]  60 ATT [n][D]  64 U [n][F]  68 KT [H][hd][n8] (K transposed, n8 = n rounded up to 8)
 ;;   72 ROPE [n][hd] (cos hd/2 | sin hd/2)  76 ADD0 [n][D] (patch bias + position embeddings)  80 PATCH [n][PD]
 ;;   84 per-thread scratch base  88 its stride (4 score rows of n8 floats)  92 OUT [n/4][P]  96 H1 [n/4][MD]
+;;   140 VH [H][n][hd] (V per head, contiguous rows for P V)
 ;;   100 patch q  104 patch s  108 post_ln w  112 post_ln b  116 mm0 q  120 mm0 s  124 mm0 b  128 mm2 q  132 mm2 s  136 mm2 b
 ;;   192 layer records, 64 B each: 0 ln1 w  4 ln1 b  8 qkv q  12 qkv s  16 qkv b  20 o q  24 o s  28 o b
 ;;       32 ln2 w  36 ln2 b  40 up q  44 up s  48 up b  52 down q  56 down s  60 down b   (q/s: Q8_0x8 arrays)
@@ -296,8 +297,8 @@
         (local.set $i2 (call $softmax (i32.add (local.get $sc) (i32.shl (local.get $rb) (i32.const 1))) (local.get $n)))
         (local.set $i3 (call $softmax (i32.add (local.get $sc) (i32.mul (local.get $rb) (i32.const 3))) (local.get $n)))
         (call $pv (local.get $sc) (local.get $n) (local.get $n8)
-          (i32.add (i32.load offset=56 (local.get $vd)) (i32.shl (i32.add (i32.shl (local.get $D) (i32.const 1)) (i32.mul (local.get $h) (local.get $hd))) (i32.const 2)))
-          (local.get $qs) (local.get $hd)
+          (i32.add (i32.load offset=140 (local.get $vd)) (i32.shl (i32.mul (i32.mul (local.get $h) (local.get $n)) (local.get $hd)) (i32.const 2)))
+          (i32.shl (local.get $hd) (i32.const 2)) (local.get $hd)
           (i32.add (i32.load offset=60 (local.get $vd)) (i32.shl (i32.add (i32.mul (local.get $q) (local.get $D)) (i32.mul (local.get $h) (local.get $hd))) (i32.const 2)))
           (i32.shl (local.get $D) (i32.const 2)) (local.get $i0) (local.get $i1) (local.get $i2) (local.get $i3))
         (local.set $u0 (i32.add (local.get $u0) (i32.const 1)))
@@ -374,6 +375,15 @@
           (f32.load (i32.add (local.get $row) (i32.shl (i32.add (local.get $D) (local.get $d)) (i32.const 2)))))
         (local.set $d (i32.add (local.get $d) (i32.const 1)))
         (br_if $kl (i32.lt_u (local.get $d) (local.get $D))))
+      ;; VH[h][t] = V head h of token t
+      (local.set $h (i32.const 0))
+      (loop $vl
+        (memory.copy
+          (i32.add (i32.load offset=140 (local.get $vd)) (i32.shl (i32.mul (i32.add (i32.mul (local.get $h) (local.get $n)) (local.get $t)) (local.get $hd)) (i32.const 2)))
+          (i32.add (local.get $row) (i32.shl (i32.add (i32.shl (local.get $D) (i32.const 1)) (i32.mul (local.get $h) (local.get $hd))) (i32.const 2)))
+          (i32.shl (local.get $hd) (i32.const 2)))
+        (local.set $h (i32.add (local.get $h) (i32.const 1)))
+        (br_if $vl (i32.lt_u (local.get $h) (local.get $H))))
       (local.set $t (i32.add (local.get $t) (i32.const 1)))
       (br $cl)))
     (call $barrier (local.get $ctl) (local.get $nt))

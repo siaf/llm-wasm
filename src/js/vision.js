@@ -199,6 +199,32 @@ export async function decodeImage(source, { maxSide = 4096 } = {}) {
   return { width, height, data };
 }
 
+// ---- mmproj weights: F16 / BF16 / F32 matrices are quantized to Q8_0 at load (both encoders' matmuls take Q8_0)
+const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer);
+// f32 -> f16 bits, round to nearest even (incl. subnormals)
+function f16bits(v) {
+  F32[0] = v;
+  const u = U32[0], sign = (u >>> 16) & 0x8000, x = Math.abs(F32[0]);
+  if (x >= 65520) return sign | 0x7c00;
+  if (x < 2 ** -14) { const y = x * 2 ** 24, r = Math.round(y); return sign | (y % 1 === 0.5 && r % 2 ? r - 1 : r); }
+  const e = ((u >>> 23) & 0xff) - 112, m = u & 0x7fffff, rest = m & 0x1fff;
+  let h = (e << 10) | (m >>> 13);
+  if (rest > 0x1000 || (rest === 0x1000 && (h & 1))) h++;
+  return sign | h;
+}
+
+/** f32 rows -> GGUF Q8_0 blocks (34 bytes: f16 d + 32 int8), as ggml quantize_row_q8_0_ref. */
+export function quantizeQ8_0(x, out) {
+  const f = Math.fround, nb = x.length / 32, dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  for (let b = 0; b < nb; b++) {
+    let amax = 0;
+    for (let j = 0; j < 32; j++) amax = Math.max(amax, Math.abs(x[b * 32 + j]));
+    const d = f(amax / 127), id = d ? f(1 / d) : 0, o = b * 34;
+    dv.setUint16(o, f16bits(d), true);
+    for (let j = 0; j < 32; j++) { const v = f(x[b * 32 + j] * id); out[o + 2 + j] = (v < 0 ? -Math.round(-v) : Math.round(v)) & 255; }
+  }
+}
+
 /** FNV-1a 32-bit hash of an image's size and pixels (prefix-cache identity of an image). */
 export function imageHash(img) {
   let h = 0x811c9dc5 ^ img.width ^ (img.height << 16);

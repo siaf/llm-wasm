@@ -309,3 +309,54 @@ describe('WebGPU Qwen3.5-0.8B-Q8_0 vs the wasm engine', { skip: existsSync(model
     } finally { await page.close(); }
   });
 });
+
+// ------------------------------------------------------------------ vision (Qwen3.5-0.8B + mmproj): WebGPU and the browser wasm path
+const fxv = JSON.parse(readFileSync(join(root, 'test', 'fixtures', 'vision-oracle.json'), 'utf8'));
+const MMPROJ = model('Qwen3.5-0.8B-mmproj-F16.gguf');
+describe('vision (Qwen3.5-0.8B + mmproj) in the browser vs llama.cpp', { skip: existsSync(model('Qwen3.5-0.8B-Q8_0.gguf')) && existsSync(MMPROJ) ? false : 'model / mmproj not downloaded' }, () => {
+  const raw = (im) => ({ width: im.width, height: im.height, data: Array.from(im.data) });
+  const digest = (emb, o, D = 1024) => {
+    let minCos = 1, sum = 0;
+    o.rows.forEach((row, t) => {
+      let ab = 0, aa = 0, bb = 0;
+      o.dims.forEach((d, k) => { ab += emb[t * D + d] * row[k]; aa += emb[t * D + d] ** 2; bb += row[k] ** 2; });
+      const c = ab / Math.sqrt(aa * bb); minCos = Math.min(minCos, c); sum += c;
+    });
+    return { minCos, meanCos: sum / o.rows.length };
+  };
+  for (const backend of ['webgpu', 'wasm']) {
+    test(`${backend}: image embeddings, image prompt and greedy text as llama.cpp; image prefix reuse`, { timeout: 300e3 }, async (t) => {
+      if (skip) return t.skip(skip);
+      const { shapes } = await import('./fixtures/images.js');
+      const page = await openPage(model('Qwen3.5-0.8B-Q8_0.gguf'));
+      try {
+        await page.setInputFiles('#mmproj', MMPROJ);
+        await page.setInputFiles('#image', join(root, 'test', 'fixtures', 'newspaper.jpg'));
+        await page.evaluate((b) => window.load('e', { backend: b, ctx: 2048 }), backend);
+        const vi = await page.evaluate(() => window.loadVision('e'));
+        assert.equal(vi.backend, backend);
+        const sh = raw(shapes(640, 400)), f = fxv.images.shapes;
+        const r = await page.evaluate(([x]) => window.encodeImage('e', x), [sh]);
+        assert.deepEqual([r.nx, r.ny], [f.nx, f.ny]);
+        const c = digest(r.embeddings, f.embd);
+        console.log(`${backend} encoder vs llama.cpp (shapes, ${r.nTokens} tokens, ${r.ms.toFixed(0)} ms): ${JSON.stringify(c)}`);
+        assert.ok(c.meanCos > (backend === 'webgpu' ? 0.9999 : 0.999) && c.minCos > (backend === 'webgpu' ? 0.999 : 0.99), JSON.stringify(c));
+        // newspaper photo (JPEG decoded by the browser, as the oracle's input)
+        const np = fxv.images.newspaper;
+        const g = await page.evaluate(([q]) => window.genImage('e', 'file', q, { temperature: 0, maxTokens: 8 }), [np.question]);
+        assert.equal(g.stats.promptTokens, np.chunks.reduce((a, x) => a + (x.text ? x.text.length : x.image), 0));
+        assert.equal(g.stats.imageTokens, np.nTokens);
+        assert.equal(g.text, np.text);
+        // shapes: greedy as llama.cpp (WebGPU: f32 activations; wasm: int8 activations, until a near-tie)
+        const s = await page.evaluate(([x, q]) => window.genImage('e', x, q, { temperature: 0, maxTokens: 12 }), [sh, f.question]);
+        assert.deepEqual(s.ids.slice(0, backend === 'webgpu' ? 12 : 8), f.greedy.slice(0, backend === 'webgpu' ? 12 : 8), s.text);
+        // regenerate reuses the prefix incl. the image without encoding it again
+        const s2 = await page.evaluate(([x, q]) => window.genImage('e', x, q, { temperature: 0, maxTokens: 12 }, false), [sh, f.question]);
+        assert.equal(s2.stats.cachedTokens, s.stats.promptTokens - 1);
+        assert.equal(s2.stats.imageEncodeMs, 0);
+        assert.deepEqual(s2.ids, s.ids);
+        await page.evaluate(() => window.unload('e'));
+      } finally { await page.close(); }
+    });
+  }
+});

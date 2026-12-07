@@ -3,36 +3,11 @@
 // load - llama.cpp's quantize_row_q8_0 - and Q8_0 tensors are repacked as they are), links vision.wasm into
 // the worker pool and encodes images: JS preprocessing (src/js/vision.js) -> vit_embed / vit_layer x L /
 // vit_merge on all workers -> [nTokens][projDim] embeddings for the LLM.
-import { visionConfig, preprocess, positionEmbeddings, visionRope, imageLimits, smartResize } from './vision.js';
+import { visionConfig, preprocess, positionEmbeddings, visionRope, imageLimits, smartResize, quantizeQ8_0 } from './vision.js';
 import { VARIANTS } from './features.js';
 import { GGML_TYPE, f16ArrayToF32 } from './gguf.js';
 import { KIND, matBytes, parseBuildName } from './quants.js';
 import { loadWasmBytes } from './loader.js';
-
-const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer);
-// f32 -> f16 bits, round to nearest even (incl. subnormals)
-function f16bits(v) {
-  F32[0] = v;
-  const u = U32[0], sign = (u >>> 16) & 0x8000, x = Math.abs(F32[0]);
-  if (x >= 65520) return sign | 0x7c00;
-  if (x < 2 ** -14) { const y = x * 2 ** 24, r = Math.round(y); return sign | (y % 1 === 0.5 && r % 2 ? r - 1 : r); }
-  const e = ((u >>> 23) & 0xff) - 112, m = u & 0x7fffff, rest = m & 0x1fff;
-  let h = (e << 10) | (m >>> 13);
-  if (rest > 0x1000 || (rest === 0x1000 && (h & 1))) h++;
-  return sign | h;
-}
-
-/** f32 rows -> GGUF Q8_0 blocks (34 bytes: f16 d + 32 int8), as ggml quantize_row_q8_0_ref. */
-export function quantizeQ8_0(x, out) {
-  const f = Math.fround, nb = x.length / 32, dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
-  for (let b = 0; b < nb; b++) {
-    let amax = 0;
-    for (let j = 0; j < 32; j++) amax = Math.max(amax, Math.abs(x[b * 32 + j]));
-    const d = f(amax / 127), id = d ? f(1 / d) : 0, o = b * 34;
-    dv.setUint16(o, f16bits(d), true);
-    for (let j = 0; j < 32; j++) { const v = f(x[b * 32 + j] * id); out[o + 2 + j] = (v < 0 ? -Math.round(-v) : Math.round(v)) & 255; }
-  }
-}
 
 /**
  * @param rt  wasm runtime (src/js/runtime.js) of a loaded LLM (its memory gets the vision weights + activations)
@@ -125,7 +100,7 @@ export async function createWasmVision(rt, src, header, { threads, chunk = 1, on
     const n8 = (n + 7) & ~7, start = a.mark(), f32 = (k) => a.alloc(k * 4, 64);
     const r = { n, start };
     r.X = f32(n * D); r.XB = f32(n * D); r.XQ = a.alloc(n * 4 * Math.max(F, PD, D), 64); r.XS = a.alloc(n * Math.max(F, PD, D) / 8, 64);
-    r.QKV = f32(n * 3 * D); r.ATT = f32(n * D); r.U = f32(n * Math.max(F, 2 * D)); r.KT = f32(n8 * D); r.ROPE = f32(n * cfg.headDim);
+    r.QKV = f32(n * 3 * D); r.ATT = f32(n * D); r.U = f32(n * Math.max(F, 2 * D)); r.KT = f32(n8 * D); r.VH = f32(n * D); r.ROPE = f32(n * cfg.headDim);
     r.tstride = Math.ceil((4 * n8 * 4) / 256) * 256;
     r.tbase = a.alloc(r.tstride * (rt.pool?.size ?? 1), 256);
     r.ADD0 = r.U; r.PATCH = r.U + n * D * 4; // U is free during vit_embed (PD <= D assumed below)
@@ -157,6 +132,7 @@ export async function createWasmVision(rt, src, header, { threads, chunk = 1, on
       const d = di();
       d[0] = n;
       d.set([r.X, r.XB, r.XQ, r.XS, r.QKV, r.ATT, r.U, r.KT, r.ROPE, r.ADD0, r.PATCH, r.tbase, r.tstride, r.OUT, r.H1], 10);
+      d[35] = r.VH;
       const tB = performance.now();
       await run('vit_embed', [vd, '$tid', '$n', rt.ctl, chunk]);
       for (let l = 0; l < L; l++) {

@@ -299,7 +299,7 @@ export async function createWebGPUBackend({
     const maxSplit = Math.max(Math.ceil(ctx / ACH), Math.min(Math.ceil(ctx / 64), Math.floor((ATT_WG * AG) / nHeads)));
     const S = B.STORAGE, SD = B.STORAGE | B.COPY_DST;
     const qkvW = Math.max(qkvRows, inprojRows), attW = Math.max(qdim, inner);
-    const X = buf(tmax * dim * 4, S, 'x'), XB = buf(tmax * dim * 4, SD, 'xb'), QKV = buf(tmax * qkvW * 4, S, 'qkv');
+    const X = buf(tmax * dim * 4, SD, 'x'), XB = buf(tmax * dim * 4, SD, 'xb'), QKV = buf(tmax * qkvW * 4, S, 'qkv');
     const Q = buf(tmax * qdim * 4, S, 'q'), ATT = buf(tmax * attW * 4, S, 'att'), GU = buf(tmax * 2 * hid * 4, S, 'gu');
     const maxCols = Math.max(dim, qdim, hid, inner);
     const XQ = buf(tmax * maxCols, S, 'xq'), XSB = buf(tmax * (maxCols / 32) * 16, S, 'xs'); // int8 activations (dot4I8Packed prefill)
@@ -451,7 +451,10 @@ export async function createWebGPUBackend({
       if (T > tmax) throw new Error(`batch of ${T} > ${tmax}`);
       if (pos0 + T > ctx) throw new Error(`position ${pos0 + T} > ctx ${ctx}`);
       const te = now();
-      if (tokens) queue.writeBuffer(TOK, 0, Uint32Array.from(tokens));
+      if (tokens) {
+        queue.writeBuffer(TOK, 0, Uint32Array.from(tokens)); // image tokens (negative ids) wrap to ids the embedding kernel skips
+        tokens.forEach((id, t) => { if (id < 0) queue.writeBuffer(X, t * dim * 4, api.imageRow(id)); });
+      }
       const decode = T === 1;
       // decode: split the keys into chunks of 64..ACH keys (one workgroup per head group and chunk)
       const nk = pos0 + 1, splits = Math.max(1, Math.min(maxSplit, Math.ceil(nk / 64)));
@@ -570,9 +573,16 @@ export async function createWebGPUBackend({
       loadState: (slot, pos) => copyState(slot, pos, false),
       snapshots: true,
     } : {};
-    return {
+    const api = {
       info,
       ...stateApi,
+      // M-RoPE rows of slots [from, ...) (images; engine.js) and the vision encoder (src/js/webgpu-vision.js)
+      writeRope: (from, rows) => queue.writeBuffer(ROPE, from * RD * 4, rows),
+      async loadVision(vsrc, vheader, opts) {
+        await drop();
+        const { createGpuVision } = await import('./webgpu-vision.js');
+        return createGpuVision({ device, queue }, vsrc, vheader, opts);
+      },
       forward: (token, pos, want = 'logits') => step([token], pos, want),
       // snaps: [{pos, slot}] recurrent-state checkpoints taken by the conv / delta-rule kernels when they pass pos
       async prefill(tokens, pos0 = 0, sig, want = 'logits', snaps = []) {
@@ -601,6 +611,7 @@ export async function createWebGPUBackend({
         try { device.destroy(); } catch { /* ignore */ }
       },
     };
+    return api;
 
     // ------------------------------------------------------------ weight upload
     async function uploadWeights() {

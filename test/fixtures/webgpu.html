@@ -7,6 +7,8 @@
 <body>
 <!-- Driven by test/webgpu.test.js (Playwright, installed Chrome): the model comes in as a File. -->
 <input type="file" id="file" accept=".gguf">
+<input type="file" id="mmproj" accept=".gguf">
+<input type="file" id="image" accept="image/*">
 <script type="module">
 import { createEngine } from '../../src/js/engine.js';
 
@@ -66,6 +68,24 @@ window.gen = async (name, input, opts = {}, processor = false) => {
     if (ev.type === 'token') { if (ev.id >= 0) ids.push(ev.id); text += ev.text; } else stats = ev.stats;
   }
   return { ids, text, stats, calls };
+};
+// vision: the projector from #mmproj; images from #image (a Blob, decoded by the engine) or raw {width, height, data}
+const img = (x) => (x === 'file' ? document.getElementById('image').files[0] : { ...x, data: Uint8Array.from(x.data) });
+window.loadVision = async (name, opts = {}) => window.engines[name].loadVision(document.getElementById('mmproj').files[0], opts);
+window.encodeImage = async (name, x) => {
+  const r = await window.engines[name].encodeImage(img(x));
+  return { ...r, embeddings: Array.from(r.embeddings) };
+};
+window.genImage = async (name, x, question, opts = {}, reset = true) => {
+  const e = window.engines[name];
+  if (reset) e.reset();
+  const ids = [], events = [];
+  let text = '', stats;
+  const msgs = [{ role: 'user', content: [{ type: 'image', image: img(x) }, { type: 'text', text: question }] }];
+  for await (const ev of e.generate(msgs, opts)) {
+    if (ev.type === 'token') { if (ev.id >= 0) ids.push(ev.id); text += ev.text; } else if (ev.type === 'done') stats = ev.stats; else events.push(ev);
+  }
+  return { ids, text, stats, events };
 };
 window.ready = true;
 </script>

@@ -66,10 +66,11 @@ const staticFiles = ['web/index.html', 'web/style.css', 'web/icon.svg'].filter((
 const c = sum([a, ...page.files, ...staticFiles]);
 
 // (d): the WebGPU module alone (gguf.js / quants.js are shared with the runtime)
-const gpuBundle = await bundle(['src/js/webgpu.js'], { external: ['/gguf\\.js', '/quants\\.js'] });
+const gpuBundle = await bundle(['src/js/webgpu.js'], { external: ['/gguf\\.js', '/quants\\.js', '/webgpu-vision\\.js'] });
 const d = sum(gpuBundle.files);
-// (e): the vision input modules (preprocessing + the wasm encoder's loader; + dist/vision.wasm), loaded with the first image
-const visBundle = await bundle(['src/js/vision-wasm.js'], { external: ['/gguf\\.js', '/quants\\.js', '/features\\.js', '/loader\\.js'] });
+// (e): the vision input modules (preprocessing, image context, the wasm encoder's loader + dist/vision.wasm, the WebGPU
+// encoder), loaded with a projector
+const visBundle = await bundle(['src/js/vision-wasm.js', 'src/js/webgpu-vision.js'], { splitting: true, external: ['/gguf\\.js', '/quants\\.js', '/features\\.js', '/loader\\.js', '/webgpu-kernels\\.js'] });
 const e = sum([...visBundle.files, wasmVariants['vision.wasm'] ?? { raw: 0, gzip: 0, brotli: 0 }]);
 
 const report = { aName, a, a35Name, a35, all, js, b, c, d, e, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
