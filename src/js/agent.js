@@ -28,7 +28,8 @@ const now = () => performance.now();
  *   {type:'text', step, text, thinking}            visible text (thinking: inside <think>…</think>)
  *   {type:'tool_call_start', step, index}           a <tool_call> opened
  *   {type:'tool_call_delta', step, index, text}     raw JSON of the call as it streams
- *   {type:'tool_call', step, index, id, name, arguments, error?}   parsed call (error: unparseable / unknown tool / schema)
+ *   {type:'tool_call', step, index, id, name, arguments, raw, repaired?, error?}   parsed call (raw: the JSON text;
+ *     repaired: needed tolerant JSON repair; error: unparseable / unknown tool / schema violation — not executed)
  *   {type:'tool_result', step, id, name, ok, output, error?, durationMs}
  *   {type:'step', step, stats}                      per generation: engine stats + prefilledTokens + constraint stats
  *   {type:'done', stopReason, text, messages, steps, totals}
@@ -86,7 +87,8 @@ export async function* runAgent(engine, messages, {
       }
       if (e.type === 'call_start') return { type: 'tool_call_start', step, index: e.index };
       if (e.type === 'call_delta') return { type: 'tool_call_delta', step, index: e.index, text: e.text };
-      const call = { type: 'tool_call', step, index: e.index, id: `call_${++callSeq}`, name: e.name, arguments: e.arguments ?? null };
+      const call = { type: 'tool_call', step, index: e.index, id: `call_${++callSeq}`, name: e.name, arguments: e.arguments ?? null, raw: e.raw };
+      if (e.repaired) call.repaired = true;
       const tool = e.name != null ? byName.get(e.name) : null;
       const err = e.error ?? (!tool ? `unknown tool "${e.name}"` : validate(e.arguments, tool.parameters ?? {}).join('; ') || null);
       if (err) call.error = err;

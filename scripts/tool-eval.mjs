@@ -1,0 +1,148 @@
+// Tool-calling eval: N fixed prompts (bench/tool-eval.json), first assistant turn only; reports
+// tool-selection accuracy, argument accuracy, valid-JSON rate and latency, with and without
+// schema-constrained decoding. Greedy. Tools are not executed.
+//
+//   node scripts/tool-eval.mjs [--model models/Qwen3-0.6B-Q8_0.gguf] [--n 24] [--configs unconstrained,constrained]
+//        [--thinking] [--max-tokens 128] [--ctx 2048] [--threads N] [--json results/tool-eval-....json]
+//        [--dry-run]   (no model: a scripted engine emits the expected calls; checks the harness)
+import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync } from 'node:fs';
+import { basename } from 'node:path';
+import { runAgent } from '../src/js/agent.js';
+import { toJson } from '../src/js/tools-template.js';
+import { evaluateExpression } from '../src/js/tools/builtin.js';
+
+const argv = process.argv.slice(2);
+const opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
+const flag = (k) => argv.includes(`--${k}`);
+const MODEL = opt('model', 'models/Qwen3-0.6B-Q8_0.gguf');
+const thinking = flag('thinking');
+const maxTokens = Number(opt('max-tokens', thinking ? 768 : 128));
+const configs = opt('configs', 'unconstrained,constrained').split(',');
+const dryRun = flag('dry-run');
+const spec = JSON.parse(readFileSync(new URL('../bench/tool-eval.json', import.meta.url), 'utf8'));
+const cases = spec.cases.slice(0, Number(opt('n', spec.cases.length)));
+const tools = spec.tools.map((t) => ({ ...t, call: () => { throw new Error('not executed in the eval'); } }));
+
+// ---- scoring ----
+const norm = (s) => String(s).trim().toLowerCase().replace(/\s+/g, ' ');
+function matchArg(m, v) {
+  if (m && typeof m === 'object') {
+    if ('absent' in m) return v === undefined;
+    if (v === undefined) return false;
+    if ('num' in m) return Number(v) === m.num;
+    if ('contains' in m) return norm(v).includes(norm(m.contains));
+    if ('oneOf' in m) return m.oneOf.some((x) => matchArg(x, v));
+    if ('evalEq' in m) { try { return Math.abs(evaluateExpression(v) - m.evalEq) < 1e-6; } catch { return false; } }
+  }
+  if (v === undefined) return false;
+  return typeof m === 'number' ? Number(v) === m : norm(v) === norm(m);
+}
+const argsOk = (want, got) => Object.entries(want ?? {}).every(([k, m]) => matchArg(m, got?.[k]));
+
+// ---- engine ----
+async function loadEngine() {
+  if (!dryRun) {
+    const { createEngine } = await import('../src/js/engine.js');
+    const threads = opt('threads') ? Number(opt('threads')) : 'auto';
+    return createEngine({ model: MODEL, threads, ctx: Number(opt('ctx', 2048)) });
+  }
+  const { parseGGUFHeader } = await import('../src/js/gguf.js');
+  const { Tokenizer } = await import('../src/js/tokenizer.js');
+  const buf = new Uint8Array(8 << 20);
+  const fd = openSync(MODEL, 'r');
+  readSync(fd, buf, 0, buf.length, 0);
+  closeSync(fd);
+  const tok = Tokenizer.fromGGUF(parseGGUFHeader(buf).metadata);
+  const example = (m) => (m && typeof m === 'object' ? ('num' in m ? m.num : 'contains' in m ? m.contains : 'oneOf' in m ? m.oneOf[0] : 'evalEq' in m ? String(m.evalEq) : undefined) : m);
+  let kv = [];
+  return {
+    tokenizer: tok, info: { dryRun: true }, current: null,
+    async *generate(prompt, { logitsProcessor } = {}) {
+      const c = this.current;
+      const text = c.tool ? `<tool_call>\n${toJson({ name: c.tool, arguments: Object.fromEntries(Object.entries(c.args ?? {}).map(([k, m]) => [k, example(m)]).filter(([, v]) => v !== undefined)) })}\n</tool_call>` : 'Here is my answer.';
+      let p = 0;
+      while (p < Math.min(kv.length, prompt.length - 1) && kv[p] === prompt[p]) p++;
+      kv = [...prompt];
+      const ids = tok.encode(text), dec = tok.createDecoder(), gen = [];
+      for (const id of ids) {
+        logitsProcessor?.(new Float32Array(tok.vocabSize), gen);
+        gen.push(id);
+        yield { type: 'token', id, text: dec.push(id) };
+      }
+      yield { type: 'done', stats: { promptTokens: prompt.length, cachedTokens: p, genTokens: ids.length, prefillMs: 0, decodeMs: 0, stopReason: 'eos' } };
+    },
+    async dispose() {},
+  };
+}
+
+const engine = await loadEngine();
+const modelName = dryRun ? 'dry-run' : basename(MODEL, '.gguf');
+console.log(`model ${modelName}  cases ${cases.length}  thinking ${thinking}  maxTokens ${maxTokens}  ${engine.info.threads ? `threads ${engine.info.threads}/${engine.info.prefillThreads} ctx ${engine.info.ctx}` : ''}`);
+
+const results = {};
+for (const cfg of configs) {
+  const constrained = cfg === 'constrained';
+  const rows = [];
+  for (const c of cases) {
+    engine.current = c;
+    const t0 = performance.now();
+    let call = null, stats = null, text = '';
+    for await (const ev of runAgent(engine, [{ role: 'user', content: c.prompt }], {
+      tools, maxSteps: 1, constrained, enableThinking: thinking, temperature: 0, maxTokens,
+    })) {
+      if (ev.type === 'tool_call' && !call) call = ev;
+      else if (ev.type === 'text' && !ev.thinking) text += ev.text;
+      else if (ev.type === 'step') stats = ev.stats;
+    }
+    const ms = performance.now() - t0;
+    const gotTool = call ? call.name ?? '(unparsed)' : null;
+    const row = {
+      id: c.id, want: c.tool, got: gotTool,
+      selectionOk: gotTool === c.tool,
+      argsOk: c.tool ? gotTool === c.tool && !call.error && argsOk(c.args, call.arguments) : null,
+      validJson: call ? !call.error && !call.repaired : null,
+      error: call?.error, raw: call?.raw, args: call?.arguments, text: call ? undefined : text.slice(0, 120),
+      ms, promptTokens: stats.promptTokens, cachedTokens: stats.cachedTokens, genTokens: stats.genTokens,
+      prefillMs: stats.prefillMs, decodeMs: stats.decodeMs, stopReason: stats.stopReason,
+      constraint: stats.constraint && { ms: stats.constraint.ms, maxMs: stats.constraint.maxMs, steps: stats.constraint.steps, constrainedSteps: stats.constraint.constrainedSteps, masksBuilt: stats.constraint.masksBuilt },
+    };
+    rows.push(row);
+    const mark = (b) => (b == null ? '-' : b ? 'ok' : 'XX');
+    console.log(`[${cfg}] ${c.id.padEnd(10)} want ${String(c.tool).padEnd(16)} got ${String(gotTool).padEnd(16)} sel ${mark(row.selectionOk)} args ${mark(row.argsOk)} json ${mark(row.validJson)} ${ms.toFixed(0)} ms, ${row.genTokens} tok, prefill ${row.promptTokens - row.cachedTokens}${call?.error ? `  (${call.error})` : ''}${call ? `  ${call.raw?.trim().slice(0, 100)}` : ''}`);
+  }
+  const withTool = rows.filter((r) => r.want), calls = rows.filter((r) => r.got);
+  const sum = (a, f) => a.reduce((s, r) => s + f(r), 0);
+  const genTok = sum(rows, (r) => r.genTokens), decodeMs = sum(rows, (r) => r.decodeMs);
+  const summary = {
+    cases: rows.length,
+    selectionAcc: sum(rows, (r) => +r.selectionOk) / rows.length,
+    argsAcc: withTool.length ? sum(withTool, (r) => +r.argsOk) / withTool.length : null,
+    argsAccGivenSelection: (() => { const s = withTool.filter((r) => r.selectionOk); return s.length ? sum(s, (r) => +r.argsOk) / s.length : null; })(),
+    validJsonRate: calls.length ? sum(calls, (r) => +r.validJson) / calls.length : null,
+    noToolAcc: (() => { const n = rows.filter((r) => !r.want); return n.length ? sum(n, (r) => +r.selectionOk) / n.length : null; })(),
+    avgCallMs: calls.length ? sum(calls, (r) => r.ms) / calls.length : null,
+    avgCallTokens: calls.length ? sum(calls, (r) => r.genTokens) / calls.length : null,
+    decodeMsPerToken: genTok ? decodeMs / genTok : null,
+    constraintMsPerToken: constrained && genTok ? sum(rows, (r) => r.constraint?.ms ?? 0) / genTok : null,
+    constraintMsPerConstrainedToken: constrained ? sum(rows, (r) => r.constraint?.ms ?? 0) / Math.max(1, sum(rows, (r) => r.constraint?.constrainedSteps ?? 0)) : null,
+    constraintMaxMs: constrained ? Math.max(0, ...rows.map((r) => r.constraint?.maxMs ?? 0)) : null,
+    avgPrefilled: sum(rows, (r) => r.promptTokens - r.cachedTokens) / rows.length,
+    avgPromptTokens: sum(rows, (r) => r.promptTokens) / rows.length,
+  };
+  results[cfg] = { summary, rows };
+}
+
+const pct = (x) => (x == null ? '—' : `${(100 * x).toFixed(0)}%`);
+const f1 = (x, d = 1) => (x == null ? '—' : x.toFixed(d));
+console.log(`\n| ${modelName}${thinking ? ' (thinking)' : ''} | tool selection | args (all tool cases) | args given right tool | valid JSON | no-tool correct | avg call latency | ms/token decode | constraint ms/token |`);
+console.log('|---|---|---|---|---|---|---|---|---|');
+for (const [cfg, { summary: s }] of Object.entries(results)) {
+  console.log(`| ${cfg} | ${pct(s.selectionAcc)} | ${pct(s.argsAcc)} | ${pct(s.argsAccGivenSelection)} | ${pct(s.validJsonRate)} | ${pct(s.noToolAcc)} | ${f1(s.avgCallMs, 0)} ms (${f1(s.avgCallTokens)} tok) | ${f1(s.decodeMsPerToken, 2)} | ${s.constraintMsPerToken == null ? '—' : `${f1(s.constraintMsPerToken, 3)} (${f1(s.constraintMsPerConstrainedToken, 3)} per constrained, max ${f1(s.constraintMaxMs)})`} |`);
+}
+const first = Object.values(results)[0];
+console.log(`\nprompt ${f1(first.summary.avgPromptTokens, 0)} tokens avg, prefilled ${f1(first.summary.avgPrefilled, 0)} avg (the shared tools/system block is reused from the KV cache)`);
+const out = opt('json', `results/tool-eval-${modelName}${thinking ? '-thinking' : ''}.json`);
+mkdirSync('results', { recursive: true });
+writeFileSync(out, JSON.stringify({ model: modelName, thinking, maxTokens, info: dryRun ? null : { threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, build: engine.info.build }, date: new Date().toISOString(), results }, null, 1));
+console.log(`wrote ${out}`);
+await engine.dispose();

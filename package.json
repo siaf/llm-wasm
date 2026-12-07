@@ -12,6 +12,8 @@
     "pack": "node scripts/pack.mjs",
     "bench:compare": "node scripts/build.mjs && node scripts/compare.mjs",
     "bench:lifecycle": "node scripts/build.mjs && node scripts/lifecycle.mjs",
+    "eval:tools": "node scripts/tool-eval.mjs",
+    "mcp:test-server": "node scripts/mcp-test-server.mjs",
     "size": "node scripts/size.mjs"
   },
   "license": "MIT",
