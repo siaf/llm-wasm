@@ -36,7 +36,7 @@ try {
     },
   });
   result.loadMs = performance.now() - t0;
-  result.info = { build: engine.info.build, variant: engine.info.variant, threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, memoryBytes: engine.info.memoryBytes };
+  result.info = { build: engine.info.build, variant: engine.info.variant, threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, memoryBytes: engine.info.memoryBytes, tuneMs: engine.info.tuning?.ms };
   status(`ready in ${result.loadMs.toFixed(0)} ms (${result.cached ? 'OPFS cache' : 'downloaded'}): ${JSON.stringify(result.info)}`);
   const prompt = q.get('prompt') ?? 'What is the capital of France?';
   out.textContent = '';

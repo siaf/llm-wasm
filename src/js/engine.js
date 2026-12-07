@@ -119,26 +119,37 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       for (let r = 0; r < reps; r++) { const t = now(); await fn(); best = Math.min(best, now() - t); }
       return best;
     };
-    const cands = [...new Set([1, 2, 3, 4, 6, 8, 12, 16, poolSize])].filter((n) => n <= poolSize);
+    const t0 = now();
+    // decode is memory-bound: a few threads saturate DRAM and SMT siblings only add barrier cost
+    const decCands = [1, 2, 3, 4, 6, 8].filter((n) => n <= Math.max(2, Math.min(poolSize, Math.ceil(poolSize / 2))));
+    // prefill is compute-bound: try a quarter .. all of the pool
+    const preCands = [...new Set([Math.max(2, poolSize >> 1), (3 * poolSize) >> 2, poolSize])].filter((n) => n >= 2 && n <= poolSize).sort((a, b) => a - b);
+    // warm-up on every worker first (V8 tiers wasm up lazily: the first calls run baseline code)
+    const warm = Array.from({ length: Math.min(16, tmax) }, (_, i) => 1000 + i);
+    thr.prefill = poolSize;
+    await forwardBatch(warm, 0, true);
+    thr.decode = poolSize;
+    await forward(0, 0);
     onProgress({ phase: 'tune', loaded: 0, total: 2 });
     if (decodeThreads == null) {
-      for (const n of cands) {
+      for (const n of decCands) {
         thr.decode = n;
         await forward(0, 0);
-        res.decode.push({ threads: n, ms: await time(() => forward(0, 1), 3) });
+        res.decode.push({ threads: n, ms: await time(() => forward(0, 1), 2) });
       }
       thr.decode = res.decode.reduce((a, b) => (b.ms < a.ms ? b : a)).threads;
     }
     onProgress({ phase: 'tune', loaded: 1, total: 2 });
     if (prefillThreads == null) {
-      const toks = Array.from({ length: Math.min(32, tmax) }, (_, i) => 1000 + i);
-      for (const n of cands.filter((c) => c >= 2 || poolSize === 1)) {
+      const toks = warm;
+      for (const n of preCands) {
         thr.prefill = n;
-        res.prefill.push({ threads: n, ms: await time(() => forwardBatch(toks, 0, false), 2) });
+        res.prefill.push({ threads: n, ms: await time(() => forwardBatch(toks, 0, false), 1) });
       }
       thr.prefill = res.prefill.reduce((a, b) => (b.ms < a.ms ? b : a)).threads;
     }
     onProgress({ phase: 'tune', loaded: 2, total: 2 });
+    res.ms = now() - t0;
     return res;
   }
 
