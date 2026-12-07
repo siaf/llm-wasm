@@ -24,12 +24,13 @@ let engine = null;
 installHarness({
   name: 'llm.wasm',
   version: 'workspace',
-  // o: {threads: number|'auto', ctx, backend: 'wasm' (default: the CPU engine, even where a GPU exists) | 'webgpu' | 'auto'}
+  // o: {threads: number|'auto', ctx, backend: 'wasm' (default: the CPU engine, even where a GPU exists) | 'webgpu' | 'auto',
+  //     memories: 'auto' (default) | n (force n wasm memories, multi-memory)}
   async load(source, o = {}) {
     if (engine) throw new Error('already loaded');
     const phases = {};
     engine = await createEngine({
-      model: source, backend: o.backend ?? 'wasm', threads: o.threads ?? 'auto', ctx: o.ctx,
+      model: source, backend: o.backend ?? 'wasm', threads: o.threads ?? 'auto', ctx: o.ctx, memories: o.memories,
       onProgress: (p) => { phases[p.phase] ??= p.elapsedMs; },
     });
     return { phaseStartMs: phases };
@@ -110,7 +111,8 @@ installHarness({
       gpuBytes: i.gpuBytes, gpuFallback: i.gpuFallback,
       build: i.build, variant: i.variant, threads: i.threads, prefillThreads: i.prefillThreads, poolSize: i.poolSize, ctx: i.ctx, batch: i.batch,
       memoryBytes: i.memoryBytes, weightBytes: i.weightBytes, kvBytes: i.kvBytes, scratchBytes: i.scratchBytes, wasmBytes: i.wasmBytes,
-      timings: i.timings, tuning: i.tuning, wasmMemoryBytes: engine.raw.rt?.memory?.buffer?.byteLength ?? null,
+      memories: i.memories, memorySizes: i.memorySizes,
+      timings: i.timings, tuning: i.tuning, wasmMemoryBytes: engine.raw.rt?.memories?.reduce((a, m) => a + m.buffer.byteLength, 0) ?? null,
     };
   },
 });

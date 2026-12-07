@@ -4,6 +4,14 @@
 import { parseGGUFHeader, NeedMoreDataError, modelConfig, inprojParts, ARCHS } from '../src/js/gguf.js';
 import { planMemory, chooseCtx, HARD_LIMIT, SOFT_LIMIT } from '../src/js/model.js';
 import { SUPPORTED_TYPES } from '../src/js/quants.js';
+import { hasMultiMemory } from '../src/js/features.js';
+
+// WebAssembly multi-memory: models over one 4 GiB wasm32 memory can still run (weights split across memories)
+let multiMemory = hasMultiMemory();
+/** Override the multi-memory detection (tests). */
+export const setMultiMemory = (on) => { multiMemory = !!on; };
+const memOpt = () => (multiMemory ? 'auto' : 1);
+const GB4 = 'one WebAssembly memory holds at most 4 GB';
 
 export const HF = 'https://huggingface.co';
 const MB = 1e6;
@@ -83,9 +91,12 @@ export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.device
   const est = estimateMemory(cfg, ctx);
   const target = Math.min(4096, cfg.ctxLen || 4096);
   const capped = !ctx && est.ctx < target;
-  if (est.bytes > HARD_LIMIT) return { kind: 'bad', ...est, capped, reason: `Needs ~${fmtSize(est.bytes)} of memory; browsers allow at most 4 GB.` };
+  if (est.bytes > HARD_LIMIT && est.memories < 2) {
+    return { kind: 'bad', ...est, capped, reason: `Needs ~${fmtSize(est.bytes)} of memory; ${GB4} and this browser lacks multi-memory. Try the WebGPU backend or a smaller quant.` };
+  }
   const tightRam = deviceMemory > 0 && est.bytes > deviceMemory * 2 ** 30 / 2;
-  const reason = est.clamped ? `The saved context doesn't fit; it would be reduced to ${est.ctx.toLocaleString('en-US')} tokens.`
+  const reason = est.memories > 1 ? `Needs ~${fmtSize(est.bytes)}, more than the 4 GB of one WebAssembly memory: the weights are split across ${est.memories} memories (multi-memory). Needs that much free RAM.`
+    : est.clamped ? `The saved context doesn't fit; it would be reduced to ${est.ctx.toLocaleString('en-US')} tokens.`
     : capped ? `Context capped at ${est.ctx.toLocaleString('en-US')} tokens to fit browser memory.`
       : est.bytes > SOFT_LIMIT ? `Needs ~${fmtSize(est.bytes)}, more than the ~2 GB that works on most devices; it may fail to load.`
         : tightRam ? `Needs ~${fmtSize(est.bytes)}; this device reports ${deviceMemory} GB of RAM.` : '';
@@ -190,27 +201,38 @@ export function checkCompat(header) {
   if (missing) return { ok: false, name, cfg, reason: `Missing tensor ${missing} (not a standard ${cfg.arch === 'qwen35' ? 'Qwen3.5' : 'Qwen3'} GGUF).` };
   if ([cfg.dim, cfg.hiddenDim, cfg.nHeads * cfg.headDim].some((d) => !d || d % 32)) return { ok: false, name, cfg, reason: 'Unsupported model dimensions.' };
   const min = planMemory(cfg, { ctx: 256, threads: 4 }).total;
-  if (min > HARD_LIMIT) return { ok: false, name, cfg, reason: `Too large for the browser: needs ${(min / 2 ** 30).toFixed(1)} GiB of WebAssembly memory (limit 4 GiB).` };
+  if (min > HARD_LIMIT) {
+    if (!multiMemory) return { ok: false, name, cfg, reason: `Needs multi-memory: ${(min / 2 ** 30).toFixed(1)} GiB of WebAssembly memory, and ${GB4}; this browser lacks multi-memory. Try the WebGPU backend or a smaller quant.` };
+    try { planMemory(cfg, { ctx: 256, threads: 4, memories: 'auto' }); } catch (e) { return { ok: false, name, cfg, reason: `Too large for the browser: ${e.message}.` }; }
+  }
   return { ok: true, name, cfg, quant: cfg.fileType };
 }
 
 export { planMemory, SOFT_LIMIT, HARD_LIMIT };
 
 /**
- * Wasm memory needed to run cfg: { bytes, ctx, clamped }. Like the engine: no ctx = its automatic
- * choice; a requested ctx that can't fit is reduced to the largest multiple of 256 that does.
+ * Wasm memory needed to run cfg: { bytes, ctx, clamped, memories }. Like the engine: no ctx = its automatic
+ * choice; a requested ctx that can't fit is reduced to the largest multiple of 256 that does. memories > 1:
+ * the weights are split across several WebAssembly memories (models over 4 GB, multi-memory).
  */
 export function estimateMemory(cfg, ctx, threads = 4) {
   let c;
-  try { c = chooseCtx(cfg, { ctx, tmax: 128, threads }); } catch { c = 256; }
-  return { bytes: planMemory(cfg, { ctx: c, tmax: 128, threads }).total, ctx: c, clamped: !!ctx && c < Math.min(ctx, cfg.ctxLen || Infinity) };
+  try { c = chooseCtx(cfg, { ctx, tmax: 128, threads, memories: memOpt() }); } catch { c = 256; }
+  let p;
+  try { p = planMemory(cfg, { ctx: c, tmax: 128, threads, memories: memOpt() }); } catch { p = planMemory(cfg, { ctx: c, tmax: 128, threads }); }
+  return { bytes: p.total, ctx: c, clamped: !!ctx && c < Math.min(ctx, cfg.ctxLen || Infinity), memories: p.sizes.length };
 }
 
-/** Context-length choices for a model: [{ ctx, bytes, high (over the ~2 GiB target), fits (under the 4 GiB limit), overMax }]. */
+/** Context-length choices for a model: [{ ctx, bytes, high (over the ~2 GiB target), fits (in wasm memory), overMax }]. */
 export function ctxOptions(cfg, values = [1024, 2048, 4096, 8192, 16384, 32768], threads = 4) {
+  // as the engine: several memories only for a model that doesn't fit one at all
+  const multi = multiMemory && planMemory(cfg, { ctx: 256, tmax: 128, threads }).total > HARD_LIMIT;
   return values.map((c) => {
-    const bytes = planMemory(cfg, { ctx: c, tmax: 128, threads }).total;
-    return { ctx: c, bytes, high: bytes > SOFT_LIMIT, fits: bytes <= HARD_LIMIT, overMax: !!cfg.ctxLen && c > cfg.ctxLen };
+    let bytes = planMemory(cfg, { ctx: c, tmax: 128, threads }).total, fits = bytes <= HARD_LIMIT;
+    if (multi) {
+      try { const p = planMemory(cfg, { ctx: c, tmax: 128, threads, memories: 'auto' }); bytes = p.total; fits = p.sizes.every((s) => s <= HARD_LIMIT); } catch { fits = false; }
+    }
+    return { ctx: c, bytes, high: bytes > SOFT_LIMIT, fits, overMax: !!cfg.ctxLen && c > cfg.ctxLen };
   });
 }
 

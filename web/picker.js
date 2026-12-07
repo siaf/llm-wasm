@@ -12,7 +12,8 @@ const abs = (url) => { try { return new URL(url, location.href).href; } catch { 
 // compatibility results survive reloads (keyed by URL + size; local files by name + size + mtime)
 const compatCache = {
   all() { try { return JSON.parse(localStorage.getItem(COMPAT_KEY) || '{}'); } catch { return {}; } },
-  get(key) { return this.all()[key] || null; },
+  // memory verdicts depend on the browser (multi-memory): checked again
+  get(key) { const r = this.all()[key]; return r && !(r.ok === false && /WebAssembly memory/.test(r.reason || '')) ? r : null; },
   set(key, r) {
     if (r.error) return; // network trouble: ask again next time
     const all = this.all();

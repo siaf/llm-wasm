@@ -112,3 +112,25 @@ test('memory estimates and labels', () => {
   assert.equal(sourceLabel(hfFileUrl('Qwen/Qwen3-0.6B-GGUF', 'a.gguf'), 'http://localhost:1'), 'Qwen/Qwen3-0.6B-GGUF');
   assert.equal(sourceLabel('/models/a.gguf', 'http://localhost:1'), 'this server');
 });
+
+test('models over 4 GiB: run with multi-memory (Tight fit, weights in several memories), else "needs multi-memory"', { skip: !existsSync(join(root, 'models', 'Qwen3.5-4B-Q8_0.gguf')) && 'needs models/Qwen3.5-4B-Q8_0.gguf' }, async () => {
+  const { setMultiMemory, fitState, ctxOptions } = await import('../web/models.js');
+  const blob = Object.assign(await openAsBlob(join(root, 'models', 'Qwen3.5-4B-Q8_0.gguf')), { name: 'Qwen3.5-4B-Q8_0.gguf' });
+  try {
+    setMultiMemory(true);
+    const r = await checkModel(blob);
+    assert.equal(r.ok, true, r.reason);
+    const fit = fitState(r.cfg);
+    assert.equal(fit.kind, 'tight');
+    assert.equal(fit.ctx, 4096);
+    assert.match(fit.reason, /split across 2 memories \(multi-memory\)/);
+    assert.equal(ctxOptions(r.cfg).find((o) => o.ctx === 4096).fits, true);
+    setMultiMemory(false);
+    const no = await checkModel(blob);
+    assert.equal(no.ok, false);
+    assert.match(no.reason, /^Needs multi-memory: .*WebGPU backend or a smaller quant/);
+    assert.equal(fitState(r.cfg).kind, 'bad');
+    assert.match(fitState(r.cfg).reason, /lacks multi-memory/);
+    assert.equal(ctxOptions(r.cfg).find((o) => o.ctx === 4096).fits, false);
+  } finally { setMultiMemory(true); }
+});
