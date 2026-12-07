@@ -692,21 +692,31 @@ export async function createWebGPUBackend({
         for (let i = 0; i < ref.length; i++) { mx = Math.max(mx, Math.abs(ref[i])); d = Math.max(d, Math.abs(y[i] - ref[i])); }
         return d <= rel * mx;
       };
+      // Candidates are measured round-robin, ROUNDS times each, keeping each one's best time: GPU clocks
+      // ramp up (and share a power budget with the CPU on integrated GPUs), so a single pass in a fixed
+      // order favours whatever runs last. A candidate must beat the default by > 3 % to replace it.
+      const ROUNDS = 3;
       const run = async (cands, pipesFor, encodeOne, nOut, reps, rel) => {
         await Promise.all(cands.map((c) => pipesFor(c).catch(() => null)));
-        const res = [];
+        const res = cands.map((c) => ({ ...c, ms: Infinity }));
+        const enc = (c) => (pass) => { for (let k = 0; k < reps; k++) test.forEach((m, i) => encodeOne(pass, c, m, i)); };
+        // warm-up: ~4 measurements of the default before anything is timed
+        for (let k = 0; k < 4; k++) await measure(enc(cands[0]), 0).catch(() => {});
         let ref = null;
-        for (const c of cands) {
-          const r = { ...c };
-          try {
-            const enc1 = (pass) => test.forEach((m, i) => encodeOne(pass, c, m, i));
-            r.ms = await measure((pass) => { for (let k = 0; k < reps; k++) enc1(pass); });
-            // output check vs the first (default) candidate on the last test matrix
-            const y = await readY(nOut);
-            if (!ref) ref = y; else if (!close(y, ref, rel(c))) { r.ms = Infinity; r.error = 'output mismatch'; }
-          } catch (e) { r.ms = Infinity; r.error = String(e.message ?? e).slice(0, 120); }
-          res.push(r);
+        for (let round = 0; round < ROUNDS; round++) {
+          for (const [j, c] of cands.entries()) {
+            const r = res[j];
+            if (r.error) continue;
+            try {
+              r.ms = Math.min(r.ms, await measure(enc(c), 2));
+              if (round === 0) { // output check vs the default candidate (last test matrix)
+                const y = await readY(nOut);
+                if (!ref) ref = y; else if (!close(y, ref, rel(c))) { r.ms = Infinity; r.error = 'output mismatch'; }
+              }
+            } catch (e) { r.ms = Infinity; r.error = String(e.message ?? e).slice(0, 120); }
+          }
         }
+        if (Number.isFinite(res[0].ms)) for (const r of res.slice(1)) if (r.ms > res[0].ms * 0.97) r.slower = true;
         return res;
       };
       const tmv = (c, m, i) => bg(pipes[mvKey(m.kind, 'set', c)], { 0: pmv[i], 1: m.buf, 2: i ? H : XB, 3: YT });
@@ -737,7 +747,7 @@ export async function createWebGPUBackend({
       onProgress({ phase: 'tune', loaded: 2, total: 2 });
       for (const b of [YT, RBT, PT.buf, TQR, TQB]) b?.destroy();
       tq?.destroy();
-      const best = (rs) => rs.filter((r) => Number.isFinite(r.ms)).reduce((a, b) => (b.ms < a.ms ? b : a), { ms: Infinity });
+      const best = (rs) => rs.filter((r) => Number.isFinite(r.ms) && !r.slower).reduce((a, b) => (b.ms < a.ms ? b : a), { ms: Infinity });
       const bmv = best(mvRes), bmm = best(mmRes);
       if (Number.isFinite(bmv.ms)) mvCfg = { wg: bmv.wg, tpr: bmv.tpr };
       if (Number.isFinite(bmm.ms)) mmCfg = { bm: bmm.bm, bn: bmm.bn, bk: bmm.bk, f16: bmm.f16, i8: bmm.i8 };
