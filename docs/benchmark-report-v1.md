@@ -1,5 +1,8 @@
 # llm.wasm benchmark report v1 — baseline before optimization
 
+> Superseded for llm.wasm's numbers by [report v2](benchmark-report-v2.md) (after the optimization
+> pass, with before/after tables). This report is kept unchanged as the baseline.
+
 *Date: 2026-12-07. Machine: one AMD Ryzen AI 7 PRO 350 laptop (Windows 11 + WSL2). Model: Qwen3-0.6B,
 Q8_0. Engines: llm.wasm (this project), wllama 4.0.0, llama.cpp b13041 (native, Windows and WSL2),
 llm.asm 4329d9d (native, WSL2). All raw data are in `results/` (JSON + markdown), produced by the

@@ -64,8 +64,10 @@ async function browserSuite(engine, origin) {
   const b = await launchBrowser({});
   try {
     const page = await openHarness(b.context, origin, ENGINE_PAGES[engine], (s) => a.verbose && log(`    [${engine}] ${s}`));
-    if (has('kernel')) res.kernel = await page.evaluate((o) => window.benchKernel(o), { threads: [1, 4, opts.threads] });
-    if (!has('prefill') && !has('depth')) return res;
+    // The kernel micro-bench runs last: running it first depressed the following prefill numbers
+    // in the same page by ~20-25 % (measured 2026-12-07).
+    const kernel = async () => { if (has('kernel')) res.kernel = await page.evaluate((o) => window.benchKernel(o), { threads: [1, 4, opts.threads] }); };
+    if (!has('prefill') && !has('depth')) { await kernel(); return res; }
     await page.setInputFiles('#file', opts.model);
     await page.evaluate((o) => window.benchLoad(o), { source: 'file', threads: opts.threads, ctx });
     await page.evaluate((ids) => window.benchPrefillIds({ ids }), allIds.slice(0, 64)); // warm-up
@@ -82,6 +84,7 @@ async function browserSuite(engine, origin) {
       }
     }
     await page.evaluate(() => window.benchUnload());
+    await kernel();
   } finally { await b.close(); }
   return res;
 }

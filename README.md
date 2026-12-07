@@ -3,7 +3,7 @@
 A WebAssembly port of the [llm.asm](https://github.com/alesha-pro/llm.asm) design: hand-written
 WAT for Q8_0 LLM inference (Qwen3-0.6B) in the browser. No C, no Rust, no Emscripten:
 `src/wat/llm.wat` is the whole compute module — kernels **and** the complete forward pass — in
-**11 KB** of wasm.
+**22 KB** of wasm (11 KB before the v2 optimization pass).
 
 - Milestone 1: the go/no-go gate — Q8_0 matvec kernels, threading primitives, honest numbers.
 - Milestone 2: full Qwen3-0.6B Q8_0 inference: WAT forward pass (decode + batched prefill)
@@ -12,6 +12,9 @@ WAT for Q8_0 LLM inference (Qwen3-0.6B) in the browser. No C, no Rust, no Emscri
 - Milestone 3: honest comparison with wllama, native llama.cpp and llm.asm on the same GGUF
   (decode, prefill, TTFT, load/lifecycle, memory, code size, long context, kernels) —
   [docs/benchmark-report-v1.md](docs/benchmark-report-v1.md) — and a portable benchmark kit.
+- Optimization pass (v2): Q8_0x8 weight layout + 8×4 prefill kernel, work-stealing decode split,
+  faster load path with cached thread tuning, query-tiled prefill attention, fused decode
+  q/k/v + attention — [docs/benchmark-report-v2.md](docs/benchmark-report-v2.md) (before/after).
 
 Parked ideas for later (not implemented): [docs/future-ideas.md](docs/future-ideas.md).
 
@@ -45,9 +48,10 @@ One `.wasm` runs everywhere; the differences are detected at load and shown in t
   is correct on both. A probe classifies the engine (`relaxedDot`: `unsigned-b` on x86, expected
   `signed` on ARM); only then is the faster no-sign-trick `relaxed_signed` kernel considered, and
   only if it validates and benches faster at startup.
-- **P/E cores.** `hardwareConcurrency` counts both kinds; rows are handed out in dynamic chunks
-  (atomic work counter) so performance cores don't wait for efficiency cores at each barrier, and
-  the thread count is auto-tuned at load (override in Settings).
+- **P/E cores.** `hardwareConcurrency` counts both kinds; prefill tiles are handed out in dynamic
+  chunks (atomic work counter) and decode threads steal the tails of slower threads' row ranges, so
+  performance cores don't wait for efficiency cores at each barrier; the thread count is auto-tuned
+  at load and the result cached per device (override in Settings).
 - **Fallbacks.** relaxed SIMD → SIMD128 → scalar builds; no cross-origin isolation → single thread.
 
 **Benchmark kit** (`npm run pack:bench`): a self-contained zip (≈ 4 MB, no `node_modules`, no
@@ -86,8 +90,10 @@ the kit page and the native llama.cpp script. Needs only Node 18+ on the target 
 import { createEngine } from './src/js/engine.js';
 const engine = await createEngine({
   model,            // URL (browser: fetchModel -> OPFS cache), Blob/File, or a file path (Node)
-  threads: 'auto',  // or a number; 'auto' = hardwareConcurrency workers + ~0.5 s autotune of the
-                    // decode / prefill thread counts (override: decodeThreads, prefillThreads)
+  threads: 'auto',  // or a number; 'auto' = hardwareConcurrency workers + ~0.5–1 s autotune of the
+                    // decode / prefill thread counts (override: decodeThreads, prefillThreads);
+                    // the result is cached in localStorage and reused by later loads
+  autotune: 'cache', // 'cache' (default) | 'always' | false
   ctx,              // default: 4096 if the memory plan stays < 2 GiB (else 2048, ...), capped by the model
   onProgress,       // ({phase: 'download'|'compile'|'load'|'tune', loaded, total, cached, elapsedMs})
   // advanced: batch (prefill tokens per call, 128), chunk (decode split, 0 = static),
@@ -294,18 +300,26 @@ prints the greedy token ids and text (EOS is ignored so exactly `--gen` tokens a
 
 ## Architecture
 
-**Weights: "Q8_0x4".** GGUF Q8_0 blocks (f16 scale + 32 int8, 34 B, unaligned) are repacked at
-load time (`repackQ8_0` in `src/js/q8.js`): int8 `q` (16-byte aligned, clamped to [-127,127]) and
-f32 scales `s`, with rows padded to a multiple of 4 and **interleaved in groups of 4 rows per
-32-column block** (`q(r,b) = q + (r>>2)*4*cols + b*128 + (r&3)*32`, scales likewise 4 per block).
-A 4-row group is then one sequential stream; with plain row-major rows the kernel reads four
-1 KB streams at once and only reached 23 GB/s from DRAM on one core instead of 38–45 GB/s.
+**Weights: "Q8_0x8"** (v2; v1 used "Q8_0x4": 4-row groups, f32 scales). GGUF Q8_0 blocks
+(f16 scale + 32 int8, 34 B, unaligned) are repacked at load time (`src/js/q8.js`, `repack_q8_0` in
+the WAT): int8 `q` (16-byte aligned, clamped to [-127,127]) and **f16** scales `s` (the exact GGUF
+values; negative scales are normalized by negating scale and weights), with rows padded to a
+multiple of 8 and **interleaved in groups of 8 rows**; inside a group's 256-byte block of 32
+columns the bytes are 4-byte column quads of 4 rows
+(`W[8g+4h+r][32b+4k+j]` at `g*8*cols + b*256 + h*128 + k*16 + r*4 + j`). An 8-row group is one
+sequential stream, and one `v128` holds 4 rows × 4 columns, so `relaxed_dot(w, splat(x quad))`
+yields 4 row sums directly (no horizontal reductions). With plain row-major rows the kernel reads
+several 1 KB streams at once and only reached 23 GB/s from DRAM on one core instead of 38–48 GB/s.
+f16 scales cut the bytes per token by 5.5 %.
 
 **Activations** are quantized once per matvec (`quantize_q8`, SIMD): per 32-block `d = amax/127`,
-`xq = nearest(x/d)` — bit-exact with the JS reference. `y[r] = Σ_b s(r,b)·xs[b]·dot_i32(q(r,b), xq_b)`.
+`xq = nearest(x/d)` — bit-exact with the JS reference; the relaxed builds also store `|xq|` and the
+sign masks so the kernels load 4-byte splats. `y[r] = Σ_b s(r,b)·xs[b]·dot_i32(q(r,b), xq_b)`.
 
-**Kernels** (4 rows per pass sharing the x loads; i32x4 per-block dot → f32 → lane-wise
-accumulate with `ws·xs` (`v128.load32_splat`), horizontal sums once per row):
+**Kernels** (8 rows = one group per pass sharing the x loads; per 32-column block each row's i32
+dot is converted to f32 once and accumulated with `ws·xs`; the unrolled kernel region is generated
+by `scripts/gen-kernels.mjs`). Prefill uses an **8 rows × 4 tokens** register-blocked kernel (each
+weight `v128` serves 4 tokens) with the same per-(row, token) arithmetic as decode:
 
 | variant | int8 dot | where |
 |---|---|---|
@@ -323,7 +337,7 @@ set → `'signed'` / `'unsigned-b'` / `'other'`; `relaxed_signed` is enabled onl
 micro-bench. On this x86 machine: probe = `unsigned-b` → rejected (and a test proves it is wrong here).
 
 **Builds.** `scripts/build.mjs` preprocesses `;;#if simd|relaxed|shared|prof` and emits
-`llm.wasm` (simd+relaxed+shared, 11.4 KB), `llm-simd.wasm` (10.3 KB), `llm-scalar.wasm` (6.1 KB),
+`llm.wasm` (simd+relaxed+shared, 22.0 KB), `llm-simd.wasm` (15.8 KB), `llm-scalar.wasm` (6.7 KB),
 `-st` twins (non-shared memory) for pages that are not `crossOriginIsolated` — they run
 single-threaded on the main thread with the same entry points (barrier = no-op) and contain **no
 atomic opcodes** (Firefox rejects any atomic op on such pages; the build fails if one slips in) —
@@ -334,16 +348,20 @@ falls back llm → llm-simd → llm-scalar if a build fails to compile. Missing 
 **Threads (llm.asm SMP style).** JS owns one (shared) `WebAssembly.Memory` and a bump
 allocator (`alloc.js`); `pool.js` spawns N module Workers (or Node `worker_threads`) that
 instantiate the same compiled module on the same memory. Every worker calls the same WAT entry
-with its `tid`; they synchronise only through a 512-byte control block in shared memory, the
+with its `tid`; they synchronise only through a 2048-byte control block in shared memory, the
 main thread never blocks.
 - *Barrier*: generation counter. Arrive with `i32.atomic.rmw.add`; the last arriver resets the
   count and the work counter, bumps the generation and `memory.atomic.notify`s only if someone
   sleeps. Others spin on `i32.atomic.load` for `ctl+256` iterations (default 4M ≈ 1–2 ms),
   then `memory.atomic.wait32`. Measured cost in Chromium: 0.1 µs (2t) … 1.5 µs (16t). A short
   spin (100k) made 8–16 threads fall asleep and pay ~50 µs wake-ups per matvec.
-- *Row split*: `chunk == 0` → static even split over 4-row groups; `chunk > 0` → dynamic: each
-  thread loops `start = atomic.rmw.add(ctl+128, chunk)` until `start >= rows` (for P/E-core
-  machines). The barrier's last arriver resets the counter, so back-to-back phases are race-free.
+- *Row split*: `chunk == 0` (decode default, v2) → static ranges of 8-row groups + **work
+  stealing**: each thread walks its own range front to back in chunks taken from a private atomic
+  counter (`ctl+512+64*tid`) and then takes the remaining chunks of the other threads, so slow
+  cores / SMT siblings shed their tail while streams stay sequential; `chunk < 0` → plain static
+  split; `chunk > 0` → dynamic: each thread loops `start = atomic.rmw.add(ctl+128, chunk)` until
+  `start >= rows` (used for prefill tiles). The barrier's last arriver resets the counters, so
+  back-to-back phases are race-free.
 - Rows are always computed by the same code in the same order → results are **bit-identical for
   any thread count and split mode** (tested, plus a 2000-iteration race stress test).
 - *Auto-tune*: `pool.autotune(measure)` tries 1,2,4,6,…,hardwareConcurrency and keeps the fastest.
@@ -364,15 +382,14 @@ Decode step (one token), per layer:
 | phase | who | barrier after |
 |---|---|---|
 | RMSNorm(x) → quantize | every thread, redundantly, on its private copy of the residual stream | – |
-| `[Wq;Wk;Wv]` matvec (4096×1024, fused at load) | rows split over threads | 1 |
-| per kv head: QK-norm, NeoX RoPE (precomputed cos/sin table), K/V → bf16 cache; both q heads of the GQA pair attend in one pass over K and V (numerically stable softmax, SIMD exp) | kv heads split over threads | 2 |
-| quantize(att) → o-proj matvec | redundant / rows | 3 |
-| x += o; RMSNorm → quantize → `[Wgate;Wup]` matvec (6144×1024, fused) | redundant / rows | 4 |
-| SwiGLU (SIMD silu) → quantize → down matvec | redundant / rows | 5 |
+| per kv group (v2, `$qkv_attn`): its q rows (2 heads), k and v rows of the fused `[Wq;Wk;Wv]` (4096×1024) with the matvec kernel, then QK-norm, NeoX RoPE (precomputed cos/sin table), K/V → bf16 cache, and both q heads of the GQA pair attend in one pass over K and V (numerically stable softmax, SIMD exp, FMA) — no barrier between projection and attention | kv groups taken from a shared counter | 1 |
+| quantize(att) → o-proj matvec | redundant / rows | 2 |
+| x += o; RMSNorm → quantize → `[Wgate;Wup]` matvec (6144×1024, fused) | redundant / rows | 3 |
+| SwiGLU (SIMD silu) → quantize → down matvec | redundant / rows | 4 |
 | x += down | redundant | – |
 
 then final RMSNorm → tied lm_head (151936×1024 Q8_0 token embedding) → logits in shared
-memory (+1 barrier). 5 barriers per layer, 141 per token. The residual stream is replicated per
+memory (+1 barrier). 4 barriers per layer, 113 per token (v1: 5 per layer, 141). The residual stream is replicated per
 thread: residual adds, norms, activation quantization and SwiGLU are a few µs, cheaper than the
 barrier they replace, and bit-identical in every thread (same code, same inputs).
 
@@ -381,8 +398,12 @@ barrier they replace, and bit-identical in every thread (same code, same inputs)
 that is the same in every phase, so each residual row has one owner; matmuls cut the weight rows
 into L1-sized tiles (~16 KB) and apply each tile to all n activations before moving on, so
 weights are streamed from DRAM once per batch instead of once per token (prefill becomes
-compute-bound); attention runs per token over its causal prefix, dynamically scheduled. Only the
-last token goes through lm_head. 9 barriers per layer.
+compute-bound); the 8 rows × 4 tokens kernel reuses each weight register for 4 tokens. Attention is
+**query-tiled** (v2, ``): a work unit is (tile of up to 4 consecutive tokens, kv group),
+i.e. 8 query slots (4 tokens × 2 q heads); one pass over K computes the 8 scores of each key row and
+V is read once per 2 tokens, so K/V are streamed once per tile instead of once per token (tiles
+whose causal range is < 64 positions keep the per-token path). Units are dynamically scheduled,
+largest causal ranges first. Only the last token goes through lm_head. 9 barriers per layer.
 
 **Determinism.** Every value is computed by exactly one code path in a fixed order, so the logits
 are **bit-identical for any thread count, static or dynamic split, and batched vs token-by-token
@@ -396,50 +417,79 @@ activation quantization (what llama.cpp does for Q8_0 weights too) zeroes the re
 32-block. It only affects position 0's own logits (last layer), which are never sampled.
 
 **Threads.** Decode is DRAM-bound: 2–4 threads saturate the ~60 GB/s wasm read ceiling and more
-only add barrier cost (SMT siblings, Zen 5c cores), so decode uses a static row split. Prefill is
+only add barrier cost (SMT siblings, Zen 5c cores), so decode uses static row ranges (+ work
+stealing for the tail). Prefill is
 compute-bound and scales to 8–12 threads with dynamic L1-tile scheduling (`prefillChunk`, default
 on), which evens out the fast/slow cores. With `threads: 'auto'` the engine spawns
-`hardwareConcurrency` workers and picks the decode / prefill counts with a ~0.5 s autotune.
+`hardwareConcurrency` workers and picks the decode / prefill counts with a ~0.5–1 s autotune (after a
+16-token JIT warm-up); the result is stored in `localStorage` (keyed by CPU count, pool size,
+build and model shape) and reused by later loads, which then skip warm-up and tuning.
 
 **Loading** (`model.js`). The GGUF header is parsed from the first 8 MB; the memory plan is
-computed from the metadata and the shared memory is created **once** at its final size. Tensors
-are then streamed in 16 MB chunks (`Blob.slice().arrayBuffer()` in browsers, `fs` reads in Node)
-into a double-buffered staging area — the KV cache region, unused at that point — and repacked
-to Q8_0x4 in parallel by the workers (`repack_q8_0`: f16 scales → f32, -128 → -127) while the next
-chunk is read. q/k/v and gate/up are written into their fused matrices. The 640 MB file is never
-held in a JS ArrayBuffer. `fetchModel` (`model-cache.js`) downloads into OPFS (resumable) and
-returns the OPFS `File` on later loads. Load time: ~0.4 s in Node (warm page cache), ~1.1 s in
-Chromium from OPFS, ~3.5 s including the first "download" from a localhost server.
+computed from the metadata and the shared memory is created **once** at its final size. The tensor
+pieces (8-row-group chunks of Q8_0 tensors, f32 vectors) are sorted by file offset and coalesced
+into slabs of up to 32 MB (16 MB when the KV cache is small); **4 slabs are read concurrently**
+(`Blob.slice().arrayBuffer()` in browsers, `fs` reads in Node) into staging slots in the KV cache
+region — unused at that point — and repacked to Q8_0x8 by the workers (`repack_q8_0`: f16 scales
+kept, -128 → -127) as they land (v1: one 16 MB chunk at a time; in Chromium, reading 610 MiB of
+Blob that way took ~1.0–1.3 s, 4 × 32 MB in flight ~0.3 s). q/k/v and gate/up are written into
+their fused matrices. The 610 MiB file is never held in a JS ArrayBuffer. `fetchModel`
+(`model-cache.js`) downloads into OPFS (resumable) and returns the OPFS `File` on later loads.
+Load time in Chromium (v2, warm OS cache): ~0.5 s from a `File` with fixed threads, ~0.6 s reload
+from OPFS (smoke test, 4 threads), ~1.5 s with `threads: 'auto'` when the tuning is not cached yet
+(~0.5 s when it is).
 
 ### Memory map (Qwen3-0.6B, one shared `WebAssembly.Memory`)
 
 | region | size |
 |---|---|
 | descriptor, layer records, profile timers | < 4 KB |
-| token embedding / lm_head (Q8_0x4: int8 + f32 scales) | 155.6 + 19.5 MB |
-| 28 layers × (qkv 4096×1024, o 1024×2048, gate\|up 6144×1024, down 1024×3072, 4 norms) | 28 × 16.9 MB |
-| **weights total** | **639.7 MiB** |
+| token embedding / lm_head (Q8_0x8: int8 + f16 scales) | 155.6 + 9.7 MB |
+| 28 layers × (qkv 4096×1024, o 1024×2048, gate\|up 6144×1024, down 1024×3072, 4 norms) | 28 × 15.9 MiB |
+| **weights total** | **604.2 MiB** (v1 with f32 scales: 639.7 MiB) |
 | RoPE table ctx × 128 f32 | 2 MB @4096 |
 | decode buffers (qkv, att, proj, gate\|up, logits 151936 f32) | 0.7 MB |
-| per-thread regions (residual, norm, quantized activations, 2 score rows) | ~50 KB × threads |
+| per-thread regions (residual, norm, quantized activations, 8 score rows for the attention tiles) | ~26 KB + 32 B × ctx per thread (~155 KB @4096) |
 | prefill buffers (128 tokens) | ~7 MB |
 | **KV cache** `[layer][kv_head][pos][head_dim]` **bf16** (also the load staging area) | 112 KiB × ctx = **448 MiB @4096** |
-| **total** | 761 MiB @1024, 873 MiB @2048, **1.07 GiB @4096 (default)**, 1.51 GiB @8192 |
+| **total** (16 threads) | 726 MiB @1024, 839 MiB @2048, **1.04 GiB @4096 (default)**, 1.48 GiB @8192 |
 
 The KV cache is bf16 (f32 → bf16 round-to-nearest-even on write, bf16 → f32 is a single byte
 shuffle on read): half the memory and attention bandwidth of f32 at the same test accuracy.
 
-## Results (M3): comparison
+## Optimizations (v2)
 
-Full report with methodology, charts and analysis: **[docs/benchmark-report-v1.md](docs/benchmark-report-v1.md)**.
-Raw data: `results/compare-2026-12-07.json|md`, `results/lifecycle-2026-12-07.json|md`,
-`results/regimes-2026-12-07.json|md`.
+Five optimizations on top of the M3 baseline (engine 435d6c6 → 0f3aa61). Full before/after report:
+**[docs/benchmark-report-v2.md](docs/benchmark-report-v2.md)**. Each gain below is an **interleaved
+A/B on the same day** against the previous commit (Chromium, same machine, medians; details in the
+commit messages) — the most reliable attribution, because absolute numbers drift ±5–10 % between
+sessions on this laptop.
+
+| commit | optimization | what it does | measured gain (A/B vs previous commit) | cost (`dist/llm.wasm`) |
+|---|---|---|---|---|
+| 4cc2436 | **Q8_0x8 weight layout + 8×4 prefill kernel** | 8-row groups in one stream, 4-byte column quads so `relaxed_dot` yields 4 row sums directly, f16 scales (−5.5 % bytes/token); prefill kernel 8 rows × 4 tokens per weight load | prefill (128 tokens) **+41 % / +34 % / +48 %** at 1/4/8 threads; decode +2 % / +6 % / +6 %; in-cache int8 GEMM 47 → 72 GMAC/s (1 thread), 178 → 272 (8 threads) | +6,221 B (fully unrolled kernels; rolled: −1.1…−3.9 KB but 55–67 instead of 72 GMAC/s) |
+| 5801a24 | **work-stealing decode split** | static 8-row-group ranges walked in chunks from per-thread atomic counters; finished threads steal the others' tails | decode +1.7 % / +2.1 % / +0.5 % at 2/4/8 threads; barrier wait 1.74 → 0.83 ms/token (4 threads) | +286 B |
+| fd6755b | **load path + cached thread tuning** | tensor pieces coalesced into ~32 MB slabs, 4 Blob reads in flight; `threads: 'auto'` caches the tuned counts in `localStorage`; tighter top-k scan | load (4 threads fixed, in-memory Blob) 878 → 425 ms (**−52 %**); `auto` 1248 → ~530 ms with cached tuning; OPFS reload (smoke test) 586 ms (M2: 1151). Sampler: faster in Node, within noise in Chromium — **no gain claimed** | 0 B (JS only) |
+| e89f051 | **query-tiled batched attention** | prefill attention per (tile of 4 tokens × 2 q heads, kv group): K/V streamed once per tile instead of once per token; FMA in attention | prefill at 8 threads: 32 tokens −1 % (noise), 128 **+3–5 %**, 512 **+12–13 %**, 2048 **+26–32 %**; decode at depth 2048 0…+3 % | +4,474 B (unrolled 8-query score loop) |
+| 0f3aa61 | **fused decode q/k/v + attention** | one phase per kv group (projection rows + attention), 4 instead of 5 barriers per layer | decode within run-to-run noise (+0…2 % at 3–4 threads, never measurably worse) — **no gain claimed**; kept for the simpler phase structure | +86 B |
+
+All five keep the logits bit-identical across thread counts and between batched prefill and
+token-by-token decode (tested). Greedy output is unchanged (identical 64 tokens vs all engines).
+
+## Results (v2): comparison
+
+Full reports with methodology, charts and analysis: **[docs/benchmark-report-v2.md](docs/benchmark-report-v2.md)**
+(after the optimization pass) and [docs/benchmark-report-v1.md](docs/benchmark-report-v1.md) (M3
+baseline, all v1 tables). Raw data: `results/compare-2026-12-07-v2.json|md`,
+`results/regimes-2026-12-07-v2.json|md` (v2); `results/compare-2026-12-07.*`,
+`results/lifecycle-2026-12-07.*`, `results/regimes-2026-12-07.*` (v1).
 
 **Setup.** AMD Ryzen AI 7 PRO 350 laptop (4 Zen 5 + 4 Zen 5c, 16 threads, 2 × DDR5-5600 = 89.6 GB/s
 theoretical, 64 GB), Windows 11 Enterprise 10.0.26300, on AC; 2026-12-07. Same file for every engine:
 `Qwen3-0.6B-Q8_0.gguf` (llm.asm reads a bit-exact .asmbin conversion of it). Engines:
-- **llm.wasm** (this repo) and **wllama 4.0.0** (llama.cpp b12637 compiled to wasm, multi-thread build)
-  in Chromium 159.0.8154.33 (Playwright, new headless), one fresh browser per measurement;
+- **llm.wasm** (this repo; v2 = engine commit 0f3aa61) and **wllama 4.0.0** (llama.cpp b12637
+  compiled to wasm, multi-thread build) in Chromium 159.0.8154.33 (Playwright, new headless), one
+  fresh browser per measurement;
 - **llama.cpp** b13041 native (Windows, Clang 22.1.8, `ggml-cpu-zen4.dll`: AVX-512 VNNI);
 - **llm.asm** 4329d9d (`FAST_Q8=1`, AVX2) and the same **llama.cpp** b13041 Linux release, both in
   WSL2 (Ubuntu 26.04, Hyper-V VM) — the WSL2 llama.cpp shows the VM costs nothing measurable in decode.
@@ -452,67 +502,101 @@ browser engines = `generate()` with the untokenized prompt → first token in pa
 engines their prompt-eval time. llama.cpp throughput is `llama-bench -p 128 -n 128 -r 3`. Peak memory
 = the Chromium renderer process (browser), the process (native; mmapped weights count).
 
-| engine | decode tok/s 1t / 4t / 8t / auto | prefill tok/s 1t / 4t / 8t / auto | TTFT ms 4t | load ms | peak MiB |
+v2 run (`results/compare-2026-12-07-v2.md`, all five engines measured in the same session):
+
+| engine | decode tok/s 1t / 4t / 8t / auto | prefill tok/s 1t / 4t / 8t / auto | TTFT ms 4t / auto | load ms | peak MiB |
 |---|---|---|---:|---:|---:|
-| llm.wasm | 49.3 / **57.5** / 55.6 / 59.0 | 102 / 316 / 378 / **432** | 406 | 1400 (fixed threads), 2990 (auto) | 1505–1558 |
-| wllama 4.0.0 | 29.8 / 47.7 / 46.2 / 46.6 | 63 / 184 / 249 / 236 | 719 | 1960–2150 | 1348–1488 |
-| llama.cpp (Windows) | 54.6 / 63.9 / 58.4 / 60.7 | 157 / 540 / 575 / 579 | 223 | 290 | 1142 (887 private) |
-| llama.cpp (WSL2) | 55.5 / 63.9 / 57.6 / 58.7 | 173 / 421 / 597 / 590 | – | – | – |
-| llm.asm (WSL2) | 61.9 / **65.1** / 59.5 / 42.7 | 240 / 662 / **781** / 508 | 193 | 13 | 664 |
+| **llm.wasm v2** | 52.0 / **64.4** / 62.3 / 62.8 | 126 / 329 / 538 / **632** | 389 / **203** | 490–520 (fixed threads), 1490 (auto, incl. tuning) | 1562–1614 |
+| wllama 4.0.0 | 23.9 / 40.7 / 45.1 / 45.3 | 50 / 111 / 187 / 186 | 1179 / 713 | 2270–2350 | 1356–1485 |
+| llama.cpp (Windows) | 59.3 / 68.4 / 65.5 / 65.2 | 159 / 575 / 590 / 620 | 230 / 203 | 240–340 | 1142 (887 private) |
+| llama.cpp (WSL2) | 59.2 / 66.6 / 64.0 / 63.7 | 177 / 568 / 649 / 646 | – | – | – |
+| llm.asm (WSL2) | 64.5 / **70.4** / 64.0 / 53.7 | 244 / 626 / **725** / 412 | 204 / 310 | 11–13 | 664 |
 
-llm.asm's "auto" is its default of 15 threads, which is unstable under WSL2 (decode 20–47 tok/s).
+v1 → v2 for llm.wasm (v1 = the M3 report run; each ratio uses native llama.cpp on Windows measured
+**in the same session**, which removes most of the day-to-day drift):
 
-Ranges (min–max over the 5 runs) are in the report; typical spread ±5 %, llm.asm at 8/auto threads
-much wider. **Greedy output: identical for all five engines over the 64 compared tokens** (exact ids
-for llm.wasm vs llm.asm, re-tokenized text for wllama / llama.cpp), and stable across runs and
-thread counts.
+| | 1 thread | 4 threads | 8 threads | auto |
+|---|---:|---:|---:|---:|
+| decode tok/s, v1 → v2 | 49.3 → 52.0 | 57.5 → 64.4 | 55.6 → 62.3 | 59.0 → 62.8 |
+| decode, × native llama.cpp | 0.90× → 0.88× | 0.90× → **0.94×** | 0.95× → 0.95× | 0.97× → 0.96× |
+| prefill tok/s, v1 → v2 | 102 → 126 | 316 → 329 | 378 → 538 | 432 → 632 |
+| prefill, × native llama.cpp | 0.65× → 0.79× | 0.58× → 0.57× | 0.66× → **0.91×** | 0.75× → **1.02×** |
+| TTFT ms (128 tokens), v1 → v2 | 1254 → 1019 | 406 → 389 | 339 → 238 | 296 → 203 |
+| load ms (from `File`), v1 → v2 | 1390 → 522 | 1410 → 488 | 1394 → 497 | 2990 → 1494 |
+
+**Day-to-day drift.** The native engines also moved between the v1 and v2 sessions (llama.cpp decode
++7…+12 %, llm.asm +4…+8 %, wllama decode −2…−20 % and prefill −21…−40 %), so the absolute v1 → v2
+decode gain (+5…+12 %) is mostly machine state. A re-measurement of the *v1* llm.wasm code earlier
+on the v2 day (`results/compare-2026-12-07-v1b-llmwasm-only.md`, 3 runs) even decoded faster at
+4/8/auto threads (68.9–69.3 tok/s) than v2 did in the full run: decode differences below ~10 %
+between sessions are not significant here. What holds up across sessions: prefill (v1b → v2:
++32…+71 %) and load time (−45…−66 %). The per-commit A/B gains above are the reliable attribution;
+for decode they add up to roughly +8 % at 4 threads.
+
+**Greedy output: identical for all five engines over the 64 compared tokens** (exact ids for
+llm.wasm vs llm.asm, re-tokenized text for wllama / llama.cpp), and stable across runs and thread counts.
 
 **Interpretation.**
-- *Decode is DRAM-bound for everyone*: ~670 MB of weights per token; the native engines peak at
-  64–65 tok/s (≈ 43 GB/s), llm.wasm at 57.5–59 (0.88–0.90×), wllama at 47.7. More than 4 threads does
-  not help any engine (SMT siblings and Zen 5c cores only add contention).
-- *Prefill is compute-bound and follows SIMD width*: per core llm.asm (256-bit AVX2) ~106 GMAC/s,
-  llama.cpp ~69, llm.wasm ~45 (128-bit wasm SIMD + the x86 sign trick), wllama ~28. llm.wasm is 1.5×
-  wllama and 0.48–0.66× native at 8 threads.
-- *TTFT* follows prefill (128 tokens: llm.wasm 296–406 ms, wllama 538–719, native 164–223).
-- *Load*: native engines mmap (llama.cpp 0.3 s, llm.asm ~10 ms + lazy paging); llm.wasm spends 1.1 s
-  streaming + repacking and, with `threads: 'auto'`, 0.5–1.2 s on autotune every load (see lifecycle).
+- *Decode is DRAM-bound for everyone*: ~633 MB of weights per token for llm.wasm v2 (f16 scales),
+  ~670 MB for v1; native engines peak at 66–70 tok/s in this session, llm.wasm at 64.4 (0.94× llama.cpp,
+  0.91× llm.asm at 4 threads). More than 4 threads does not help any engine.
+- *Prefill is compute-bound and follows SIMD width*: per core llm.asm (256-bit AVX2) ~107 GMAC/s,
+  llama.cpp ~70, llm.wasm v2 ~55 (v1 ~45; 128-bit wasm SIMD + the x86 sign trick); the in-cache
+  GEMM micro-bench gives 69–70 GMAC/s on one core. With 8+ threads llm.wasm now reaches 0.91–1.02×
+  native llama.cpp and 0.74× llm.asm (v1: 0.48×).
+- *TTFT* follows prefill (llm.wasm 203 ms with auto threads = llama.cpp's 203 ms).
+- *Load*: 0.5 s from a `File` with fixed threads (v1: 1.4 s); with `threads: 'auto'` the first load
+  still tunes (1.5 s), later loads reuse the cached tuning. Native engines mmap (0.01–0.3 s).
 
 ### Regimes that are not bandwidth-bound
 
 `npm run bench:regimes -- --runs 3` (8 threads everywhere, same token ids; details and the kernel
-micro-benchmarks in the report):
+micro-benchmarks in the report). v2 session: llm.wasm and native llama.cpp (Windows) only — wllama,
+llm.asm and llama.cpp-WSL2 regime numbers are in the v1 report.
 
 | engine | prefill tok/s at 32 / 128 / 512 / 2048 tokens | decode tok/s at depth 2K / 8K / 16K |
 |---|---|---|
-| llm.wasm | 324 / 329 / 285 / 186 | 40.8 / **22.2** / **12.7** |
-| wllama | 187 / 201 / 187 / 136 | 18.4 / 6.0 / 3.1 |
-| llama.cpp (Windows) | 543 / 600 / 516 / 423 | **42.7** / 18.9 / 8.4 |
-| llama.cpp (WSL2) | 535 / 578 / 543 / 417 | 37.4 / 16.7 / 6.0 |
-| llm.asm (WSL2) | **869** / **771** / **609** / 349 | 38.5 / 16.9 / n/a (max 8192 prompt tokens) |
+| **llm.wasm v2** | 427 / 435 / 397 / 282 | **46.3** / **24.3** / **13.3** |
+| llama.cpp (Windows), same session | **549** / **640** / **528** / **442** | 42.3 / 19.7 / 9.1 |
+| llm.wasm v2 ÷ llama.cpp | 0.78 / 0.68 / 0.75 / 0.64 (v1: 0.60 / 0.55 / 0.55 / 0.44) | 1.09 / 1.23 / 1.46 (v1: 0.96 / 1.18 / 1.50) |
+| llm.wasm v1 (M3 report) | 324 / 329 / 285 / 186 | 40.8 / 22.2 / 12.7 |
 
-- *In-cache kernels* (weights in L1–L3, compute-bound): llm.wasm int8 GEMM 47 GMAC/s on one core,
-  167–178 GMAC/s on 8 threads; llama.cpp's AVX-512 GEMM (`test-backend-ops`, n = 512) 294 GMAC/s.
-- *Long context*: from 8K tokens on, llm.wasm decodes fastest (fused GQA-pair attention over a bf16
-  KV cache); its batched prefill attention (no query tiling) falls off faster with prompt length.
+- *In-cache kernels* (weights in L1–L3, compute-bound): llm.wasm int8 GEMM (gate 3072×1024 × 128
+  tokens) 69 GMAC/s on one core (v1 47), 258 GMAC/s on 8 threads (v1 178); llama.cpp's AVX-512 GEMM
+  (`test-backend-ops`, n = 512) 293 GMAC/s.
+- *Long context*: llm.wasm decodes faster than native llama.cpp from 2K tokens of context on (1.46×
+  at 16K); query-tiled prefill attention cut the falloff with prompt length (128 → 2048 tokens:
+  −35 %, v1 −43 %; llama.cpp −31 %).
+- Caveat: the v1 regimes run measured the kernel micro-benchmark first in the same page, which was
+  later found (scratch runs during the optimization work, not in `results/`) to depress the
+  following prefill numbers by ~20–25 %; v2 runs it last. Part of the v1
+  → v2 prefill-sweep gain is therefore methodological; the e89f051 A/B above is the clean number.
 - *Batched decode* (llama.cpp only; the others decode one sequence): 58.5 tok/s for 1 sequence →
-  260 tok/s aggregate for 16 — sharing each weight read across sequences turns decode compute-bound.
+  260 tok/s aggregate for 16 (v1 run) — sharing each weight read across sequences turns decode
+  compute-bound. llm.wasm does not support it yet.
 
 ### Size (vs llm.asm)
 
 llm.asm is the size baseline as well as the speed baseline. `npm run size` (`scripts/size.mjs`,
-budgets in `scripts/size-budget.json`, enforced by `test/size.test.js`; KB = 1024 B; commit 39d4a26):
+budgets in `scripts/size-budget.json`, enforced by `test/size.test.js`; KB = 1024 B; v2 = 0f3aa61,
+`results/size-2026-12-07-v2.json`; v1 = `results/size-2026-12-07.json`, measured at 39d4a26; wasm and runtime JS are byte-identical at 435d6c6):
 
-| artifact | raw | gzip | brotli | contents |
-|---|---:|---:|---:|---|
-| (a) wasm `dist/llm.wasm` (relaxed SIMD + threads) | 11.2 KB | 4.3 KB | 3.8 KB | all kernels + the whole forward pass (decode + batched prefill), repack, barriers |
-| (b) runtime JS (esbuild, minified) | 38.4 KB | 15.6 KB | 14.2 KB | engine, GGUF parser, BPE tokenizer, chat template, sampler, loader, worker pool + worker |
-| (a) + (b): everything to load a GGUF and generate | **49.6 KB** | 19.8 KB | **18.0 KB** | |
-| (c) full chat demo page | 219.7 KB | 83.8 KB | 74.9 KB | + UI, markdown, model picker, OPFS cache, tools / MCP |
-| wasm variants | | | | `llm-scalar-st` 5.8 KB, `llm-simd` 10.1 KB, `llm-st` 11.0 KB raw |
-| **llm.asm** `build/asm-llm` (4329d9d, `FAST_Q8=1`, measured) | **45.9 KB** (47,048 B) | 22.0 KB | | static ELF, no libc: forward pass + kernels, BPE tokenizer (+ regex pre-tokenizer), Qwen3 chat template, greedy + top-p sampling, clone/futex thread pool, chat loop. (The "~14.7 KB" quoted in articles is an older build; its README says 33,248 B.) |
-| wllama 4.0.0 | 10,701 KB | 3,115 KB | | `wllama.wasm` (worker JS embedded) + `index.min.js` |
-| llama.cpp b13041 (CPU, Windows) | 16,478 KB | 6,021 KB | | `llama-completion` + the DLLs it loads incl. `ggml-cpu-zen4.dll`; the whole prebuilt folder is 64.2 MiB |
+| artifact | v1 raw | **v2 raw** | v2 gzip | v2 brotli | contents |
+|---|---:|---:|---:|---:|---|
+| (a) wasm `dist/llm.wasm` (relaxed SIMD + threads) | 11.2 KB | **22.0 KB** | 6.6 KB | 5.6 KB | all kernels + the whole forward pass (decode + batched prefill), repack, barriers |
+| (b) runtime JS (esbuild, minified) | 38.4 KB | 40.4 KB | 16.4 KB | 14.9 KB | engine, GGUF parser, BPE tokenizer, chat template, sampler, loader, worker pool + worker |
+| (a) + (b): everything to load a GGUF and generate | 49.6 KB | **62.4 KB** | 23.0 KB | **20.5 KB** | (v1: 19.8 KB gzip, 18.0 KB brotli) |
+| (c) full chat demo page | 219.7 KB | 232.5 KB | 87.1 KB | 77.6 KB | + UI, markdown, model picker, OPFS cache, tools / MCP |
+| wasm variants (v2) | | | | | `llm-scalar-st` 6.5 KB, `llm-simd` 15.8 KB, `llm-st` 21.8 KB raw |
+| **llm.asm** `build/asm-llm` (4329d9d, `FAST_Q8=1`, measured) | **45.9 KB** (47,048 B) | | 22.0 KB | | static ELF, no libc: forward pass + kernels, BPE tokenizer (+ regex pre-tokenizer), Qwen3 chat template, greedy + top-p sampling, clone/futex thread pool, chat loop. (The "~14.7 KB" quoted in articles is an older build; its README says 33,248 B.) |
+| wllama 4.0.0 | 10,701 KB | | 3,115 KB | | `wllama.wasm` (worker JS embedded) + `index.min.js` |
+| llama.cpp b13041 (CPU, Windows) | 16,478 KB | | 6,021 KB | | `llama-completion` + the DLLs it loads incl. `ggml-cpu-zen4.dll`; the whole prebuilt folder is 64.2 MiB |
+
+The v2 wasm doubled (+11,067 B: unrolled 8-row / 8×4 kernels +6.2 KB, tiled attention +4.5 KB);
+the complete runtime is now 36 % larger than llm.asm's binary raw (62.4 vs 45.9 KB) but about the
+same gzipped (23.0 vs 22.0 KB). Budgets were raised in 4cc2436 and e89f051 with the measured
+speed/size trade-off (rolled kernels are smaller but slower).
+
 
 ## Model lifecycle
 
@@ -528,6 +612,15 @@ after a browser restart (persistent profile); TTFT right after load
 then reload from OPFS in the same page. Native engines: one process with a 1-token generation.
 A cold OS cache is **not** measured: evicting the Windows standby list needs admin rights, so every
 load here hits the page cache. Results (`results/lifecycle-2026-12-07.json`, 3 runs, Qwen3-0.6B):
+
+> **v1 numbers.** This table was measured with the v1 engine (5f9c2ec) and the lifecycle benchmark
+> was **not re-run for v2**. The v2 load path (fd6755b: 4 concurrent ~32 MB slab reads, cached
+> thread tuning) changes the llm.wasm rows: in the v2 comparison run, load from a `File` took
+> 488–522 ms with fixed threads (v1: 1390–1410 ms) and 1494 ms with `threads: 'auto'` on a fresh
+> profile, i.e. including tuning (v1: 2990 ms); the fd6755b A/B measured `auto` with cached tuning
+> at ~530 ms (from 1248 ms) and the smoke test reloads from OPFS in 586 ms (4 threads; M2: 1151 ms).
+> The v2 renderer peak in the comparison run is 1562–1614 MiB, ~55 MiB above v1's although the wasm
+> memory is 36 MiB smaller (f16 scales) — probably the 4 × 32 MB read buffers in flight; not profiled.
 
 | engine | ctx | OPFS | load from File | first visit | from OPFS after restart | reload same page | TTFT | peak RSS | steady RSS | after unload |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -547,8 +640,10 @@ after exit; llama.cpp 441 ms / 1883 MiB.
 
 Observations:
 - *Storage*: OPFS holds exactly the .gguf (no repacked copy) for both browser engines.
-- *Load*: wllama is 2.5× faster from OPFS (sync access handle straight into wasm memory; no
-  autotune). llm.wasm's autotune (0.5–2.2 s per load) and Blob-slice reads are the fix targets.
+- *Load* (v1): wllama is 2.5× faster from OPFS (sync access handle straight into wasm memory; no
+  autotune). llm.wasm's autotune (0.5–2.2 s per load) and Blob-slice reads were the fix targets —
+  addressed in v2 (see the note above); a sync access handle in workers (~0.1 s for the reads in a
+  scratch experiment, OPFS only) is not used yet.
 - *Unload*: llm.wasm's `dispose()` returns the memory (renderer back to ~260 MiB); wllama's `exit()`
   keeps the model resident (975 / 1363 MiB) — relevant for on-demand loading.
 - *Peak vs steady*: llm.wasm peaks ~500 MiB above steady during load (transient in the streamed read
@@ -668,14 +763,15 @@ web/index.html, app.js, markdown.js, style.css   streaming chat UI (?mock=1 uses
 web/smoke.html       minimal browser check (fetchModel + OPFS + greedy answer);  web/bench*.html  bench pages
 scripts/bench.mjs, bench-node.mjs, bench-e2e.mjs   Playwright / Node drivers;  scripts/pack.mjs  portable zip
 scripts/compare.mjs, lifecycle.mjs   M3 engine comparison / model lifecycle drivers (bench/STATUS.md: run status)
-scripts/regimes.mjs, report-charts.mjs   M3 regime benchmarks; SVG charts for docs/benchmark-report-v1.md
+scripts/regimes.mjs, report-charts.mjs   M3 regime benchmarks; SVG charts for docs/benchmark-report-v1.md / -v2.md (before/after: --before-*, --prefix v2-)
 scripts/lib/engines/*.mjs   engine adapters: browser.mjs (llm.wasm, wllama), llamacpp.mjs (native), llmasm.mjs (llm.asm + llama.cpp in WSL2)
 scripts/gguf-to-asmbin.py   GGUF Q8_0 -> llm.asm .asmbin v2, bit-exact weights (runs in WSL2, imports llm.asm's exporter)
 web/bench-kit.html, bench-kit.js, scripts/native-bench.mjs, kit-report.mjs, lib/machine.mjs   portable benchmark kit (npm run pack:bench)
 scripts/lib/procmon.mjs, common.mjs   process-tree memory sampler (Windows PowerShell / Linux /proc), shared helpers
 web/compare-llmwasm.html, compare-wllama.html, compare-common.js   identical page API for the browser engines
 bench/prompts/       fixed prompts (prompt-128.txt: exactly 128 Qwen3 tokens; prompt-short.txt: TTFT after load; *.ids: token ids; long.ids: 16.9K ids for the regimes)
-docs/benchmark-report-v1.md, docs/img/   M3 benchmark report + charts
+docs/benchmark-report-v1.md, -v2.md, docs/img/   M3 benchmark report, v2 before/after report (docs/img/v2-*.svg) + charts
+scripts/gen-kernels.mjs   generates the unrolled Q8_0x8 kernel region of llm.wat (--check: up to date)
 test/forward.test.js   WAT vs reference logits, thread/batch bit-identity, engine (chat, multi-turn, ctx, abort, seeds), -st / scalar builds
 test/smoke-browser.test.js   web/smoke.html in Chromium: download -> OPFS -> answer, reload from OPFS
 test/model-cache.test.js, ui.test.js, ui-markdown.test.js   OPFS resume/verify; chat UI flows (mock engine) + markdown safety

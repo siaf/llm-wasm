@@ -1,0 +1,710 @@
+{
+ "date": "2026-12-07T08:37:31.942Z",
+ "machine": {
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "ramBytes": 59749613568,
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 build 26300",
+  "node": "v22.23.5",
+  "batteryStatus": "2",
+  "date": "2026-12-07T08:37:32.981Z"
+ },
+ "probes": {
+  "llmwasm": {
+   "available": true,
+   "version": "llm.wasm 1.0.0 (0f3aa61)"
+  },
+  "llamacpp": {
+   "available": true,
+   "version": "1.1.1-dev (build 13041, commit 56354d960) Clang 22.1.8 for Windows x86_64",
+   "build": "13041",
+   "backend": "ggml-cpu-zen4.dll"
+  }
+ },
+ "opts": {
+  "model": "Qwen3-0.6B-Q8_0.gguf",
+  "engines": [
+   "llmwasm",
+   "llamacpp"
+  ],
+  "runs": 3,
+  "threads": 8,
+  "prefill": [
+   32,
+   128,
+   512,
+   2048
+  ],
+  "depths": [
+   2048,
+   8192,
+   16384
+  ],
+  "steps": 32,
+  "sections": [
+   "kernel",
+   "prefill",
+   "depth"
+  ],
+  "tbo": "wsl:/root/llama.cpp-src/build/bin/test-backend-ops",
+  "idle": 0.1,
+  "ctx": 16544
+ },
+ "runs": [
+  {
+   "engine": "llmwasm",
+   "run": 0,
+   "prefill": [
+    {
+     "tokens": 32,
+     "tokS": 427.49315344868654,
+     "ms": 74.85499999672174
+    },
+    {
+     "tokens": 128,
+     "tokS": 456.1328486904861,
+     "ms": 280.6200000010431
+    },
+    {
+     "tokens": 512,
+     "tokS": 405.7840071954631,
+     "ms": 1261.7550000026822
+    },
+    {
+     "tokens": 2048,
+     "tokS": 282.4845119729026,
+     "ms": 7249.954999998212
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 45.92060041182093,
+     "ms": 696.855000000447
+    },
+    {
+     "depth": 8192,
+     "tokS": 24.78247569188782,
+     "ms": 1291.234999999404
+    },
+    {
+     "depth": 16384,
+     "tokS": 13.16211613920857,
+     "ms": 2431.220000002533
+    }
+   ],
+   "kernel": {
+    "kernel": "relaxed",
+    "build": "llm",
+    "results": [
+     {
+      "shape": "gate 3072x1024",
+      "threads": 1,
+      "n": 128,
+      "gemmGmacs": 68.02672458585191,
+      "gemvGmacs": 43.102051915247294,
+      "gemvGBs": 45.79593015995025
+     },
+     {
+      "shape": "gate 3072x1024",
+      "threads": 4,
+      "n": 128,
+      "gemmGmacs": 223.51524060613502,
+      "gemvGmacs": 183.9403722654911,
+      "gemvGBs": 195.4366455320843
+     },
+     {
+      "shape": "gate 3072x1024",
+      "threads": 8,
+      "n": 128,
+      "gemmGmacs": 226.59832063555808,
+      "gemvGmacs": 117.41102890618181,
+      "gemvGBs": 124.74921821281818
+     },
+     {
+      "shape": "down 1024x3072",
+      "threads": 1,
+      "n": 128,
+      "gemmGmacs": 46.05278121372422,
+      "gemvGmacs": 29.808282582095597,
+      "gemvGBs": 31.671300243476573
+     },
+     {
+      "shape": "down 1024x3072",
+      "threads": 4,
+      "n": 128,
+      "gemmGmacs": 128.09963600939278,
+      "gemvGmacs": 98.88459925073961,
+      "gemvGBs": 105.06488670391084
+     },
+     {
+      "shape": "down 1024x3072",
+      "threads": 8,
+      "n": 128,
+      "gemmGmacs": 194.77065201281906,
+      "gemvGmacs": 127.1651895332583,
+      "gemvGBs": 135.11301387908694
+     }
+    ]
+   }
+  },
+  {
+   "engine": "llamacpp",
+   "run": 0,
+   "prefill": [
+    {
+     "tokens": 32,
+     "tokS": 541.206078
+    },
+    {
+     "tokens": 128,
+     "tokS": 640.117462
+    },
+    {
+     "tokens": 512,
+     "tokS": 540.096011
+    },
+    {
+     "tokens": 2048,
+     "tokS": 441.963006
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 44.063922
+    },
+    {
+     "depth": 8192,
+     "tokS": 19.749678
+    },
+    {
+     "depth": 16384,
+     "tokS": 9.102244
+    }
+   ]
+  },
+  {
+   "engine": "llamacpp",
+   "run": 1,
+   "prefill": [
+    {
+     "tokens": 32,
+     "tokS": 553.350798
+    },
+    {
+     "tokens": 128,
+     "tokS": 639.367027
+    },
+    {
+     "tokens": 512,
+     "tokS": 527.74577
+    },
+    {
+     "tokens": 2048,
+     "tokS": 449.80025
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 42.281628
+    },
+    {
+     "depth": 8192,
+     "tokS": 20.053535
+    },
+    {
+     "depth": 16384,
+     "tokS": 9.150335
+    }
+   ]
+  },
+  {
+   "engine": "llmwasm",
+   "run": 1,
+   "prefill": [
+    {
+     "tokens": 32,
+     "tokS": 416.0166406559556,
+     "ms": 76.92000000178814
+    },
+    {
+     "tokens": 128,
+     "tokS": 431.7396070473283,
+     "ms": 296.4750000014901
+    },
+    {
+     "tokens": 512,
+     "tokS": 394.3147817977798,
+     "ms": 1298.4550000019372
+    },
+    {
+     "tokens": 2048,
+     "tokS": 282.9851059743704,
+     "ms": 7237.129999998957
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 46.659473331174496,
+     "ms": 685.820000000298
+    },
+    {
+     "depth": 8192,
+     "tokS": 23.55747287205113,
+     "ms": 1358.3800000026822
+    },
+    {
+     "depth": 16384,
+     "tokS": 13.890034334436706,
+     "ms": 2303.809999998659
+    }
+   ],
+   "kernel": {
+    "kernel": "relaxed",
+    "build": "llm",
+    "results": [
+     {
+      "shape": "gate 3072x1024",
+      "threads": 1,
+      "n": 128,
+      "gemmGmacs": 69.26855870578015,
+      "gemvGmacs": 52.000671838755046,
+      "gemvGBs": 55.250713828677235
+     },
+     {
+      "shape": "gate 3072x1024",
+      "threads": 4,
+      "n": 128,
+      "gemmGmacs": 228.36580786421447,
+      "gemvGmacs": 179.0212483873195,
+      "gemvGBs": 190.21007641152698
+     },
+     {
+      "shape": "gate 3072x1024",
+      "threads": 8,
+      "n": 128,
+      "gemmGmacs": 257.6883744455743,
+      "gemvGmacs": 152.4192736254372,
+      "gemvGBs": 161.94547822702702
+     },
+     {
+      "shape": "down 1024x3072",
+      "threads": 1,
+      "n": 128,
+      "gemmGmacs": 72.17354207358484,
+      "gemvGmacs": 60.02253167139308,
+      "gemvGBs": 63.77393990085515
+     },
+     {
+      "shape": "down 1024x3072",
+      "threads": 4,
+      "n": 128,
+      "gemmGmacs": 149.6982706397989,
+      "gemvGmacs": 99.86532408084484,
+      "gemvGBs": 106.10690683589765
+     },
+     {
+      "shape": "down 1024x3072",
+      "threads": 8,
+      "n": 128,
+      "gemmGmacs": 232.81711366858144,
+      "gemvGmacs": 146.19290386010698,
+      "gemvGBs": 155.32996035136367
+     }
+    ]
+   }
+  },
+  {
+   "engine": "llmwasm",
+   "run": 2,
+   "prefill": [
+    {
+     "tokens": 32,
+     "tokS": 433.66309798601065,
+     "ms": 73.78999999910593
+    },
+    {
+     "tokens": 128,
+     "tokS": 435.30752095502936,
+     "ms": 294.04500000178814
+    },
+    {
+     "tokens": 512,
+     "tokS": 397.4985540214653,
+     "ms": 1288.054999999702
+    },
+    {
+     "tokens": 2048,
+     "tokS": 280.07967500903726,
+     "ms": 7312.205000001937
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 46.260155549882654,
+     "ms": 691.7399999983609
+    },
+    {
+     "depth": 8192,
+     "tokS": 24.251886152562896,
+     "ms": 1319.484999999404
+    },
+    {
+     "depth": 16384,
+     "tokS": 13.291768864431994,
+     "ms": 2407.505000002682
+    }
+   ],
+   "kernel": {
+    "kernel": "relaxed",
+    "build": "llm",
+    "results": [
+     {
+      "shape": "gate 3072x1024",
+      "threads": 1,
+      "n": 128,
+      "gemmGmacs": 70.44508362977265,
+      "gemvGmacs": 60.04591190354272,
+      "gemvGBs": 63.798781397514134
+     },
+     {
+      "shape": "gate 3072x1024",
+      "threads": 4,
+      "n": 128,
+      "gemmGmacs": 226.07982032975107,
+      "gemvGmacs": 189.40995921565624,
+      "gemvGBs": 201.24808166663476
+     },
+     {
+      "shape": "gate 3072x1024",
+      "threads": 8,
+      "n": 128,
+      "gemmGmacs": 258.4429971845804,
+      "gemvGmacs": 150.68354072944663,
+      "gemvGBs": 160.10126202503704
+     },
+     {
+      "shape": "down 1024x3072",
+      "threads": 1,
+      "n": 128,
+      "gemmGmacs": 70.17134184747312,
+      "gemvGmacs": 59.459215472234995,
+      "gemvGBs": 63.17541643924968
+     },
+     {
+      "shape": "down 1024x3072",
+      "threads": 4,
+      "n": 128,
+      "gemmGmacs": 142.76164374514403,
+      "gemvGmacs": 98.32070605496399,
+      "gemvGBs": 104.46575018339924
+     },
+     {
+      "shape": "down 1024x3072",
+      "threads": 8,
+      "n": 128,
+      "gemmGmacs": 213.92347054161422,
+      "gemvGmacs": 147.88263865554603,
+      "gemvGBs": 157.12530357151766
+     }
+    ]
+   }
+  },
+  {
+   "engine": "llamacpp",
+   "run": 2,
+   "prefill": [
+    {
+     "tokens": 32,
+     "tokS": 548.648866
+    },
+    {
+     "tokens": 128,
+     "tokS": 655.38114
+    },
+    {
+     "tokens": 512,
+     "tokS": 519.149256
+    },
+    {
+     "tokens": 2048,
+     "tokS": 422.246494
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 42.131346
+    },
+    {
+     "depth": 8192,
+     "tokS": 15.356249
+    },
+    {
+     "depth": 16384,
+     "tokS": 6.830977
+    }
+   ]
+  }
+ ],
+ "batched": null,
+ "nativeKernel": {
+  "available": true,
+  "where": "wsl",
+  "threads": "test-backend-ops default (CPU backend picks the thread count)",
+  "note": "fixed shapes m=4096 k=14336 (62 MB of q8_0 weights: n=1..8 stream from DRAM; n=512 reuses each weight 512x = compute-bound GEMM); built from source at the same commit with GGML_NATIVE=ON (GCC, WSL2)",
+  "results": [
+   {
+    "m": 4096,
+    "n": 1,
+    "k": 14336,
+    "gflops": 100.41,
+    "line": "MUL_MAT(type_a=q8_0,type_b=f32,m=4096,n=1,k=14336,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=0,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0,scale_gran=0,scale_view=0): 897 runs - 1169.60 us/run - 117.44 MFLOP/run - \u001b[1;34m100.41 GFLOPS\u001b[0m"
+   },
+   {
+    "m": 4096,
+    "n": 2,
+    "k": 14336,
+    "gflops": 185.94,
+    "line": "MUL_MAT(type_a=q8_0,type_b=f32,m=4096,n=2,k=14336,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=0,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0,scale_gran=0,scale_view=0): 805 runs - 1263.21 us/run - 234.88 MFLOP/run - \u001b[1;34m185.94 GFLOPS\u001b[0m"
+   },
+   {
+    "m": 4096,
+    "n": 3,
+    "k": 14336,
+    "gflops": 257.92,
+    "line": "MUL_MAT(type_a=q8_0,type_b=f32,m=4096,n=3,k=14336,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=0,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0,scale_gran=0,scale_view=0): 736 runs - 1365.99 us/run - 352.32 MFLOP/run - \u001b[1;34m257.92 GFLOPS\u001b[0m"
+   },
+   {
+    "m": 4096,
+    "n": 4,
+    "k": 14336,
+    "gflops": 315.72,
+    "line": "MUL_MAT(type_a=q8_0,type_b=f32,m=4096,n=4,k=14336,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=0,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0,scale_gran=0,scale_view=0): 684 runs - 1487.91 us/run - 469.76 MFLOP/run - \u001b[1;34m315.72 GFLOPS\u001b[0m"
+   },
+   {
+    "m": 4096,
+    "n": 5,
+    "k": 14336,
+    "gflops": 198.17,
+    "line": "MUL_MAT(type_a=q8_0,type_b=f32,m=4096,n=5,k=14336,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=0,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0,scale_gran=0,scale_view=0): 350 runs - 2963.17 us/run - 587.20 MFLOP/run - \u001b[1;34m198.17 GFLOPS\u001b[0m"
+   },
+   {
+    "m": 4096,
+    "n": 8,
+    "k": 14336,
+    "gflops": 478.15,
+    "line": "MUL_MAT(type_a=q8_0,type_b=f32,m=4096,n=8,k=14336,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=0,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0,scale_gran=0,scale_view=0): 513 runs - 1964.91 us/run - 939.52 MFLOP/run - \u001b[1;34m478.15 GFLOPS\u001b[0m"
+   },
+   {
+    "m": 4096,
+    "n": 512,
+    "k": 14336,
+    "gflops": 585.8,
+    "line": "MUL_MAT(type_a=q8_0,type_b=f32,m=4096,n=512,k=14336,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=0,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0,scale_gran=0,scale_view=0): 10 runs - 102644.50 us/run - 60.13 GFLOP/run - \u001b[1;34m585.80 GFLOPS\u001b[0m"
+   }
+  ]
+ },
+ "summary": {
+  "prefill": {
+   "llmwasm": {
+    "32": {
+     "median": 427.49315344868654,
+     "min": 416.0166406559556,
+     "max": 433.66309798601065,
+     "n": 3
+    },
+    "128": {
+     "median": 435.30752095502936,
+     "min": 431.7396070473283,
+     "max": 456.1328486904861,
+     "n": 3
+    },
+    "512": {
+     "median": 397.4985540214653,
+     "min": 394.3147817977798,
+     "max": 405.7840071954631,
+     "n": 3
+    },
+    "2048": {
+     "median": 282.4845119729026,
+     "min": 280.07967500903726,
+     "max": 282.9851059743704,
+     "n": 3
+    }
+   },
+   "llamacpp": {
+    "32": {
+     "median": 548.648866,
+     "min": 541.206078,
+     "max": 553.350798,
+     "n": 3
+    },
+    "128": {
+     "median": 640.117462,
+     "min": 639.367027,
+     "max": 655.38114,
+     "n": 3
+    },
+    "512": {
+     "median": 527.74577,
+     "min": 519.149256,
+     "max": 540.096011,
+     "n": 3
+    },
+    "2048": {
+     "median": 441.963006,
+     "min": 422.246494,
+     "max": 449.80025,
+     "n": 3
+    }
+   }
+  },
+  "depth": {
+   "llmwasm": {
+    "2048": {
+     "median": 46.260155549882654,
+     "min": 45.92060041182093,
+     "max": 46.659473331174496,
+     "n": 3
+    },
+    "8192": {
+     "median": 24.251886152562896,
+     "min": 23.55747287205113,
+     "max": 24.78247569188782,
+     "n": 3
+    },
+    "16384": {
+     "median": 13.291768864431994,
+     "min": 13.16211613920857,
+     "max": 13.890034334436706,
+     "n": 3
+    }
+   },
+   "llamacpp": {
+    "2048": {
+     "median": 42.281628,
+     "min": 42.131346,
+     "max": 44.063922,
+     "n": 3
+    },
+    "8192": {
+     "median": 19.749678,
+     "min": 15.356249,
+     "max": 20.053535,
+     "n": 3
+    },
+    "16384": {
+     "median": 9.102244,
+     "min": 6.830977,
+     "max": 9.150335,
+     "n": 3
+    }
+   }
+  },
+  "kernel": {
+   "llmwasm": [
+    {
+     "shape": "gate 3072x1024",
+     "threads": 1,
+     "gemmGmacs": {
+      "median": 69.26855870578015,
+      "min": 68.02672458585191,
+      "max": 70.44508362977265,
+      "n": 3
+     },
+     "gemvGmacs": {
+      "median": 52.000671838755046,
+      "min": 43.102051915247294,
+      "max": 60.04591190354272,
+      "n": 3
+     }
+    },
+    {
+     "shape": "gate 3072x1024",
+     "threads": 4,
+     "gemmGmacs": {
+      "median": 226.07982032975107,
+      "min": 223.51524060613502,
+      "max": 228.36580786421447,
+      "n": 3
+     },
+     "gemvGmacs": {
+      "median": 183.9403722654911,
+      "min": 179.0212483873195,
+      "max": 189.40995921565624,
+      "n": 3
+     }
+    },
+    {
+     "shape": "gate 3072x1024",
+     "threads": 8,
+     "gemmGmacs": {
+      "median": 257.6883744455743,
+      "min": 226.59832063555808,
+      "max": 258.4429971845804,
+      "n": 3
+     },
+     "gemvGmacs": {
+      "median": 150.68354072944663,
+      "min": 117.41102890618181,
+      "max": 152.4192736254372,
+      "n": 3
+     }
+    },
+    {
+     "shape": "down 1024x3072",
+     "threads": 1,
+     "gemmGmacs": {
+      "median": 70.17134184747312,
+      "min": 46.05278121372422,
+      "max": 72.17354207358484,
+      "n": 3
+     },
+     "gemvGmacs": {
+      "median": 59.459215472234995,
+      "min": 29.808282582095597,
+      "max": 60.02253167139308,
+      "n": 3
+     }
+    },
+    {
+     "shape": "down 1024x3072",
+     "threads": 4,
+     "gemmGmacs": {
+      "median": 142.76164374514403,
+      "min": 128.09963600939278,
+      "max": 149.6982706397989,
+      "n": 3
+     },
+     "gemvGmacs": {
+      "median": 98.88459925073961,
+      "min": 98.32070605496399,
+      "max": 99.86532408084484,
+      "n": 3
+     }
+    },
+    {
+     "shape": "down 1024x3072",
+     "threads": 8,
+     "gemmGmacs": {
+      "median": 213.92347054161422,
+      "min": 194.77065201281906,
+      "max": 232.81711366858144,
+      "n": 3
+     },
+     "gemvGmacs": {
+      "median": 146.19290386010698,
+      "min": 127.1651895332583,
+      "max": 147.88263865554603,
+      "n": 3
+     }
+    }
+   ]
+  }
+ }
+}

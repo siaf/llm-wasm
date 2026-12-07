@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 440" width="860" height="440" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+<rect width="860" height="440" fill="#fff"/>
+<text x="70" y="28" font-size="18" font-weight="600" fill="#111">Decode throughput at context depth (tokens/s, higher is better)</text>
+<text x="70" y="49" font-size="12" fill="#555">Qwen3-0.6B-Q8_0.gguf, 8 threads, 3 runs, 2026-12-07</text>
+<line x1="70" x2="840" y1="345" y2="345" stroke="#e5e7eb"/>
+<text x="62" y="349" font-size="11" text-anchor="end" fill="#555">0</text>
+<line x1="70" x2="840" y1="290" y2="290" stroke="#e5e7eb"/>
+<text x="62" y="294" font-size="11" text-anchor="end" fill="#555">12</text>
+<line x1="70" x2="840" y1="235" y2="235" stroke="#e5e7eb"/>
+<text x="62" y="239" font-size="11" text-anchor="end" fill="#555">24</text>
+<line x1="70" x2="840" y1="180" y2="180" stroke="#e5e7eb"/>
+<text x="62" y="184" font-size="11" text-anchor="end" fill="#555">36</text>
+<line x1="70" x2="840" y1="125" y2="125" stroke="#e5e7eb"/>
+<text x="62" y="129" font-size="11" text-anchor="end" fill="#555">48</text>
+<line x1="70" x2="840" y1="70" y2="70" stroke="#e5e7eb"/>
+<text x="62" y="74" font-size="11" text-anchor="end" fill="#555">60</text>
+<text transform="translate(18 207.5) rotate(-90)" font-size="12" text-anchor="middle" fill="#333">decode tok/s</text>
+<rect x="148.33333333333334" y="157.9263631397753" width="32" height="187.0736368602247" fill="#93c5fd"><title>llm.wasm v1, before (Chromium) depth 2048: 40.8 (40.6–41.4)</title></rect>
+<line x1="164.33333333333334" x2="164.33333333333334" y1="155.39427218336806" y2="159.08241219616744" stroke="#111" stroke-width="1"/>
+<line x1="160.33333333333334" x2="168.33333333333334" y1="155.39427218336806" y2="155.39427218336806" stroke="#111"/>
+<line x1="160.33333333333334" x2="168.33333333333334" y1="159.08241219616744" y2="159.08241219616744" stroke="#111"/>
+<text x="164.33333333333334" y="151.39427218336806" font-size="9.5" text-anchor="middle" fill="#222">40.8</text>
+<rect x="182.33333333333334" y="132.97428706303782" width="32" height="212.02571293696218" fill="#2563eb"><title>llm.wasm v2, after (Chromium) depth 2048: 46.3 (45.9–46.7)</title></rect>
+<line x1="198.33333333333334" x2="198.33333333333334" y1="131.14408056545022" y2="134.53058144582076" stroke="#111" stroke-width="1"/>
+<line x1="194.33333333333334" x2="202.33333333333334" y1="131.14408056545022" y2="131.14408056545022" stroke="#111"/>
+<line x1="194.33333333333334" x2="202.33333333333334" y1="134.53058144582076" y2="134.53058144582076" stroke="#111"/>
+<text x="198.33333333333334" y="127.14408056545022" font-size="9.5" text-anchor="middle" fill="#222">46.3</text>
+<rect x="216.33333333333334" y="151.20920500000003" width="32" height="193.79079499999997" fill="#16a34a"><title>llama.cpp native (Windows) depth 2048: 42.3 (42.1–44.1)</title></rect>
+<line x1="232.33333333333334" x2="232.33333333333334" y1="143.0403575" y2="151.8979975" stroke="#111" stroke-width="1"/>
+<line x1="228.33333333333334" x2="236.33333333333334" y1="143.0403575" y2="143.0403575" stroke="#111"/>
+<line x1="228.33333333333334" x2="236.33333333333334" y1="151.8979975" y2="151.8979975" stroke="#111"/>
+<text x="232.33333333333334" y="139.0403575" font-size="9.5" text-anchor="middle" fill="#222">42.3</text>
+<text x="198.33333333333334" y="363" font-size="12.5" text-anchor="middle" fill="#111">depth 2048</text>
+<rect x="405" y="243.2820062024543" width="32" height="101.71799379754569" fill="#93c5fd"><title>llm.wasm v1, before (Chromium) depth 8192: 22.2 (21.7–22.2)</title></rect>
+<line x1="421" x2="421" y1="243.1198481059949" y2="245.3924311830751" stroke="#111" stroke-width="1"/>
+<line x1="417" x2="425" y1="243.1198481059949" y2="243.1198481059949" stroke="#111"/>
+<line x1="417" x2="425" y1="245.3924311830751" y2="245.3924311830751" stroke="#111"/>
+<text x="421" y="239.1198481059949" font-size="9.5" text-anchor="middle" fill="#222">22.2</text>
+<rect x="439" y="233.84552180075337" width="32" height="111.15447819924663" fill="#2563eb"><title>llm.wasm v2, after (Chromium) depth 8192: 24.3 (23.6–24.8)</title></rect>
+<line x1="455" x2="455" y1="231.4136530788475" y2="237.02824933643234" stroke="#111" stroke-width="1"/>
+<line x1="451" x2="459" y1="231.4136530788475" y2="231.4136530788475" stroke="#111"/>
+<line x1="451" x2="459" y1="237.02824933643234" y2="237.02824933643234" stroke="#111"/>
+<text x="455" y="227.4136530788475" font-size="9.5" text-anchor="middle" fill="#222">24.3</text>
+<rect x="473" y="254.4806425" width="32" height="90.51935750000001" fill="#16a34a"><title>llama.cpp native (Windows) depth 8192: 19.7 (15.4–20.1)</title></rect>
+<line x1="489" x2="489" y1="253.08796458333333" y2="274.61719208333335" stroke="#111" stroke-width="1"/>
+<line x1="485" x2="493" y1="253.08796458333333" y2="253.08796458333333" stroke="#111"/>
+<line x1="485" x2="493" y1="274.61719208333335" y2="274.61719208333335" stroke="#111"/>
+<text x="489" y="249.08796458333333" font-size="9.5" text-anchor="middle" fill="#222">19.7</text>
+<text x="455" y="363" font-size="12.5" text-anchor="middle" fill="#111">depth 8192</text>
+<rect x="661.6666666666667" y="287.00938788933075" width="32" height="57.99061211066925" fill="#93c5fd"><title>llm.wasm v1, before (Chromium) depth 16384: 12.7 (12.6–12.8)</title></rect>
+<line x1="677.6666666666667" x2="677.6666666666667" y1="286.5461055092709" y2="287.41444455133853" stroke="#111" stroke-width="1"/>
+<line x1="673.6666666666667" x2="681.6666666666667" y1="286.5461055092709" y2="286.5461055092709" stroke="#111"/>
+<line x1="673.6666666666667" x2="681.6666666666667" y1="287.41444455133853" y2="287.41444455133853" stroke="#111"/>
+<text x="677.6666666666667" y="282.5461055092709" font-size="9.5" text-anchor="middle" fill="#222">12.7</text>
+<rect x="695.6666666666667" y="284.0793927046867" width="32" height="60.92060729531329" fill="#2563eb"><title>llm.wasm v2, after (Chromium) depth 16384: 13.3 (13.2–13.9)</title></rect>
+<line x1="711.6666666666667" x2="711.6666666666667" y1="281.3373426338318" y2="284.6736343619607" stroke="#111" stroke-width="1"/>
+<line x1="707.6666666666667" x2="715.6666666666667" y1="281.3373426338318" y2="281.3373426338318" stroke="#111"/>
+<line x1="707.6666666666667" x2="715.6666666666667" y1="284.6736343619607" y2="284.6736343619607" stroke="#111"/>
+<text x="711.6666666666667" y="277.3373426338318" font-size="9.5" text-anchor="middle" fill="#222">13.3</text>
+<rect x="729.6666666666667" y="303.2813816666667" width="32" height="41.718618333333325" fill="#16a34a"><title>llama.cpp native (Windows) depth 16384: 9.1 (6.8–9.2)</title></rect>
+<line x1="745.6666666666667" x2="745.6666666666667" y1="303.0609645833333" y2="313.6913554166667" stroke="#111" stroke-width="1"/>
+<line x1="741.6666666666667" x2="749.6666666666667" y1="303.0609645833333" y2="303.0609645833333" stroke="#111"/>
+<line x1="741.6666666666667" x2="749.6666666666667" y1="313.6913554166667" y2="313.6913554166667" stroke="#111"/>
+<text x="745.6666666666667" y="299.0609645833333" font-size="9.5" text-anchor="middle" fill="#222">9.1</text>
+<text x="711.6666666666667" y="363" font-size="12.5" text-anchor="middle" fill="#111">depth 16384</text>
+<line x1="70" x2="840" y1="345" y2="345" stroke="#333"/>
+<rect x="70" y="402" width="12" height="12" fill="#93c5fd"/>
+<text x="87" y="412" font-size="12" fill="#222">llm.wasm v1, before (Chromium)</text>
+<rect x="302" y="402" width="12" height="12" fill="#2563eb"/>
+<text x="319" y="412" font-size="12" fill="#222">llm.wasm v2, after (Chromium)</text>
+<rect x="527.4" y="402" width="12" height="12" fill="#16a34a"/>
+<text x="544.4" y="412" font-size="12" fill="#222">llama.cpp native (Windows)</text>
+<text x="70" y="432" font-size="10.5" fill="#666">bars: median; whiskers: min–max; 32 tokens after the prefilled context. llm.wasm v1 = earlier session</text>
+</svg>
