@@ -16,6 +16,7 @@ test('wasm + minimal runtime stay within the size budget', () => {
   }
   const r = JSON.parse(out);
   assert.ok(r.a.raw <= r.budget.wasmRaw);
-  assert.ok(r.b.brotli <= r.budget.runtimeBrotli);
+  assert.ok(r.js.brotli <= r.budget.jsBrotli);
+  assert.ok(r.b.brotli <= r.budget.totalBrotli);
   assert.deepEqual(r.forbidden, []);
 });
