@@ -137,8 +137,8 @@ export function createPicker(ui) {
 
   /** Where a catalog entry comes from here: models/ folder, this browser (OPFS) or a Hugging Face download. */
   function resolveEntry(e, locals, cached) {
-    const local = locals?.find((m) => m.name === e.file && m.size === e.size);
-    const hfUrl = hfFileUrl(e.repo, e.file);
+    const local = locals?.find((m) => fileName(m.name) === e.file && m.size === e.size); // models/ or a sub-folder (split files)
+    const hfUrl = hfFileUrl(e.repo, e.path ?? e.file);
     const hit = cached.find((c) => c.complete && (c.url === abs(hfUrl) || (local && c.url === abs(local.url))));
     const url = local ? local.url : hit ? hit.url : hfUrl;
     const needsDownload = !local && !hit;
@@ -521,9 +521,27 @@ export function createPicker(ui) {
     choose({ kind: 'url', url: href, name: fileName(href).replace(/\.gguf$/i, ''), cfg: r.cfg }, true);
   }
 
-  /** Check a local File and load it, or explain why not. Used by the file input and drag-and-drop. */
+  /** Check a local File (or the parts of a split GGUF) and load it, or explain why not. Used by the file input and drag-and-drop. */
   async function useFile(file) {
     if (!ac || ac.signal.aborted) ac = new AbortController();
+    let parts = null;
+    if (Array.isArray(file)) {
+      // a split GGUF: every part, in order; the first part's header is checked
+      const idx = (f) => Number(/-(\d{5})-of-\d{5}\.gguf$/i.exec(f.name)?.[1] ?? 0);
+      parts = [...file].sort((a, b) => idx(a) - idx(b));
+      const n = Number(/-of-(\d{5})\.gguf$/i.exec(parts[0].name)?.[1] ?? 0);
+      if (parts.length === 1) return useFile(parts[0]);
+      if (n !== parts.length || idx(parts[0]) !== 1) {
+        $('pk-file-result').textContent = `Choose all ${n || 'the'} parts of one split GGUF (…-00001-of-…, …-00002-of-…), or a single .gguf file.`;
+        return false;
+      }
+      file = parts[0];
+    } else if (/-00001-of-(\d{5})\.gguf$/i.test(file.name)) {
+      const n = /-of-(\d{5})\.gguf$/i.exec(file.name)[1];
+      $('pk-file-result').textContent = `${file.name} is part 1 of a ${Number(n)}-part GGUF: choose all ${Number(n)} files together.`;
+      if (!dlg.open) open('pk-other'); else jump('pk-other');
+      return false;
+    }
     const r = await checkModel(file);
     if (!r.ok) {
       announce(`Can't use ${file.name}: ${r.reason}`);
@@ -532,7 +550,8 @@ export function createPicker(ui) {
       return false;
     }
     if (dlg.open) dlg.close();
-    ui.choose({ kind: 'file', file, name: file.name.replace(/\.gguf$/i, ''), size: file.size, cfg: r.cfg }, { download: false });
+    const name = file.name.replace(/(-00001-of-\d{5})?\.gguf$/i, '');
+    ui.choose({ kind: 'file', file: parts ?? file, name, size: parts ? parts.reduce((n, f) => n + f.size, 0) : file.size, cfg: r.cfg }, { download: false });
     return true;
   }
 
@@ -546,7 +565,7 @@ export function createPicker(ui) {
     });
   }
   $('pk-url-form').addEventListener('submit', (e) => { e.preventDefault(); useUrl($('pk-url').value.trim()); });
-  $('pk-file').addEventListener('change', (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) useFile(f); });
+  $('pk-file').addEventListener('change', (e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; if (fs.length) useFile(fs.length > 1 ? fs : fs[0]); });
 
   async function refresh() {
     if (!ac || ac.signal.aborted) ac = new AbortController();

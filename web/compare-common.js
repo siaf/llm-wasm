@@ -57,7 +57,8 @@ export async function clearOpfs() {
 export function installHarness(adapter) {
   const fileInput = document.getElementById('file');
   window.benchEngine = { name: adapter.name, version: adapter.version };
-  window.benchFile = () => fileInput?.files?.[0] ?? null;
+  // split GGUF (name-00001-of-0000N.gguf): every part is selected; the engine takes the list
+window.benchFile = () => (fileInput?.files?.length > 1 ? [...fileInput.files] : fileInput?.files?.[0] ?? null);
 
   /** source: 'file' (the <input type=file>, i.e. a local File) or a URL (engine's own fetch + OPFS cache). */
   window.benchLoad = async (o = {}) => {

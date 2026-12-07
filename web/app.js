@@ -279,7 +279,9 @@ function updateModelSummary() {
 
 const lowMemDevice = () => navigator.deviceMemory > 0 && navigator.deviceMemory <= 4;
 /** Key for per-model settings: absolute URL, or name + size for local files. */
-const modelKey = (src) => (src.kind === 'file' ? `file:${src.file.name}:${src.file.size}` : new URL(src.url, location.href).href);
+// a split GGUF picked as files: src.file is the list of its parts (the first part names it)
+const fileOf = (src) => (Array.isArray(src.file) ? src.file[0] : src.file);
+const modelKey = (src) => (src.kind === 'file' ? `file:${fileOf(src).name}:${src.size ?? src.file.size}` : new URL(src.url, location.href).href);
 /** Saved context length for a model: a number string or 'auto'. */
 const ctxSetting = (src = source) => settings.ctxByModel[modelKey(src)] ?? 'auto';
 /** ctx to request from the engine (undefined = let it fit the context to memory). */
@@ -289,7 +291,7 @@ const ctxForUrl = (url) => effectiveCtx({ kind: 'url', url });
 /** Memory plan (weights + KV cache + scratch) for a source: { bytes, ctx } or null if dims are unknown. */
 function cfgFor(src) {
   if (!models) return null;
-  const cat = models.CATALOG.find((e) => e.file === (src.kind === 'file' ? src.file.name : models.fileName(src.url || '')) && (!src.size || src.size === e.size));
+  const cat = models.CATALOG.find((e) => e.file === (src.kind === 'file' ? fileOf(src).name : models.fileName(src.url || '')) && (!src.size || src.size === e.size));
   return src.cfg || cat?.cfg || null;
 }
 function memoryFor(src) {
@@ -1177,6 +1179,8 @@ addEventListener('drop', (e) => {
     showNotice(`${f.name} isn't a model or an image. Drop a .gguf model file to load it${visionCapable() ? ', or an image to attach it' : ''}.`);
     return;
   }
+  const ggufs = [...e.dataTransfer.files].filter((x) => /\.gguf$/i.test(x.name));
+  if (picker && ggufs.length > 1) { picker.useFile(ggufs); return; } // the parts of a split GGUF
   if (picker) picker.useFile(f); // checks the GGUF header first
   else loadModel({ kind: 'file', file: f, name: f.name.replace(/\.gguf$/i, ''), size: f.size });
 });
@@ -1362,7 +1366,7 @@ function fillSettings() {
   const cat = source.kind === 'url' ? models?.catalogEntry(source.url, source.size) : null;
   const quant = cat?.quant || source.quant || (models ? models.quantFromName(source.kind === 'file' ? source.file.name : models.fileName(source.url)) : '') || '';
   $('model-name').textContent = [shortName(source), quant && !shortName(source).endsWith(quant) ? quant : ''].filter(Boolean).join(' · ');
-  const where = source.kind === 'file' ? `local file ${source.file.name} (${fmtBytes(source.file.size)})`
+  const where = source.kind === 'file' ? `local file ${fileOf(source).name} (${fmtBytes(source.size ?? source.file.size)})`
     : isLocalUrl(source) ? 'this machine (models/ folder)' : models?.sourceLabel(source.url) || new URL(source.url, location.href).host;
   $('model-source').textContent = `· ${where}${source.size ? ` · ${fmtBytes(source.size)}` : ''}`;
   $('model-source').title = source.kind === 'file' ? source.file.name : new URL(source.url, location.href).href;
@@ -1573,7 +1577,7 @@ async function boot() {
     // a catalog model that isn't in this server's models/ folder: fetch it from Hugging Face instead
     const local = new URL(source.url, location.href);
     if (cat && localModels && local.origin === location.origin && local.pathname.startsWith('/models/') && !localModels.some((m) => m.url === source.url)) {
-      source = { kind: 'url', url: models.hfFileUrl(cat.repo, cat.file), name: cat.name, size: cat.size, cfg: cat.cfg };
+      source = { kind: 'url', url: models.hfFileUrl(cat.repo, cat.path ?? cat.file), name: cat.name, size: cat.size, cfg: cat.cfg };
     } else if (cat && !source.size) source = { ...source, name: cat.name, size: cat.size, cfg: cat.cfg }; // saved before modelInfo existed
   }
   buildThreadOptions();

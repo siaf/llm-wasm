@@ -653,7 +653,7 @@ test('GET /api/models lists models/*.gguf with COOP/COEP headers', async (t) => 
   assert.ok(Array.isArray(models));
   for (const m of models) {
     assert.match(m.name, /\.gguf$/i);
-    assert.equal(m.url, '/models/' + encodeURIComponent(m.name));
+    assert.equal(m.url, '/models/' + m.name.split('/').map(encodeURIComponent).join('/'));
     assert.ok(m.size > 0);
   }
   if (localModel) assert.ok(models.some((m) => m.name === 'Qwen3-0.6B-Q8_0.gguf' && m.size === 639446688));
@@ -667,8 +667,8 @@ test('model picker: catalog, local models, HF search with header checks, cached 
   await page.waitForSelector('#picker[open]');
   // "Start here" (the default, Qwen3.5-0.8B Q8_0), then the catalog grouped by family with a smaller-vs-better choice
   assert.match(await page.textContent('#pk-start'), /Start here — best for most devices.*Qwen3\.5-0\.8B.*Q8_0.*Images.*Tools.*Runs here/);
-  assert.deepEqual(await page.$$eval('#pk-catalog .family-title', (h) => h.map((x) => x.textContent)), ['Qwen3.5 (text + images)', 'Qwen3 (text)']);
-  assert.equal(await page.locator('#pk-catalog .variant').count(), 6); // Qwen3 0.6B / 1.7B, Qwen3.5 0.8B in Q8_0 and Q4_K_M
+  assert.deepEqual(await page.$$eval('#pk-catalog .family-title', (h) => h.map((x) => x.textContent)), ['Qwen3.5 (text + images)', 'Qwen4 (large MoE, GPU)', 'Qwen3 (text)']);
+  assert.equal(await page.locator('#pk-catalog .variant').count(), 7); // Qwen3 0.6B / 1.7B, Qwen3.5 0.8B in Q8_0 and Q4_K_M, Qwen4-35B-A3B
   assert.match(await page.textContent('#pk-catalog .family-row:has-text("Qwen3-0.6B")'), /Q8_0better quality.*639 MB · ~[\d.]+ GB RAM at [\d,]+ ctx · On this machine.*Q4_K_Msmaller, faster/);
   // the pinned Qwen3-0.6B is marked once (by file name), its quantization is in every button's name, no primary buttons in the list
   assert.equal(await page.locator('#picker .badge.current:has-text("Selected")').count(), 1);
@@ -814,7 +814,7 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   assert.match(near, /3 Qwen3 repositories in formats not supported yet.*other quantizations/);
   await page.click('#pk-hf-near summary');
   const nearText = await page.textContent('#pk-hf-near');
-  assert.match(nearText, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q3_K_M files \(this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0\)/);
+  assert.match(nearText, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q3_K_M, BF16 files \(this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0\)/);
   assert.match(nearText, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
   assert.match(nearText, /mid\/Qwen3-4B-GGUF.*more than the ~2 GB memory budget/);
   // the opened repo lists its Q4_K_M and Q8_0 files, both header-checked
@@ -831,12 +831,12 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   assert.match(all, /random\/Qwen3-0\.6B-GGUFCommunity/, 'other publishers are tagged Community');
   assert.match(all, /someone\/Qwen3\.8-27B-GGUF.*qwen38 architecture isn't supported/);
   assert.match(all, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
-  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q3_K_M files/);
+  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q3_K_M, BF16 files/);
   assert.match(all, /mystery\/Some-GGUF.*llama architecture/);
   assert.equal(await page.isVisible('#pk-hf-near'), false, 'one list when the filter is off');
   await page.click('.repo-btn:has-text("random/Qwen3-0.6B-GGUF")');
   const files = await page.textContent('.repo:has-text("random/Qwen3-0.6B-GGUF") .files');
-  for (const re of [/Q3_K_M isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector \(image input\)/, /Importance-matrix/, /Split GGUF/]) assert.match(files, re);
+  for (const re of [/Q3_K_M isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector \(image input\)/, /Importance-matrix/, /BF16 isn't supported yet/]) assert.match(files, re);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(shots, 'ui-picker-search-all.png') });
   // fits-in-memory filter

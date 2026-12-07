@@ -30,11 +30,22 @@ createServer((req, res) => {
   if (path === '/api/models') {
     let models = [];
     try {
-      models = readdirSync(join(root, 'models'), { withFileTypes: true })
-        .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.gguf'))
-        .map((d) => {
-          const st = statSync(join(root, 'models', d.name));
-          return { name: d.name, size: st.size, mtime: Math.floor(st.mtimeMs), url: '/models/' + encodeURIComponent(d.name) };
+      // .gguf files in models/ and one directory level below (e.g. models/Qwen4-35B-A3B/); a split GGUF
+      // (name-00001-of-0000N.gguf + its parts) is listed once, as its first part with the total size
+      const entries = [];
+      for (const d of readdirSync(join(root, 'models'), { withFileTypes: true })) {
+        if (d.isFile()) entries.push(d.name);
+        else if (d.isDirectory()) for (const f of readdirSync(join(root, 'models', d.name))) entries.push(`${d.name}/${f}`);
+      }
+      models = entries
+        .filter((n) => n.toLowerCase().endsWith('.gguf') && !/-(?!00001-)\d{5}-of-\d{5}\.gguf$/i.test(n))
+        .map((name) => {
+          const st = statSync(join(root, 'models', name));
+          const m = /^(.*)-00001-of-(\d{5})\.gguf$/i.exec(name);
+          let size = st.size;
+          const parts = m ? +m[2] : 1;
+          for (let i = 2; i <= parts; i++) { try { size += statSync(join(root, 'models', `${m[1]}-${String(i).padStart(5, '0')}-of-${m[2]}.gguf`)).size; } catch { /* part missing */ } }
+          return { name, size, mtime: Math.floor(st.mtimeMs), url: '/models/' + name.split('/').map(encodeURIComponent).join('/'), ...(parts > 1 ? { parts } : {}) };
         })
         .sort((a, b) => a.name.localeCompare(b.name));
     } catch { /* no models/ directory */ }

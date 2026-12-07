@@ -13,7 +13,7 @@
 // per run, at the 'auto' thread setting (or the first one listed): CPU thread counts don't apply to them.
 import { mkdirSync, readFileSync, writeFileSync, statSync, existsSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
-import { root, parseArgs, list, stats, sleep, startServer, resolveModel, machineInfo, fmt, fmtStat, today, waitForIdle } from './lib/common.mjs';
+import { root, parseArgs, list, stats, sleep, startServer, resolveModel, machineInfo, fmt, fmtStat, today, waitForIdle, modelParts } from './lib/common.mjs';
 import { createBrowserEngine } from './lib/engines/browser.mjs';
 import { createLlamaCpp } from './lib/engines/llamacpp.mjs';
 import { createLlmAsm, createLlamaCppWsl } from './lib/engines/llmasm.mjs';
@@ -69,7 +69,7 @@ try {
     await src.close();
     const promptIds = tok.encode(prompt);
     const promptTokens = promptIds.length;
-    const M = results.models[basename(model)] = { file: basename(model), bytes: statSync(model).size, promptTokens, runs: [] };
+    const M = results.models[basename(model)] = { file: basename(model), bytes: modelParts(model).reduce((n, f) => n + statSync(f).size, 0), promptTokens, runs: [] };
     log(`\n== ${basename(model)} (${(M.bytes / 2 ** 20).toFixed(0)} MiB), prompt ${promptTokens} tokens, ${opts.gen} generated, threads ${opts.threads.join(',')}, ${opts.runs} runs`);
     for (let r = 0; r < opts.runs; r++) {
       for (const threads of opts.threads) {

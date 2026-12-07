@@ -30,6 +30,12 @@ export function stats(xs) {
   return { median: a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2, min: a[0], max: a[a.length - 1], n: a.length };
 }
 export const resolveModel = (m) => resolve(root, m);
+/** All files of a model: the parts of a split GGUF (`name-00001-of-0000N.gguf`, any part given), else [path]. */
+export function modelParts(path) {
+  const m = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/i.exec(path);
+  if (!m) return [path];
+  return Array.from({ length: +m[3] }, (_, i) => `${m[1]}-${String(i + 1).padStart(5, '0')}-of-${m[3]}.gguf`);
+}
 export const modelUrl = (abs) => '/' + relative(root, abs).replaceAll('\\', '/');
 
 /** Start scripts/serve.mjs (COOP/COEP) on a free port. */

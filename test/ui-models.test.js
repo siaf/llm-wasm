@@ -21,7 +21,9 @@ test('quantization tag and quick verdicts from file names', () => {
   assert.match(quickVerdict('Qwen3-0.6B-IQ4_XS.gguf').reason, /IQ4_XS isn't supported yet/);
   assert.equal(quickVerdict('Qwen3-0.6B-Q4_K_S.gguf').ok, null); // Q4_K + Q5_K tensors (Q5_K kernels since M5)
   assert.match(quickVerdict('Qwen3-0.6B-UD-Q4_K_XL.gguf').reason, /Q4_K_XL isn't supported yet/);
-  assert.equal(quickVerdict('x-Q8_0-00001-of-00002.gguf').ok, false);
+  assert.equal(quickVerdict('x-Q8_0-00001-of-00002.gguf').ok, null); // split GGUF: the first part stands for the set
+  assert.equal(quickVerdict('x-Q8_0-00002-of-00002.gguf').ok, false);
+  assert.match(quickVerdict('x-Q8_0-00002-of-00002.gguf').reason, /first part/);
   assert.equal(quickVerdict('mmproj-model-f16.gguf').ok, false);
   assert.match(quickVerdict('Qwen3.5-0.8B-mmproj-F16.gguf').reason, /Vision projector.*when you attach an image/);
 });
@@ -132,5 +134,24 @@ test('models over 4 GiB: run with multi-memory (Tight fit, weights in several me
     assert.equal(fitState(r.cfg).kind, 'bad');
     assert.match(fitState(r.cfg).reason, /lacks multi-memory/);
     assert.equal(ctxOptions(r.cfg).find((o) => o.ctx === 4096).fits, false);
+  } finally { setMultiMemory(true); }
+});
+
+test('Qwen4 MoE (GPU first): catalog entry, fit states with / without WebGPU and multi-memory', async () => {
+  const { CATALOG, fitState, GPU_ARCHS, setMultiMemory } = await import('../web/models.js');
+  const e = CATALOG.find((x) => x.id === 'qwen4-35b-a3b-ud-q4_k_m');
+  assert.ok(e && e.gpu && e.parts === 2 && GPU_ARCHS.includes(e.cfg.arch));
+  const f = fitState(e.cfg, undefined, { webgpu: true });
+  assert.equal(f.kind, 'tight');
+  assert.ok(f.gpu);
+  assert.match(f.reason, /Runs on the GPU.*otherwise the CPU \(WebAssembly\) engine/);
+  const cpu = fitState(e.cfg, undefined, { webgpu: false });
+  assert.equal(cpu.kind, 'tight');
+  assert.equal(cpu.memories, 6);
+  assert.match(cpu.reason, /No WebGPU here: runs on the CPU/);
+  try {
+    setMultiMemory(false);
+    assert.equal(fitState(e.cfg, undefined, { webgpu: false }).kind, 'bad');
+    assert.doesNotMatch(fitState(e.cfg, undefined, { webgpu: true }).reason, /CPU/);
   } finally { setMultiMemory(true); }
 });

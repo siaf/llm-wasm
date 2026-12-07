@@ -14,7 +14,7 @@
 <p>Driven by <code>npm run bench:compare</code> / <code>npm run bench:lifecycle</code> (same API as
 <a href="compare-wllama.html">compare-wllama.html</a>). Manual use: pick a <code>.gguf</code>, then Run
 (128-token prompt, 128 greedy tokens, auto threads; <code>?backend=webgpu</code> for the GPU).</p>
-<input type="file" id="file" accept=".gguf"> <button id="run">Run</button>
+<input type="file" id="file" accept=".gguf" multiple> <button id="run">Run</button>
 <pre id="log"></pre>
 <script type="module">
 import { createEngine } from '../src/js/engine.js';

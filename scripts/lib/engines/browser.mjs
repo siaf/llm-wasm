@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { root, CHROMIUM_ARGS, fileInfo, sumFiles, jsGraph } from '../common.mjs';
+import { root, CHROMIUM_ARGS, fileInfo, sumFiles, jsGraph, modelParts } from '../common.mjs';
 import { startMonitor, totals } from '../procmon.mjs';
 
 /** channel 'chromium' = full Chromium in new headless mode (has measureUserAgentSpecificMemory; the
@@ -122,7 +122,7 @@ export function createBrowserEngine(name, { origin, headed = false, onLog = () =
         const page = await openHarness(b.context, origin, E.page, (s) => onLog(`[${name}] ${s}`));
         mon = await browserMonitor();
         const base = await mon.sample();
-        await page.setInputFiles('#file', model);
+        await page.setInputFiles('#file', modelParts(model));
         const load = await page.evaluate((o) => window.benchLoad(o), { source: 'file', threads, ctx, ...E.load });
         const afterLoad = await mon.sample();
         const run = await page.evaluate((o) => window.benchRun(o), { prompt, maxTokens: gen, warmupTokens: 8 });

@@ -29,6 +29,14 @@ const QWEN35_08B = {
 // quantize F16 projectors to Q8_0 anyway, so this is the smallest download with the same result)
 const QWEN35_08B_MMPROJ = { repo: 'ggml-org/Qwen3.5-0.8B-GGUF', file: 'mmproj-Qwen3.5-0.8B-Q8_0.gguf', size: 115923616 };
 
+// Qwen4-35B-A3B (arch qwen4exp: MoE, 256 experts / 8 active, hyper-connections, PLE n-gram embeddings): GPU first
+// (~23.7 GB of WebGPU buffers incl. activations; the 11 GB n-gram table stays in the file and 16 rows are read per
+// token); without WebGPU the CPU engine runs it with the weights over 6 WebAssembly memories (~23.8 GB, multi-memory).
+const QWEN4_GPU_BYTES = 23.7e9, QWEN4_WASM_BYTES = 23.8e9;
+const QWEN4_35B = { arch: 'qwen4exp', nLayers: 40, dim: 2048, nHeads: 16, nKvHeads: 2, headDim: 256, valueDim: 256, hiddenDim: 512, vocabSize: 248320, ctxLen: 1048576, tiedEmbeddings: false, gpuBytes: QWEN4_GPU_BYTES };
+/** Architectures that run on the GPU by default and need ~24 GB either way (see fitState). */
+export const GPU_ARCHS = ['qwen4exp'];
+
 /** Weight files this engine runs (file-name tags; the header check is authoritative). */
 export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q5_K_S', 'Q4_K_M', 'Q4_K_S', 'Q4_0', 'Q4_1'];
 const RUNS = 'this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0 files';
@@ -70,6 +78,13 @@ export const CATALOG = [
     size: 532517120, supported: true, family: 'qwen35', caps: ['images', 'tools'], blurb: 'Qwen3.5 at 4-bit: smaller download, faster replies. Understands images.',
     cfg: { ...QWEN35_08B, fileType: 'Q4_K_M' }, mmproj: QWEN35_08B_MMPROJ,
   },
+  {
+    id: 'qwen4-35b-a3b-ud-q4_k_m', name: 'Qwen4-35B-A3B', quant: 'UD-Q4_K_M', repo: 'unsloth/Qwen4-35B-A3B-GGUF',
+    file: 'Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf', path: 'UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf', parts: 2,
+    size: 23664328800 + 11520258240, supported: true, family: 'qwen4', caps: ['tools'], gpu: true,
+    blurb: 'Much smarter MoE model (35B, 3B active per token): best on the GPU; needs ~24 GB of GPU, unified or free RAM; a 35 GB download.',
+    cfg: { ...QWEN4_35B, fileType: 'Q4_K_M' },
+  },
 ];
 /** The model new visitors start with (see CATALOG). */
 export const DEFAULT_ID = 'qwen3.5-0.8b-q8_0';
@@ -77,6 +92,7 @@ export const DEFAULT_ENTRY = CATALOG.find((e) => e.id === DEFAULT_ID);
 /** Picker groups, in display order. */
 export const FAMILIES = [
   { id: 'qwen35', title: 'Qwen3.5 (text + images)' },
+  { id: 'qwen4', title: 'Qwen4 (large MoE, GPU)' },
   { id: 'qwen3', title: 'Qwen3 (text)' },
 ];
 /** The catalog entry of a model file name (+ size when known), or undefined. */
@@ -87,7 +103,19 @@ export const catalogEntry = (name, size) => CATALOG.find((e) => e.file === fileN
  * { kind: 'ok' | 'tight' | 'bad', bytes, ctx, capped, reason }. tight = over the ~2 GB target, Auto had to
  * shorten the context to fit, or it needs more than half the RAM the device reports; bad = over the 4 GiB limit.
  */
-export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.deviceMemory } = {}) {
+export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.deviceMemory, webgpu = !!globalThis.navigator?.gpu } = {}) {
+  if (GPU_ARCHS.includes(cfg.arch)) {
+    // GPU-first models: WebGPU can't report the GPU's memory, so this is at best a "tight" fit; without WebGPU (or when
+    // the GPU can't hold it) the CPU engine runs it with the weights split across WebAssembly memories
+    const bytes = cfg.gpuBytes ?? QWEN4_GPU_BYTES, c = Math.min(ctx || 2048, cfg.ctxLen || 2048);
+    const cpu = `the CPU (WebAssembly) engine with the weights split across 6 memories (multi-memory) and ~${fmtSize(QWEN4_WASM_BYTES)} of free RAM`;
+    if (webgpu) {
+      return { kind: 'tight', bytes, ctx: c, capped: false, memories: 0, gpu: true,
+        reason: `Runs on the GPU: needs ~${fmtSize(bytes)} of GPU memory (a 24 GB+ GPU, or an integrated GPU / Apple Silicon with 32 GB+ of RAM)${multiMemory ? `; otherwise ${cpu} (slower prompt processing)` : ''}.` };
+    }
+    if (!multiMemory) return { kind: 'bad', bytes, ctx: c, capped: false, memories: 0, reason: `Needs WebGPU (~${fmtSize(bytes)} of GPU memory) or WebAssembly multi-memory; this browser has neither.` };
+    return { kind: 'tight', bytes: QWEN4_WASM_BYTES, ctx: c, capped: false, memories: 6, reason: `No WebGPU here: runs on ${cpu}.` };
+  }
   const est = estimateMemory(cfg, ctx);
   const target = Math.min(4096, cfg.ctxLen || 4096);
   const capped = !ctx && est.ctx < target;
@@ -131,7 +159,7 @@ export function quantFromName(name) {
 export function quickVerdict(name) {
   if (/mmproj/i.test(name)) return { ok: false, vision: true, reason: 'Vision projector (image input): load its Qwen3.5 model; the projector loads when you attach an image.' };
   if (/imatrix/i.test(name)) return { ok: false, reason: 'Importance-matrix data, not a model.' };
-  if (/-\d{5}-of-\d{5}\.gguf$/i.test(name)) return { ok: false, reason: 'Split GGUF files aren\'t supported.' };
+  if (/-\d{5}-of-\d{5}\.gguf$/i.test(name) && !/-00001-of-\d{5}\.gguf$/i.test(name)) return { ok: false, reason: 'A later part of a split GGUF: choose its first part (…-00001-of-…), the other parts load with it.' };
   const q = quantFromName(name);
   if (q && !SUPPORTED_QUANTS.includes(q)) return { ok: false, reason: `${q} isn't supported yet (${RUNS}).`, quant: q };
   return { ok: null, quant: q };
@@ -178,8 +206,19 @@ export function checkCompat(header) {
   const md = header.metadata;
   const arch = md.get('general.architecture');
   const name = md.get('general.name') || undefined;
-  if (!ARCHS.includes(arch)) return { ok: false, name, reason: archReason(arch) };
+  if (!ARCHS.includes(arch) && !GPU_ARCHS.includes(arch)) return { ok: false, name, reason: archReason(arch) };
   const cfg = modelConfig(md, header.tensors);
+  if (GPU_ARCHS.includes(arch)) {
+    // Qwen4 MoE (GPU first, CPU via multi-memory): K-quant / IQ4_XS / Q8_0 matrices, F32 / F16 / BF16 small ones, the IQ4_NL n-gram
+    // table (read row by row); a split file's first part lists only its own tensors
+    const ok = new Set([...SUPPORTED_TYPES, 'F32', 'F16', 'BF16']), bad = new Set();
+    for (const t of header.tensors) if (t.dims.length >= 2 && !ok.has(t.typeName) && !(t.name === 'per_layer_token_embd.weight' && t.typeName === 'IQ4_NL')) bad.add(t.typeName);
+    if (bad.size) return { ok: false, name, cfg, reason: `${[...bad].join(', ')} weights aren't supported yet.` };
+    for (const n of ['token_embd.weight', 'output.weight', 'output_hc_norm.weight', 'blk.0.ffn_gate_exps.weight']) {
+      if (!header.tensorMap.has(n)) return { ok: false, name, cfg, reason: `Missing tensor ${n} (not a standard Qwen4 GGUF).` };
+    }
+    return { ok: true, name, cfg: { ...cfg, gpuBytes: QWEN4_GPU_BYTES }, quant: cfg.fileType, gpu: true };
+  }
   const bad = new Map();
   for (const t of header.tensors) {
     const ok = NORM.test(t.name) ? t.typeName === 'F32' : t.dims.length >= 2 ? SUPPORTED_TYPES.includes(t.typeName) : true;
@@ -216,6 +255,7 @@ export { planMemory, SOFT_LIMIT, HARD_LIMIT };
  * the weights are split across several WebAssembly memories (models over 4 GB, multi-memory).
  */
 export function estimateMemory(cfg, ctx, threads = 4) {
+  if (GPU_ARCHS.includes(cfg.arch)) return { bytes: cfg.gpuBytes ?? QWEN4_GPU_BYTES, ctx: Math.min(ctx || 2048, cfg.ctxLen || 2048), clamped: false, memories: 0, gpu: true };
   let c;
   try { c = chooseCtx(cfg, { ctx, tmax: 128, threads, memories: memOpt() }); } catch { c = 256; }
   let p;
@@ -225,6 +265,8 @@ export function estimateMemory(cfg, ctx, threads = 4) {
 
 /** Context-length choices for a model: [{ ctx, bytes, high (over the ~2 GiB target), fits (in wasm memory), overMax }]. */
 export function ctxOptions(cfg, values = [1024, 2048, 4096, 8192, 16384, 32768], threads = 4) {
+  // GPU-only models: weights dominate; the KV / state grow little (dense attention is exact up to 2048 keys)
+  if (GPU_ARCHS.includes(cfg.arch)) return values.map((c) => ({ ctx: c, bytes: (cfg.gpuBytes ?? QWEN4_GPU_BYTES) + c * 20480, high: true, fits: true, overMax: !!cfg.ctxLen && c > cfg.ctxLen }));
   // as the engine: several memories only for a model that doesn't fit one at all
   const multi = multiMemory && planMemory(cfg, { ctx: 256, tmax: 128, threads }).total > HARD_LIMIT;
   return values.map((c) => {
@@ -241,9 +283,10 @@ export const slimCfg = (c) => c && {
   arch: c.arch, nLayers: c.nLayers, dim: c.dim, nHeads: c.nHeads, nKvHeads: c.nKvHeads, headDim: c.headDim,
   valueDim: c.valueDim, hiddenDim: c.hiddenDim, vocabSize: c.vocabSize, ctxLen: c.ctxLen, tiedEmbeddings: c.tiedEmbeddings, fileType: c.fileType,
   ...(c.arch === 'qwen35' ? { layerTypes: c.layerTypes, ssm: c.ssm, ropeDims: c.ropeDims, attnGate: c.attnGate } : {}),
+  ...(c.gpuBytes ? { gpuBytes: c.gpuBytes } : {}),
 };
 /** Why an architecture is rejected. */
-const archReason = (arch) => `The ${arch || 'unknown'} architecture isn't supported (this engine runs Qwen3 and Qwen3.5 text models).`;
+const archReason = (arch) => `The ${arch || 'unknown'} architecture isn't supported (this engine runs Qwen3, Qwen3.5 and Qwen4 MoE text models).`;
 
 // ---------------------------------------------------------------- header readers
 /** readRange(start, end) -> Uint8Array for a URL, via HTTP Range (falls back to a truncated plain GET). */
