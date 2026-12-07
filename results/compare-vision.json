@@ -1,0 +1,605 @@
+{
+ "model": "Qwen3.5-0.8B-Q8_0.gguf",
+ "mmproj": "Qwen3.5-0.8B-mmproj-F16.gguf",
+ "runs": 3,
+ "rows": [
+  {
+   "engine": "llama.cpp CPU, 4 threads",
+   "image": "768×768 PNG (synthetic shapes)",
+   "tokens": 576,
+   "encodeMs": 2376,
+   "imagePrefillMs": 1488,
+   "ttftMs": 3959.53,
+   "runs": [
+    {
+     "encodeMs": 2317,
+     "imagePrefillMs": 1442,
+     "ttftMs": 3845.33,
+     "tokens": 576
+    },
+    {
+     "encodeMs": 2376,
+     "imagePrefillMs": 1497,
+     "ttftMs": 3959.53,
+     "tokens": 576
+    },
+    {
+     "encodeMs": 2451,
+     "imagePrefillMs": 1488,
+     "ttftMs": 4027.88,
+     "tokens": 576
+    }
+   ]
+  },
+  {
+   "engine": "llama.cpp CPU, 4 threads",
+   "image": "640×488 JPEG (newspaper photo)",
+   "tokens": 300,
+   "encodeMs": 1133,
+   "imagePrefillMs": 747,
+   "ttftMs": 1967.06,
+   "runs": [
+    {
+     "encodeMs": 1133,
+     "imagePrefillMs": 747,
+     "ttftMs": 1967.06,
+     "tokens": 300
+    },
+    {
+     "encodeMs": 1146,
+     "imagePrefillMs": 753,
+     "ttftMs": 1984.71,
+     "tokens": 300
+    },
+    {
+     "encodeMs": 1115,
+     "imagePrefillMs": 738,
+     "ttftMs": 1952.45,
+     "tokens": 300
+    }
+   ]
+  },
+  {
+   "engine": "llama.cpp CPU, default threads",
+   "image": "768×768 PNG (synthetic shapes)",
+   "tokens": 576,
+   "encodeMs": 1749,
+   "imagePrefillMs": 1253,
+   "ttftMs": 3071.98,
+   "runs": [
+    {
+     "encodeMs": 1801,
+     "imagePrefillMs": 1334,
+     "ttftMs": 3206.56,
+     "tokens": 576
+    },
+    {
+     "encodeMs": 1742,
+     "imagePrefillMs": 1234,
+     "ttftMs": 3037.95,
+     "tokens": 576
+    },
+    {
+     "encodeMs": 1749,
+     "imagePrefillMs": 1253,
+     "ttftMs": 3071.98,
+     "tokens": 576
+    }
+   ]
+  },
+  {
+   "engine": "llama.cpp CPU, default threads",
+   "image": "640×488 JPEG (newspaper photo)",
+   "tokens": 300,
+   "encodeMs": 899,
+   "imagePrefillMs": 671,
+   "ttftMs": 1638.38,
+   "runs": [
+    {
+     "encodeMs": 960,
+     "imagePrefillMs": 680,
+     "ttftMs": 1709.96,
+     "tokens": 300
+    },
+    {
+     "encodeMs": 899,
+     "imagePrefillMs": 671,
+     "ttftMs": 1638.38,
+     "tokens": 300
+    },
+    {
+     "encodeMs": 881,
+     "imagePrefillMs": 665,
+     "ttftMs": 1615.89,
+     "tokens": 300
+    }
+   ]
+  },
+  {
+   "engine": "llama.cpp Vulkan",
+   "image": "768×768 PNG (synthetic shapes)",
+   "tokens": 576,
+   "encodeMs": 380,
+   "imagePrefillMs": 308,
+   "ttftMs": 766.07,
+   "runs": [
+    {
+     "encodeMs": 381,
+     "imagePrefillMs": 308,
+     "ttftMs": 766.07,
+     "tokens": 576
+    },
+    {
+     "encodeMs": 380,
+     "imagePrefillMs": 313,
+     "ttftMs": 768.07,
+     "tokens": 576
+    },
+    {
+     "encodeMs": 380,
+     "imagePrefillMs": 298,
+     "ttftMs": 757.47,
+     "tokens": 576
+    }
+   ]
+  },
+  {
+   "engine": "llama.cpp Vulkan",
+   "image": "640×488 JPEG (newspaper photo)",
+   "tokens": 300,
+   "encodeMs": 189,
+   "imagePrefillMs": 83,
+   "ttftMs": 411.1,
+   "runs": [
+    {
+     "encodeMs": 191,
+     "imagePrefillMs": 95,
+     "ttftMs": 431.49,
+     "tokens": 300
+    },
+    {
+     "encodeMs": 188,
+     "imagePrefillMs": 83,
+     "ttftMs": 411.1,
+     "tokens": 300
+    },
+    {
+     "encodeMs": 189,
+     "imagePrefillMs": 68,
+     "ttftMs": 408.41,
+     "tokens": 300
+    }
+   ]
+  },
+  {
+   "engine": "llm.wasm wasm, 4 threads (decode 4t / prefill 4t / vision 4t)",
+   "image": "768×768 PNG (synthetic shapes)",
+   "tokens": 576,
+   "encodeMs": 2402.570000000298,
+   "imagePrefillMs": null,
+   "promptPrefillMs": 1541.515000000596,
+   "ttftMs": 3863.945000000298,
+   "promptTokens": 594,
+   "vision": {
+    "backend": "wasm",
+    "module": "vision",
+    "threads": 4,
+    "weightBytes": 104741824,
+    "loadMs": 2337.505000002682,
+    "config": {
+     "projector": "qwen3vl_merger",
+     "imageSize": 768,
+     "patch": 16,
+     "dim": 768,
+     "ffn": 3072,
+     "layers": 12,
+     "heads": 12,
+     "eps": 9.999999974752427e-7,
+     "mean": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "std": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "merge": 2,
+     "projDim": 1024,
+     "gelu": true,
+     "headDim": 64,
+     "mergedDim": 3072
+    },
+    "limits": {
+     "minPixels": 8192,
+     "maxPixels": 2166784
+    }
+   },
+   "runs": [
+    {
+     "encodeMs": 2408.530000001192,
+     "tokens": 576,
+     "ttftMs": 4100.570000000298,
+     "imageEncodeMs": 2492.679999999702,
+     "prefillMs": 1596.8550000041723,
+     "promptTokens": 594
+    },
+    {
+     "encodeMs": 2402.570000000298,
+     "tokens": 576,
+     "ttftMs": 3830.625,
+     "imageEncodeMs": 2285.015000000596,
+     "prefillMs": 1541.515000000596,
+     "promptTokens": 594
+    },
+    {
+     "encodeMs": 2355.490000002086,
+     "tokens": 576,
+     "ttftMs": 3863.945000000298,
+     "imageEncodeMs": 2322.8450000062585,
+     "prefillMs": 1535.1999999955297,
+     "promptTokens": 594
+    }
+   ]
+  },
+  {
+   "engine": "llm.wasm wasm, 4 threads (decode 4t / prefill 4t / vision 4t)",
+   "image": "640×488 JPEG (newspaper photo)",
+   "tokens": 300,
+   "encodeMs": 839.8449999988079,
+   "imagePrefillMs": null,
+   "promptPrefillMs": 820.5450000017881,
+   "ttftMs": 1664.8399999961257,
+   "promptTokens": 318,
+   "vision": {
+    "backend": "wasm",
+    "module": "vision",
+    "threads": 4,
+    "weightBytes": 104741824,
+    "loadMs": 2337.505000002682,
+    "config": {
+     "projector": "qwen3vl_merger",
+     "imageSize": 768,
+     "patch": 16,
+     "dim": 768,
+     "ffn": 3072,
+     "layers": 12,
+     "heads": 12,
+     "eps": 9.999999974752427e-7,
+     "mean": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "std": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "merge": 2,
+     "projDim": 1024,
+     "gelu": true,
+     "headDim": 64,
+     "mergedDim": 3072
+    },
+    "limits": {
+     "minPixels": 8192,
+     "maxPixels": 2166784
+    }
+   },
+   "runs": [
+    {
+     "encodeMs": 900.0299999937415,
+     "tokens": 300,
+     "ttftMs": 1757.7749999985099,
+     "imageEncodeMs": 915.0850000008941,
+     "prefillMs": 835.5900000035763,
+     "promptTokens": 318
+    },
+    {
+     "encodeMs": 839.8449999988079,
+     "tokens": 300,
+     "ttftMs": 1664.8399999961257,
+     "imageEncodeMs": 847.5649999976158,
+     "prefillMs": 815.6849999949336,
+     "promptTokens": 318
+    },
+    {
+     "encodeMs": 836.6700000017881,
+     "tokens": 300,
+     "ttftMs": 1646.2449999973178,
+     "imageEncodeMs": 824.390000000596,
+     "prefillMs": 820.5450000017881,
+     "promptTokens": 318
+    }
+   ]
+  },
+  {
+   "engine": "llm.wasm wasm, auto threads (decode 2t / prefill 12t / vision 12t)",
+   "image": "768×768 PNG (synthetic shapes)",
+   "tokens": 576,
+   "encodeMs": 1594.679999999702,
+   "imagePrefillMs": null,
+   "promptPrefillMs": 1158.335000000894,
+   "ttftMs": 2809.1449999958277,
+   "promptTokens": 594,
+   "vision": {
+    "backend": "wasm",
+    "module": "vision",
+    "threads": 12,
+    "weightBytes": 104741824,
+    "loadMs": 2530.255000002682,
+    "config": {
+     "projector": "qwen3vl_merger",
+     "imageSize": 768,
+     "patch": 16,
+     "dim": 768,
+     "ffn": 3072,
+     "layers": 12,
+     "heads": 12,
+     "eps": 9.999999974752427e-7,
+     "mean": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "std": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "merge": 2,
+     "projDim": 1024,
+     "gelu": true,
+     "headDim": 64,
+     "mergedDim": 3072
+    },
+    "limits": {
+     "minPixels": 8192,
+     "maxPixels": 2166784
+    }
+   },
+   "runs": [
+    {
+     "encodeMs": 1701.8500000014901,
+     "tokens": 576,
+     "ttftMs": 2826.984999999404,
+     "imageEncodeMs": 1655.4549999982119,
+     "prefillMs": 1159.0249999985099,
+     "promptTokens": 594
+    },
+    {
+     "encodeMs": 1594.679999999702,
+     "tokens": 576,
+     "ttftMs": 2774.9499999955297,
+     "imageEncodeMs": 1633.304999999702,
+     "prefillMs": 1136.835000000894,
+     "promptTokens": 594
+    },
+    {
+     "encodeMs": 1583.4649999961257,
+     "tokens": 576,
+     "ttftMs": 2809.1449999958277,
+     "imageEncodeMs": 1645.085000000894,
+     "prefillMs": 1158.335000000894,
+     "promptTokens": 594
+    }
+   ]
+  },
+  {
+   "engine": "llm.wasm wasm, auto threads (decode 2t / prefill 12t / vision 12t)",
+   "image": "640×488 JPEG (newspaper photo)",
+   "tokens": 300,
+   "encodeMs": 632.3249999955297,
+   "imagePrefillMs": null,
+   "promptPrefillMs": 599.8300000056624,
+   "ttftMs": 1221.859999999404,
+   "promptTokens": 318,
+   "vision": {
+    "backend": "wasm",
+    "module": "vision",
+    "threads": 12,
+    "weightBytes": 104741824,
+    "loadMs": 2530.255000002682,
+    "config": {
+     "projector": "qwen3vl_merger",
+     "imageSize": 768,
+     "patch": 16,
+     "dim": 768,
+     "ffn": 3072,
+     "layers": 12,
+     "heads": 12,
+     "eps": 9.999999974752427e-7,
+     "mean": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "std": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "merge": 2,
+     "projDim": 1024,
+     "gelu": true,
+     "headDim": 64,
+     "mergedDim": 3072
+    },
+    "limits": {
+     "minPixels": 8192,
+     "maxPixels": 2166784
+    }
+   },
+   "runs": [
+    {
+     "encodeMs": 632.3249999955297,
+     "tokens": 300,
+     "ttftMs": 1221.859999999404,
+     "imageEncodeMs": 619.6649999991059,
+     "prefillMs": 593.0349999964237,
+     "promptTokens": 318
+    },
+    {
+     "encodeMs": 668.0949999988079,
+     "tokens": 300,
+     "ttftMs": 1236.6600000038743,
+     "imageEncodeMs": 609.9600000008941,
+     "prefillMs": 624.804999999702,
+     "promptTokens": 318
+    },
+    {
+     "encodeMs": 611.6450000032783,
+     "tokens": 300,
+     "ttftMs": 1221.4150000065565,
+     "imageEncodeMs": 619.9899999946356,
+     "prefillMs": 599.8300000056624,
+     "promptTokens": 318
+    }
+   ]
+  },
+  {
+   "engine": "llm.wasm WebGPU",
+   "image": "768×768 PNG (synthetic shapes)",
+   "tokens": 576,
+   "encodeMs": 766.265000000596,
+   "imagePrefillMs": null,
+   "promptPrefillMs": 423.4650000035763,
+   "ttftMs": 1214.3400000035763,
+   "promptTokens": 594,
+   "vision": {
+    "backend": "webgpu",
+    "weightBytes": 104239104,
+    "loadMs": 2228.125,
+    "config": {
+     "projector": "qwen3vl_merger",
+     "imageSize": 768,
+     "patch": 16,
+     "dim": 768,
+     "ffn": 3072,
+     "layers": 12,
+     "heads": 12,
+     "eps": 9.999999974752427e-7,
+     "mean": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "std": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "merge": 2,
+     "projDim": 1024,
+     "gelu": true,
+     "headDim": 64,
+     "mergedDim": 3072
+    },
+    "limits": {
+     "minPixels": 8192,
+     "maxPixels": 2166784
+    },
+    "matmul": "Q8_0 weights x f32 activations, 64x64x32 tiles"
+   },
+   "runs": [
+    {
+     "encodeMs": 766.265000000596,
+     "tokens": 576,
+     "ttftMs": 1233.640000000596,
+     "imageEncodeMs": 782.1700000017881,
+     "prefillMs": 430.375,
+     "promptTokens": 594
+    },
+    {
+     "encodeMs": 807.7850000038743,
+     "tokens": 576,
+     "ttftMs": 1214.3400000035763,
+     "imageEncodeMs": 784.015000000596,
+     "prefillMs": 423.4650000035763,
+     "promptTokens": 594
+    },
+    {
+     "encodeMs": 745.8299999982119,
+     "tokens": 576,
+     "ttftMs": 1197.469999998808,
+     "imageEncodeMs": 781.4050000011921,
+     "prefillMs": 411.58500000089407,
+     "promptTokens": 594
+    }
+   ]
+  },
+  {
+   "engine": "llm.wasm WebGPU",
+   "image": "640×488 JPEG (newspaper photo)",
+   "tokens": 300,
+   "encodeMs": 359.9400000050664,
+   "imagePrefillMs": null,
+   "promptPrefillMs": 237.46000000089407,
+   "ttftMs": 613.765000000596,
+   "promptTokens": 318,
+   "vision": {
+    "backend": "webgpu",
+    "weightBytes": 104239104,
+    "loadMs": 2228.125,
+    "config": {
+     "projector": "qwen3vl_merger",
+     "imageSize": 768,
+     "patch": 16,
+     "dim": 768,
+     "ffn": 3072,
+     "layers": 12,
+     "heads": 12,
+     "eps": 9.999999974752427e-7,
+     "mean": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "std": [
+      0.5,
+      0.5,
+      0.5
+     ],
+     "merge": 2,
+     "projDim": 1024,
+     "gelu": true,
+     "headDim": 64,
+     "mergedDim": 3072
+    },
+    "limits": {
+     "minPixels": 8192,
+     "maxPixels": 2166784
+    },
+    "matmul": "Q8_0 weights x f32 activations, 64x64x32 tiles"
+   },
+   "runs": [
+    {
+     "encodeMs": 347.4050000011921,
+     "tokens": 300,
+     "ttftMs": 620.2399999946356,
+     "imageEncodeMs": 368.25999999791384,
+     "prefillMs": 237.46000000089407,
+     "promptTokens": 318
+    },
+    {
+     "encodeMs": 359.9400000050664,
+     "tokens": 300,
+     "ttftMs": 601.4050000011921,
+     "imageEncodeMs": 357.945000000298,
+     "prefillMs": 240.91499999910593,
+     "promptTokens": 318
+    },
+    {
+     "encodeMs": 372.2449999973178,
+     "tokens": 300,
+     "ttftMs": 613.765000000596,
+     "imageEncodeMs": 372.17000000178814,
+     "prefillMs": 236.90000000596046,
+     "promptTokens": 318
+    }
+   ]
+  }
+ ]
+}

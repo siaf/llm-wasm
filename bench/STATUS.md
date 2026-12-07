@@ -48,8 +48,17 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
      Q5_K kind, `qwen35` pre-tokenizer + chat template, recurrent-state checkpoints for multi-turn reuse,
      catalog entries. Greedy 32/32 vs llama.cpp (Q8_0), PPL within 0.1 % / 0.5 %. Results:
      `results/compare-2026-12-07-qwen35.md`, `results/regimes-2026-12-07-qwen35.json`, README "Qwen3.5 (M5)".
-   - **Next: vision** (mmproj ViT encoder module, embedding injection at `<|image_pad|>`, per-token
-     M-RoPE rows).
+   - ~~vision~~ — done (7792adf wasm, 79393b0 WebGPU, bedfd97 UI + docs commit): mmproj (qwen3vl_merger)
+     ViT encoder as a lazily loaded module (`vision.wat` linked into the worker pool, 4.5 KB; WGSL encoder),
+     Q8_0 projector weights, Pillow-exact preprocessing, image tokens at `<|image_pad|>`, per-KV-slot M-RoPE
+     rows, images in the prefix cache / checkpoints; composer attach / paste / drop, model ↔ mmproj pairing.
+     Oracle: libmtmd b13041 (`scripts/oracle/`, `test/fixtures/vision-oracle.json`): identical image tokens
+     and prompt ids, embeddings mean cosine ≥ 0.994 (wasm) / 0.999 (WebGPU), greedy "MEN WALK ON MOON" as
+     llama.cpp. 768×768 image (576 tokens): encode 766 ms WebGPU / 1.6 s wasm (llama.cpp Vulkan 380 ms, CPU
+     1.7 s); `results/compare-vision.md`, README "Qwen3.5 vision". Review fixes: merged `attn_qkv_gate` /
+     `ssm_beta_alpha` tensors + MTP block (e2ebb9d), checkpoints inside one prefill + counted in the memory
+     plan (1b3aec3).
+   - **Next**: vision on 2B / 4B (projectors untested), MTP heads (speculative decoding), M6.
    - ~~Qwen3.5 XML tool calls + 2B / 4B~~ — done (a40d2af, ab24e28, bfc4fd7, 64ae40d + docs commit): Qwen3.5
      tools template (8 HF oracle cases, text + ids), XML call parser (schema-typed values), XML-call grammar
      for constrained decoding (0.5–0.75 ms per constrained token on the 248k vocab), agent format by arch,

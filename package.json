@@ -19,6 +19,7 @@
     "bench:regimes": "node scripts/build.mjs && node scripts/regimes.mjs",
     "bench:quant": "node scripts/build.mjs && node scripts/quant-bench.mjs",
     "bench:quants-kernels": "node scripts/build.mjs && node scripts/bench-quants.mjs",
+    "bench:vision": "node scripts/build.mjs && node scripts/bench-vision.mjs",
     "bench:native": "node scripts/native-bench.mjs",
     "report:kit": "node scripts/kit-report.mjs",
     "report:charts": "node scripts/report-charts.mjs"

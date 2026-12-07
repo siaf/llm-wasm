@@ -924,8 +924,8 @@ M5 step 1: **Qwen3.5-0.8B text inference** (GGUF arch `qwen35`, unsloth/Qwen3.5-
 Q4_K_M) on both backends. Qwen3.5 is a hybrid: of its 24 layers every 4th is full attention (6 layers,
 gated, 8 q / 2 kv heads of 256 dims, partial RoPE), the other 18 are **Gated DeltaNet** layers —
 linear attention with a fixed-size recurrent state instead of a KV cache. Qwen3.5-2B and 4B (Q4_K_M) run
-on the same code ([below](#qwen35-2b-and-4b)); the design below is built to carry vision (the mmproj
-file) and M6.
+on the same code ([below](#qwen35-2b-and-4b)), and image input (the mmproj file) is step 2
+([Qwen3.5 vision](#qwen35-vision-image-input)); the design below is built to carry M6.
 
 ```js
 const engine = await createEngine({ model: 'models/Qwen3.5-0.8B-Q8_0.gguf' });  // same API; arch from the GGUF
@@ -1076,15 +1076,10 @@ A 32K-token Qwen3.5 context costs less memory than a 4K-token Qwen3-0.6B one; 12
 (The default context stays 4096 for every model; Settings → Context offers the larger ones.)
 
 **Design for what comes next** (vision, 2B / 4B, M6):
-- *Vision (next step)*: the mmproj GGUF (ViT encoder + merger) becomes a second module; its output
-  embeddings are injected at the `<|image_pad|>` positions. The forward pass gets an
-  embedding-override list (token slot → row of an embeddings buffer) next to `btok`, and **M-RoPE
-  positions**: for text t = h = w = pos (today's table), for image tokens the 32 rotary pairs take
-  their angle from t / h / w by the interleaved section pattern (`sector % 3`, sections [11, 11, 10],
-  ggml `IMROPE`), so the prep step will read a per-token rope row instead of `table[pos]`. The vision
-  tower needs LayerNorm with bias, GELU, bidirectional attention and the 2×2 patch merge — new
-  kernels on the existing matmul / quant-dispatch machinery. The picker already lists mmproj files as
-  "Vision — coming soon".
+- *Vision* (done, [below](#qwen35-vision-image-input)): the mmproj GGUF (ViT encoder + merger) is a
+  second, lazily loaded module on the existing matmul / quant-dispatch machinery; its embeddings
+  replace the `<|image_pad|>` placeholder rows in prefill, and the rope table became per-KV-slot rows
+  so image tokens get M-RoPE (t / h / w) angles.
 - *2B / 4B* (done, [below](#qwen35-2b-and-4b)): same arch and code path; value heads may outnumber key
   heads (4B: 32 / 16) — the units (key head j + value heads j, j + 16, …) and the GPU kernels already
   use llama.cpp's `h % n_k` mapping. 4B at Q4_K_M is ~2.6 GiB of weights: inside wasm32 (4 GiB);
@@ -1095,7 +1090,7 @@ A 32K-token Qwen3.5 context costs less memory than a 4K-token Qwen3-0.6B one; 12
   MoE routing / expert matmuls as another layer type, the IQ / UD quant kinds, and > 4 GB memory
   (multi-memory or WebGPU).
 
-**Known issues (Qwen3.5)**: no vision yet; prefill below llama.cpp CPU for Q4_K_M; MTP (multi-token prediction) heads are not used;
+**Known issues (Qwen3.5)**: prefill below llama.cpp CPU for Q4_K_M; MTP (multi-token prediction) heads are not used;
 checkpoints cost 19.3 MiB each (4 slots: 77 MiB of the memory plan).
 
 ### Qwen3.5-2B and 4B
@@ -1140,6 +1135,129 @@ The unsloth Qwen3.5-2B and 4B Q4_K_M files (the same Q4_K / Q5_K / Q6_K / Q8_0 m
   Q6_K matrices) and 0.7–0.86× Vulkan on WebGPU (no cooperative matrices). Tool calling with these models:
   [eval](#qwen35-xml-tool-calls) (2B: 100% arguments; 4B: 100% on all 24 prompts).
 
+### Qwen3.5 vision (image input)
+
+M5 step 2: **images in the chat** for Qwen3.5-0.8B on both backends. The vision projector is the model's
+mmproj GGUF (`Qwen3.5-0.8B-mmproj-F16.gguf` from unsloth, or ggml-org's `mmproj-Qwen3.5-0.8B-Q8_0.gguf`):
+a 12-block ViT (dim 768, 12 heads, FFN 3072) plus the `qwen3vl_merger` projector to the LLM's 1024 dims.
+
+```js
+const engine = await createEngine({ model: 'models/Qwen3.5-0.8B-Q8_0.gguf', mmproj: 'models/Qwen3.5-0.8B-mmproj-F16.gguf' });
+// or later: await engine.loadVision(urlOrPathOrBlob, { onProgress, maxTokens })
+engine.generate([{ role: 'user', content: [{ type: 'image', image: blobOrBitmapOrRgb }, { type: 'text', text: 'What is this?' }] }]);
+// events {type: 'image', status: 'encoding' | 'encoded', ms, nx, ny, ...}; stats.images / imageTokens / imageEncodeMs
+```
+
+**The vision path.** Everything below was checked against llama.cpp b13041 (`tools/mtmd/clip.cpp`, qwen3vl
+graph; `mtmd.cpp`, `mtmd-helper.cpp`). The JS reference (`src/js/vision-reference.js`, f32) matches
+libmtmd's F16 projector at cosine ≥ 0.99999 per token.
+- *Preprocessing* (`src/js/vision.js`):
+  - Smart resize to multiples of 32 (2 × patch 16), with f32 round-half-to-even. Between 8 and 2,116
+    image tokens by default, llama.cpp's cap (option `maxTokens`, up to the projector's 4,096).
+  - Pillow-exact bicubic resampling (a = −0.5, 22-bit fixed point, horizontal then vertical pass).
+  - Normalization (x/255 − 0.5)/0.5.
+  - Browsers decode images with `createImageBitmap`; Node takes raw `{width, height, data}` RGB.
+- *Encoder*:
+  - Patch embedding: two 16×16×3 kernels, summed.
+  - Position embeddings: the 48 × 48 table, bilinearly interpolated (align corners) to the patch grid.
+  - 2D RoPE in the ViT: 64-dim heads, the first 16 pairs rotate by the patch row, the next 16 by the
+    column.
+  - 12 pre-LN blocks: LayerNorm with bias, non-causal attention, tanh-GELU FFN.
+  - Post-LN, then the 2 × 2 patch merge (4 consecutive rows → 3072) → GELU MLP → 1024.
+  - Neither 0.8B, 2B nor 4B projectors have deepstack layers.
+- *LLM side*:
+  - The template renders `<|vision_start|><|image_pad|><|vision_end|>`. The engine expands the pad to
+    one placeholder token per merged patch, and prefill takes those rows from the image embeddings
+    instead of `token_embd`.
+  - M-RoPE positions: image token i gets (t, h, w) = (p0, p0 + i / nx, p0 + i % nx). Text after the
+    image continues at p0 + max(nx, ny), as in mtmd.
+  - Each attention layer's rotary pairs take their angle from t / h / w by the interleaved sections
+    [11, 11, 10] (ggml `IMROPE`). The engine writes a rope row per KV slot (`writeRope`), so text-only
+    chats keep the plain table.
+  - Images are part of the prompt prefix: placeholder ids are keyed by an image hash. Regenerate, the
+    next turn and the recurrent-state checkpoints reuse an image without encoding it again; embeddings
+    of the 8 most recently used images are kept.
+- *wasm* (`src/wat/vision.wat`, 4.5 KB):
+  - The encoder is its own lazily loaded module. It imports the LLM module's memory, its `matmul_mt`
+    (Q8_0x8 kernels), `quantize_q8` and the thread barrier, and it links into the running worker pool,
+    so text-only engines load nothing new.
+  - Weights: F16 / F32 projector tensors are quantized to Q8_0 at load (100 MiB for 0.8B).
+  - Activations: matmuls take int8; LayerNorm, attention (blocked over keys) and GELU stay f32.
+  - Bit-identical across thread counts (tested).
+- *WebGPU* (`src/js/webgpu-vision.js`): the same graph in WGSL, one command buffer per image.
+  - Weights: the same Q8_0 matrices (100 MiB), through the backend's tiled matmul with f32 activations.
+  - Its own kernels: LayerNorm, QKV + rope, flash attention (16-key blocks) and elementwise ops.
+  - Image rows go into the prefill's embedding buffer.
+
+**Correctness vs llama.cpp** (`scripts/oracle/mtmd-oracle.cpp` links libmtmd b13041 and dumps the
+image embeddings, prompt chunks and greedy ids → `test/fixtures/vision-oracle.json`; four images:
+synthetic gradient / shapes / text and llama.cpp's own newspaper photo test-1.jpeg):
+
+| check | wasm (Q8_0 weights, int8 activations) | WebGPU (Q8_0 weights, f32 activations) | llama.cpp's Q8_0 mmproj vs its F16 |
+|---|---|---|---|
+| image tokens, prompt token ids | identical (12 / 240 / 84 / 300 tokens) | identical | — |
+| embeddings, per-token cosine vs F16 oracle (all 1024 dims), mean | 0.9945–0.9995 | 0.9989–0.9998 | 0.991–0.999 |
+| embeddings, worst token | 0.74 (shapes), 0.82 (newspaper), 0.96 (text), 0.998 (gradient) | 0.91 (newspaper), 0.97 (shapes), 0.98 (text), 0.999 (gradient) | 0.53 (newspaper), 0.64 (shapes), 0.98 (text) |
+| greedy ids vs llama.cpp (F16 projector) | gradient 18 / 32, shapes 15 / 20, newspaper 6 / 6 ("MEN WALK ON MOON") | shapes 20 / 20, newspaper 6 / 6 | — |
+
+The ViT has a few massive-activation tokens (|x| ≈ 2,300 in the last block), which per-32 int8
+activation quantization blurs. This costs the same order of precision as llama.cpp's own Q8_0
+projector, and the descriptions differ only in wording ("on" vs "against a white background").
+WebGPU keeps activations in f32, so only the Q8_0 weights separate it from the F16 oracle.
+
+**Speed** (`npm run bench:vision`, `results/compare-vision.md|json`; Ryzen AI 7 PRO 350 +
+Radeon 860M, installed Chrome, llama.cpp b13041 `llama-mtmd-cli` with the same F16 projector; prompt
+"Describe this image." + one image, median of 3 after a warm-up). Columns:
+- *encode*: ViT + merger.
+- *prefill*: the whole prompt with the image tokens; llama.cpp's column is the image batch only.
+- *TTFT*: generate → first token, including resize, encode and prefill.
+
+| engine | 768×768 image: tokens | encode ms | prefill ms | TTFT ms | 640×488 photo: tokens | encode ms | TTFT ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **llm.wasm WebGPU** | 576 | **766** | 423 | **1,214** | 300 | **360** | **614** |
+| llama.cpp Vulkan | 576 | 380 | 308 | 766 | 300 | 189 | 411 |
+| **llm.wasm (CPU), auto** (vision 12 threads) | 576 | **1,595** | 1,158 | **2,809** | 300 | **632** | **1,222** |
+| llama.cpp CPU, default threads | 576 | 1,749 | 1,253 | 3,072 | 300 | 899 | 1,638 |
+| **llm.wasm (CPU), 4 threads** | 576 | **2,403** | 1,542 | **3,864** | 300 | **840** | **1,665** |
+| llama.cpp CPU, 4 threads | 576 | 2,376 | 1,488 | 3,960 | 300 | 1,133 | 1,967 |
+
+- **wasm** is on par with native llama.cpp CPU: 1.0–1.35× faster encode at equal threads, and a
+  slightly lower TTFT. llama.cpp runs F16 GEMMs; we run int8 Q8_0x8 tiles.
+- **WebGPU** encodes at 0.5× llama.cpp Vulkan (no cooperative matrices; f32 activations).
+- A 768 × 768 image is 576 LLM tokens: under 1.3 s to the first token on the iGPU, under 3 s on the
+  CPU.
+- Node's V8 (Node 22) runs the relaxed-SIMD int8 dot ~4× slower than Chrome (19 vs 76 GMAC/s per
+  thread), so Node timings (tests) understate browser speed.
+
+**UI.** On a Qwen3.5 model the composer shows an *Image* button; images can also be pasted or dropped.
+Attachments show as removable thumbnails, and the user message shows the images.
+
+The projector is paired with the model and fetched (and cached) on the first image:
+1. a `models/` file with the same base name (`Qwen3.5-0.8B-mmproj-F16.gguf`, `mmproj-Qwen3.5-0.8B-Q8_0.gguf`);
+2. else the `mmproj-*.gguf` of the model's Hugging Face repo (F16 preferred);
+3. else the catalog's projector (ggml-org Q8_0, 116 MB);
+4. else the user picks the file.
+
+While it works, the status line shows "Downloading the vision projector… %" / "Reading image… %", and
+the message stats show the image count, tokens and encode time. Tools are not offered in chats with
+images yet (a notice says so).
+
+**Memory and size.**
+- Qwen3.5 engines reserve 1.5 GiB of extra wasm memory *maximum* for a projector. It is only committed
+  when one is loaded: 100 MiB of Q8_0 weights plus activations that grow with the image. If a browser
+  refuses the larger maximum, the engine loads without it.
+- On WebGPU the projector's weights take the same ~100 MiB, as GPU buffers.
+- The lazy vision bundle (preprocessing, image context, wasm loader + `vision.wasm`, WebGPU encoder)
+  is 10.3 KB brotli (budget 11.5 KB). Text-only modules are unchanged apart from the image-row /
+  rope-row hooks (`llm-qwen35-q8` 25.4 → 25.7 KB).
+
+**Known issues (vision).**
+- Only Qwen3.5 0.8B is tested end to end. The 2B / 4B projectors (24 blocks, dim 1024, 16 heads)
+  load through the same code but are untested.
+- On wasm, int8 activations perturb outlier tokens (see above).
+- No video. No tools in image chats.
+- Images above 2,116 tokens are downscaled (`loadVision(…, { maxTokens: 4096 })` raises the cap).
+
 ## Build / test / bench
 
 Portable Node lives in `tools/node` (prefix PowerShell commands with
@@ -1162,6 +1280,8 @@ npm run pack:bench       # benchmark kit zip for other machines (see 'Benchmarki
 npm run size         # wasm, minimal runtime JS and chat page sizes (raw / gzip / brotli) vs budgets
 npm run bench:quant  # quantization comparison: speed, memory, perplexity (+ llama-perplexity check), tool eval -> results/quant-<date>.json|md
 npm run bench:quants-kernels  # 1-thread kernel bench per weight kind (Chromium, web/bench-quants.html)
+npm run bench:vision # Qwen3.5 image encode / TTFT: wasm + WebGPU (installed Chrome) vs llama-mtmd-cli CPU / Vulkan -> results/compare-vision.json|md
+node scripts/vision-oracle.mjs  # regenerate test/fixtures/vision-oracle.json with libmtmd (WSL, scripts/oracle/build-oracle.sh)
 npm run serve        # http://localhost:8080/web/bench.html, /web/bench-e2e.html, /web/smoke.html
 ```
 
