@@ -22,7 +22,9 @@ const now = () => performance.now();
  * @param {string|URL|Blob} o.model  URL (browser: fetched + cached in OPFS), file path (Node), Blob/File
  * @param {number|'auto'} [o.threads='auto']  worker count; 'auto' = hardwareConcurrency and the
  *   decode / prefill thread counts are auto-tuned at load (override with decodeThreads / prefillThreads)
- * @param {number} [o.ctx]  context length (default 4096, or less if memory would exceed ~2 GiB)
+ * @param {number} [o.ctx]  context length (default 4096, or less if memory would exceed ~2 GiB). A requested ctx
+ *   that doesn't fit the memory limit is clamped to the largest one that does (info.ctxClamped, info.requestedCtx)
+ * @param {boolean} [o.ctxStrict]  throw (error.code 'memory') instead of clamping
  * @param {(p:{phase:'download'|'load'|'compile'|'tune', loaded:number, total:number, cached?:boolean}) => void} [o.onProgress]
  * @param {number} [o.batch=128]  max tokens per prefill batch (forward_batch)
  * @param {number} [o.chunk=0]  decode row split: 0 = static (best for bandwidth-bound decode), >0 = dynamic chunks of this many rows
@@ -32,7 +34,7 @@ const now = () => performance.now();
  */
 export async function createEngine({
   model, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
-  decodeThreads, prefillThreads, spin, signal,
+  decodeThreads, prefillThreads, spin, signal, ctxStrict = false,
 } = {}) {
   const tStart = now(), timings = {};
   const userProgress = onProgress;
@@ -59,8 +61,8 @@ export async function createEngine({
     const poolSize = !shared ? 1 : threads === 'auto' ? Math.max(1, Math.min(hc, 16)) : Math.max(1, threads | 0);
     const tmax = Math.max(1, batch | 0);
 
-    // one memory, sized once for everything; shrink the context if the allocation fails
-    let ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize });
+    // one memory, sized once for everything; shrink the context if it doesn't fit (unless ctxStrict)
+    let ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize, strict: ctxStrict });
     onProgress({ phase: 'compile', loaded: 0, total: 1 });
     for (;;) {
       const mb = Math.ceil(planMemory(cfg, { ctx: ctxLen, tmax, threads: poolSize }).total / MiB) + 2;
@@ -69,7 +71,7 @@ export async function createEngine({
         break;
       } catch (e) {
         if (!(e instanceof RangeError)) throw e;
-        if (ctx || ctxLen <= 256) {
+        if (ctxStrict || ctxLen <= 256) {
           const err = memoryError(cfg, ctxLen, tmax, poolSize, (mb - 1) * MiB);
           err.message = `could not allocate ${mb} MiB of wasm memory (${e.message}); ${err.message}`;
           throw err;
@@ -88,6 +90,8 @@ export async function createEngine({
     timings.tuneMs = engine.info.tuning?.ms ?? 0;
     timings.totalMs = now() - tStart;
     engine.info.timings = timings;
+    engine.info.requestedCtx = ctx ?? null;
+    engine.info.ctxClamped = !!ctx && ctxLen < Math.min(ctx, cfg.ctxLen || Infinity);
     return engine;
   } catch (e) {
     await rt?.close();

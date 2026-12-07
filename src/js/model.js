@@ -136,13 +136,17 @@ export const HARD_LIMIT = 4096 * MiB - 65536; // wasm32: 65536 pages
  * whose memory plan stays under SOFT_LIMIT, or - for models too big for that - under `limit`.
  * Throws a clear error if nothing fits.
  */
-export function chooseCtx(cfg, { ctx, tmax, threads, limit = HARD_LIMIT } = {}) {
+export function chooseCtx(cfg, { ctx, tmax, threads, limit = HARD_LIMIT, strict = false } = {}) {
   const maxCtx = cfg.ctxLen || 32768;
   const fits = (c, lim) => planMemory(cfg, { ctx: c, tmax, threads }).total <= lim;
   if (ctx) {
     ctx = Math.min(ctx, maxCtx);
-    if (!fits(ctx, limit)) throw memoryError(cfg, ctx, tmax, threads, limit);
-    return ctx;
+    if (fits(ctx, limit)) return ctx;
+    if (strict || !fits(256, limit)) throw memoryError(cfg, ctx, tmax, threads, limit);
+    // largest multiple of 256 below the request that fits
+    let lo = 1, hi = Math.floor(ctx / 256);
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fits(mid * 256, limit)) lo = mid; else hi = mid - 1; }
+    return lo * 256;
   }
   const cands = [4096, 2048, 1024, 512, 256].map((c) => Math.min(c, maxCtx));
   for (const lim of [Math.min(SOFT_LIMIT, limit), limit]) {
