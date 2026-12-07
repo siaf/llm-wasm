@@ -20,6 +20,10 @@ Q8_0 files, **31.5 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 
 - Step 2: **4-bit weights** (Q4_K_M = Q4_K + Q6_K, Q4_0 = Q4_0 + Q4_1 + Q6_K, Q6_K) with their own
   WAT kernels, per-tensor quant dispatch, per-model wasm modules and a quantization comparison
   harness — see [4-bit weights](#4-bit-weights-q4_k_m-q4_0-q6_k).
+- Step 3: **WebGPU backend** — the whole forward pass in WGSL compute shaders (all four quant
+  files, f16 KV cache, int8 `dot4I8Packed` / f16 / f32 prefill tiles chosen by a load-time autotune),
+  `createEngine({ backend: 'auto' | 'wasm' | 'webgpu' })`, loaded only when used — see
+  [WebGPU backend](#webgpu-backend).
 
 Parked ideas for later (not implemented): [docs/future-ideas.md](docs/future-ideas.md).
 
@@ -72,11 +76,19 @@ the kit page and the native llama.cpp script. Needs only Node 18+ on the target 
 3. **Browser engines:** run `./start-bench.sh` (macOS/Linux) or `start-bench.cmd` (Windows), open
    <http://localhost:8080/web/bench-kit.html> in a browser, give the run a label (e.g.
    `m4-max-chrome`), press **Start**, keep the tab in the foreground (~15–30 min). It downloads the
-   model once into each engine's OPFS cache, then measures llm.wasm and wllama interleaved
+   model once into each engine's OPFS cache, then measures llm.wasm (CPU), **llm.wasm WebGPU**
+   (engine `llmwasm-webgpu`, once per run; skipped when the browser has no hardware adapter) and
+   wllama interleaved
    (threads 1/4/8/auto, 3 runs; decode, prefill, TTFT, load from OPFS), a prefill sweep
    (32–2048 tokens), decode at depth 2K/8K and the llm.wasm in-cache kernels. The server writes
    `results/kit-browser-<label>-<time>.json` (there is also a download link). Repeat per browser
    (Chrome, Edge, Firefox, Safari 26+). wllama on Safari uses its compat build, fetched from a CDN.
+   For the GPU numbers repeat with the other model files too (the "model URL" field, e.g.
+   `/models/Qwen3-1.7B-Q4_K_M.gguf`; `models/README.txt` has the download commands) — the GPU's
+   advantage grows with the model. **Windows laptops with two GPUs** (Intel + RTX 4090): Chrome
+   ignores `powerPreference` on Windows and may hand WebGPU the integrated GPU; set Chrome (and Edge)
+   to "High performance" in Windows Settings → System → Display → Graphics, restart the browser, and
+   check the adapter in the chat page's System panel (or the kit's JSON, `browser.webgpu`).
 4. **Native llama.cpp:** `node scripts/native-bench.mjs --label <machine>` downloads the matching
    prebuilt llama.cpp release (b13041: Windows x64 CPU by default, `--backend cuda` for the CUDA 12.4
    build + runtime, ~770 MB, or `--backend vulkan`; macOS arm64 Metal) into `tools/` and runs
@@ -98,6 +110,8 @@ the kit page and the native llama.cpp script. Needs only Node 18+ on the target 
 import { createEngine } from './src/js/engine.js';
 const engine = await createEngine({
   model,            // URL (browser: fetchModel -> OPFS cache), Blob/File, or a file path (Node)
+  backend: 'auto',  // 'auto' (default): WebGPU when a hardware adapter passes the self-test, else wasm;
+                    // 'wasm' | 'webgpu' force one (see "WebGPU backend"); gpu: { batch, tune, ... }
   threads: 'auto',  // or a number; 'auto' = hardwareConcurrency workers + ~0.5–1 s autotune of the
                     // decode / prefill thread counts (override: decodeThreads, prefillThreads);
                     // the result is cached in localStorage and reused by later loads
@@ -108,8 +122,9 @@ const engine = await createEngine({
   //           prefillChunk (1 = dynamic), build (force a module: 'llm' | 'llm-simd' | 'llm-scalar' | '*-st' | 'llm-prof'
   //           | 'llm-qwen3-<q8|q4km|q40|q6k>[-simd|-scalar][-st]'; default: chosen from the file's tensor types), signal
 });
-engine.info  // {features, build, variant, threads, prefillThreads, poolSize, ctx, batch, chunk, prefillChunk,
-             //  config, memoryBytes, weightBytes, kvBytes, scratchBytes, wasmBytes, tuning,
+engine.info  // {backend: 'wasm' | 'webgpu', features, build, variant, threads, prefillThreads, poolSize, ctx, batch, chunk, prefillChunk,
+             //  config, memoryBytes, weightBytes, kvBytes, scratchBytes, wasmBytes, tuning, gpuFallback (auto: why not WebGPU),
+             //  gpu (WebGPU: adapter, deviceFeatures, kernels, tuning, chunks, timings), gpuBytes,
              //  timings: {downloadMs, headerMs, compileMs, memoryMs, instantiateMs, workersMs, loadMs,
              //            readMs, repackMs (overlapping sums), tensorsMs, ropeMs, tuneMs, totalMs}}
 const stream = engine.generate(messagesOrPrompt, {
@@ -136,9 +151,11 @@ await engine.dispose();  // terminate workers, drop every reference to the wasm 
   assistant turn (as in llama.cpp); raw continuations reuse everything.
 - **Context overflow**: a prompt that does not fit yields `done` with `stopReason: 'ctx'` and no
   tokens; generation stops with `'ctx'` when the cache is full.
-- Calls are serialized; the main thread only posts messages and reads logits from shared memory.
+- Calls are serialized; the main thread only posts messages and reads logits from shared memory
+  (WebGPU: records one command buffer per forward and reads back the logits, or only the argmax).
 - `engine.raw` exposes `forward`, `forwardBatch`, `prefill`, `logits`, `setThreads`, `setChunk` and
-  `profile()` (with `build: 'llm-prof'`) for tests and benchmarks.
+  `profile()` (with `build: 'llm-prof'`) for tests and benchmarks; on WebGPU also
+  `gpuProfile(fn)` (per-kernel GPU ms via timestamp queries) and `gpuCounters()`.
 - Model-agnostic: all dimensions come from GGUF metadata (tied or separate `output.weight`); the
   memory plan is computed before allocating, `ctx` auto-shrinks if the allocation fails, and a
   clear `RangeError` (`code: 'memory'`) is thrown if nothing fits.
@@ -530,6 +547,206 @@ bit-identical to before step 2.
 - Q4_K's 6-bit scales are widened to bytes in memory (+2.8 % weight bytes vs the file).
 - `scripts/serve.mjs` now serves `.wasm.br`: an already running dev server needs a restart to use it.
 
+## WebGPU backend
+
+Step 3 of the roadmap: the **whole forward pass on the GPU** in WGSL compute shaders
+(`src/js/webgpu.js` + `src/js/webgpu-kernels.js`, ~58 KB raw / **17.7 KB brotli**, fetched with a
+dynamic `import()` only when the GPU is used). Tokenizer, sampler, chat template, multi-turn prefix
+reuse and `logitsProcessor` (constrained tool calls) are the same JS as on the wasm path; no wasm
+module and no wasm memory are allocated on the GPU path.
+
+```js
+createEngine({ model, backend: 'auto' })      // default: WebGPU if a hardware adapter passes the self-test, else wasm
+createEngine({ model, backend: 'webgpu' })    // force (throws instead of falling back; also accepts a software adapter)
+createEngine({ model, backend: 'wasm' })      // force the CPU engine
+createEngine({ model, gpu: { tune: false, matmul: { bm: 64, bn: 64, bk: 32 } } })   // pin kernel configs (see below)
+```
+`engine.info.backend` is `'webgpu'` or `'wasm'` (`info.gpuFallback` says why Auto did not use the
+GPU), `info.gpu` has the adapter (vendor / architecture / features / limits), the device features in
+use, the kernel variants, the autotune result and the GPU memory. The chat UI has **Settings → Engine
+→ Compute: Auto / CPU (WebAssembly) / GPU (WebGPU)**, the header chip reads "Qwen3-0.6B · GPU", and the
+System panel lists the adapter, its features and the kernels. The comparison page takes
+`web/compare-llmwasm.html?backend=webgpu`.
+
+**Design.** One command buffer per forward (~250 dispatches per decoded token for Qwen3-0.6B), all
+bind groups created at load (only dispatch sizes vary: tokens, attention splits); a small uniform
+holds the position / token count. Per layer: RMSNorm → q/k/v matvec (one dispatch per quant
+segment: Q4_K_M's Q6_K `attn_v` layers are two) → QK-norm + RoPE + K/V store → attention → output
+matvec with the residual add fused → RMSNorm → fused gate·up SwiGLU matvec → down matvec + residual.
+Only the logits are read back (600 KB) — or, for greedy decoding without a processor / repetition
+penalty, only the **argmax computed on the GPU** (two-stage reduction, 4 bytes), whose kernel also
+writes the next step's input token: the engine then **submits step n + 1 before reading step n**
+(speculative greedy pipelining; a mismatch — a stop, sampling — just discards it, the next real step
+overwrites its K/V entry), so the GPU never waits for JavaScript. Sampled decoding reads back the
+logits every step (iGPU: 81 vs 109 tok/s greedy for 0.6B Q8_0).
+
+**Weights on the GPU** (per matrix chunk = one `GPUBuffer`; layouts in the header of `webgpu-kernels.js`):
+Q4_K super-blocks are uploaded unchanged (144 B, 16-byte aligned); Q8_0 (34 B blocks), Q4_0 (18 B),
+Q4_1 (20 B) and Q6_K (210 B) are not word-aligned, so they are split into a code region and an f16
+scale region by GPU repack kernels at load (one thread per output word) — 4.5 / 4.5 / 5 / 6.56 /
+8.5 bits per weight as in the file. The file is streamed in 32 MB slabs read straight into mappable
+upload buffers (4 in flight; no copy of the model in JS memory). A matrix whose bytes exceed
+`maxStorageBufferBindingSize` / `maxBufferSize` (e.g. a 128 MiB binding limit vs the 165 MB / 330 MB
+embedding of 0.6B / 1.7B Q8_0) is split by rows into several buffers (tested at a 16 MiB limit:
+bit-identical logits). The KV cache is f16 (packed pairs, core WGSL `pack2x16float`), one buffer per
+layer for K and V.
+
+**Kernels** (core WGSL only; optional features add *candidates*, see the matrix below):
+
+| kernel | what |
+|---|---|
+| decode matvec | `dot16(row, 16-column group, x)` per weight kind (in-shader dequantization, scales factored out, f32 math), *T* threads per row, workgroup-memory tree reduction; modes set / += residual / SwiGLU (gate and up rows in one pass) |
+| prefill matmul, f32 / f16 | tiles of BM rows × BN tokens × BK columns: `deq16` dequantizes 16 weights per call into workgroup memory (f32, or f16 with `shader-f16`), 4×4–8×8 outputs per thread, f32 accumulation |
+| prefill matmul, int8 | activations quantized per 32 values to int8 (`quantx`, like the wasm kernels), weight codes as int8 (Q8_0 values, Q4 nibbles, Q6_K 6-bit codes) multiplied with `dot4I8Packed`, exact i32 sums per 16 columns, f32 block scales and offset / min terms |
+| attention, decode | one workgroup per (q-head group sharing a kv head, key chunk ≤ 256): scores in workgroup memory, one max + one sum reduction, f16 K/V read once per group; flash-decoding partials + a combine pass when the context has more than one chunk |
+| attention, prefill | one workgroup per (q head, 16 queries): each K/V tile is read once for 16 queries, causal online softmax |
+| other | embedding rows (`deq16`), RMSNorm, QK-norm + NeoX RoPE (table) + K/V store, SwiGLU, two-stage argmax, repack |
+
+**Autotune at load** (`gpu.tune: 'cache'` default | `'always'` | `false`): the decode matvec shape
+(workgroup size × threads per row) and the prefill tile (f32 64×64×32 / 64×128×32, f16 tiles, int8
+tiles) are timed on a real gate + down matrix of the loaded model (GPU timestamps when
+`timestamp-query` exists, else wall clock; candidates round-robin 3×, per-candidate best, the default
+is kept unless a candidate is > 3 % faster — GPU clocks ramp and share power with the CPU on
+integrated GPUs) and every candidate's output is compared with the self-tested default kernel
+(1e-4; f16 / int8 3e-2 of max |y|). The winner is cached in `localStorage` per adapter, features,
+weight kinds and model shape: first load +0.9–1.3 s here, later loads ~3 ms. Picks on the Radeon
+860M: 0.6B Q8_0 matvec 256 threads × 64 per row + int8 64×128 tiles; 1.7B Q4_K_M 64 × 64 + int8
+64×128 (f16 tiles beat f32 by ~10–60 %, int8 beat f16 by ~2×). Prefill batches of ≤ 32 tokens use a
+32-token tile of the same kernel (pp32 616 → 952 tok/s).
+
+**Feature detection / fallback matrix** (nothing beyond core WebGPU is required):
+
+| capability | used for | without it |
+|---|---|---|
+| WebGPU hardware adapter | the whole backend | Auto → wasm; software adapters (`isFallbackAdapter`) are skipped by Auto |
+| kernel self-test | Auto: random blocks of every weight kind in the file through repack + matvec + matmul vs llama.cpp's dequantization in JS (~15 ms) | Auto → wasm (`gpuFallback: 'WebGPU self-test failed …'`) |
+| `shader-f16` | f16 prefill tiles (autotune candidate) | f32 tiles |
+| WGSL `packed_4x8_integer_dot_product` | int8 `dot4I8Packed` prefill tiles (autotune candidate; on GPUs that emulate it, it loses the timing and is not used) | f16 / f32 tiles |
+| `timestamp-query` | autotune timing, `engine.raw.gpuProfile()` | wall-clock timing, no profile |
+| `subgroups` | — not used (shared-memory reductions are portable; Safari / Firefox / older Chrome lack subgroups) | — |
+| `maxStorageBufferBindingSize`, `maxBufferSize` | weight chunk size (rows split per buffer) | more, smaller buffers |
+| `maxComputeWorkgroupStorageSize` < 18 KiB | — | 64×32 matmul tiles |
+| out of GPU memory / any load error | — | Auto → wasm; `backend: 'webgpu'` throws (`code: 'memory'` on OOM) |
+
+Not used, on purpose: subgroups, cooperative matrices (not in WebGPU), `immediate` data, Chrome-only
+flags. The WGSL avoids pointer parameters and uses `unpack2x16float` / shifts instead of f16 /
+`unpack4xI8` types, so it should compile on Safari 26 (Metal), Chrome on macOS / Windows (Metal /
+D3D12 / Vulkan) and Firefox — only Chrome and Edge on an AMD iGPU were available here.
+
+**Correctness.** The GPU decode path keeps activations in f32 (the wasm kernels quantize them to
+int8 per 32): against the pure-JS f32 reference forward (`test/webgpu.test.js`, positions 0–9 of the
+fixtures) the top-5 logits are within **0.006 / 0.009 / 0.005 / 0.005** for Q8_0 / Q4_K_M / Q4_0 /
+Q6_K (wasm path: ~0.2, and 2.7 at position 0) — not bit-identical to either the reference (f16 KV
+cache, summation order) or the wasm path. The prefill path with the int8 tiles chosen here is at the
+wasm path's level: **0.05 / 0.12 / 0.11 / 0.22** (f16 tiles: 0.02 / 0.03 / 0.01 / 0.01); argmax may
+flip only at reference near-ties (gap < 0.25, as in the wasm tests). Greedy text (128-token compare
+prompt, first 64 tokens): identical to llama.cpp Vulkan for 0.6B Q8_0, 0.6B Q4_K_M and 1.7B Q4_K_M
+(and to every engine for 0.6B Q8_0); 1.7B Q8_0 differs from all CPU engines at token 1, a four-way
+tie (" first" 19.719 vs " evolution" 19.718 after the int8-prefilled KV cache; f32 prefill picks
+" evolution" by 0.03; the wasm path by 0.35). Also tested: batched prefill vs token-by-token, an
+~1000-token context (split-K attention) against the wasm engine (24/24 greedy tokens), on-device
+argmax == read-back logits + sampler, `logitsProcessor`, Auto, the autotune cache, the 1.7B models.
+
+### Results (WebGPU, AMD Radeon 860M iGPU)
+
+`npm run bench:compare -- --models … --engines llmwasm,llmwasm-webgpu,wllama,llamacpp,llamacpp-vulkan
+--threads auto --runs 3` (`results/compare-2026-12-07-webgpu.md|json`): Ryzen AI 7 PRO 350 (RDNA3
+Radeon 860M, 8 CUs, shared DDR5-5600 ~89.6 GB/s), Chrome 158 (WebGPU, D3D12) / Chromium 159 (CPU
+engines), llama.cpp b13041 (CPU and Vulkan builds, `-ngl 99`), 128-token prompt, 128 greedy tokens,
+median of 3 interleaved runs. wllama is CPU-only (wasm). Load = a fresh browser each run from a local
+File, so the WebGPU column includes its first-load autotune (cached loads: next table).
+
+| model | engine | decode tok/s | prefill tok/s | TTFT ms | load ms |
+|---|---|---:|---:|---:|---:|
+| 0.6B Q8_0 | **llm.wasm WebGPU** | **108.1** | **1594** | **81** | 2558 |
+| | llm.wasm (CPU, wasm) | 66.0 | 620 | 207 | 1519 |
+| | llama.cpp Vulkan (native) | 101.7 | 2737 | 57 | 474 |
+| | llama.cpp CPU (native) | 62.8 | 605 | 210 | 269 |
+| | wllama (CPU) | 47.3 | 266 | 504 | 1927 |
+| 0.6B Q4_K_M | **llm.wasm WebGPU** | **132.6** | **1842** | **70** | 2572 |
+| | llm.wasm (CPU, wasm) | 93.3 | 712 | 180 | 1624 |
+| | llama.cpp Vulkan | 142.7 | 2582 | 60 | 420 |
+| | llama.cpp CPU | 93.9 | 1292 | 114 | 368 |
+| | wllama | 63.9 | 207 | 637 | 1667 |
+| 1.7B Q8_0 | **llm.wasm WebGPU** | **39.3** | **611** | **210** | 5141 |
+| | llm.wasm (CPU, wasm) | 24.2 | 218 | 588 | 2874 |
+| | llama.cpp Vulkan | 38.3 | 872 | 158 | 794 |
+| | llama.cpp CPU | 23.6 | 186 | 673 | 402 |
+| | wllama | 20.1 | 88 | 1506 | 3243 |
+| 1.7B Q4_K_M | **llm.wasm WebGPU** | **53.4** | **628** | **204** | 4525 |
+| | llm.wasm (CPU, wasm) | 37.2 | 254 | 505 | 2548 |
+| | llama.cpp Vulkan | 59.9 | 831 | 189 | 663 |
+| | llama.cpp CPU | 37.5 | 412 | 312 | 755 |
+| | wllama | 29.6 | 68 | 1908 | 2546 |
+
+WebGPU vs our wasm CPU engine: **decode 1.42–1.64×, prefill 2.5–2.8×, TTFT 2.5–2.9× shorter**; vs
+native llama.cpp Vulkan on the same iGPU: decode **1.06× / 0.93× / 1.03× / 0.89×** (Q8_0 at or above
+it, Q4_K_M ~10 % behind), prefill 0.58–0.76× (llama.cpp uses `KHR_cooperative_matrix` (WMMA) on this
+GPU, which WebGPU does not expose). Decode streams the weights at ~70 GB/s effective (0.6B Q8_0:
+633 MB × 108/s; theoretical 89.6 GB/s). The renderer's peak RSS drops to ~550–630 MiB (vs 1.1–3.4 GB
+for wasm) because weights and KV cache are GPU allocations — on an iGPU they still occupy system RAM,
+in the GPU process / driver.
+
+Regimes (one run each, a page calling `engine.raw.prefill` / greedy `generate`; Chrome, auto threads for wasm):
+
+| | prefill pp32 / pp128 / pp512 / pp2048 tok/s | decode at depth 0 / 2048 / 4096 tok/s |
+|---|---|---|
+| 0.6B Q8_0 WebGPU | 932 / 1827 / 1646 / 1022 | 113.6 / 73.4 / 56.0 |
+| 0.6B Q8_0 wasm | 575 / 611 / 554 / 401 | 70.3 / 46.4 / 34.5 |
+| 1.7B Q4_K_M WebGPU | 493 / 698 / 654 / 547 | 57.2 / 45.9 / 37.9 |
+| 1.7B Q4_K_M wasm | 244 / 240 / 246 / 208 | 39.6 / 30.4 / 25.0 |
+
+Load from a local File in a warm page (first load incl. autotune / later loads with the cached
+tuning) and time to first token of a short chat message:
+
+| model | WebGPU load first / cached | wasm load first / cached | chat TTFT WebGPU / wasm |
+|---|---:|---:|---:|
+| 0.6B Q8_0 | 1.90 s / 0.70 s | 1.46 s / 0.47 s | ~60 / ~56 ms |
+| 0.6B Q4_K_M | 1.90 s / 0.58 s | 1.39 s / 0.54 s | ~55 / ~55 ms |
+| 1.7B Q8_0 | 2.97 s / 1.52 s | 2.84 s / 0.95 s | ~120 / ~130 ms |
+| 1.7B Q4_K_M | 2.81 s / 1.01 s | 2.61 s / 1.00 s | ~110 / ~105 ms |
+
+Optimization log (0.6B Q8_0 on this iGPU, decode / pp128 tok/s): first working version 70 / 690 →
+64 threads per row in the matvec (bandwidth 41–57 → 69–83 GB/s per matrix) 86 → on-device argmax +
+speculative greedy 109 → 64×64×32 matmul tiles 905 → GQA decode attention + query-tiled prefill
+attention (pp2048 363 → 747, decode at depth 2048 56 → 76) → autotune incl. f16 tiles 1150 → int8
+`dot4I8Packed` tiles ~1950. Load: coalesced repack + mapped upload buffers 1.25 → 0.7 s. Tried and
+dropped: RMSNorm fused into the matvec (each workgroup re-reducing x cost +0.9 ms per token).
+
+**What to expect on the RTX 4090 laptop and the M4 Mac** (estimates — not measured here; run the kit):
+- *RTX 4090 Laptop* (~576 GB/s GDDR6): the weights stream 6–7× faster than on this iGPU, so decode
+  becomes bound by the ~250 dispatches per token and the per-step overhead rather than bandwidth —
+  expect a few hundred tok/s for 0.6B and ~100–200 for 1.7B with greedy pipelining, less with
+  sampling (600 KB logits over PCIe + `mapAsync` latency per token); prefill should reach many
+  thousands of tok/s with the int8 tiles (`dp4a`). llama.cpp CUDA will stay ahead (graph replay,
+  tensor cores). **Make sure Chrome uses the NVIDIA GPU** (Windows Settings → Display → Graphics →
+  Chrome / Edge → High performance; check the System panel's adapter): Chrome on Windows ignores
+  `powerPreference`.
+- *M4* (unified memory, 120 GB/s base / 273 Pro / 546 Max): decode ~1.3× (base) to 5× (Max) this
+  iGPU's numbers, typically well above the CPU wasm path; Apple GPUs have no native int8 dot product,
+  so the autotune should pick f16 tiles there. Safari 26 and Chrome both run it (Safari's timestamp
+  queries may be unavailable → wall-clock autotune).
+- What to run there: `npm run pack:bench` here → on each machine `start-bench`, open
+  `/web/bench-kit.html` in Chrome (+ Safari on the Mac, Edge on Windows) with engines
+  `llmwasm,llmwasm-webgpu,wllama` (default) for `/models/Qwen3-0.6B-Q8_0.gguf` and
+  `/models/Qwen3-1.7B-Q4_K_M.gguf`, then `node scripts/native-bench.mjs --backend cuda` (4090) or
+  `--backend metal` (M4) `--label <machine>`; send back `results/kit-*.json` (`npm run report:kit`
+  merges them, with WebGPU columns).
+
+**Known issues / limitations**
+- Prefill is 0.6–0.76× llama.cpp Vulkan on this iGPU (no cooperative matrices in WebGPU); the
+  int8 tiles trade prefill accuracy for 2× speed (pin `gpu: { matmul: { bm: 64, bn: 128, bk: 32, f16: true } }`
+  or `{ bm: 64, bn: 64, bk: 32 }` for f16 / f32 tiles).
+- Sampled (temperature > 0) decoding reads back all logits per token; GPU-side top-k / top-p sampling
+  is not implemented.
+- The first load per device and model shape spends ~1 s on the autotune (`gpu.tune: false` skips it).
+- Chrome quantizes timestamp queries (~0.1 ms): `gpuProfile()` per-kernel numbers are approximate
+  for short kernels (chrome://flags `enable-webgpu-developer-features` removes the quantization).
+- A lost device (driver reset, GPU switch) makes the engine throw; reload the model. No CPU fallback
+  mid-session.
+- Measured only on an AMD RDNA3 iGPU with Chrome / Edge on Windows (D3D12); NVIDIA, Apple, Intel,
+  Safari and Firefox are untested — the kit records adapter, features and limits for that.
+
 ## Build / test / bench
 
 Portable Node lives in `tools/node` (prefix PowerShell commands with
@@ -537,11 +754,14 @@ Portable Node lives in `tools/node` (prefix PowerShell commands with
 
 ```
 npm run build        # src/wat/*.wat -> dist/*.wasm + .wasm.br (wabt CLI, 31 modules: quant set x SIMD tier x threads)
-npm test             # build + node:test (kernels, threads, races, forward pass, engine, browser smoke)
+npm test             # build + node:test (kernels, threads, races, forward pass, engine, browser smoke; WebGPU in the
+                     #   installed Chrome - test/webgpu.test.js skips without Chrome or a hardware adapter; LLM_WASM_GPU_CHANNEL=msedge)
 npm run bench        # M1 matvec bench, headless Chromium via Playwright -> results/bench-chromium.json
 npm run bench:node   # same bench in Node (worker_threads) -> results/bench-node.json
 npm run bench:e2e    # end-to-end generation bench (Chromium + Node) -> results/bench-e2e.json
 npm run bench:compare    # M3: llm.wasm vs wllama vs native llama.cpp (vs llm.asm) -> results/compare-<date>.json|md
+                         #   --engines llmwasm,llmwasm-webgpu,wllama,llamacpp,llamacpp-vulkan (WebGPU: installed Chrome;
+                         #   Vulkan: tools/llama.cpp-b13041-vulkan, e.g. node scripts/native-bench.mjs --backend vulkan --quick)
 npm run bench:lifecycle  # M3: storage / load / OPFS / TTFT / memory / unload per model file -> results/lifecycle-<date>.json|md
 npm run bench:regimes    # M3: in-cache kernels, prefill sweep, decode at depth, batched decode -> results/regimes-<date>.json|md
 npm run report:charts    # docs/img/*.svg from the newest results JSON (docs/benchmark-report-v1.md)
@@ -876,6 +1096,12 @@ budgets (`scripts/size-budget.json`, with the justification) are per largest per
 (38,912 B), `llm.wasm` with every type (57,856 B), runtime JS (18,432 B brotli) and their total
 (26,368 B brotli).
 
+**Step 3 (WebGPU)**: the runtime JS (b) grew by 0.1 KB (backend choice, the shared generation loop:
+17.1 KB brotli); the WebGPU backend is a separate, lazily imported module — (d) in `npm run size`:
+`src/js/webgpu.js` + `webgpu-kernels.js` + the self-test's reference dequantization, **58.0 KB raw /
+19.6 KB gzip / 17.7 KB brotli** (budget 19,968 B brotli). A GPU page loads (b) + (d) ≈ 35 KB brotli and
+no wasm; the WGSL (~5–15 KB per pipeline) is generated at load for the weight kinds of the file.
+
 
 ## Model lifecycle
 
@@ -1043,9 +1269,13 @@ web/smoke.html       minimal browser check (fetchModel + OPFS + greedy answer); 
 scripts/bench.mjs, bench-node.mjs, bench-e2e.mjs   Playwright / Node drivers;  scripts/pack.mjs  portable zip
 scripts/compare.mjs, lifecycle.mjs   M3 engine comparison / model lifecycle drivers (bench/STATUS.md: run status)
 scripts/regimes.mjs, report-charts.mjs   M3 regime benchmarks; SVG charts for docs/benchmark-report-v1.md / -v2.md (before/after: --before-*, --prefix v2-)
-scripts/lib/engines/*.mjs   engine adapters: browser.mjs (llm.wasm, wllama), llamacpp.mjs (native), llmasm.mjs (llm.asm + llama.cpp in WSL2)
+scripts/lib/engines/*.mjs   engine adapters: browser.mjs (llm.wasm, llm.wasm WebGPU, wllama), llamacpp.mjs (native CPU / Vulkan), llmasm.mjs (llm.asm + llama.cpp in WSL2)
 scripts/gguf-to-asmbin.py   GGUF Q8_0 -> llm.asm .asmbin v2, bit-exact weights (runs in WSL2, imports llm.asm's exporter)
 web/bench-kit.html, bench-kit.js, scripts/native-bench.mjs, kit-report.mjs, lib/machine.mjs   portable benchmark kit (npm run pack:bench)
+src/js/webgpu.js          WebGPU backend: device + limits, weight chunks, streaming upload + GPU repack, programs, forward,
+                          speculative greedy, self-test, autotune, profile   [step 3, dynamic import]
+src/js/webgpu-kernels.js  WGSL generators: deq16/dot16 + int8 codes per weight kind, matvec, f32/f16/int8 matmul, attention, ...
+test/webgpu.test.js, test/fixtures/webgpu.html   WebGPU in the installed Chrome (skips without a hardware adapter)
 scripts/lib/procmon.mjs, common.mjs   process-tree memory sampler (Windows PowerShell / Linux /proc), shared helpers
 web/compare-llmwasm.html, compare-wllama.html, compare-common.js   identical page API for the browser engines
 bench/prompts/       fixed prompts (prompt-128.txt: exactly 128 Qwen3 tokens; prompt-short.txt: TTFT after load; *.ids: token ids; long.ids: 16.9K ids for the regimes)

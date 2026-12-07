@@ -34,8 +34,15 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
    llama-perplexity, tool eval). Decode vs Q8_0: 0.6B Q4_K_M 1.35×, 1.7B Q4_K_M 1.54× (bytes: 1.6×);
    0.93× native llama.cpp decode, 0.53× prefill. Results: `results/quant-2026-12-07.md`,
    `results/compare-2026-12-07-q4km.md`; README "4-bit weights".
-3. **Next: WebGPU backend** (high priority for the RTX 4090 laptop and the M4 Mac).
-4. M5 Qwen3.5: 0.8B text → vision → 2B → 4B Q4.
+3. ~~WebGPU backend~~ — done (b7927d3 … see `git log`): whole forward pass in WGSL (`src/js/webgpu.js`,
+   `src/js/webgpu-kernels.js`, dynamic import), all quant files, f16 KV cache, speculative on-device
+   greedy, load-time autotune (matvec shape; f32 / f16 / int8 `dot4I8Packed` prefill tiles), backend
+   `auto | wasm | webgpu` + UI setting, tests in the installed Chrome, compare engines `llmwasm-webgpu`
+   + `llamacpp-vulkan`, bench kit engine. Results (RDNA3 iGPU): `results/compare-2026-12-07-webgpu.md`,
+   README "WebGPU backend". Open: run the kit on the RTX 4090 laptop and the M4 Mac (Chrome + Safari;
+   Windows: force the NVIDIA GPU for Chrome) → per-vendor numbers / tuning.
+4. **Next: M5 Qwen3.5**: 0.8B text → vision → 2B → 4B Q4 (design new kernels so both backends carry
+   them: a WAT kernel + a WGSL `deq16`/`dot16`/int8-code function per new weight kind).
 5. wasm multi-memory only for models > 4 GB.
 6. M6 large MoE models: primarily unsloth/Qwen4-35B-A3B-GGUF (arch qwen4exp: MoE ~3.8B active, Gated
    DeltaNet + Qwen Sparse Attention, n-gram embeddings, MTP) plus a few strong unsloth picks. Needs MoE
