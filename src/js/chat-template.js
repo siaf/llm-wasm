@@ -88,7 +88,7 @@ function formatChat35(messages, { addGenerationPrompt, enableThinking }) {
         out += (k ? '\n' : content.trim() ? '\n\n' : '') + '<tool_call>\n<function=' + f.name + '>\n';
         const args = typeof f.arguments === 'string' ? JSON.parse(f.arguments) : f.arguments ?? {};
         for (const [name, v] of Object.entries(args)) {
-          out += '<parameter=' + name + '>\n' + (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)) + '\n</parameter>\n';
+          out += '<parameter=' + name + '>\n' + (v !== null && typeof v === 'object' ? toJson(v) : String(v)) + '\n</parameter>\n';
         }
         out += '</function>\n</tool_call>';
       });
@@ -101,6 +101,17 @@ function formatChat35(messages, { addGenerationPrompt, enableThinking }) {
   });
   if (addGenerationPrompt) out += '<|im_start|>assistant\n' + (enableThinking ? '<think>\n' : '<think>\n\n</think>\n\n');
   return out;
+}
+
+/** JSON as the templates' `tojson` filter renders it: `{"a": 1, "b": [1, 2]}` (key order kept, no ASCII escaping). */
+export function toJson(v) {
+  if (v === null || v === undefined) return 'null';
+  if (Array.isArray(v)) return '[' + v.map(toJson).join(', ') + ']';
+  if (typeof v === 'object') {
+    return '{' + Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => JSON.stringify(k) + ': ' + toJson(x)).join(', ') + '}';
+  }
+  if (typeof v === 'number' && !Number.isFinite(v)) return 'null';
+  return JSON.stringify(v);
 }
 
 /** Chat template variant of a model: 'qwen35' for Qwen3.5 GGUFs, else 'qwen3'. */

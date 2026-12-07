@@ -1,17 +1,13 @@
-// Qwen3 chat template with tool calling: an exact port of tokenizer.chat_template from the
-// Qwen3 GGUFs (tools block in the system prompt, assistant tool_calls, role "tool" results).
-// Separate from chat-template.js so the core engine does not load it; import it lazily.
+// Chat templates with tool calling, separate from chat-template.js so the core engine does not load
+// them (import lazily):
+// - Qwen3: an exact port of tokenizer.chat_template from the Qwen3 GGUFs (tools block in the system
+//   prompt, `<tool_call>` JSON calls, role "tool" results).
+// - Qwen3.5 (`template: 'qwen35'`): the Qwen3.5 GGUF template's tools header and XML-style calls
+//   (`<tool_call>\n<function=NAME>\n<parameter=ARG>\nVALUE\n</parameter>\n</function>\n</tool_call>`);
+//   the conversation itself is rendered by chat-template.js's Qwen3.5 port.
+import { toJson, formatChat as formatPlain } from './chat-template.js';
 
-/** JSON as the template's `tojson` filter renders it: `{"a": 1, "b": [1, 2]}` (key order kept, no ASCII escaping). */
-export function toJson(v) {
-  if (v === null || v === undefined) return 'null';
-  if (Array.isArray(v)) return '[' + v.map(toJson).join(', ') + ']';
-  if (typeof v === 'object') {
-    return '{' + Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => JSON.stringify(k) + ': ' + toJson(x)).join(', ') + '}';
-  }
-  if (typeof v === 'number' && !Number.isFinite(v)) return 'null';
-  return JSON.stringify(v);
-}
+export { toJson };
 
 /**
  * Tool definition as rendered inside <tools>: {type: 'function', function: {name, description, parameters}}.
@@ -54,9 +50,11 @@ export function renderToolCall(call) {
 /**
  * @param {{role: 'system'|'user'|'assistant'|'tool', content: string, reasoning_content?: string,
  *   tool_calls?: ({name, arguments}|{type: 'function', function: {name, arguments}})[]}[]} messages
- * @param {{tools?: object[], addGenerationPrompt?: boolean, enableThinking?: boolean}} [opts]
+ * @param {{tools?: object[], addGenerationPrompt?: boolean, enableThinking?: boolean, template?: 'qwen3'|'qwen35'}} [opts]
+ *   template 'qwen35': the Qwen3.5 template (XML tool calls; thinking off unless enableThinking === true)
  */
-export function formatChat(messages, { tools, addGenerationPrompt = true, enableThinking = true } = {}) {
+export function formatChat(messages, { tools, addGenerationPrompt = true, enableThinking = true, template = 'qwen3' } = {}) {
+  if (template === 'qwen35') return formatChat35(messages, { tools, addGenerationPrompt, enableThinking });
   let out = '';
   const sys = messages.length && messages[0].role === 'system' ? messages[0].content : null;
   if (tools?.length) out += '<|im_start|>system\n' + toolsSystemText(tools, sys) + '<|im_end|>\n';
@@ -101,4 +99,51 @@ export function formatChat(messages, { tools, addGenerationPrompt = true, enable
     if (!enableThinking) out += '<think>\n\n</think>\n\n';
   }
   return out;
+}
+
+// ---- Qwen3.5 ----
+
+const sysText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((it) => {
+  if (!('text' in it)) throw new Error('System message cannot contain images.');
+  return it.text;
+}).join('') : '');
+
+/** The Qwen3.5 tools system block (without `<|im_start|>system\n` / `<|im_end|>\n`); `system`: the system message's content. */
+export function toolsSystemText35(tools, system) {
+  let out = '# Tools\n\nYou have access to the following functions:\n\n<tools>';
+  for (const t of tools) out += '\n' + toJson(toolSchema(t));
+  out += '\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n' +
+    '<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n' +
+    '</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n' +
+    '- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n' +
+    '- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>';
+  const s = system != null ? sysText(system).trim() : '';
+  if (s) out += '\n\n' + s;
+  return out;
+}
+
+/** A parameter value as the Qwen3.5 template writes it: strings raw, objects / arrays as JSON, other scalars stringified. */
+export const paramText35 = (v) => (v !== null && typeof v === 'object' ? toJson(v) : String(v));
+
+/** `<tool_call>…</tool_call>` exactly as the Qwen3.5 template renders an assistant tool call. */
+export function renderToolCall35(call) {
+  const fn = call.function ?? call;
+  const args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments || '{}') : fn.arguments ?? {};
+  let out = '<tool_call>\n<function=' + fn.name + '>\n';
+  for (const [k, v] of Object.entries(args)) out += '<parameter=' + k + '>\n' + paramText35(v) + '\n</parameter>\n';
+  return out + '</function>\n</tool_call>';
+}
+
+// The template's tools header replaces the system turn; the rest (user / assistant with tool_calls /
+// grouped tool responses / generation prompt) is the core Qwen3.5 port. Differences from the Jinja
+// template: string `arguments` are parsed as JSON (the template would render no parameters), a null
+// value renders as `null` (the HF renderer raises), and a tool message right after the system message
+// does not open a user turn (not a valid conversation anyway).
+function formatChat35(messages, { tools, addGenerationPrompt, enableThinking }) {
+  if (!tools?.length) return formatPlain(messages, { addGenerationPrompt, enableThinking, template: 'qwen35' });
+  if (!messages.length) throw new Error('No messages provided.');
+  const hasSys = messages[0].role === 'system';
+  if (messages.some((m, i) => m.role === 'system' && i > 0)) throw new Error('System message must be at the beginning.');
+  return '<|im_start|>system\n' + toolsSystemText35(tools, hasSys ? messages[0].content : null) + '<|im_end|>\n' +
+    formatPlain(hasSys ? messages.slice(1) : messages, { addGenerationPrompt, enableThinking, template: 'qwen35' });
 }
