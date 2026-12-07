@@ -222,17 +222,32 @@ export async function fetchLocalModels({ fetch = globalThis.fetch, signal } = {}
 }
 
 /** Hugging Face model search (GGUF repos, most downloaded first). */
-export async function searchHF(query, { fetch = globalThis.fetch, signal, limit = 30 } = {}) {
-  // expand[]=gguf adds the architecture and parameter count of each repo's GGUF files
-  const expand = ['gguf', 'downloads', 'likes', 'tags'].map((e) => `&expand[]=${e}`).join('');
-  const url = `${HF}/api/models?search=${encodeURIComponent(query)}&filter=gguf&sort=downloads&direction=-1&limit=${limit}${expand}`;
+/** Architectures this engine runs (GGUF general.architecture). */
+export const SUPPORTED_ARCHS = new Set(['qwen3']);
+
+const toRepo = (m) => ({
+  id: m.id, downloads: m.downloads ?? 0, likes: m.likes ?? 0, tags: m.tags || [], pipeline: m.pipeline_tag || null,
+  arch: m.gguf?.architecture ?? null, params: m.gguf?.total ?? null,
+});
+
+/**
+ * One page of a Hugging Face GGUF model search, most downloaded first: { repos, next }.
+ * next = the URL of the following page (from the Link: <…>; rel="next" header) or null.
+ * expand[]=gguf adds each repo's GGUF architecture and parameter count.
+ */
+export async function searchHFPage({ query, next, limit = 100, fetch = globalThis.fetch, signal } = {}) {
+  const expand = ['gguf', 'downloads', 'likes', 'tags', 'pipeline_tag'].map((e) => `&expand[]=${e}`).join('');
+  const url = next || `${HF}/api/models?search=${encodeURIComponent(query)}&filter=gguf&sort=downloads&direction=-1&limit=${limit}${expand}`;
   const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const list = await res.json();
-  return rankRepos(list.filter((m) => isRepoId(m.id)).map((m) => ({
-    id: m.id, downloads: m.downloads ?? 0, likes: m.likes ?? 0, tags: m.tags || [],
-    arch: m.gguf?.architecture ?? null, params: m.gguf?.total ?? null,
-  })));
+  const link = /<([^>]+)>;\s*rel="?next"?/.exec(res.headers.get('link') || '');
+  return { repos: list.filter((m) => isRepoId(m.id)).map(toRepo), next: link && link[1].startsWith(HF + '/') ? link[1] : null };
+}
+
+/** First page only, trusted publishers first. */
+export async function searchHF(query, opts = {}) {
+  return rankRepos((await searchHFPage({ query, limit: 30, ...opts })).repos);
 }
 
 /** Publishers whose GGUFs are official or widely trusted; shown first. */
@@ -251,10 +266,19 @@ export const fitsBudget = (cfg) => estimateMemory(cfg).bytes <= MEMORY_BUDGET;
  * probably over the memory budget at Q8_0).
  */
 export function repoVerdict(r) {
-  if (r.arch && r.arch !== 'qwen3') return { ok: false, reason: `${r.arch} architecture isn't supported (this engine runs qwen3).` };
+  if (r.arch && !SUPPORTED_ARCHS.has(r.arch)) return { ok: false, kind: 'arch', reason: `${r.arch} architecture isn't supported (this engine runs qwen3).` };
+  if (isNotChat(r)) return { ok: false, kind: 'notchat', reason: 'Embedding / reranker model — not a chat model.' };
   const q8 = r.params ? r.params * 34 / 32 : 0; // Q8_0: 34 bytes per 32 weights
-  if (q8 > HARD_LIMIT) return { ok: false, reason: `Too large: ${fmtParams(r.params)} parameters need ~${fmtSize(q8)} at Q8_0 (browser limit 4 GiB).` };
+  if (q8 > HARD_LIMIT) {
+    return { ok: false, kind: 'toolarge', near: !!r.arch, reason: `Too large: ${fmtParams(r.params)} parameters need ~${fmtSize(q8)} at Q8_0 (browser limit 4 GiB); usable once 4-bit kernels land.` };
+  }
   return { ok: null, large: q8 > MEMORY_BUDGET };
+}
+
+/** Qwen3 embedding / reranker repos share the architecture but aren't chat models. */
+export function isNotChat(r) {
+  const text = [r.id, ...(r.tags || [])].join(' ');
+  return /embed|rerank/i.test(text) || ['feature-extraction', 'sentence-similarity', 'text-ranking'].includes(r.pipeline);
 }
 
 /** File-level verdict from name and size: unusable files, or a candidate to confirm via its header. */

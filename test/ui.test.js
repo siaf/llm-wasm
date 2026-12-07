@@ -356,21 +356,30 @@ const HF_TREES = {
   'meta-llama/Llama-Test-GGUF': [{ type: 'file', path: 'Llama-Test-Q8_0.gguf', size: 1321082528 }],
   'mystery/Some-GGUF': [{ type: 'file', path: 'model-Q8_0.gguf', size: 1321082528 }],
 };
-const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Content-Range, Content-Length' };
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Link' };
 
 /** Stub huggingface.co: search, tree and Range reads of resolve URLs (served from local files). */
-async function stubHF(page, { offline = false } = {}) {
-  const hits = { search: 0, ranges: [] };
+async function stubHF(page, { offline = false, pages = [HF_SEARCH], trees = HF_TREES } = {}) {
+  const hits = { search: 0, ranges: [], cursors: [], trees: [] };
   await page.route('https://huggingface.co/**', async (route) => {
     if (offline) return route.abort('internetdisconnected');
     const url = new URL(route.request().url());
     if (url.pathname === '/api/models') {
       hits.search++;
-      hits.searchUrl = url.href;
-      return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(HF_SEARCH) });
+      hits.searchUrl ??= url.href;
+      // cursor paging like the real API: Link: <…&cursor=N>; rel="next"
+      const p = Number(url.searchParams.get('cursor') || 0);
+      hits.cursors.push(p);
+      const headers = { ...cors };
+      if (p + 1 < pages.length) {
+        const next = new URL(url);
+        next.searchParams.set('cursor', String(p + 1));
+        headers.Link = `<${next.href}>; rel="next"`;
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', headers, body: JSON.stringify(pages[p] || []) });
     }
     const tree = /^\/api\/models\/(.+)\/tree\/main$/.exec(url.pathname);
-    if (tree) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(HF_TREES[tree[1]] || []) });
+    if (tree) { hits.trees.push(tree[1]); return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(trees[tree[1]] || []) }); }
     const m = /bytes=(\d+)-(\d+)/.exec(route.request().headers().range || '');
     if (/\/resolve\/main\//.test(url.pathname) && m) {
       hits.ranges.push(url.pathname.split('/').pop());
@@ -513,7 +522,15 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   // official repo first despite fewer downloads; repos without runnable files hidden
   assert.deepEqual(await ids(), ['Qwen/Qwen3-0.6B-GGUF', 'community/Qwen3-1.7B-GGUF', 'mystery/Some-GGUF']);
   const status = await page.textContent('#pk-hf-status');
-  assert.match(status, /3 repositories with files that run here.*Show 4 unsupported.*Show 1 too large/);
+  assert.match(status, /3 compatible repositories, trusted publishers first\..*Show 2 unsupported/);
+  // near misses (qwen3, but only 4-bit files / too large) are grouped separately
+  const near = await page.textContent('#pk-hf-near summary');
+  assert.match(near, /3 Qwen3 repositories in formats not supported yet.*4-bit kernels/);
+  await page.click('#pk-hf-near summary');
+  const nearText = await page.textContent('#pk-hf-near');
+  assert.match(nearText, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q4_K_M files; usable once 4-bit kernels land/);
+  assert.match(nearText, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
+  assert.match(nearText, /mid\/Qwen3-4B-GGUF.*more than the ~2 GB memory budget/);
   // the opened repo lists only its Q8_0 file; unsupported files are counted, not shown
   const qwen = page.locator('#pk-hf-results .repo:has-text("Qwen/Qwen3-0.6B-GGUF")');
   await qwen.locator('.model-row .badge.ok').waitFor();
@@ -530,8 +547,9 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   const all = await page.textContent('#pk-hf-results');
   assert.match(all, /someone\/Qwen3\.8-27B-GGUF.*qwen35 architecture isn't supported/);
   assert.match(all, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
-  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*No Q8_0 Qwen3 files/);
-  assert.match(all, /mystery\/Some-GGUF.*No Q8_0 Qwen3 files/);
+  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q4_K_M files/);
+  assert.match(all, /mystery\/Some-GGUF.*llama architecture/);
+  assert.equal(await page.isVisible('#pk-hf-near'), false, 'one list when the filter is off');
   await page.click('.repo-btn:has-text("random/Qwen3-0.6B-GGUF")');
   const files = await page.textContent('.repo:has-text("random/Qwen3-0.6B-GGUF") .files');
   for (const re of [/Q4_K_M isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector/, /Importance-matrix/, /Split GGUF/]) assert.match(files, re);
@@ -541,7 +559,7 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   // fits-in-memory filter
   await page.check('#pk-f-supported');
   await page.uncheck('#pk-f-fits');
-  assert.match(await page.textContent('#pk-hf-results'), /mid\/Qwen3-4B-GGUF.*memory budget/);
+  assert.match(await page.textContent('#pk-hf-results'), /mid\/Qwen3-4B-GGUF.*1 compatible file · 4\.28 GB/);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -596,6 +614,74 @@ test('context length is per model; a too-large saved ctx is clamped on load with
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('llmwasm.settings.v1')));
   assert.equal(saved.ctxByModel[k17], undefined);
   assert.equal(saved.ctxByModel[k06], '16384', '0.6B keeps its own value');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// ------------------------------------------------------------------ paged HF search
+const filler = (n, p) => Array.from({ length: n }, (_, i) => ({
+  id: `crowd${p}/Qwen3.5-${i}-GGUF`, downloads: 1e6 - p * 1000 - i, likes: 1, tags: ['gguf'],
+  gguf: { architecture: ['qwen35', 'qwen4exp', 'qwen35moe', 'qwen3vl', 'qwen2', 'clip'][i % 6], total: 9e9 },
+}));
+const PAGED = [
+  filler(100, 0),
+  [...filler(98, 1),
+    { id: 'Qwen/Qwen3-Embedding-0.6B-GGUF', downloads: 5000, likes: 3, tags: ['gguf', 'qwen3'], pipeline_tag: 'feature-extraction', gguf: { architecture: 'qwen3', total: 595776512 } },
+    { id: 'quant/Qwen3-1.7B-Q4-only-GGUF', downloads: 4000, likes: 2, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 2031739904 } }],
+  [...filler(60, 2), { id: 'Qwen/Qwen3-0.6B-GGUF', downloads: 100, likes: 789, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 751632384 } }],
+];
+const PAGED_TREES = {
+  ...HF_TREES,
+  'Qwen/Qwen3-Embedding-0.6B-GGUF': [{ type: 'file', path: 'Qwen3-Embedding-0.6B-Q8_0.gguf', size: 639150592 }],
+  'quant/Qwen3-1.7B-Q4-only-GGUF': [{ type: 'file', path: 'Qwen3-1.7B-Q4_K_M.gguf', size: 1107409472 }],
+};
+
+test('HF search pages through results (Link cursor) to find compatible repos; embeddings excluded; near misses grouped', { timeout: 90000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
+  await page.evaluate(() => localStorage.removeItem('llmwasm.compat.v1'));
+  const hits = await stubHF(page, { pages: PAGED, trees: PAGED_TREES });
+  await page.click('#choose-model');
+  await page.fill('#pk-q', 'qwen');
+  await page.click('#pk-search button[type=submit]');
+  await page.waitForFunction(() => /^1 compatible repository/.test(document.querySelector('#pk-hf-status').textContent));
+  assert.deepEqual(hits.cursors, [0, 1, 2], 'followed the Link: rel="next" cursor');
+  assert.match(hits.searchUrl, /limit=100/);
+  // only qwen3 chat candidates had their file lists fetched
+  assert.deepEqual(hits.trees.sort(), ['Qwen/Qwen3-0.6B-GGUF', 'quant/Qwen3-1.7B-Q4-only-GGUF']);
+  assert.deepEqual(await page.$$eval('#pk-hf-results .repo-id', (e) => e.map((x) => x.textContent)), ['Qwen/Qwen3-0.6B-GGUF']);
+  await page.locator('#pk-hf-results .model-row:has-text("Qwen3-0.6B-Q8_0") .badge.ok').waitFor();
+  assert.match(await page.textContent('#pk-hf-near summary'), /1 Qwen3 repository in formats not supported yet/);
+  await page.locator('#pk-hf').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(shots, 'ui-picker-paged.png') });
+  // the embedding model is listed as unsupported with its reason, never startable
+  await page.click('#pk-hf-status button:has-text("unsupported")');
+  const emb = page.locator('#pk-hf-results .repo:has-text("Qwen/Qwen3-Embedding-0.6B-GGUF")');
+  assert.match(await emb.textContent(), /Embedding \/ reranker model — not a chat model/);
+  assert.equal(await emb.locator('.repo-btn').isDisabled(), true);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('HF search: empty state with suggestions; a new query cancels the running scan', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
+  const hits = await stubHF(page, { pages: [filler(100, 0), filler(100, 1), filler(40, 2)] });
+  await page.click('#choose-model');
+  await page.fill('#pk-q', 'qwen');
+  await page.click('#pk-search button[type=submit]');
+  await page.waitForSelector('#pk-hf-results .empty-search');
+  assert.match(await page.textContent('#pk-hf-results .empty-search'), /No compatible models found.*Qwen3\.5.*not support yet|No compatible models found.*newer architectures/);
+  assert.match(await page.textContent('#pk-hf-status'), /0 compatible repositories.*Show 240 unsupported/);
+  const sugg = await page.$$eval('.empty-search button', (b) => b.map((x) => x.textContent));
+  assert.deepEqual(sugg, ['Qwen3-0.6B', 'Qwen3-1.7B', 'Qwen3-4B']);
+  await page.locator('#pk-hf').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(shots, 'ui-picker-empty.png') });
+  const before = hits.search;
+  await page.click('.empty-search button:has-text("Qwen3-1.7B")');
+  assert.equal(await page.inputValue('#pk-q'), 'Qwen3-1.7B');
+  await page.waitForFunction((n) => !/Scanning/.test(document.querySelector('#pk-hf-status').textContent), before);
+  assert.ok(hits.search > before);
   assert.deepEqual(errors, []);
   await ctx.close();
 });

@@ -3,7 +3,7 @@
 // Every file is checked for compatibility (GGUF header) before it can be started.
 import {
   CATALOG, hfFileUrl, fileName, sourceLabel, quickVerdict, checkModel, estimateMemory, slimCfg,
-  fetchLocalModels, searchHF, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, fmtParams,
+  fetchLocalModels, searchHFPage, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, fmtParams,
 } from './models.js';
 
 const COMPAT_KEY = 'llmwasm.compat.v1';
@@ -191,106 +191,189 @@ export function createPicker(ui) {
     }));
   }
 
-  // Hugging Face search. Everything is pre-filtered from search metadata (architecture, parameter
-  // count) and file names/sizes; only plausible files get their header Range-read to confirm.
+  // Hugging Face search. Most Qwen GGUFs on the Hub are newer architectures this engine doesn't run
+  // yet, so with "Supported only" on we page through the results (Link: rel="next" cursor) and keep
+  // the qwen3 chat repos, streaming matches in as they're found. Everything is pre-filtered from
+  // search metadata (architecture, parameter count) and file names/sizes; only plausible files get
+  // their header Range-read to confirm.
+  const SCAN = { maxRepos: 600, budgetMs: 25000, enough: 12 };
+  const SUGGEST = ['Qwen3-0.6B', 'Qwen3-1.7B', 'Qwen3-4B'];
   let searchSeq = 0;
-  let search = null; // { items: [{ r, v, files: [{ f, v }] | null, error }] }
+  let searchAc = null;
+  let search = null; // { q, items: [{ r, v, files, error, i }], scanned, next, scanning, done, autoOpened }
   const filters = () => ({ supported: $('pk-f-supported').checked, fits: $('pk-f-fits').checked });
 
   async function runSearch(q) {
+    searchAc?.abort();
+    searchAc = new AbortController();
+    ac.signal.addEventListener('abort', () => searchAc.abort(), { once: true });
     const seq = ++searchSeq;
-    const status = $('pk-hf-status'), out = $('pk-hf-results');
-    status.textContent = 'Searching Hugging Face…';
-    out.replaceChildren();
-    search = null;
-    const signal = ac.signal;
-    let repos;
-    try { repos = await searchHF(q, { signal }); } catch (e) {
-      if (seq !== searchSeq || e.name === 'AbortError') return;
-      status.textContent = `Couldn't reach Hugging Face (${navigator.onLine === false ? 'you are offline' : e.message || 'network error'}). Local models and the URL option still work.`;
-      return;
-    }
-    if (seq !== searchSeq) return;
-    const items = repos.map((r) => ({ r, v: repoVerdict(r), files: null, error: null }));
-    const todo = items.filter((it) => it.v.ok !== false);
-    status.textContent = `Looking at the files of ${todo.length} repositories…`;
-    // file lists are small JSON documents; fetch a few at a time
-    let next = 0;
-    await Promise.all(Array.from({ length: 6 }, async () => {
-      while (next < todo.length && !signal.aborted) {
-        const it = todo[next++];
-        try { it.files = (await listHFFiles(it.r.id, { signal })).map((f) => ({ f, v: fileVerdict(f) })); } catch (e) { it.error = e.message || String(e); }
+    search = { q, items: [], ids: new Set(), scanned: 0, next: null, scanning: true, done: false, autoOpened: false, error: null };
+    $('pk-hf-results').replaceChildren();
+    $('pk-hf-near').replaceChildren();
+    $('pk-hf-near').hidden = true;
+    renderSearch();
+    await scan(seq);
+  }
+
+  async function scan(seq) {
+    if (searchAc.signal.aborted && !ac.signal.aborted) searchAc = new AbortController(); // "Scan more" after "Stop"
+    const signal = searchAc.signal;
+    const s = search;
+    s.scanning = true;
+    const t0 = performance.now(), start = s.scanned;
+    try {
+      for (;;) {
+        const page = await searchHFPage({ query: s.q, next: s.next, signal });
+        if (seq !== searchSeq) return;
+        s.next = page.next;
+        s.scanned += page.repos.length;
+        const fresh = page.repos.filter((r) => !s.ids.has(r.id)).map((r) => ({ r, v: repoVerdict(r), files: null, error: null, i: s.items.length }));
+        fresh.forEach((it, k) => { it.i = s.items.length + k; s.ids.add(it.r.id); });
+        // file lists (small JSON) only for repos that could hold a runnable model
+        const todo = fresh.filter((it) => it.v.ok !== false);
+        let next = 0;
+        await Promise.all(Array.from({ length: 6 }, async () => {
+          while (next < todo.length && !signal.aborted) {
+            const it = todo[next++];
+            try { it.files = (await listHFFiles(it.r.id, { signal })).map((f) => ({ f, v: fileVerdict(f) })); } catch (e) {
+              if (e.name === 'AbortError') throw e;
+              it.error = e.message || String(e);
+            }
+          }
+        }));
+        if (seq !== searchSeq) return;
+        s.items.push(...fresh);
+        if (!s.next) s.done = true;
+        const found = s.items.filter((it) => repoState(it).kind === 'ok').length;
+        const stop = s.done || !filters().supported || s.scanned - start >= SCAN.maxRepos
+          || performance.now() - t0 > SCAN.budgetMs || found >= SCAN.enough;
+        if (stop) break;
+        renderSearch();
       }
-    }));
-    if (seq !== searchSeq || signal.aborted) return;
-    search = { items };
-    renderSearch({ autoOpen: true });
+    } catch (e) {
+      if (seq !== searchSeq || e.name === 'AbortError') { if (seq === searchSeq) { s.scanning = false; renderSearch(); } return; }
+      s.error = navigator.onLine === false ? 'you are offline' : e.message || 'network error';
+    }
+    s.scanning = false;
+    renderSearch();
   }
 
   /** Per-file state, folding in header-check results we already have. */
   function fileState(x) {
     if (x.v.ok === false) return { kind: 'bad', reason: x.v.reason };
     const hit = compatCache.get(compatKey(x.f.url, x.f.size));
-    if (hit && !hit.ok) return { kind: 'bad', reason: hit.reason };
+    if (hit && !hit.ok) return { kind: 'bad', reason: hit.reason, header: true };
     const large = hit?.cfg ? !fitsBudget(hit.cfg) : x.v.large;
     return { kind: large ? 'large' : 'ok', checked: !!hit };
   }
 
+  /**
+   * ok: has a file that runs here (and fits, with the fits filter on);
+   * near: a Qwen3 chat repo whose files can't run yet (other quantizations, too large);
+   * bad: everything else (other architectures, non-chat models, errors).
+   */
   function repoState(it) {
-    if (it.v.ok === false) return { kind: 'bad', reason: it.v.reason };
+    const { fits } = filters();
+    if (it.v.ok === false) return { kind: it.v.near ? 'near' : 'bad', reason: it.v.reason };
     if (it.error) return { kind: 'bad', reason: `Couldn't list files (${it.error}).` };
     const st = (it.files || []).map(fileState);
-    const ok = st.filter((s) => s.kind === 'ok').length, large = st.filter((s) => s.kind === 'large').length;
-    if (ok) return { kind: 'ok', ok, large };
-    if (large) return { kind: 'large', ok, large, reason: 'Its compatible files need more than the ~2 GB memory budget.' };
-    return { kind: 'bad', reason: it.files?.length ? 'No Q8_0 Qwen3 files (other quantizations aren\'t supported yet).' : 'No .gguf files.' };
+    const ok = st.filter((x) => x.kind === 'ok').length, large = st.filter((x) => x.kind === 'large').length;
+    const qwen3 = !!it.r.arch; // metadata says qwen3 (repoVerdict rejected the others)
+    if (ok || (large && !fits)) return { kind: 'ok', ok, large };
+    if (large) return { kind: qwen3 ? 'near' : 'bad', large, reason: 'Its Q8_0 files need more than the ~2 GB memory budget.' };
+    if (!it.files?.length) return { kind: 'bad', reason: 'No .gguf files.' };
+    const failed = st.find((x) => x.header); // a Q8_0 candidate whose header says otherwise
+    if (failed && !qwen3) return { kind: 'bad', reason: failed.reason };
+    const quants = [...new Set(it.files.map((x) => x.v.quant).filter(Boolean))];
+    const what = quants.length ? quants.slice(0, 4).join(', ') + (quants.length > 4 ? '…' : '') : 'other formats';
+    return qwen3
+      ? { kind: 'near', reason: `Only ${what} files; usable once 4-bit kernels land (this engine runs Q8_0).` }
+      : { kind: 'bad', reason: `No Q8_0 Qwen3 files (${what}).` };
   }
 
   function renderSearch({ autoOpen = false } = {}) {
     if (!search) return;
-    const { supported, fits } = filters();
-    const shown = [], hidden = { bad: 0, large: 0 };
-    for (const it of search.items) {
-      it.state = repoState(it);
-      const hide = (supported && it.state.kind === 'bad') || (fits && it.state.kind === 'large');
-      if (hide) hidden[it.state.kind]++; else shown.push(it);
-    }
+    const s = search;
+    const { supported } = filters();
+    const groups = { ok: [], near: [], bad: [] };
+    for (const it of s.items) { it.state = repoState(it); groups[it.state.kind].push(it); }
+    const rank = (a, b) => (trustOf(b.r.id) ? 1 : 0) - (trustOf(a.r.id) ? 1 : 0) || a.i - b.i;
+    groups.ok.sort(rank); groups.near.sort(rank);
+    const main = supported ? groups.ok : [...groups.ok, ...groups.near, ...groups.bad].sort((a, b) => (a.state.kind === 'bad') - (b.state.kind === 'bad') || rank(a, b));
+
+    // status: progress while scanning, then a summary with "show unsupported" / "scan more"
     const status = $('pk-hf-status');
-    status.replaceChildren(shown.length
-      ? `${shown.length} ${shown.length === 1 ? 'repository' : 'repositories'}${supported ? ' with files that run here' : ''}, trusted publishers first.`
-      : 'No repositories with files that run here.');
-    const reveal = (n, label, id) => {
-      if (!n) return;
-      const b = el('button', { type: 'button', class: 'link-btn', text: `Show ${n} ${label}` });
-      b.addEventListener('click', () => { $(id).checked = false; renderSearch(); });
-      status.append(' ', b);
-    };
-    if (supported) reveal(hidden.bad, 'unsupported', 'pk-f-supported');
-    if (fits) reveal(hidden.large, 'too large', 'pk-f-fits');
-    const open = new Set([...$('pk-hf-results').querySelectorAll('.repo-btn[aria-expanded=true]')].map((b) => b.dataset.id));
-    $('pk-hf-results').replaceChildren(...shown.map((it) => repoItem(it, open.has(it.r.id))));
-    if (autoOpen) $('pk-hf-results').querySelector('.repo-btn:not([disabled])')?.click(); // show the best match's files
+    const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    if (s.error && !s.items.length) {
+      status.textContent = `Couldn't reach Hugging Face (${s.error}). Local models and the URL option still work.`;
+    } else {
+      const parts = [];
+      parts.push(s.scanning
+        ? `Scanning Hugging Face… ${n(s.scanned, 'repository', 'repositories')} checked, ${groups.ok.length} compatible.`
+        : `${n(groups.ok.length, 'compatible repository', 'compatible repositories')}${s.done ? '' : ` in the first ${s.scanned.toLocaleString()} results`}, trusted publishers first.`
+          + (s.error ? ` (Stopped: ${s.error}.)` : ''));
+      status.replaceChildren(parts.join(' '));
+      const link = (label, fn) => { const b = el('button', { type: 'button', class: 'link-btn', text: label }); b.addEventListener('click', fn); status.append(' ', b); };
+      if (s.scanning) link('Stop', () => { searchAc.abort(); });
+      else if (!s.done && s.next) link('Scan more', () => scan(searchSeq));
+      if (supported && groups.bad.length) link(`Show ${groups.bad.length} unsupported`, () => { $('pk-f-supported').checked = false; renderSearch(); });
+    }
+
+    const open = new Set([...document.querySelectorAll('#pk-hf .repo-btn[aria-expanded=true]')].map((b) => b.dataset.id));
+    const out = $('pk-hf-results');
+    out.replaceChildren(...main.map((it) => repoItem(it, open.has(it.r.id))));
+    if (supported && !groups.ok.length && !s.scanning && !(s.error && !s.items.length)) out.append(emptyState(s.q));
+
+    // near misses: Qwen3 chat models in formats this engine can't run yet
+    const near = $('pk-hf-near');
+    near.hidden = !supported || !groups.near.length;
+    if (!near.hidden) {
+      const list = el('ul', { class: 'repo-list' }, ...groups.near.map((it) => repoItem(it, open.has(it.r.id))));
+      const wasOpen = near.querySelector('details')?.open;
+      const det = el('details', { class: 'near' }, el('summary', {},
+        el('span', { text: `${n(groups.near.length, 'Qwen3 repository', 'Qwen3 repositories')} in formats not supported yet` }),
+        el('span', { class: 'hint', text: ' — 4-bit quantizations or too large; available once 4-bit kernels land.' })), list);
+      det.open = !!wasOpen;
+      near.replaceChildren(det);
+    }
+    if ((autoOpen || !s.autoOpened) && groups.ok.length) {
+      s.autoOpened = true;
+      if (!open.size) out.querySelector('.repo-btn:not([disabled])')?.click(); // show the best match's files
+    }
+  }
+
+  function emptyState(q) {
+    const sugg = el('div', { class: 'row' }, ...SUGGEST.filter((x) => x.toLowerCase() !== q.toLowerCase()).map((x) => {
+      const b = el('button', { type: 'button', class: 'btn', text: x });
+      b.addEventListener('click', () => { $('pk-q').value = x; runSearch(x); });
+      return b;
+    }));
+    return el('li', { class: 'empty-search' },
+      el('p', {}, el('strong', { text: 'No compatible models found. ' }),
+        `Most Qwen GGUFs on Hugging Face are newer architectures (Qwen3.5, Qwen3.8, Qwen4, vision / audio variants) that this engine doesn't support yet. It runs Qwen3 chat models with Q8_0 weights — try:`),
+      sugg);
   }
 
   function repoItem(it, wasOpen) {
     const { r, state } = it;
     const { supported, fits } = filters();
-    const li = el('li', { class: 'repo' + (state.kind === 'bad' ? ' unsupported' : '') });
+    const li = el('li', { class: 'repo' + (state.kind === 'bad' ? ' unsupported' : state.kind === 'near' ? ' near-miss' : '') });
     const filesId = 'pk-files-' + r.id.replace(/\W/g, '-');
     const files = el('ul', { class: 'model-list files', id: filesId, hidden: true });
     const trust = trustOf(r.id);
     const sizes = (it.files || []).filter((x) => fileState(x).kind !== 'bad').map((x) => x.f.size);
-    const summary = state.kind === 'bad' ? state.reason
-      : `${state.ok + (fits ? 0 : state.large)} compatible file${state.ok + (fits ? 0 : state.large) === 1 ? '' : 's'}`
-        + (sizes.length ? ` · ${fmtSize(Math.min(...sizes))}${sizes.length > 1 ? ` – ${fmtSize(Math.max(...sizes))}` : ''}` : '')
-        + (state.kind === 'large' ? ` · ${state.reason}` : '');
+    const count = state.ok + (fits ? 0 : state.large);
+    const summary = state.kind !== 'ok' ? state.reason
+      : `${count} compatible file${count === 1 ? '' : 's'}`
+        + (sizes.length ? ` · ${fmtSize(Math.min(...sizes))}${sizes.length > 1 ? ` – ${fmtSize(Math.max(...sizes))}` : ''}` : '');
     const btn = el('button', { type: 'button', class: 'repo-btn', 'aria-expanded': 'false', 'aria-controls': filesId },
       el('span', { class: 'chev', 'aria-hidden': 'true' }), el('span', { class: 'repo-id', text: r.id }),
       trust ? el('span', { class: 'badge current', text: trust === 'Official' ? 'Official' : 'Trusted' }) : null,
       r.arch ? el('span', { class: 'tag', text: r.arch }) : null,
       r.params ? el('span', { class: 'tag', text: fmtParams(r.params) }) : null,
       el('span', { class: 'repo-stats', text: `${compact(r.downloads)} downloads · ${compact(r.likes)} likes` }),
-      el('span', { class: 'repo-summary' + (state.kind === 'bad' ? ' bad' : ''), text: summary }));
+      el('span', { class: 'repo-summary' + (state.kind === 'ok' ? '' : ' bad'), text: summary }));
     btn.dataset.id = r.id;
     if (!it.files?.length) { btn.disabled = true; btn.removeAttribute('aria-expanded'); }
     btn.addEventListener('click', () => {
@@ -302,7 +385,9 @@ export function createPicker(ui) {
     function fillFiles() {
       const sorted = it.files.map((x) => ({ ...x, s: fileState(x) }))
         .sort((a, b) => (a.s.kind === 'bad') - (b.s.kind === 'bad') || a.f.size - b.f.size);
-      const visible = sorted.filter((x) => !(supported && x.s.kind === 'bad') && !(fits && x.s.kind === 'large'));
+      // near-miss repos show their files with reasons; otherwise the filters apply
+      const hide = (x) => state.kind === 'ok' && ((supported && x.s.kind === 'bad') || (fits && x.s.kind === 'large'));
+      const visible = sorted.filter((x) => !hide(x));
       const rows = visible.map((x) => fileRow(x));
       const nHidden = sorted.length - visible.length;
       if (nHidden) rows.push(el('li', { class: 'hint', text: `${nHidden} other file${nHidden === 1 ? '' : 's'} hidden (${[supported && 'unsupported', fits && 'too large'].filter(Boolean).join(' or ')}).` }));
@@ -366,7 +451,14 @@ export function createPicker(ui) {
   }
 
   $('pk-search').addEventListener('submit', (e) => { e.preventDefault(); const q = $('pk-q').value.trim(); if (q) runSearch(q); });
-  for (const id of ['pk-f-supported', 'pk-f-fits']) $(id).addEventListener('change', () => renderSearch());
+  for (const id of ['pk-f-supported', 'pk-f-fits']) {
+    $(id).addEventListener('change', () => {
+      renderSearch();
+      // turning "Supported only" back on after a shallow scan: keep looking for compatible repos
+      const s = search;
+      if (s && !s.scanning && !s.done && s.next && filters().supported && s.items.filter((it) => it.state?.kind === 'ok').length < SCAN.enough) scan(searchSeq);
+    });
+  }
   $('pk-url-form').addEventListener('submit', (e) => { e.preventDefault(); useUrl($('pk-url').value.trim()); });
   $('pk-file').addEventListener('change', (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) useFile(f); });
 

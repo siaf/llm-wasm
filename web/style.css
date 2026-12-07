@@ -406,6 +406,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 .repo-btn:disabled .chev { visibility: hidden; }
 .repo-btn:disabled:hover { background: none; }
 #pk-hf-status .link-btn { font-size: inherit; }
+.empty-search { list-style: none; padding: .75rem .9rem; border: 1px dashed var(--border-strong); border-radius: 10px; font-size: .875rem; }
+.empty-search p { margin: 0 0 .6rem; }
+details.near { margin-top: .5rem; }
+details.near > summary { cursor: pointer; font-size: .875rem; color: var(--fg-muted); padding: .35rem 0; }
+details.near > summary .hint { display: inline; }
+.repo.near-miss .repo-summary.bad { color: var(--warn-fg); }
 @media (pointer: coarse) { .check { min-height: 40px; } }
 @media (max-width: 640px) {
   .sheet.wide { width: 100vw; max-width: 100vw; }
