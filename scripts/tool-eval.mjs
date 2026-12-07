@@ -8,7 +8,8 @@
 import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync } from 'node:fs';
 import { basename } from 'node:path';
 import { runAgent, TOOL_SYSTEM_PROMPT } from '../src/js/agent.js';
-import { toJson, formatChat, toolSchema } from '../src/js/tools-template.js';
+import { toJson, formatChat, toolSchema, renderToolCall35 } from '../src/js/tools-template.js';
+import { templateFor } from '../src/js/chat-template.js';
 import { evaluateExpression } from '../src/js/tools/builtin.js';
 
 const argv = process.argv.slice(2);
@@ -50,18 +51,21 @@ async function loadEngine() {
   }
   const { parseGGUFHeader } = await import('../src/js/gguf.js');
   const { Tokenizer } = await import('../src/js/tokenizer.js');
-  const buf = new Uint8Array(8 << 20);
+  const buf = new Uint8Array(32 << 20);
   const fd = openSync(MODEL, 'r');
   readSync(fd, buf, 0, buf.length, 0);
   closeSync(fd);
-  const tok = Tokenizer.fromGGUF(parseGGUFHeader(buf).metadata);
+  const md = parseGGUFHeader(buf).metadata;
+  const tok = Tokenizer.fromGGUF(md);
+  const arch = md.get?.('general.architecture') ?? md['general.architecture'];
   const example = (m) => (m && typeof m === 'object' ? ('num' in m ? m.num : 'contains' in m ? m.contains : 'oneOf' in m ? m.oneOf[0] : 'evalEq' in m ? String(m.evalEq) : undefined) : m);
   let kv = [];
   return {
-    tokenizer: tok, info: { dryRun: true }, current: null,
+    tokenizer: tok, info: { dryRun: true, config: { arch } }, current: null,
     async *generate(prompt, { logitsProcessor } = {}) {
       const c = this.current;
-      const text = c.tool ? `<tool_call>\n${toJson({ name: c.tool, arguments: Object.fromEntries(Object.entries(c.args ?? {}).map(([k, m]) => [k, example(m)]).filter(([, v]) => v !== undefined)) })}\n</tool_call>` : 'Here is my answer.';
+      const call = c.tool && { name: c.tool, arguments: Object.fromEntries(Object.entries(c.args ?? {}).map(([k, m]) => [k, example(m)]).filter(([, v]) => v !== undefined)) };
+      const text = !call ? 'Here is my answer.' : arch === 'qwen35' ? renderToolCall35(call) : `<tool_call>\n${toJson(call)}\n</tool_call>`;
       let p = 0;
       while (p < Math.min(kv.length, prompt.length - 1) && kv[p] === prompt[p]) p++;
       kv = [...prompt];
@@ -78,15 +82,16 @@ async function loadEngine() {
 }
 
 const engine = await loadEngine();
+const template = templateFor(engine.info.config);
 const modelName = dryRun ? 'dry-run' : basename(MODEL, '.gguf');
-console.log(`model ${modelName}  system ${systemOpt}  cases ${cases.length}  thinking ${thinking}  maxTokens ${maxTokens}  ${engine.info.threads ? `threads ${engine.info.threads}/${engine.info.prefillThreads} ctx ${engine.info.ctx}` : ''}`);
+console.log(`model ${modelName}  template ${template}  system ${systemOpt}  cases ${cases.length}  thinking ${thinking}  maxTokens ${maxTokens}  ${engine.info.threads ? `threads ${engine.info.threads}/${engine.info.prefillThreads} ctx ${engine.info.ctx}` : ''}`);
 
 // Warm-up: prefill the shared system/tools block once (and JIT the decode path), so per-call
 // latencies are the steady state of a chat session (only the user turn is new) rather than
 // charging the first case with the cold ~900-token prefill.
 let warmup = null;
 if (!dryRun) {
-  for await (const ev of engine.generate(engine.tokenizer.encode(formatChat([...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []), { role: 'user', content: 'Hello' }], { tools: tools.map(toolSchema), enableThinking: thinking })), { maxTokens: 2, temperature: 0 })) {
+  for await (const ev of engine.generate(engine.tokenizer.encode(formatChat([...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []), { role: 'user', content: 'Hello' }], { tools: tools.map(toolSchema), enableThinking: thinking, template })), { maxTokens: 2, temperature: 0 })) {
     if (ev.type === 'done') warmup = ev.stats;
   }
   console.log(`warm-up: prefilled ${warmup.promptTokens} tokens in ${warmup.prefillMs.toFixed(0)} ms (${(warmup.promptTokens / warmup.prefillMs * 1000).toFixed(0)} tok/s)`);

@@ -326,6 +326,9 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
  * (regenerate: n-1; edited last message: its <|im_start|>; next turn, whose template re-renders the
  * previous answer without its <think> block: the assistant header), else from scratch. The attention layers'
  * KV cache stays valid for every position of the shared prefix, so a checkpoint at c <= prefix is enough.
+ * Eviction spares the checkpoints the current prompt may need next (pinned, see anchors()): the end of
+ * its system turn and the start of the first assistant turn after its last user query — so after a
+ * multi-step agent run, the next user turn and a new conversation with the same tools still resume.
  */
 function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSlots = 4 }) {
   let kvTokens = []; // tokens whose K/V are in the cache at positions 0..length-1
@@ -335,9 +338,28 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
   let checkpoints = [], clock = 0; // {slot, pos, tokens: the prompt prefix [0, pos), used}
   const samePrefix = (a, b, n) => { for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false; return true; };
   const hasCheckpoint = (tokens, pos) => checkpoints.some((c) => c.pos === pos && samePrefix(c.tokens, tokens, pos));
-  // claim a slot (free or least recently used) for a checkpoint at pos; the caller fills it
+  // Checkpoints the current prompt wants kept (not evicted by its own new ones): the end of a leading system
+  // turn (a new conversation with the same system / tools block) and the first assistant turn after the last
+  // user query (an agent run's next user turn re-renders it differently: see the class comment).
+  let pinned = new Set();
+  const IMS = tokenizer.tokenToId('<|im_start|>'), TR = tokenizer.tokenToId('<tool_response>');
+  const [SYS, USER, ASSIST] = ['system', 'user', 'assistant'].map((r) => tokenizer.encode(r)[0]);
+  function anchors(tokens) {
+    const out = [];
+    if (tokens[0] === IMS && tokens[1] === SYS) { const i = tokens.indexOf(IMS, 1); if (i > 0) out.push(i); }
+    let a = -1;
+    for (let i = tokens.length - 2; i >= 0; i--) {
+      if (tokens[i] !== IMS) continue;
+      if (tokens[i + 1] === ASSIST) a = i;
+      else if (tokens[i + 1] === USER && !tokens.slice(i + 2, i + 5).includes(TR)) break;
+    }
+    if (a >= 0) out.push(a);
+    return out;
+  }
+  // claim a slot (free or least recently used, sparing pinned ones) for a checkpoint at pos; the caller fills it
   function claimSlot(tokens, pos) {
-    const c = checkpoints.length < stateSlots ? { slot: checkpoints.length } : checkpoints.reduce((a, b) => (b.used < a.used ? b : a));
+    const pool = checkpoints.filter((c) => !pinned.has(c));
+    const c = checkpoints.length < stateSlots ? { slot: checkpoints.length } : (pool.length ? pool : checkpoints).reduce((a, b) => (b.used < a.used ? b : a));
     if (!checkpoints.includes(c)) checkpoints.push(c);
     Object.assign(c, { pos, tokens: tokens.slice(0, pos), used: ++clock });
     return c;
@@ -385,6 +407,11 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
       }
       kvTokens.length = p;
       stats.cachedTokens = p;
+      if (recurrent) {
+        const keep = anchors(tokens);
+        pinned = new Set(checkpoints.filter((c) => keep.includes(c.pos) && samePrefix(c.tokens, tokens, c.pos)));
+        for (const c of pinned) c.used = ++clock;
+      }
       let t0 = now();
       let done;
       if (recurrent) {
