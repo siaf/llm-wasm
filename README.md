@@ -47,12 +47,17 @@ npm run bench                      # matvec kernel bench (web/bench.html)
 npm test                           # kernels, threads, forward vs reference, engine, OPFS cache, UI, browser smoke
 npm run pack                       # results/llm-wasm-*.zip: self-contained copy for another machine
 ```
-The model is expected at `models/Qwen3-0.6B-Q8_0.gguf` (gitignored; served as
-`/models/Qwen3-0.6B-Q8_0.gguf`). 4-bit files work the same way, e.g.
-`curl -L -C - -o models/Qwen3-0.6B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf`
-(the model picker lists them, and the catalog has Qwen3-0.6B / 1.7B in Q8_0 and Q4_K_M). The chat
-page can also load a `.gguf` from a URL (e.g. the
-Hugging Face link above — it sends CORS headers) or a local file (picker / drag and drop). The
+The chat page starts with **Qwen3.5-0.8B Q8_0** (`models/Qwen3.5-0.8B-Q8_0.gguf`, else downloaded from
+`unsloth/Qwen3.5-0.8B-GGUF`): it takes images, picks tools most reliably of the ~1 GB models and keeps
+long chats in ~1.2 GiB (see the Qwen3.5 sections below). The tests and benchmarks use
+`models/Qwen3-0.6B-Q8_0.gguf` (gitignored; served as `/models/Qwen3-0.6B-Q8_0.gguf`). 4-bit files work
+the same way, e.g.
+`curl -L -C - -o models/Qwen3-0.6B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf`.
+The model picker opens with a *Start here* card (the default), then the catalog grouped as
+*Qwen3.5 (text + images)* and *Qwen3 (text)* — one row per model with Q8_0 ("better quality") and
+Q4_K_M ("smaller, faster"), each marked *Runs here*, *Tight fit* (over ~2 GB, or the context had to be
+capped) or *Not supported* — followed by the other `.gguf` files in `models/`, downloads in this
+browser, a Hugging Face search and a URL / local-file option (picker / drag and drop). The
 download is cached in the browser (OPFS) so it happens once.
 
 Cross-origin isolation (COOP/COEP headers, sent by `scripts/serve.mjs`) is required for threads;
@@ -1230,17 +1235,24 @@ Radeon 860M, installed Chrome, llama.cpp b13041 `llama-mtmd-cli` with the same F
   thread), so Node timings (tests) understate browser speed.
 
 **UI.** On a Qwen3.5 model the composer shows an *Image* button; images can also be pasted or dropped.
-Attachments show as removable thumbnails, and the user message shows the images.
+Each image is checked with `createImageBitmap` when it is attached (files the browser can't decode are
+refused with a notice). Attachments show as removable thumbnails; in the conversation images are capped
+at 120 px and open larger on click. If an image still fails in the engine, it is left out of later turns
+and the reply offers *Remove image & retry*.
 
-The projector is paired with the model and fetched (and cached) on the first image:
+The projector ("image add-on") is paired with the model; on the first attached image the user is asked
+once (*Image input needs a one-time 116 MB add-on — Download / Cancel*) unless it is already in the
+browser's cache. It is found as:
 1. a `models/` file with the same base name (`Qwen3.5-0.8B-mmproj-F16.gguf`, `mmproj-Qwen3.5-0.8B-Q8_0.gguf`);
 2. else the `mmproj-*.gguf` of the model's Hugging Face repo (F16 preferred);
 3. else the catalog's projector (ggml-org Q8_0, 116 MB);
 4. else the user picks the file.
 
-While it works, the status line shows "Downloading the vision projector… %" / "Reading image… %", and
-the message stats show the image count, tokens and encode time. Tools are not offered in chats with
-images yet (a notice says so).
+The message is posted right away; while the add-on downloads and the images are read, the pending
+reply shows "Downloading the image add-on 45% of 116 MB" / "Reading image 1 of 2… 46%" with a small
+bar (also in the status line), and the message stats show the image count, tokens and encode time.
+Tools are not offered in chats with images yet: the Tools toggle is disabled (with a tooltip) while
+images are attached or in the chat.
 
 **Memory and size.**
 - Qwen3.5 engines reserve 1.5 GiB of extra wasm memory *maximum* for a projector. It is only committed
