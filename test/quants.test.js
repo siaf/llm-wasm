@@ -69,20 +69,26 @@ function quantize(ex, arena, x) {
 const SHAPES = { Q4_0: [[1, 32], [5, 96], [8, 160], [37, 1024], [13, 3072]], Q4_1: [[3, 64], [9, 256], [37, 1024]],
   Q4_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], Q6_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]] };
 
-test('quantize_q8 writes the per-16 sums of xq (all tiers)', async () => {
+test('quantize_q8 writes the block sums of xq (i16 per 16-half, f32 xs * sum; all tiers)', async () => {
   for (const build of ['llm', 'llm-simd', 'llm-scalar']) {
     const { ex, arena } = await instantiate(build), r = rng(5), n = 1024;
     const x = Float32Array.from({ length: n }, () => (r() * 2 - 1) * 3);
-    const { xq } = quantizeQ8Ref(x), p = quantize(ex, arena, x);
-    const sums = new Int16Array(arena.memory.buffer, p.xq + 3 * n, n / 16);
-    for (let i = 0; i < n / 16; i++) {
-      let s = 0;
-      for (let k = 0; k < 16; k++) s += xq[i * 16 + k];
-      assert.equal(sums[i], s, `${build} sum ${i}`);
-    }
-    // quantize_q8_scalar too
+    const { xq, xs } = quantizeQ8Ref(x);
+    const check = (p, what) => {
+      const dv = new DataView(arena.memory.buffer, p.xq + 3 * n, n / 4);
+      for (let b = 0; b < n / 32; b++) {
+        let s0 = 0, s1 = 0;
+        for (let k = 0; k < 16; k++) { s0 += xq[b * 32 + k]; s1 += xq[b * 32 + 16 + k]; }
+        assert.equal(dv.getInt16(8 * b, true), s0, `${build} ${what} block ${b} sum 0`);
+        assert.equal(dv.getInt16(8 * b + 2, true), s1, `${build} ${what} block ${b} sum 1`);
+        assert.equal(dv.getFloat32(8 * b + 4, true), Math.fround((s0 + s1) * xs[b]), `${build} ${what} block ${b} xs*sum`);
+      }
+    };
+    const p = quantize(ex, arena, x);
+    check(p, 'quantize_q8');
+    arena.u8(p.xq + 3 * n, n / 4).fill(0);
     ex.quantize_q8_scalar(p.x, p.xq, p.xs, n);
-    assert.deepEqual([...new Int16Array(arena.memory.buffer, p.xq + 3 * n, n / 16)], [...sums]);
+    check(p, 'quantize_q8_scalar');
   }
 });
 
