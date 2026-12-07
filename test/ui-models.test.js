@@ -19,10 +19,11 @@ test('quantization tag and quick verdicts from file names', () => {
   assert.equal(quickVerdict('Qwen3-0.6B-Q4_0.gguf').ok, null);
   assert.equal(quickVerdict('Qwen3-0.6B-Q6_K.gguf').ok, null);
   assert.match(quickVerdict('Qwen3-0.6B-IQ4_XS.gguf').reason, /IQ4_XS isn't supported yet/);
-  assert.match(quickVerdict('Qwen3-0.6B-Q4_K_S.gguf').reason, /Q4_K_S isn't supported yet/); // has Q5_K tensors
+  assert.equal(quickVerdict('Qwen3-0.6B-Q4_K_S.gguf').ok, null); // Q4_K + Q5_K tensors (Q5_K kernels since M5)
   assert.match(quickVerdict('Qwen3-0.6B-UD-Q4_K_XL.gguf').reason, /Q4_K_XL isn't supported yet/);
   assert.equal(quickVerdict('x-Q8_0-00001-of-00002.gguf').ok, false);
   assert.equal(quickVerdict('mmproj-model-f16.gguf').ok, false);
+  assert.match(quickVerdict('Qwen3.5-0.8B-mmproj-F16.gguf').reason, /Vision projector.*coming soon/);
 });
 
 test('header check: wrong architecture, unsupported weight types, not GGUF', async () => {
@@ -37,11 +38,11 @@ test('header check: wrong architecture, unsupported weight types, not GGUF', asy
   assert.equal(rb.bytesRead, 64 * 1024);
   const q5 = new Blob([ggufBytes(
     { 'general.architecture': 'qwen3', 'qwen3.block_count': 1, 'qwen3.embedding_length': 64, 'qwen3.attention.head_count': 2, 'qwen3.feed_forward_length': 128 },
-    [{ name: 'token_embd.weight', dims: [256, 100], type: 13 }, { name: 'output_norm.weight', dims: [64], type: 0 }],
+    [{ name: 'token_embd.weight', dims: [256, 100], type: 11 }, { name: 'output_norm.weight', dims: [64], type: 0 }],
   )]);
   const r = await checkModel(q5);
   assert.equal(r.ok, false);
-  assert.match(r.reason, /Q5_K weights aren't supported yet/);
+  assert.match(r.reason, /Q3_K weights aren't supported yet/);
   assert.match((await checkModel(new Blob([new Uint8Array(64)]))).reason, /Not a GGUF file/);
 });
 
@@ -60,15 +61,16 @@ for (const entry of CATALOG) {
     const blob = await openAsBlob(file);
     const r = await checkModel(Object.assign(blob, { name: entry.file }));
     assert.equal(r.ok, true, r.reason);
-    for (const k of Object.keys(entry.cfg)) assert.equal(r.cfg[k], entry.cfg[k], k);
+    for (const k of Object.keys(entry.cfg)) assert.deepEqual(r.cfg[k], entry.cfg[k], k);
     const { header } = await readGGUFHeader(blobRangeReader(blob), { size: blob.size });
-    assert.ok(header.dataOffset < 8 * 2 ** 20);
+    assert.ok(header.dataOffset < 12 * 2 ** 20); // Qwen3.5: ~9 MB (248k-token vocabulary + merges)
   });
 }
 
 test('repo verdicts from search metadata: architecture, non-chat models, size', async () => {
   const { repoVerdict } = await import('../web/models.js');
-  assert.match(repoVerdict({ id: 'a/Qwen3.8-27B-GGUF', arch: 'qwen35', tags: [] }).reason, /qwen35 architecture/);
+  assert.match(repoVerdict({ id: 'a/Qwen4-35B-A3B-GGUF', arch: 'qwen4exp', tags: [] }).reason, /qwen4exp architecture/);
+  assert.equal(repoVerdict({ id: 'unsloth/Qwen3.5-0.8B-GGUF', arch: 'qwen35', tags: [], params: 8e8 }).ok, null);
   assert.match(repoVerdict({ id: 'Qwen/Qwen3-Embedding-0.6B-GGUF', arch: 'qwen3', tags: [] }).reason, /Embedding \/ reranker model/);
   assert.match(repoVerdict({ id: 'x/Qwen3-TTS-12Hz-0.6B-GGUF', arch: 'qwen3', tags: [] }).reason, /Speech model/);
   assert.match(repoVerdict({ id: 'x/y', arch: 'qwen3', tags: [], pipeline: 'feature-extraction' }).reason, /not a chat model/);

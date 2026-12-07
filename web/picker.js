@@ -55,6 +55,7 @@ export function createPicker(ui) {
   const statusBadge = (st) => {
     if (!st) return el('span', { class: 'badge muted', text: 'Not checked' });
     if (st.checking) return el('span', { class: 'badge muted checking', text: 'Checking…' });
+    if (st.vision) return el('span', { class: 'badge muted soon', text: 'Vision — coming soon' });
     return st.ok ? el('span', { class: 'badge ok', text: 'Runs here' }) : el('span', { class: 'badge bad', text: st.error ? 'Couldn\'t check' : 'Not supported' });
   };
 
@@ -95,7 +96,8 @@ export function createPicker(ui) {
     const signal = ac.signal;
     const p = queue.then(() => (signal.aborted ? null : checkModel(source, { ...opts, signal })));
     queue = p.catch(() => {});
-    return p.then((r) => { if (r) compatCache.set(key, r); return r; });
+    // a check cut short by closing the dialog is not an error (null, as when it never started)
+    return p.then((r) => { if (r) compatCache.set(key, r); return r; }, (e) => { if (e?.name === 'AbortError') return null; throw e; });
   }
 
   const isCurrent = (url) => { const c = ui.current(); return c.url && abs(c.url) === abs(url); };
@@ -193,11 +195,11 @@ export function createPicker(ui) {
 
   // Hugging Face search. Most Qwen GGUFs on the Hub are newer architectures this engine doesn't run
   // yet, so with "Supported only" on we page through the results (Link: rel="next" cursor) and keep
-  // the qwen3 chat repos, streaming matches in as they're found. Everything is pre-filtered from
+  // the qwen3 / qwen35 chat repos, streaming matches in as they're found. Everything is pre-filtered from
   // search metadata (architecture, parameter count) and file names/sizes; only plausible files get
   // their header Range-read to confirm.
   const SCAN = { maxRepos: 600, budgetMs: 25000, enough: 12 };
-  const SUGGEST = ['Qwen3-0.6B', 'Qwen3-1.7B', 'Qwen3-4B'];
+  const SUGGEST = ['Qwen3-0.6B', 'Qwen3-1.7B', 'Qwen3.5-0.8B'];
   let searchSeq = 0;
   let searchAc = null;
   let search = null; // { q, items: [{ r, v, files, error, i }], scanned, next, scanning, done, autoOpened }
@@ -302,7 +304,7 @@ export function createPicker(ui) {
     const quants = [...new Set(it.files.map((x) => x.v.quant).filter(Boolean))];
     const what = quants.length ? quants.slice(0, 4).join(', ') + (quants.length > 4 ? '…' : '') : 'other formats';
     return qwen3
-      ? { kind: 'near', reason: `Only ${what} files (this engine runs Q8_0, Q6_K, Q4_K_M and Q4_0).` }
+      ? { kind: 'near', reason: `Only ${what} files (this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0).` }
       : { kind: 'bad', reason: `No supported Qwen3 files (${what}).` };
   }
 
@@ -365,7 +367,7 @@ export function createPicker(ui) {
     }));
     return el('li', { class: 'empty-search' },
       el('p', {}, el('strong', { text: 'No compatible models found. ' }),
-        `Most Qwen GGUFs on Hugging Face are newer architectures (Qwen3.5, Qwen3.8, Qwen4, vision / audio variants) that this engine doesn't support yet. It runs Qwen3 chat models with Q8_0, Q6_K, Q4_K_M or Q4_0 weights — try:`),
+        `Most Qwen GGUFs on Hugging Face are newer architectures (Qwen3.8, Qwen4, MoE, vision / audio variants) that this engine doesn't support yet. It runs Qwen3 and Qwen3.5 (text) chat models with Q8_0, Q6_K, Q5_K, Q4_K or Q4_0 weights — try:`),
       sugg);
   }
 

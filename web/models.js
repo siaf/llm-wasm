@@ -1,7 +1,7 @@
 // Model discovery for the chat UI: curated catalog, models served by the dev server (/api/models),
 // Hugging Face search, and GGUF compatibility checks that read only the file header (HTTP Range
 // requests / Blob.slice). No DOM here (unit-tested in Node).
-import { parseGGUFHeader, NeedMoreDataError, qwen3Config } from '../src/js/gguf.js';
+import { parseGGUFHeader, NeedMoreDataError, modelConfig, ARCHS } from '../src/js/gguf.js';
 import { planMemory, chooseCtx, HARD_LIMIT, SOFT_LIMIT } from '../src/js/model.js';
 import { SUPPORTED_TYPES } from '../src/js/quants.js';
 
@@ -9,10 +9,17 @@ export const HF = 'https://huggingface.co';
 const MB = 1e6;
 
 const QWEN3_BASE = { arch: 'qwen3', nHeads: 16, nKvHeads: 8, headDim: 128, valueDim: 128, vocabSize: 151936, ctxLen: 40960, tiedEmbeddings: true };
+// Qwen3.5-0.8B: 24 layers, every 4th full attention (gated, partial RoPE), the others Gated DeltaNet
+const QWEN35_08B = {
+  arch: 'qwen35', nLayers: 24, dim: 1024, nHeads: 8, nKvHeads: 2, headDim: 256, valueDim: 256, hiddenDim: 3584, vocabSize: 248320,
+  ctxLen: 262144, tiedEmbeddings: true, ropeDims: 64, attnGate: true,
+  layerTypes: Array.from({ length: 24 }, (_, i) => ((i + 1) % 4 ? 'deltanet' : 'attn')),
+  ssm: { convKernel: 4, headK: 128, headV: 128, nK: 16, nV: 16, inner: 2048, convDim: 6144 },
+};
 
 /** Weight files this engine runs (file-name tags; the header check is authoritative). */
-export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q4_K_M', 'Q4_0', 'Q4_1']; // Q4_K_S has Q5_K tensors
-const RUNS = 'this engine runs Q8_0, Q6_K, Q4_K_M and Q4_0 files';
+export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q5_K_S', 'Q4_K_M', 'Q4_K_S', 'Q4_0', 'Q4_1'];
+const RUNS = 'this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0 files';
 
 /** Curated models known to work with this engine (cfg = dims from the GGUF, for RAM estimates). */
 export const CATALOG = [
@@ -35,6 +42,16 @@ export const CATALOG = [
     id: 'qwen3-1.7b-q4_k_m', name: 'Qwen3-1.7B', quant: 'Q4_K_M', repo: 'unsloth/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q4_K_M.gguf',
     size: 1107409472, supported: true, blurb: 'The smarter model at 4-bit: 1.1 GB instead of 1.8 GB, faster than its Q8_0.',
     cfg: { ...QWEN3_BASE, nLayers: 28, dim: 2048, hiddenDim: 6144, fileType: 'Q4_K_M' },
+  },
+  {
+    id: 'qwen3.5-0.8b-q8_0', name: 'Qwen3.5-0.8B', quant: 'Q8_0', repo: 'unsloth/Qwen3.5-0.8B-GGUF', file: 'Qwen3.5-0.8B-Q8_0.gguf',
+    size: 811843840, supported: true, blurb: 'Newer hybrid model (Gated DeltaNet): long chats need little memory. Text only for now.',
+    cfg: { ...QWEN35_08B, fileType: 'Q8_0' },
+  },
+  {
+    id: 'qwen3.5-0.8b-q4_k_m', name: 'Qwen3.5-0.8B', quant: 'Q4_K_M', repo: 'unsloth/Qwen3.5-0.8B-GGUF', file: 'Qwen3.5-0.8B-Q4_K_M.gguf',
+    size: 532517120, supported: true, blurb: 'Qwen3.5 at 4-bit: smaller download, faster replies. Text only for now.',
+    cfg: { ...QWEN35_08B, fileType: 'Q4_K_M' },
   },
 ];
 
@@ -64,7 +81,7 @@ export function quantFromName(name) {
  * certainly unusable, or { ok: null } when the header has to be checked.
  */
 export function quickVerdict(name) {
-  if (/mmproj/i.test(name)) return { ok: false, reason: 'Vision projector file, not a language model.' };
+  if (/mmproj/i.test(name)) return { ok: false, vision: true, reason: 'Vision projector (image input) — coming soon; pick the language model file.' };
   if (/imatrix/i.test(name)) return { ok: false, reason: 'Importance-matrix data, not a model.' };
   if (/-\d{5}-of-\d{5}\.gguf$/i.test(name)) return { ok: false, reason: 'Split GGUF files aren\'t supported.' };
   const q = quantFromName(name);
@@ -72,20 +89,20 @@ export function quickVerdict(name) {
   return { ok: null, quant: q };
 }
 
-const NORM = /(^|\.)(attn_norm|ffn_norm|attn_q_norm|attn_k_norm|output_norm)\.weight$/;
+const NORM = /(^|\.)(attn_norm|ffn_norm|post_attention_norm|attn_q_norm|attn_k_norm|output_norm|ssm_norm|ssm_conv1d)\.weight$|\.(ssm_a|ssm_dt\.bias)$/;
 
 /**
  * Can this engine run the model? Mirrors the checks in src/js/model.js loadModel():
- * architecture qwen3, Q8_0 / Q4_0 / Q4_1 / Q4_K / Q6_K weight matrices, F32 norms, all tensors
- * present, fits in wasm32 memory.
+ * architecture qwen3 or qwen35 (text), Q8_0 / Q4_0 / Q4_1 / Q4_K / Q5_K / Q6_K weight matrices, F32 norms
+ * (and Gated DeltaNet vectors), all tensors present, fits in wasm32 memory.
  * Returns { ok, reason?, cfg?, name?, quant? }.
  */
 export function checkCompat(header) {
   const md = header.metadata;
   const arch = md.get('general.architecture');
   const name = md.get('general.name') || undefined;
-  if (arch !== 'qwen3') return { ok: false, name, reason: `The ${arch || 'unknown'} architecture isn't supported (this engine runs Qwen3).` };
-  const cfg = qwen3Config(md, header.tensors);
+  if (!ARCHS.includes(arch)) return { ok: false, name, reason: archReason(arch) };
+  const cfg = modelConfig(md, header.tensors);
   const bad = new Map();
   for (const t of header.tensors) {
     const ok = NORM.test(t.name) ? t.typeName === 'F32' : t.dims.length >= 2 ? SUPPORTED_TYPES.includes(t.typeName) : true;
@@ -97,10 +114,14 @@ export function checkCompat(header) {
   }
   const need = ['token_embd.weight', 'output_norm.weight'];
   for (let l = 0; l < cfg.nLayers; l++) {
-    for (const s of ['attn_norm', 'attn_q', 'attn_k', 'attn_v', 'attn_q_norm', 'attn_k_norm', 'attn_output', 'ffn_norm', 'ffn_gate', 'ffn_up', 'ffn_down']) need.push(`blk.${l}.${s}.weight`);
+    const attn = ['attn_q', 'attn_k', 'attn_v', 'attn_q_norm', 'attn_k_norm', 'attn_output'];
+    const dn = ['attn_qkv', 'attn_gate', 'ssm_alpha', 'ssm_beta', 'ssm_out', 'ssm_conv1d', 'ssm_norm'];
+    const parts = cfg.arch === 'qwen35' ? [...(cfg.layerTypes[l] === 'attn' ? attn : dn), 'post_attention_norm'] : [...attn, 'ffn_norm'];
+    for (const s of ['attn_norm', ...parts, 'ffn_gate', 'ffn_up', 'ffn_down']) need.push(`blk.${l}.${s}.weight`);
+    if (cfg.layerTypes?.[l] === 'deltanet') need.push(`blk.${l}.ssm_a`, `blk.${l}.ssm_dt.bias`);
   }
   const missing = need.find((n) => !header.tensorMap.has(n));
-  if (missing) return { ok: false, name, cfg, reason: `Missing tensor ${missing} (not a standard Qwen3 GGUF).` };
+  if (missing) return { ok: false, name, cfg, reason: `Missing tensor ${missing} (not a standard ${cfg.arch === 'qwen35' ? 'Qwen3.5' : 'Qwen3'} GGUF).` };
   if ([cfg.dim, cfg.hiddenDim, cfg.nHeads * cfg.headDim].some((d) => !d || d % 32)) return { ok: false, name, cfg, reason: 'Unsupported model dimensions.' };
   const min = planMemory(cfg, { ctx: 256, threads: 4 }).total;
   if (min > HARD_LIMIT) return { ok: false, name, cfg, reason: `Too large for the browser: needs ${(min / 2 ** 30).toFixed(1)} GiB of WebAssembly memory (limit 4 GiB).` };
@@ -131,7 +152,10 @@ export function ctxOptions(cfg, values = [1024, 2048, 4096, 8192, 16384, 32768],
 export const slimCfg = (c) => c && {
   arch: c.arch, nLayers: c.nLayers, dim: c.dim, nHeads: c.nHeads, nKvHeads: c.nKvHeads, headDim: c.headDim,
   valueDim: c.valueDim, hiddenDim: c.hiddenDim, vocabSize: c.vocabSize, ctxLen: c.ctxLen, tiedEmbeddings: c.tiedEmbeddings, fileType: c.fileType,
+  ...(c.arch === 'qwen35' ? { layerTypes: c.layerTypes, ssm: c.ssm, ropeDims: c.ropeDims, attnGate: c.attnGate } : {}),
 };
+/** Why an architecture is rejected. */
+const archReason = (arch) => `The ${arch || 'unknown'} architecture isn't supported (this engine runs Qwen3 and Qwen3.5 text models).`;
 
 // ---------------------------------------------------------------- header readers
 /** readRange(start, end) -> Uint8Array for a URL, via HTTP Range (falls back to a truncated plain GET). */
@@ -215,7 +239,7 @@ export async function checkModel(source, { signal, fetch = globalThis.fetch, siz
     const head = await reader(0, Math.min(64 * 1024, total ?? Infinity));
     if (head.length >= 4 && new DataView(head.buffer, head.byteOffset).getUint32(0, true) !== 0x46554747) return { ok: false, reason: 'Not a GGUF file.' };
     const arch = peekArchitecture(head);
-    if (arch && arch !== 'qwen3') return { ok: false, reason: `The ${arch} architecture isn't supported (this engine runs Qwen3).`, bytesRead: head.length };
+    if (arch && !ARCHS.includes(arch)) return { ok: false, reason: archReason(arch), bytesRead: head.length };
     const { header, bytesRead } = await readGGUFHeader(reader, { size: total, initial: head });
     return { ...checkCompat(header), bytesRead };
   } catch (e) {
@@ -239,7 +263,7 @@ export async function fetchLocalModels({ fetch = globalThis.fetch, signal } = {}
 
 /** Hugging Face model search (GGUF repos, most downloaded first). */
 /** Architectures this engine runs (GGUF general.architecture). */
-export const SUPPORTED_ARCHS = new Set(['qwen3']);
+export const SUPPORTED_ARCHS = new Set(ARCHS);
 
 const toRepo = (m) => ({
   id: m.id, downloads: m.downloads ?? 0, likes: m.likes ?? 0, tags: m.tags || [], pipeline: m.pipeline_tag || null,
@@ -284,7 +308,7 @@ export const fitsBudget = (cfg) => estimateMemory(cfg).bytes <= MEMORY_BUDGET;
  * probably over the memory budget even at 4-bit).
  */
 export function repoVerdict(r) {
-  if (r.arch && !SUPPORTED_ARCHS.has(r.arch)) return { ok: false, kind: 'arch', reason: `${r.arch} architecture isn't supported (this engine runs qwen3).` };
+  if (r.arch && !SUPPORTED_ARCHS.has(r.arch)) return { ok: false, kind: 'arch', reason: `${r.arch} architecture isn't supported (this engine runs qwen3 and qwen35).` };
   if (isNotChat(r)) return { ok: false, kind: 'notchat', reason: `${/tts|speech|voice|asr|audio/i.test([r.id, r.pipeline].join(' ')) ? 'Speech' : 'Embedding / reranker'} model — not a chat model.` };
   const q4 = r.params ? r.params * 0.6 : 0; // Q4_K_M: ~4.8 bits per weight incl. its Q6_K embedding
   if (q4 > HARD_LIMIT) {

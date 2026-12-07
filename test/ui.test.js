@@ -360,7 +360,7 @@ const QWEN = join(root, 'models', 'Qwen3-0.6B-Q8_0.gguf');
 const LLAMA_HEADER = Buffer.from(ggufBytes({ 'general.architecture': 'llama', 'general.name': 'Llama test' }));
 const HF_SEARCH = [ // most downloaded first, like the real API
   { id: 'random/Qwen3-0.6B-GGUF', downloads: 900000, likes: 50, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 751632384 } },
-  { id: 'someone/Qwen3.8-27B-GGUF', downloads: 800000, likes: 900, tags: ['gguf'], gguf: { architecture: 'qwen35', total: 27320697856 } },
+  { id: 'someone/Qwen3.8-27B-GGUF', downloads: 800000, likes: 900, tags: ['gguf'], gguf: { architecture: 'qwen38', total: 27320697856 } },
   { id: 'unsloth/Qwen3-1.7B-GGUF', downloads: 500000, likes: 40, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 2031739904 } },
   { id: 'big/Qwen3-8B-GGUF', downloads: 400000, likes: 30, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 8190735360 } },
   { id: 'mid/Qwen3-4B-GGUF', downloads: 300000, likes: 20, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 4022468096 } },
@@ -370,7 +370,7 @@ const HF_SEARCH = [ // most downloaded first, like the real API
 ];
 const HF_TREES = {
   'random/Qwen3-0.6B-GGUF': [
-    { type: 'file', path: 'Qwen3-0.6B-Q4_K_S.gguf', size: 383200000 },
+    { type: 'file', path: 'Qwen3-0.6B-Q3_K_M.gguf', size: 383200000 },
     { type: 'file', path: 'Qwen3-0.6B-UD-IQ4_XS.gguf', size: 367804096 },
     { type: 'file', path: 'mmproj-F16.gguf', size: 120000000 },
     { type: 'file', path: 'imatrix_unsloth.gguf', size: 3000000 },
@@ -456,10 +456,11 @@ test('model picker: catalog, local models, HF search with header checks, cached 
   const hits = await stubHF(page);
   await page.click('#choose-model');
   await page.waitForSelector('#picker[open]');
-  assert.equal(await page.locator('#pk-catalog .model-row').count(), 4); // 0.6B / 1.7B in Q8_0 and Q4_K_M
+  assert.equal(await page.locator('#pk-catalog .model-row').count(), 6); // Qwen3 0.6B / 1.7B, Qwen3.5 0.8B in Q8_0 and Q4_K_M
   assert.match(await page.textContent('#pk-catalog'), /Qwen3-0\.6B.*639 MB · ~[\d.]+ GB RAM at [\d,]+ ctx · On this machine/);
   // local files are header-checked
-  await page.waitForFunction(() => document.querySelectorAll('#pk-local-list .badge.ok').length === document.querySelectorAll('#pk-local-list .model-row').length);
+  // (a vision projector file, e.g. Qwen3.5's mmproj, is listed as coming soon)
+  await page.waitForFunction(() => document.querySelectorAll('#pk-local-list .badge.ok, #pk-local-list .badge.soon').length === document.querySelectorAll('#pk-local-list .model-row').length);
   assert.match(await page.textContent('#pk-local-list'), /Qwen3-0\.6B-Q8_0.*Runs here.*models\/Qwen3-0\.6B-Q8_0\.gguf/);
   await page.screenshot({ path: join(shots, 'ui-picker-desktop-light.png') });
 
@@ -565,7 +566,7 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   assert.match(near, /3 Qwen3 repositories in formats not supported yet.*other quantizations/);
   await page.click('#pk-hf-near summary');
   const nearText = await page.textContent('#pk-hf-near');
-  assert.match(nearText, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q4_K_S files \(this engine runs Q8_0, Q6_K, Q4_K_M and Q4_0\)/);
+  assert.match(nearText, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q3_K_M files \(this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0\)/);
   assert.match(nearText, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
   assert.match(nearText, /mid\/Qwen3-4B-GGUF.*more than the ~2 GB memory budget/);
   // the opened repo lists its Q4_K_M and Q8_0 files, both header-checked
@@ -579,14 +580,14 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   await page.click('#pk-hf-status button:has-text("unsupported")');
   assert.equal(await page.isChecked('#pk-f-supported'), false);
   const all = await page.textContent('#pk-hf-results');
-  assert.match(all, /someone\/Qwen3\.8-27B-GGUF.*qwen35 architecture isn't supported/);
+  assert.match(all, /someone\/Qwen3\.8-27B-GGUF.*qwen38 architecture isn't supported/);
   assert.match(all, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
-  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q4_K_S files/);
+  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q3_K_M files/);
   assert.match(all, /mystery\/Some-GGUF.*llama architecture/);
   assert.equal(await page.isVisible('#pk-hf-near'), false, 'one list when the filter is off');
   await page.click('.repo-btn:has-text("random/Qwen3-0.6B-GGUF")');
   const files = await page.textContent('.repo:has-text("random/Qwen3-0.6B-GGUF") .files');
-  for (const re of [/Q4_K_S isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector/, /Importance-matrix/, /Split GGUF/]) assert.match(files, re);
+  for (const re of [/Q3_K_M isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector.*coming soon/, /Importance-matrix/, /Split GGUF/]) assert.match(files, re);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(shots, 'ui-picker-search-all.png') });
   // fits-in-memory filter
@@ -654,7 +655,7 @@ test('context length is per model; a too-large saved ctx is clamped on load with
 // ------------------------------------------------------------------ paged HF search
 const filler = (n, p) => Array.from({ length: n }, (_, i) => ({
   id: `crowd${p}/Qwen3.5-${i}-GGUF`, downloads: 1e6 - p * 1000 - i, likes: 1, tags: ['gguf'],
-  gguf: { architecture: ['qwen35', 'qwen4exp', 'qwen35moe', 'qwen3vl', 'qwen2', 'clip'][i % 6], total: 9e9 },
+  gguf: { architecture: ['qwen38', 'qwen4exp', 'qwen35moe', 'qwen3vl', 'qwen2', 'clip'][i % 6], total: 9e9 },
 }));
 const PAGED = [
   filler(100, 0),
@@ -704,10 +705,10 @@ test('HF search: empty state with suggestions; a new query cancels the running s
   await page.fill('#pk-q', 'qwen');
   await page.click('#pk-search button[type=submit]');
   await page.waitForSelector('#pk-hf-results .empty-search');
-  assert.match(await page.textContent('#pk-hf-results .empty-search'), /No compatible models found.*Qwen3\.5.*not support yet|No compatible models found.*newer architectures/);
+  assert.match(await page.textContent('#pk-hf-results .empty-search'), /No compatible models found.*newer architectures.*Qwen3 and Qwen3\.5/);
   assert.match(await page.textContent('#pk-hf-status'), /0 compatible repositories.*Show 240 unsupported/);
   const sugg = await page.$$eval('.empty-search button', (b) => b.map((x) => x.textContent));
-  assert.deepEqual(sugg, ['Qwen3-0.6B', 'Qwen3-1.7B', 'Qwen3-4B']);
+  assert.deepEqual(sugg, ['Qwen3-0.6B', 'Qwen3-1.7B', 'Qwen3.5-0.8B']);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(shots, 'ui-picker-empty.png') });
   const before = hits.search;
