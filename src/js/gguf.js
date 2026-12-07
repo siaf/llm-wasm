@@ -193,19 +193,30 @@ function meta(md, key) {
   return md instanceof Map ? md.get(key) : md[key];
 }
 
-/** Extract the model hyper-parameters for a Qwen3 GGUF. `tensors` (optional) is used to detect tied embeddings. */
+/** llama.cpp llama_ftype (general.file_type) -> name. */
+export const FILE_TYPES = {
+  0: 'F32', 1: 'F16', 2: 'Q4_0', 3: 'Q4_1', 7: 'Q8_0', 8: 'Q5_0', 9: 'Q5_1', 10: 'Q2_K', 11: 'Q3_K_S', 12: 'Q3_K_M',
+  13: 'Q3_K_L', 14: 'Q4_K_S', 15: 'Q4_K_M', 16: 'Q5_K_S', 17: 'Q5_K_M', 18: 'Q6_K', 19: 'IQ2_XXS', 20: 'IQ2_XS',
+  21: 'Q2_K_S', 22: 'IQ3_XS', 23: 'IQ3_XXS', 24: 'IQ1_S', 25: 'IQ4_NL', 26: 'IQ3_S', 27: 'IQ3_M', 28: 'IQ2_S',
+  29: 'IQ2_M', 30: 'IQ4_XS', 31: 'IQ1_M', 32: 'BF16', 36: 'TQ1_0', 37: 'TQ2_0', 38: 'MXFP4_MOE',
+};
+
+/** Extract the model hyper-parameters for a Qwen3 GGUF. `tensors` (optional) is used to detect tied
+ *  embeddings and the per-tensor weight types (cfg.types: name -> GGML type, non-enumerable). */
 export function qwen3Config(metadata, tensors) {
   const arch = meta(metadata, 'general.architecture') ?? 'qwen3';
   const g = (k) => meta(metadata, `${arch}.${k}`);
   const dim = g('embedding_length');
   const nHeads = g('attention.head_count');
   const tokens = meta(metadata, 'tokenizer.ggml.tokens');
-  let tied = undefined;
+  let tied = undefined, types;
   if (tensors) {
-    const names = tensors instanceof Map ? [...tensors.keys()] : tensors.map((t) => t.name);
-    tied = !names.includes('output.weight');
+    const list = tensors instanceof Map ? [...tensors.values()] : tensors;
+    tied = !list.some((t) => t.name === 'output.weight');
+    if (list[0]?.type != null) types = Object.fromEntries(list.filter((t) => t.dims?.length >= 2).map((t) => [t.name, t.type]));
   }
-  return {
+  const ft = meta(metadata, 'general.file_type');
+  const cfg = {
     arch,
     nLayers: g('block_count'),
     dim,
@@ -222,7 +233,10 @@ export function qwen3Config(metadata, tensors) {
     eosId: meta(metadata, 'tokenizer.ggml.eos_token_id'),
     padId: meta(metadata, 'tokenizer.ggml.padding_token_id'),
     tiedEmbeddings: tied,
+    fileType: ft != null ? FILE_TYPES[ft] ?? `ftype ${ft}` : undefined,
   };
+  if (types) Object.defineProperty(cfg, 'types', { value: types, enumerable: false });
+  return cfg;
 }
 
 // ---- f16 / Q8_0 helpers ----

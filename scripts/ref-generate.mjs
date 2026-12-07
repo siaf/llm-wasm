@@ -1,6 +1,7 @@
 // Generate test/fixtures/reference-logits.json from the pure-JS reference
 // forward pass. The WAT forward pass is later compared against this fixture.
-// Usage: node scripts/ref-generate.mjs [models/Qwen3-0.6B-Q8_0.gguf]
+// Usage: node scripts/ref-generate.mjs [models/Qwen3-0.6B-Q8_0.gguf] [out.json]
+// (default out: test/fixtures/reference-logits.json for the Q8_0 model, else reference-logits-<quant>.json)
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { parseGGUFHeader } from '../src/js/gguf.js';
 import { Tokenizer } from '../src/js/tokenizer.js';
@@ -12,6 +13,8 @@ const SAMPLE_IDS = [0, 1, 13, 220, 1000, 9625, 12095, 50000, 100000, 151643, 151
 const TRACE_LAYERS = [0, 13, 27];
 
 const path = process.argv[2] ?? 'models/Qwen3-0.6B-Q8_0.gguf';
+const quant = /-(Q\w+?)\.gguf$/i.exec(path)?.[1] ?? 'Q8_0';
+const outPath = process.argv[3] ?? (quant === 'Q8_0' ? 'test/fixtures/reference-logits.json' : `test/fixtures/reference-logits-${quant}.json`);
 const bytes = readFileSync(path);
 const header = parseGGUFHeader(bytes);
 const tok = Tokenizer.fromGGUF(header.metadata);
@@ -54,6 +57,6 @@ const out = {
   positions,
 };
 mkdirSync('test/fixtures', { recursive: true });
-writeFileSync('test/fixtures/reference-logits.json', JSON.stringify(out, null, 1) + '\n');
-console.log(`wrote test/fixtures/reference-logits.json: ${JSON.stringify(out.text)}`);
+writeFileSync(outPath, JSON.stringify(out, null, 1) + '\n');
+console.log(`wrote ${outPath}: ${JSON.stringify(out.text)}`);
 console.log(`reference forward: ${msPerToken.toFixed(0)} ms/token`);

@@ -1,9 +1,11 @@
 // Size report + budget check (npm run size). llm.asm's ~14.7 KB inference binary is the baseline.
-//   (a) the compute module alone: dist/llm.wasm (and the other build variants, for information)
+//   (a) the compute module alone: the largest per-model module a page loads (relaxed SIMD + threads;
+//       llm-qwen3-<set>.wasm, scripts/build.mjs), plus every build variant for information
+//       (llm.wasm = all quant types, the fallback for unusual files)
 //   (b) (a) + the minimal runtime JS for CLI-equivalent inference (engine, GGUF parse, tokenizer,
 //       chat template, sampler, worker pool + worker), bundled and minified with esbuild
 //   (c) the full chat demo page (HTML, CSS, icon, all JS it can load incl. lazy chunks, (a))
-// Fails (exit 1) when (a) or (b) exceed the budgets in scripts/size-budget.json.
+// Fails (exit 1) when (a), llm.wasm or (b) exceed the budgets in scripts/size-budget.json.
 // Flags: --json (machine-readable), --update-budget (set budgets = current + margin).
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync } from 'node:fs';
@@ -39,7 +41,9 @@ async function bundle(entryPoints, { splitting = false } = {}) {
 // (a)
 const wasmVariants = Object.fromEntries(readdirSync(join(root, 'dist')).filter((f) => f.endsWith('.wasm'))
   .map((f) => [f, sizes(readFileSync(join(root, 'dist', f)))]));
-const a = wasmVariants['llm.wasm'];
+const perModel = Object.keys(wasmVariants).filter((f) => /^llm-qwen3-\w+\.wasm$/.test(f));
+const aName = perModel.reduce((x, y) => (wasmVariants[y].raw > wasmVariants[x].raw ? y : x));
+const a = wasmVariants[aName], all = wasmVariants['llm.wasm'];
 
 // (b) minimal runtime JS alone; main-thread runtime + the worker script are separate entry points
 const rt = await bundle(['src/js/engine.js', 'src/js/worker.js']);
@@ -53,11 +57,12 @@ const staticFiles = ['web/index.html', 'web/style.css', 'web/icon.svg'].filter((
   .map((f) => sizes(readFileSync(join(root, f))));
 const c = sum([a, ...page.files, ...staticFiles]);
 
-const report = { a, js, b, c, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
+const report = { aName, a, all, js, b, c, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
 const margin = (n) => Math.ceil(n * 1.1 / 256) * 256;
 if (args.includes('--update-budget')) {
-  const budget = { note: 'bytes; wasm raw, runtime JS brotli, total (wasm + JS) brotli. Update with: npm run size -- --update-budget',
-    wasmRaw: margin(a.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli) };
+  const prev = existsSync(budgetFile) ? JSON.parse(readFileSync(budgetFile, 'utf8')) : {};
+  const budget = { note: prev.note ?? 'bytes; update with: npm run size -- --update-budget', justification: prev.justification,
+    wasmRaw: margin(a.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli) };
   writeFileSync(budgetFile, JSON.stringify(budget, null, 2) + '\n');
 }
 const budget = JSON.parse(readFileSync(budgetFile, 'utf8'));
@@ -68,18 +73,19 @@ if (args.includes('--json')) {
   const kb = (n) => (n / 1024).toFixed(1).padStart(7) + ' KB';
   const row = (name, s) => console.log(`${name.padEnd(48)}${kb(s.raw)}${kb(s.gzip)}${kb(s.brotli)}`);
   console.log(`${''.padEnd(48)}${'raw'.padStart(10)}${'gzip'.padStart(10)}${'brotli'.padStart(10)}`);
-  row('(a) wasm: dist/llm.wasm (relaxed SIMD, threads)', a);
+  row(`(a) wasm: dist/${aName} (largest per-model)`, a);
   row('(b) minimal runtime JS (esbuild, minified)', js);
   row('(a)+(b) total for CLI-equivalent inference', b);
   row('(c) full chat demo page', c);
   console.log('\nwasm build variants:');
   for (const [n, s] of Object.entries(wasmVariants)) row(`    ${n}`, s);
   console.log(`\nbaseline: llm.asm inference binary ~14.7 KB (reported upstream; to be measured under WSL2)`);
-  console.log(`budget: wasm raw <= ${budget.wasmRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B`);
+  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B, llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B`);
 }
 
 const fails = [];
-if (a.raw > budget.wasmRaw) fails.push(`(a) wasm ${a.raw} B > budget ${budget.wasmRaw} B`);
+if (a.raw > budget.wasmRaw) fails.push(`(a) wasm ${aName} ${a.raw} B > budget ${budget.wasmRaw} B`);
+if (all.raw > budget.wasmAllRaw) fails.push(`llm.wasm ${all.raw} B > budget ${budget.wasmAllRaw} B`);
 if (js.brotli > budget.jsBrotli) fails.push(`(b) runtime JS ${js.brotli} B brotli > budget ${budget.jsBrotli} B`);
 if (b.brotli > budget.totalBrotli) fails.push(`total ${b.brotli} B brotli > budget ${budget.totalBrotli} B`);
 if (forbidden.length) fails.push(`(b) runtime bundle pulls in non-core modules: ${forbidden.join(', ')}`);

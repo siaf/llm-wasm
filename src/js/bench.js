@@ -26,7 +26,7 @@ export function setupBench(rt) {
   const a = rt.arena;
   const buf = {
     q: a.alloc(Q_REGION), s: a.alloc(S_REGION), x: a.alloc(MAX_COLS * 4),
-    xq: a.alloc(3 * MAX_COLS), xs: a.alloc(MAX_COLS / 8), y: a.alloc(MAX_ROWS * 4),
+    xq: a.alloc(4 * MAX_COLS), xs: a.alloc(MAX_COLS / 8), y: a.alloc(MAX_ROWS * 4),
   };
   let seed = 0x9e3779b9;
   const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; };

@@ -2,17 +2,26 @@
 //
 // Files may contain line directives `;;#if FLAG` / `;;#else` / `;;#endif` (nestable).
 // Such files are built once per entry in VARIANTS, with the listed FLAGS defined:
-//   llm.wasm            simd + relaxed + shared   (default, fastest)
-//   llm-simd.wasm       simd + shared             (engines without relaxed SIMD)
-//   llm-scalar.wasm     shared                    (engines without SIMD128)
-//   llm-st.wasm, llm-simd-st.wasm, llm-scalar-st.wasm
-//                       same, non-shared memory   (single thread, page not crossOriginIsolated)
+//   SIMD tier x threads:
+//     (none)      simd + relaxed + shared   (default, fastest)
+//     -simd       simd + shared             (engines without relaxed SIMD)
+//     -scalar     shared                    (engines without SIMD128)
+//     -st         same, non-shared memory   (single thread, page not crossOriginIsolated)
+//   quant set (kernels for these matrix kinds only; src/js/quants.js QUANT_SETS):
+//     llm[-tier][-st]              every kind (Q8_0, Q4_0/Q4_1, Q4_K, Q6_K): the fallback for any file
+//     llm-qwen3-<set>[-tier][-st]  q8 (Q8_0), q4km (Q4_K + Q6_K), q40 (Q4_0/Q4_1 + Q6_K), q6k (Q6_K)
 //   llm-prof.wasm       llm + per-phase profiling timers (engine.raw.profile())
-import { execFileSync } from 'node:child_process';
+// The loader (features.js wasmBuildName) picks the smallest set that covers a file's tensor types.
+// --br also writes dist/*.wasm.br (brotli, quality 11) for servers that send Content-Encoding: br.
+import { execFile } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { availableParallelism } from 'node:os';
+import { promisify } from 'node:util';
+import { brotliCompressSync, constants } from 'node:zlib';
+import { QUANT_SETS, buildFileName } from '../src/js/quants.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = join(root, 'src', 'wat');
@@ -20,16 +29,22 @@ const outDir = join(root, 'dist');
 const genDir = join(outDir, 'wat');
 const wat2wasm = join(dirname(createRequire(import.meta.url).resolve('wabt')), 'bin', 'wat2wasm');
 const flags = ['--enable-threads', '--enable-relaxed-simd', '--enable-multi-memory'];
+const brotli = process.argv.includes('--br');
 
-const VARIANTS = [
-  { suffix: '', defs: ['simd', 'relaxed', 'shared'] },
-  { suffix: '-simd', defs: ['simd', 'shared'] },
-  { suffix: '-scalar', defs: ['shared'] },
-  { suffix: '-st', defs: ['simd', 'relaxed'] },
-  { suffix: '-simd-st', defs: ['simd'] },
-  { suffix: '-scalar-st', defs: [] },
-  { suffix: '-prof', defs: ['simd', 'relaxed', 'shared', 'prof'] }, // per-phase timers (thread 0)
+const TIERS = [
+  { tier: 'relaxed', defs: ['simd', 'relaxed'] },
+  { tier: 'simd', defs: ['simd'] },
+  { tier: 'scalar', defs: [] },
 ];
+const VARIANTS = [];
+for (const [set, quants] of Object.entries(QUANT_SETS)) {
+  for (const { tier, defs } of TIERS) {
+    for (const st of [false, true]) {
+      VARIANTS.push({ name: buildFileName({ set, tier, st }), defs: [...defs, ...(st ? [] : ['shared']), ...quants] });
+    }
+  }
+}
+VARIANTS.push({ name: 'llm-prof', defs: ['simd', 'relaxed', 'shared', 'prof', ...QUANT_SETS.all] }); // per-phase timers (thread 0)
 
 // Keep/drop lines according to ;;#if/;;#else/;;#endif. Dropped lines become blank so
 // wat2wasm error line numbers still match the source.
@@ -75,27 +90,36 @@ function lowerMadd(text) {
   return text;
 }
 
-function assemble(src, out) {
-  execFileSync(process.execPath, [wat2wasm, ...flags, src, '-o', out], { stdio: 'inherit' });
-  console.log(`${basename(src)} -> dist/${basename(out)} (${statSync(out).size} bytes)`);
+const run = promisify(execFile);
+async function assemble(src, out) {
+  await run(process.execPath, [wat2wasm, ...flags, src, '-o', out]).catch((e) => { throw new Error(`${basename(src)}: ${e.stderr || e.message}`); });
+  if (brotli) writeFileSync(out + '.br', brotliCompressSync(readFileSync(out), { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
+  return `${basename(src)} -> dist/${basename(out)} (${statSync(out).size} bytes)`;
 }
 
 mkdirSync(genDir, { recursive: true });
+const jobs = [];
 for (const f of readdirSync(srcDir).filter((f) => f.endsWith('.wat'))) {
   const name = basename(f, '.wat');
   const text = readFileSync(join(srcDir, f), 'utf8');
-  if (!/^\s*;;#if\b/m.test(text)) { assemble(join(srcDir, f), join(outDir, name + '.wasm')); continue; }
+  if (!/^\s*;;#if\b/m.test(text)) { jobs.push(() => assemble(join(srcDir, f), join(outDir, name + '.wasm'))); continue; }
   for (const v of VARIANTS) {
-    const gen = join(genDir, name + v.suffix + '.wat');
+    const out = v.name.replace(/^llm/, name);
+    const gen = join(genDir, out + '.wat');
     let src = preprocess(text, v.defs);
     if (!v.defs.includes('relaxed')) src = lowerMadd(src);
     // Non-shared builds must not contain any atomic opcode (0xFE prefix): Firefox rejects them
     // on pages that are not crossOriginIsolated, exactly where the -st fallback is needed.
     if (!v.defs.includes('shared')) {
       const bad = src.split('\n').map((l, i) => [i + 1, l.replace(/;;.*/, '')]).filter(([, l]) => /\batomic\b|\.atomic\./.test(l));
-      if (bad.length) throw new Error(`${name}${v.suffix}: atomic ops in a non-shared build at line(s) ${bad.map(([i]) => i).join(', ')}`);
+      if (bad.length) throw new Error(`${out}: atomic ops in a non-shared build at line(s) ${bad.map(([i]) => i).join(', ')}`);
     }
     writeFileSync(gen, src);
-    assemble(gen, join(outDir, name + v.suffix + '.wasm'));
+    jobs.push(() => assemble(gen, join(outDir, out + '.wasm')));
   }
+}
+// wat2wasm runs as separate processes, a few at a time
+const width = Math.max(2, Math.min(8, availableParallelism() >> 1));
+for (let i = 0; i < jobs.length; i += width) {
+  for (const line of await Promise.all(jobs.slice(i, i + width).map((j) => j()))) console.log(line);
 }

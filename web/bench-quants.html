@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — weight-kind kernel bench</title>
+<style>body { font: 14px system-ui, sans-serif; margin: 2em; } pre { background: #f4f4f4; padding: 1em; }</style>
+</head>
+<body>
+<h1>llm.wasm — kernel bench per weight kind (Q8_0, Q4_0, Q4_1, Q4_K, Q6_K)</h1>
+<p>One thread (main thread), random GGUF blocks repacked by the WAT repack functions. Decode = matvec
+(DRAM: cycling over ≥ 256 MB of matrices; cache: one 3072×1024 matrix), prefill = matmul_mt over 64
+tokens on a 3072×1024 matrix (in cache). Driven by <code>node scripts/bench-quants.mjs</code>.</p>
+<pre id="out">running…</pre>
+<script type="module">
+import { createRuntime } from '../src/js/runtime.js';
+import { VARIANTS } from '../src/js/features.js';
+import { KINDS, matBytes } from '../src/js/quants.js';
+import { randomRows, ggufRowBytes } from '../src/js/quants-ref.js';
+
+const q = new URLSearchParams(location.search);
+const out = document.getElementById('out');
+const log = (s) => { out.textContent += '\n' + s; console.log(s); };
+out.textContent = '';
+try {
+  const rt = await createRuntime({ build: q.get('build') ?? 'llm', threads: 1, initialMB: 512, maxMB: 1024 });
+  const ex = rt.exports, a = rt.arena, variant = q.get('variant') ?? rt.variant;
+  const rows = 3072, cols = 1024, n = 64, nb = cols / 32;
+  let seed = 7;
+  const rnd = () => ((seed = (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0) / 4294967296);
+  const x = a.alloc(cols * 4, 64), xq = a.alloc(n * 4 * cols, 64), xs = a.alloc(n * nb * 4, 64), y = a.alloc(n * rows * 4, 64);
+  for (let t = 0; t < n; t++) {
+    a.f32(x, cols).forEach((_, i, v) => { v[i] = rnd() * 2 - 1; });
+    ex.quantize_q8(x, xq + t * 4 * cols, xs + t * nb * 4, cols);
+  }
+  const results = [];
+  const time = (fn, minMs = 300) => {
+    fn();
+    let iters = 0, t0 = performance.now(), dt;
+    do { fn(); iters++; dt = performance.now() - t0; } while (dt < minMs);
+    return dt / iters;
+  };
+  for (const [kind, K] of KINDS.entries()) {
+    if (!(rt.kinds & (1 << kind))) continue;
+    const mark = a.mark();
+    const src = randomRows(K.ggml, rows, cols, rnd), b = matBytes(kind, rows, cols);
+    const sp = a.alloc(src.length, 64);
+    a.u8(sp, src.length).set(src);
+    // DRAM working set: copies of the repacked matrix
+    const copies = Math.max(2, Math.ceil(256 * 2 ** 20 / (b.q + b.s)));
+    const stride = Math.ceil((b.q + b.s) / 4096) * 4096, base = a.alloc(copies * stride, 4096);
+    ex[`repack_${K.name.toLowerCase()}`](sp, rows, cols, base, base + b.q, 0, 1);
+    for (let c = 1; c < copies; c++) a.u8(base + c * stride, b.q + b.s).set(a.u8(base, b.q + b.s));
+    const idx = kind * 8 + VARIANTS[variant];
+    const bytes = b.q + b.s, weights = rows * cols;
+    let k = 0;
+    const msDram = time(() => { ex.matvec(idx, base + k * stride, base + k * stride + b.q, xq, xs, y, cols, 0, rows); k = (k + 1) % copies; });
+    const msCache = time(() => ex.matvec(idx, base, base + b.q, xq, xs, y, cols, 0, rows));
+    const msMm = time(() => ex.matmul_mt(idx, base, base + b.q, xq, xs, y, rows, cols, rows * 4, n, 0, 1, rt.ctl, 0));
+    const r = {
+      kind: K.name, bitsPerWeight: (8 * bytes / weights).toFixed(3), variant,
+      decodeDramGBs: bytes / msDram / 1e6, decodeDramGWs: weights / msDram / 1e6, decodeCacheGWs: weights / msCache / 1e6,
+      prefillGMACs: (weights * n) / msMm / 1e6,
+    };
+    results.push(r);
+    log(`${K.name.padEnd(5)} ${r.bitsPerWeight} bit/w  decode DRAM ${r.decodeDramGBs.toFixed(1)} GB/s = ${r.decodeDramGWs.toFixed(1)} Gw/s, in cache ${r.decodeCacheGWs.toFixed(1)} Gw/s;  prefill (64 tok) ${r.prefillGMACs.toFixed(1)} GMAC/s`);
+    a.reset(mark);
+  }
+  window.benchResults = { build: rt.buildName, variant, results, ua: navigator.userAgent };
+} catch (e) {
+  log('ERROR ' + (e.stack || e));
+  window.benchError = String(e);
+}
+window.benchDone = true;
+</script>
+</body>
+</html>

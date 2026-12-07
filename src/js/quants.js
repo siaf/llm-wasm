@@ -1,0 +1,111 @@
+// Weight quantization formats: GGML block types -> WAT matrix kinds, sizes of the repacked "x8"
+// layouts the WAT kernels read, and the per-model wasm module names. llama.cpp's dequantization
+// and JS versions of the WAT repack_* functions (tests, reference) are in quants-ref.js.
+//
+// All repacked kinds share the Q8_0x8 geometry (see the header of src/wat/llm.wat): rows in groups
+// of 8, 32-column blocks, and inside a group-block the weights of 4 rows x 4 columns form one
+// 16-byte vector V[h][k] (h = row half, k = column quad, byte r*4 + j = W[8g + 4h + r][32b + 4k + j]).
+//   Q4_0x8 / Q4_1x8 / Q4_Kx8  q: 128 B per group-block: byte i of vector k = V[0][k] (low nibble) |
+//                                V[1][k] (high nibble), values 0..15 (unsigned, as in GGUF)
+//   Q6_Kx8                    q: 192 B per group-block: 128 B low nibbles as above, then 4 x 16 B high
+//                                bits: vector k2 holds the 2 high bits of V[0][2k2] (bits 0-1),
+//                                V[1][2k2] (2-3), V[0][2k2+1] (4-5), V[1][2k2+1] (6-7); values 0..63
+//   s (scales, f16 bits as in GGUF, row order inside each 8-row group):
+//     Q4_0x8 per group-block 16 B: d[8]                     w = d * (q - 8)
+//     Q4_1x8 per group-block 32 B: d[8] m[8]                w = d * q + m
+//     Q4_Kx8 per group and 256-column super-block 160 B: d[8] dmin[8], then per 32-block
+//            sc[8] m[8] (u8, the decoded 6-bit values)  w = d*sc * q - dmin*m
+//     Q6_Kx8 per group-super-block 144 B: d[8], then per 32-block sc0[8] sc1[8] (int8, the scales
+//            of its two 16-column halves)                  w = d*sc * (q - 32)
+// Every value is kept exactly (no re-quantization); only Q4_K's 6-bit scales widen to bytes.
+import { GGML_TYPES } from './gguf.js';
+
+/** WAT matrix kinds (index into the kernel table: kind*8 + variant, see src/wat/llm.wat). */
+export const KIND = { Q8_0: 0, Q4_0: 1, Q4_1: 2, Q4_K: 3, Q6_K: 4 };
+/** Per kind: GGML type, repacked bytes per 8-row x 32-column group-block (qb weights, sb scales),
+ *  GGUF block size, and the build flag whose wasm modules contain its kernels. */
+export const KINDS = [
+  { name: 'Q8_0', ggml: 8, qb: 256, sb: 16, block: 32, flag: 'q8' },
+  { name: 'Q4_0', ggml: 2, qb: 128, sb: 16, block: 32, flag: 'q40' },
+  { name: 'Q4_1', ggml: 3, qb: 128, sb: 32, block: 32, flag: 'q40' },
+  { name: 'Q4_K', ggml: 12, qb: 128, sb: 20, block: 256, flag: 'q4k' },
+  { name: 'Q6_K', ggml: 14, qb: 192, sb: 18, block: 256, flag: 'q6k' },
+];
+const KIND_BY_GGML = new Map(KINDS.map((k, i) => [k.ggml, i]));
+
+/** WAT kind for a GGML tensor type, or -1 if no kernel exists. */
+export const kindOfType = (type) => KIND_BY_GGML.get(type) ?? -1;
+export const SUPPORTED_TYPES = KINDS.map((k) => k.name);
+export const pad8 = (n) => (n + 7) & ~7;
+
+// ---------------------------------------------------------------- per-model wasm modules
+/** Build flags per quant set (scripts/build.mjs emits one module per set x SIMD tier x threads). */
+export const QUANT_SETS = {
+  all: ['q8', 'q40', 'q4k', 'q6k'],
+  q8: ['q8'],
+  q4km: ['q4k', 'q6k'],
+  q40: ['q40', 'q6k'],
+  q6k: ['q6k'],
+};
+/** Module name (dist/<name>.wasm): llm[-simd|-scalar][-st] for the all-quants set, else llm-qwen3-<set>[...]. */
+export function buildFileName({ set = 'all', tier = 'relaxed', st = false, arch = 'qwen3' } = {}) {
+  return (set === 'all' ? 'llm' : `llm-${arch}-${set}`) + (tier === 'relaxed' ? '' : '-' + tier) + (st ? '-st' : '');
+}
+/** Inverse of buildFileName (also accepts llm-prof): { set, tier, st, prof }. */
+export function parseBuildName(name) {
+  const m = /^llm(?:-(qwen3)-(\w+?))?(-simd|-scalar)?(-st|-prof)?$/.exec(name);
+  if (!m) throw new Error(`unknown wasm build ${name}`);
+  return { set: m[2] ?? 'all', arch: m[1] ?? null, tier: m[3]?.slice(1) ?? 'relaxed', st: m[4] === '-st', prof: m[4] === '-prof' };
+}
+/** Smallest quant set whose modules have kernels for every kind in `kinds` (iterable of kind ids). */
+export function quantSetFor(kinds) {
+  const need = new Set([...kinds].filter((k) => k >= 0).map((k) => KINDS[k].flag));
+  let best = 'all';
+  for (const [set, flags] of Object.entries(QUANT_SETS)) {
+    if ([...need].every((f) => flags.includes(f)) && flags.length < QUANT_SETS[best].length) best = set;
+  }
+  return best;
+}
+/** Matrix kinds used by a parsed GGUF header (2-D tensors, excluding norms / 1-D). */
+export function headerKinds(header) {
+  const kinds = new Set();
+  for (const t of header.tensors) if (t.dims.length >= 2 && (t.dims[1] ?? 1) > 1) kinds.add(kindOfType(t.type));
+  return kinds;
+}
+
+/**
+ * Per-tensor GGML types of a standard llama.cpp Qwen3 file of `fileType` (general.file_type name),
+ * for memory plans made without the tensor list (model catalog, cached header checks). Q4_K_M:
+ * Q6_K token embedding and attn_v / ffn_down in llama.cpp's "more bits" layers (i < n/8, i >= 7n/8,
+ * (i - n/8) % 3 == 2), Q4_K elsewhere; Q4_0: Q4_1 ffn_down in the first n/8 layers; Q4_0 / Q6_K:
+ * Q6_K embedding. Unknown file types -> Q8_0. (Exact for the unsloth Qwen3 0.6B / 1.7B files.)
+ */
+export function guessTypes(cfg, fileType = cfg.fileType) {
+  const T = { Q8_0: 8, Q4_0: 2, Q4_1: 3, Q4_K: 12, Q6_K: 14 }, types = {}, n = cfg.nLayers, n8 = Math.floor(n / 8);
+  const more = (i) => i < n8 || i >= Math.floor((7 * n) / 8) || (i - n8) % 3 === 2;
+  const main = { Q4_K_M: T.Q4_K, Q4_0: T.Q4_0, Q6_K: T.Q6_K }[fileType] ?? T.Q8_0;
+  types['token_embd.weight'] = main === T.Q8_0 ? T.Q8_0 : T.Q6_K;
+  if (cfg.tiedEmbeddings === false) types['output.weight'] = types['token_embd.weight'];
+  for (let i = 0; i < n; i++) {
+    for (const s of ['attn_q', 'attn_k', 'attn_v', 'attn_output', 'ffn_gate', 'ffn_up', 'ffn_down']) {
+      types[`blk.${i}.${s}.weight`] = fileType === 'Q4_K_M' && (s === 'attn_v' || s === 'ffn_down') && more(i) ? T.Q6_K
+        : fileType === 'Q4_0' && s === 'ffn_down' && i < n8 ? T.Q4_1 : main;
+    }
+  }
+  return types;
+}
+
+/** Bytes of the repacked q and s arrays of a rows x cols matrix (rows padded to 8). */
+export function matBytes(kind, rows, cols) {
+  const K = KINDS[kind], gb = (pad8(rows) / 8) * (cols / 32);
+  if (cols % K.block) throw new Error(`${K.name}: cols ${cols} is not a multiple of ${K.block}`);
+  return { q: gb * K.qb, s: gb * K.sb };
+}
+/** Byte offsets of row r (a multiple of 8) inside the repacked q / s arrays. */
+export const rowOffsets = (kind, r, cols) => {
+  const gb = (r / 8) * (cols / 32);
+  return { q: gb * KINDS[kind].qb, s: gb * KINDS[kind].sb };
+};
+
+/** Bytes per row of a GGUF tensor of `type` with `cols` columns. */
+export const ggufRowBytes = (type, cols) => (cols / GGML_TYPES[type].blockSize) * GGML_TYPES[type].typeSize;

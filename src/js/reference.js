@@ -1,7 +1,9 @@
 // Slow but straightforward pure-JS Qwen3 forward pass operating directly on
-// GGUF bytes (Q8_0 rows dequantized on the fly). Correctness oracle for the
-// WAT kernels; not meant to be fast.
-import { qwen3Config, f16ToF32, dequantRowQ8_0, readF32Tensor, GGML_TYPE } from './gguf.js';
+// GGUF bytes (Q8_0 / Q4_0 / Q4_1 / Q4_K / Q6_K rows dequantized on the fly, as llama.cpp's
+// dequantize_row_*). Correctness oracle for the WAT kernels; not meant to be fast.
+import { qwen3Config, f16ToF32, readF32Tensor, GGML_TYPE } from './gguf.js';
+import { dequantRow, ggufRowBytes } from './quants-ref.js';
+import { kindOfType } from './quants.js';
 
 function toU8(bytes) {
   if (bytes instanceof Uint8Array) return bytes;
@@ -37,7 +39,7 @@ export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
   };
   const q8 = (name, cols, rows) => {
     const t = tensor(name);
-    if (t.type !== GGML_TYPE.Q8_0) throw new Error(`${name}: expected Q8_0, got ${t.typeName}`);
+    if (kindOfType(t.type) < 0) throw new Error(`${name}: unsupported type ${t.typeName}`);
     if (t.dims[0] !== cols || (t.dims[1] ?? 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
     return t;
   };
@@ -64,9 +66,21 @@ export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
     });
   }
 
-  // out[r] = sum_c W[r][c] * x[c], W in GGUF Q8_0 layout (dims [cols, rows]).
+  // out[r] = sum_c W[r][c] * x[c], W a GGUF matrix (dims [cols, rows]): Q8_0 directly, other
+  // types through a dequantized row.
+  const wrow = new Float32Array(Math.max(dim, qDim, hiddenDim));
   function matvec(out, t, x) {
     const cols = t.dims[0], rows = t.dims[1] ?? 1;
+    if (t.type !== GGML_TYPE.Q8_0) {
+      const rb = ggufRowBytes(t.type, cols), w = wrow.subarray(0, cols);
+      for (let r = 0; r < rows; r++) {
+        dequantRow(t.type, u8, t.offset + r * rb, cols, w);
+        let acc = 0;
+        for (let c = 0; c < cols; c++) acc += w[c] * x[c];
+        out[r] = acc;
+      }
+      return;
+    }
     const nb = cols >> 5;
     const rowBytes = nb * 34;
     for (let r = 0; r < rows; r++) {
@@ -119,7 +133,7 @@ export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
    */
   function forward(token, pos, { onLayer } = {}) {
     if (pos >= maxSeq) throw new Error(`pos ${pos} >= maxSeq ${maxSeq}`);
-    dequantRowQ8_0(u8, tokEmbd.offset + token * (dim / 32) * 34, dim, x);
+    dequantRow(tokEmbd.type, u8, tokEmbd.offset + token * ggufRowBytes(tokEmbd.type, dim), dim, x);
 
     for (let l = 0; l < nLayers; l++) {
       const L = layers[l];

@@ -1,11 +1,12 @@
-// Qwen3 Q8_0 model loader: memory plan, streaming tensor reads + repack into wasm memory,
-// and the model descriptor the WAT forward pass reads (layout documented in src/wat/llm.wat).
-// The GGUF file is never held in one JS ArrayBuffer: the tensor data is read in ~32 MB slabs
-// (Blob.slice in browsers, fs reads in Node), SLOTS of them in flight, into a staging area inside
-// wasm memory (the not-yet-used KV cache), and repacked there by the workers (repack_q8_0) while
-// the next slabs are being read.
-import { parseGGUFHeader, NeedMoreDataError, qwen3Config, GGML_TYPE } from './gguf.js';
+// Qwen3 model loader (Q8_0, Q4_0/Q4_1, Q4_K, Q6_K weights, per tensor): memory plan, streaming
+// tensor reads + repack into wasm memory, and the model descriptor the WAT forward pass reads
+// (layout documented in src/wat/llm.wat). The GGUF file is never held in one JS ArrayBuffer: the
+// tensor data is read in ~32 MB slabs (Blob.slice in browsers, fs reads in Node), SLOTS of them in
+// flight, into a staging area inside wasm memory (the not-yet-used KV cache), and repacked there by
+// the workers (repack_q8_0 / repack_q4_k / ...) while the next slabs are being read.
+import { parseGGUFHeader, NeedMoreDataError, qwen3Config, GGML_TYPE, GGML_TYPES } from './gguf.js';
 import { isNode, VARIANTS } from './features.js';
+import { KIND, KINDS, kindOfType, matBytes, rowOffsets, ggufRowBytes, SUPPORTED_TYPES, guessTypes } from './quants.js';
 
 const MiB = 1 << 20;
 export const HEADER_PREFIX = 8 * MiB;
@@ -13,7 +14,7 @@ const SLOTS = 4; // staging slabs in flight (4 concurrent Blob reads: 1.0 s -> 0
 const stageBytes = (kvTotal) => (kvTotal >= SLOTS * 32 * MiB ? 32 * MiB : 16 * MiB); // per slab
 const pad8 = (n) => (n + 7) & ~7;
 /** Matrix kinds understood by the WAT matrix records (src/wat/llm.wat, $mv / $mm). */
-export const KIND = { Q8_0x8: 0 };
+export { KIND };
 
 // ---------------------------------------------------------------- model sources
 /** Wrap a model (Node file path, Blob/File, ArrayBuffer/Uint8Array) as { size, readInto(offset, u8), close }. */
@@ -80,21 +81,44 @@ export function modelDims(cfg) {
 // with a counting allocator (planMemory) and once with the real Arena (allocModel).
 function layout(cfg, { ctx, tmax, threads }, alloc) {
   const m = modelDims(cfg);
-  // kind: matrix layout / kernel family in the WAT matrix record (0 = Q8_0x8: int8 + f16 scales)
-  const mat = (rows, cols) => ({ kind: KIND.Q8_0x8, rows, cols, q: alloc(pad8(rows) * cols, 64), s: alloc(pad8(rows) * (cols / 32) * 2, 64) });
+  // A matrix = segments of consecutive parts (GGUF tensors) that share a quant type; fused matrices
+  // (qkv, gate|up) whose parts differ (e.g. Q4_K_M's Q6_K attn_v) get one segment per run. Each
+  // segment is a repacked array pair (kind: 0 Q8_0x8, 1 Q4_0x8, 2 Q4_1x8, 3 Q4_Kx8, 4 Q6_Kx8).
+  const types = cfg.types ?? guessTypes(cfg);
+  const kindOf = (name) => kindOfType(types[name] ?? GGML_TYPE.Q8_0);
+  const mat = (cols, parts) => {
+    const segs = [], at = {};
+    let end = 0;
+    for (const [name, rows] of parts) {
+      const kind = kindOf(name), last = segs.at(-1);
+      if (kind < 0) throw new Error(`${name}: ${GGML_TYPES[types[name]]?.name ?? types[name]} weights are not supported (supported: ${SUPPORTED_TYPES.join(', ')})`);
+      if (rows % 8 && parts.length > 1) throw new Error(`${name}: fused part with ${rows} rows (not a multiple of 8)`);
+      const seg = last && last.kind === kind ? last : (segs.push({ kind, rows: 0, start: end }), segs.at(-1));
+      at[name] = { seg, row0: seg.rows };
+      seg.rows += rows;
+      end += rows;
+    }
+    for (const g of segs) {
+      const b = matBytes(g.kind, g.rows, cols);
+      g.q = alloc(b.q, 64); g.s = alloc(b.s, 64); g.end = g.start + g.rows;
+    }
+    return { rows: end, cols, segs, at, kind: segs[0].kind, q: segs[0].q, s: segs[0].s };
+  };
   const f32 = (n, align = 64) => alloc(n * 4, align);
   const p = { m, ctx, tmax, threads };
   p.desc = alloc(256, 64);
   p.layerRecs = alloc(m.nLayers * 128, 64);
   p.prof = alloc(16 * 8, 64); // f64 per-phase timers (llm-prof build)
-  p.tok = mat(m.vocab, m.dim);
-  p.out = cfg.tiedEmbeddings === false ? mat(m.vocab, m.dim) : p.tok; // lm_head
+  p.tok = mat(m.dim, [['token_embd.weight', m.vocab]]);
+  p.out = cfg.tiedEmbeddings === false ? mat(m.dim, [['output.weight', m.vocab]]) : p.tok; // lm_head
   p.outNorm = f32(m.dim);
   p.layers = [];
   for (let l = 0; l < m.nLayers; l++) {
+    const b = `blk.${l}.`;
     p.layers.push({
-      attnNorm: f32(m.dim), qkv: mat(m.qkvRows, m.dim), qNorm: f32(m.headDim), kNorm: f32(m.headDim),
-      o: mat(m.dim, m.qdim), ffnNorm: f32(m.dim), gu: mat(2 * m.hidden, m.dim), down: mat(m.dim, m.hidden),
+      attnNorm: f32(m.dim), qkv: mat(m.dim, [[b + 'attn_q.weight', m.qdim], [b + 'attn_k.weight', m.kvdim], [b + 'attn_v.weight', m.kvdim]]),
+      qNorm: f32(m.headDim), kNorm: f32(m.headDim), o: mat(m.qdim, [[b + 'attn_output.weight', m.dim]]), ffnNorm: f32(m.dim),
+      gu: mat(m.dim, [[b + 'ffn_gate.weight', m.hidden], [b + 'ffn_up.weight', m.hidden]]), down: mat(m.hidden, [[b + 'ffn_down.weight', m.dim]]),
     });
   }
   p.weightsEnd = alloc(0, 64);
@@ -105,12 +129,12 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   const a64 = (n) => Math.ceil(n / 64) * 64;
   p.t = { xb: a64(m.dim * 4) };
   p.t.xq = p.t.xb + a64(m.maxCols * 4);
-  p.t.xs = p.t.xq + a64(3 * m.maxCols); // xq + kernel prep copy (see llm.wat)
+  p.t.xs = p.t.xq + a64(4 * m.maxCols); // xq + kernel prep copy + sums (see llm.wat)
   p.t.sc = p.t.xs + a64(m.maxCols / 8);
   p.tstride = Math.ceil((p.t.sc + 8 * (ctx + 8) * 4) / 256) * 256; // 8 score rows (batched attention: 4 tokens x 2 heads)
   p.tbase = alloc(threads * p.tstride, 256);
   // batched prefill buffers
-  p.bx = f32(tmax * m.dim); p.bxq = alloc(tmax * 3 * m.maxCols, 64); p.bxs = alloc(tmax * m.maxCols / 8, 64);
+  p.bx = f32(tmax * m.dim); p.bxq = alloc(tmax * 4 * m.maxCols, 64); p.bxs = alloc(tmax * m.maxCols / 8, 64);
   p.bqkv = f32(tmax * m.qkvRows); p.batt = f32(tmax * m.qdim); p.bproj = f32(tmax * m.dim);
   p.bgu = f32(tmax * 2 * m.hidden); p.btok = alloc(tmax * 4, 64);
   // KV cache [layer][kv_head][pos][head_dim] bf16; doubles as the load staging area when big enough
@@ -197,18 +221,20 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   const timings = { readMs: 0, repackMs: 0 }; // summed over slabs / pieces; they overlap
   const timed = (key, promise) => { const t0 = now(); return promise.then((v) => { timings[key] += now() - t0; return v; }); };
 
-  // Pieces in file order: Q8_0 tensors in chunks of whole 8-row groups (repacked from staging into
-  // their place in a fused matrix), F32 tensors (copied).
+  // Pieces in file order: weight tensors in chunks of whole 8-row groups (repacked from staging
+  // into their place in a (fused) matrix segment by repack_<type>), F32 tensors (copied).
   const pieces = [];
-  function q8(name, rows, cols, mat, rowOffset = 0) {
-    const t = tensor(name);
-    if (t.type !== GGML_TYPE.Q8_0) throw new Error(`${name}: expected Q8_0, got ${t.typeName}`);
+  const kinds = rt.exports.kinds?.() ?? 1;
+  function q8(name, rows, cols, mat) {
+    const t = tensor(name), { seg, row0 } = mat.at[name], kind = seg.kind, fn = `repack_${KINDS[kind].name.toLowerCase()}`;
+    if (kindOfType(t.type) !== kind) throw new Error(`${name}: type ${t.typeName} does not match the memory plan`);
     if (t.dims[0] !== cols || (t.dims[1] ?? 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
-    const rowBytes = (cols / 32) * 34;
+    if (!(kinds & (1 << kind)) || !rt.exports[fn]) throw new Error(`${name}: wasm build ${rt.buildName} has no ${KINDS[kind].name} kernels`);
+    const rowBytes = ggufRowBytes(t.type, cols);
     const chunkRows = Math.max(8, Math.floor(p.stage / (rowBytes * 8)) * 8);
     for (let r0 = 0; r0 < rows; r0 += chunkRows) {
-      const n = Math.min(chunkRows, rows - r0), r = rowOffset + r0;
-      pieces.push({ off: t.offset + r0 * rowBytes, len: n * rowBytes, repack: [n, cols, mat.q + r * cols, mat.s + r * (cols / 16)] });
+      const n = Math.min(chunkRows, rows - r0), o = rowOffsets(kind, row0 + r0, cols);
+      pieces.push({ off: t.offset + r0 * rowBytes, len: n * rowBytes, fn, repack: [n, cols, seg.q + o.q, seg.s + o.s] });
     }
   }
   function f32(name, ptr, n) {
@@ -222,15 +248,15 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   for (let l = 0; l < m.nLayers; l++) {
     const L = p.layers[l], b = `blk.${l}.`;
     f32(b + 'attn_norm.weight', L.attnNorm, m.dim);
-    q8(b + 'attn_q.weight', m.qdim, m.dim, L.qkv, 0);
-    q8(b + 'attn_k.weight', m.kvdim, m.dim, L.qkv, m.qdim);
-    q8(b + 'attn_v.weight', m.kvdim, m.dim, L.qkv, m.qdim + m.kvdim);
+    q8(b + 'attn_q.weight', m.qdim, m.dim, L.qkv);
+    q8(b + 'attn_k.weight', m.kvdim, m.dim, L.qkv);
+    q8(b + 'attn_v.weight', m.kvdim, m.dim, L.qkv);
     f32(b + 'attn_q_norm.weight', L.qNorm, m.headDim);
     f32(b + 'attn_k_norm.weight', L.kNorm, m.headDim);
     q8(b + 'attn_output.weight', m.dim, m.qdim, L.o);
     f32(b + 'ffn_norm.weight', L.ffnNorm, m.dim);
-    q8(b + 'ffn_gate.weight', m.hidden, m.dim, L.gu, 0);
-    q8(b + 'ffn_up.weight', m.hidden, m.dim, L.gu, m.hidden);
+    q8(b + 'ffn_gate.weight', m.hidden, m.dim, L.gu);
+    q8(b + 'ffn_up.weight', m.hidden, m.dim, L.gu);
     q8(b + 'ffn_down.weight', m.dim, m.hidden, L.down);
   }
   // Slabs: consecutive pieces (file order) whose span fits a staging slot are read with one call.
@@ -256,7 +282,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
       const reps = [];
       for (const pc of s.pieces) {
         const at = slot + (pc.off - s.off);
-        if (pc.repack) reps.push(timed('repackMs', run('repack_q8_0', [at, ...pc.repack, '$tid', '$n'])));
+        if (pc.repack) reps.push(timed('repackMs', run(pc.fn, [at, ...pc.repack, '$tid', '$n'])));
         else u8(pc.dst, pc.len).set(u8(at, pc.len));
       }
       await Promise.all(reps);
@@ -292,11 +318,15 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   di[21] = p.tbase; di[22] = p.tstride; di[23] = p.layerRecs; df[24] = 1 / Math.sqrt(m.headDim);
   di.set([p.bx, p.bxq, p.bxs, p.bqkv, p.batt, p.bproj, p.bgu, tmax, p.t.xb, p.t.xq, p.t.xs, p.t.sc, p.btok], 25);
   di[40] = p.prof;
-  const rec = (M) => [M.kind, M.q, M.s, 0];
+  // matrix records: one 16-byte {kind, q, s, end row} per segment, `slots` slots (see llm.wat)
+  const rec = (M, slots = 1) => {
+    if (M.segs.length > slots) throw new Error('too many segments');
+    return Array.from({ length: slots }, (_, i) => (M.segs[i] ? [M.segs[i].kind, M.segs[i].q, M.segs[i].s, M.segs[i].end] : [0, 0, 0, 0])).flat();
+  };
   di.set(rec(p.tok), 44); // 176: token_embd
   di.set(rec(p.out), 48); // 192: lm_head
   const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 32);
-  p.layers.forEach((L, l) => lr.set([L.attnNorm, L.qNorm, L.kNorm, L.ffnNorm, ...rec(L.qkv), ...rec(L.o), ...rec(L.gu), ...rec(L.down)], l * 32));
+  p.layers.forEach((L, l) => lr.set([L.attnNorm, L.qNorm, L.kNorm, L.ffnNorm, ...rec(L.qkv, 3), ...rec(L.o), ...rec(L.gu, 2), ...rec(L.down)], l * 32));
 
   const memoryBytes = mem().byteLength, weightBytes = p.weightsEnd - p.desc, kvBytes = 2 * p.kvBytes;
   return {

@@ -10,6 +10,7 @@ import { detectFeatures, isNode, wasmBuildName } from './features.js';
 import { createRuntime } from './runtime.js';
 import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError } from './model.js';
 import { qwen3Config } from './gguf.js';
+import { quantSetFor, headerKinds } from './quants.js';
 import { Tokenizer } from './tokenizer.js';
 import { formatChat } from './chat-template.js';
 import { sample, createRng } from './sampler.js';
@@ -59,7 +60,7 @@ export async function createEngine({
     const cfg = qwen3Config(header.metadata, header.tensors);
     const tokenizer = Tokenizer.fromGGUF(header.metadata);
     timings.headerMs = now() - t; // read + parse the GGUF header, build the tokenizer
-    const buildName = build ?? wasmBuildName(features);
+    const buildName = build ?? wasmBuildName(features, { set: quantSetFor(headerKinds(header)) });
     const shared = !buildName.endsWith('-st');
     const hc = features.hardwareConcurrency || 1;
     const poolSize = !shared ? 1 : threads === 'auto' ? Math.max(1, Math.min(hc, 16)) : Math.max(1, threads | 0);
@@ -71,7 +72,7 @@ export async function createEngine({
     for (;;) {
       const mb = Math.ceil(planMemory(cfg, { ctx: ctxLen, tmax, threads: poolSize }).total / MiB) + 2;
       try {
-        rt = await createRuntime({ build, threads: poolSize, initialMB: mb, maxMB: mb, features, spin });
+        rt = await createRuntime({ build: build ?? buildName, auto: !build, threads: poolSize, initialMB: mb, maxMB: mb, features, spin });
         break;
       } catch (e) {
         if (!(e instanceof RangeError)) throw e;

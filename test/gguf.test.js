@@ -171,7 +171,7 @@ test('Qwen3-0.6B header parses from a streamed prefix', { skip: existsSync(MODEL
     {
       arch: 'qwen3', nLayers: 28, dim: 1024, nHeads: 16, nKvHeads: 8, headDim: 128, valueDim: 128, hiddenDim: 3072,
       vocabSize: 151936, ropeTheta: 1e6, rmsEps: Math.fround(1e-6), ctxLen: 40960,
-      bosId: 151643, eosId: 151645, padId: 151643, tiedEmbeddings: true,
+      bosId: 151643, eosId: 151645, padId: 151643, tiedEmbeddings: true, fileType: 'Q8_0',
     },
   );
   const q = h.tensorMap.get('blk.0.attn_q.weight');

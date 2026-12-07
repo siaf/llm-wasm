@@ -25,7 +25,7 @@ function setup(arena, rows, cols, { qgen, sgen, xgen }) {
   const nb = cols / 32, R8 = paddedRows(rows);
   const p = {
     q: arena.alloc(R8 * cols, 16), s: arena.alloc(R8 * nb * 2), x: arena.alloc(cols * 4),
-    xq: arena.alloc(3 * cols, 16), xs: arena.alloc(nb * 4), y: arena.alloc(R8 * 4 + 64),
+    xq: arena.alloc(4 * cols, 16), xs: arena.alloc(nb * 4), y: arena.alloc(R8 * 4 + 64),
   };
   const q = Int8Array.from({ length: rows * cols }, (_, i) => qgen(i));
   const s = Float32Array.from({ length: rows * nb }, (_, i) => f16Round(sgen(i)));
@@ -52,7 +52,7 @@ for (const build of BUILDS) {
     ];
     for (const gen of xs) {
       const x = Float32Array.from({ length: n }, (_, i) => gen(i));
-      const px = arena.alloc(n * 4), pq = arena.alloc(3 * n), ps = arena.alloc(n / 8);
+      const px = arena.alloc(n * 4), pq = arena.alloc(4 * n), ps = arena.alloc(n / 8);
       arena.f32(px, n).set(x);
       const ref = quantizeQ8Ref(x);
       for (const fn of ['quantize_q8', 'quantize_q8_scalar']) {
@@ -155,16 +155,16 @@ for (const [variant, nonneg] of [['relaxed', false], ['relaxed_signed', true], [
     const r = rng(variant.length);
     const rows = 40, cols = 256, n = 7, nb = cols / 32, R8 = paddedRows(rows);
     const q = Int8Array.from({ length: rows * cols }, () => Math.floor(r() * 255) - 127);
-    const p = { q: arena.alloc(R8 * cols, 16), s: arena.alloc(R8 * nb * 2), x: arena.alloc(n * cols * 4), xq: arena.alloc(n * 3 * cols, 16),
+    const p = { q: arena.alloc(R8 * cols, 16), s: arena.alloc(R8 * nb * 2), x: arena.alloc(n * cols * 4), xq: arena.alloc(n * 4 * cols, 16),
       xs: arena.alloc(n * nb * 4), y: arena.alloc(n * R8 * 4), ctl: arena.alloc(512, 64) };
     arena.u8(p.ctl, 512).fill(0);
     packQ8x8(q, new Float32Array(rows * nb).fill(1), rows, cols, arena.i8(p.q, R8 * cols), new Uint16Array(arena.memory.buffer, p.s, R8 * nb));
     const xqs = [];
     for (let t = 0; t < n; t++) {
       arena.f32(p.x + t * cols * 4, cols).set(Float32Array.from({ length: cols }, () => (nonneg ? r() * 2 : r() * 4 - 2)));
-      ex.quantize_q8(p.x + t * cols * 4, p.xq + t * 3 * cols, p.xs + t * nb * 4, cols);
+      ex.quantize_q8(p.x + t * cols * 4, p.xq + t * 4 * cols, p.xs + t * nb * 4, cols);
       arena.f32(p.xs + t * nb * 4, nb).fill(1);
-      xqs.push(arena.i8(p.xq + t * 3 * cols, cols).slice());
+      xqs.push(arena.i8(p.xq + t * 4 * cols, cols).slice());
     }
     ex.matmul_mt(VARIANTS[variant], p.q, p.s, p.xq, p.xs, p.y, rows, cols, R8 * 4, n, 0, 1, p.ctl, 0);
     for (let t = 0; t < n; t++) assert.deepEqual([...arena.f32(p.y + t * R8 * 4, rows)], [...matvecIntRef(q, xqs[t], rows, cols)], `token ${t}`);

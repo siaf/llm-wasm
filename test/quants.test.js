@@ -1,0 +1,224 @@
+// 4/6-bit weight kinds (Q4_0, Q4_1, Q4_K, Q6_K): WAT repack == JS repack (the layout spec), kernels
+// vs a reference built from llama.cpp's dequantization, prefill (4-token) kernels bit-identical to
+// decode kernels, embedding rows exact; on random blocks and on real tensors of the model files.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, openSync, readSync, closeSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { loadWasm } from '../src/js/loader.js';
+import { Arena, createMemory } from '../src/js/alloc.js';
+import { VARIANTS, buildVariants } from '../src/js/features.js';
+import { parseGGUFHeader } from '../src/js/gguf.js';
+import { KINDS, kindOfType, matBytes, quantSetFor, headerKinds, buildFileName, parseBuildName, guessTypes } from '../src/js/quants.js';
+import { dequantRow, ggufRowBytes, repackRows, randomRows } from '../src/js/quants-ref.js';
+import { quantizeQ8Ref } from '../src/js/q8.js';
+
+const TYPES = { Q4_0: 2, Q4_1: 3, Q4_K: 12, Q6_K: 14 };
+
+async function instantiate(build) {
+  const module = await loadWasm(build);
+  const memory = createMemory({ shared: !build.endsWith('-st'), initialMB: 16, maxMB: 512 });
+  const { exports } = await WebAssembly.instantiate(module, { env: { mem: memory, now: () => performance.now() } });
+  return { ex: exports, arena: new Arena(memory) };
+}
+function rng(seed) {
+  return () => ((seed = (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0) / 4294967296);
+}
+
+// GGUF rows -> wasm: repack with the WAT function (one thread); checks it against the JS spec.
+function load(ex, arena, type, src, rows, cols) {
+  const kind = kindOfType(type), b = matBytes(kind, rows, cols);
+  const p = { kind, src: arena.alloc(src.length, 16), q: arena.alloc(b.q, 16), s: arena.alloc(b.s, 16) };
+  arena.u8(p.src, src.length).set(src);
+  arena.u8(p.q, b.q).fill(0xa5); // the repack must not depend on zeroed memory
+  arena.u8(p.s, b.s).fill(0);
+  ex[`repack_${KINDS[kind].name.toLowerCase()}`](p.src, rows, cols, p.q, p.s, 0, 1);
+  const js = repackRows(type, src, rows, cols);
+  assert.deepEqual(arena.u8(p.q, b.q), js.q, `${KINDS[kind].name} ${rows}x${cols}: repacked weights`);
+  assert.deepEqual(arena.u8(p.s, b.s), js.s, `${KINDS[kind].name} ${rows}x${cols}: repacked scales`);
+  return p;
+}
+
+// y_ref[r] = sum_c W[r][c] * xs[c/32] * xq[c] (f64) with W dequantized like llama.cpp, and a magnitude
+// bound for the tolerance (block max |w| covers the min / offset terms).
+function reference(type, src, rows, cols, xq, xs) {
+  const rb = ggufRowBytes(type, cols), w = new Float32Array(cols), y = new Float64Array(rows), mag = new Float64Array(rows);
+  for (let r = 0; r < rows; r++) {
+    dequantRow(type, src, r * rb, cols, w);
+    for (let b = 0; b < cols / 32; b++) {
+      let m = 0, ax = 0;
+      for (let k = 0; k < 32; k++) {
+        const c = b * 32 + k;
+        y[r] += w[c] * xs[b] * xq[c];
+        m = Math.max(m, Math.abs(w[c]));
+        ax += Math.abs(xs[b] * xq[c]);
+      }
+      mag[r] += 2 * m * ax;
+    }
+  }
+  return { y, mag };
+}
+
+function quantize(ex, arena, x) {
+  const n = x.length, p = { x: arena.alloc(n * 4, 16), xq: arena.alloc(4 * n, 16), xs: arena.alloc(n / 8, 16) };
+  arena.f32(p.x, n).set(x);
+  ex.quantize_q8(p.x, p.xq, p.xs, n);
+  return { ...p, xqv: arena.i8(p.xq, n).slice(), xsv: arena.f32(p.xs, n / 32).slice() };
+}
+
+const SHAPES = { Q4_0: [[1, 32], [5, 96], [8, 160], [37, 1024], [13, 3072]], Q4_1: [[3, 64], [9, 256], [37, 1024]],
+  Q4_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], Q6_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]] };
+
+test('quantize_q8 writes the per-16 sums of xq (all tiers)', async () => {
+  for (const build of ['llm', 'llm-simd', 'llm-scalar']) {
+    const { ex, arena } = await instantiate(build), r = rng(5), n = 1024;
+    const x = Float32Array.from({ length: n }, () => (r() * 2 - 1) * 3);
+    const { xq } = quantizeQ8Ref(x), p = quantize(ex, arena, x);
+    const sums = new Int16Array(arena.memory.buffer, p.xq + 3 * n, n / 16);
+    for (let i = 0; i < n / 16; i++) {
+      let s = 0;
+      for (let k = 0; k < 16; k++) s += xq[i * 16 + k];
+      assert.equal(sums[i], s, `${build} sum ${i}`);
+    }
+    // quantize_q8_scalar too
+    ex.quantize_q8_scalar(p.x, p.xq, p.xs, n);
+    assert.deepEqual([...new Int16Array(arena.memory.buffer, p.xq + 3 * n, n / 16)], [...sums]);
+  }
+});
+
+for (const build of ['llm', 'llm-simd', 'llm-scalar']) {
+  for (const variant of buildVariants(build)) {
+    for (const [tname, type] of Object.entries(TYPES)) {
+      test(`${build}/${variant} ${tname}: repack == JS spec; matvec matches the dequantized reference; row ranges`, async () => {
+        const { ex, arena } = await instantiate(build), r = rng(type * 7 + variant.length);
+        const kind = kindOfType(type);
+        for (const [rows, cols] of SHAPES[tname]) {
+          const m = arena.mark();
+          const src = randomRows(type, rows, cols, r);
+          const p = load(ex, arena, type, src, rows, cols);
+          const xv = quantize(ex, arena, Float32Array.from({ length: cols }, () => (r() * 2 - 1) * 2));
+          const { y: ref, mag } = reference(type, src, rows, cols, xv.xqv, xv.xsv);
+          const R8 = (rows + 7) & ~7, py = arena.alloc(R8 * 4 + 64, 16);
+          const check = (rb, re) => {
+            const y = arena.f32(py, R8 + 1);
+            y.fill(-7);
+            ex.matvec(kind * 8 + VARIANTS[variant], p.q, p.s, xv.xq, xv.xs, py, cols, rb, re);
+            const re8 = (re + 7) & ~7;
+            for (let i = 0; i <= R8; i++) {
+              if (i < rb || i >= re8) { assert.equal(y[i], -7, `row ${i} outside [${rb},${re8}) written`); continue; }
+              if (i >= rows) continue; // padding rows: scales are zero, value unspecified-but-finite
+              assert.ok(Math.abs(y[i] - ref[i]) <= 1e-5 * mag[i] + 1e-30, `${tname} ${rows}x${cols} row ${i}: ${y[i]} vs ${ref[i]} (mag ${mag[i]})`);
+            }
+          };
+          check(0, rows);
+          if (rows > 9) check(8, rows - 1);
+          if (rows > 17) check(8, 16);
+          arena.reset(m);
+        }
+      });
+    }
+  }
+}
+
+// 4-token prefill kernels: matmul_mt over n tokens must equal n decode matvecs bit for bit.
+for (const [tname, type] of Object.entries(TYPES)) {
+  for (const variant of ['relaxed', 'relaxed_signed', 'simd', 'scalar']) {
+    test(`llm/${variant} ${tname}: matmul_mt (4-token blocks + tail) == per-token matvec, bit-identical`, async () => {
+      const { ex, arena } = await instantiate('llm'), r = rng(type + 99), kind = kindOfType(type);
+      const rows = 40, cols = 512, n = 7, R8 = 40, nb = cols / 32;
+      const src = randomRows(type, rows, cols, r), p = load(ex, arena, type, src, rows, cols);
+      const xq = arena.alloc(n * 4 * cols, 16), xs = arena.alloc(n * nb * 4, 16), x = arena.alloc(cols * 4, 16);
+      const y = arena.alloc(n * R8 * 4, 16), y1 = arena.alloc(R8 * 4, 16), ctl = arena.alloc(2048, 64);
+      arena.u8(ctl, 2048).fill(0);
+      for (let t = 0; t < n; t++) {
+        arena.f32(x, cols).set(Float32Array.from({ length: cols }, () => (r() * 2 - 1) * 4));
+        ex.quantize_q8(x, xq + t * 4 * cols, xs + t * nb * 4, cols);
+      }
+      ex.matmul_mt(kind * 8 + VARIANTS[variant], p.q, p.s, xq, xs, y, rows, cols, R8 * 4, n, 0, 1, ctl, 0);
+      for (let t = 0; t < n; t++) {
+        ex.matvec(kind * 8 + VARIANTS[variant], p.q, p.s, xq + t * 4 * cols, xs + t * nb * 4, y1, cols, 0, rows);
+        assert.deepEqual([...arena.f32(y + t * R8 * 4, rows)], [...arena.f32(y1, rows)], `token ${t}`);
+      }
+    });
+  }
+}
+
+test('embedding rows (embed_k) equal llama.cpp dequantization exactly', async () => {
+  for (const build of ['llm', 'llm-scalar']) {
+    const { ex, arena } = await instantiate(build), r = rng(77);
+    for (const [tname, type] of Object.entries(TYPES)) {
+      const rows = 21, cols = 512, src = randomRows(type, rows, cols, r), p = load(ex, arena, type, src, rows, cols);
+      const out = arena.alloc(cols * 4, 16), rb = ggufRowBytes(type, cols);
+      for (const tok of [0, 3, 4, 7, 8, 13, 20]) {
+        ex.embed_k(p.kind, p.q, p.s, cols, tok, out);
+        assert.deepEqual([...arena.f32(out, cols)], [...dequantRow(type, src, tok * rb, cols)], `${build} ${tname} row ${tok}`);
+      }
+    }
+  }
+});
+
+test('per-model module choice: quant sets, names, kinds() of every build', async () => {
+  assert.equal(quantSetFor([0]), 'q8');
+  assert.equal(quantSetFor([3, 4]), 'q4km');
+  assert.equal(quantSetFor([3]), 'q4km');
+  assert.equal(quantSetFor([1, 2, 4]), 'q40');
+  assert.equal(quantSetFor([4]), 'q6k');
+  assert.equal(quantSetFor([0, 3]), 'all');
+  assert.equal(buildFileName({ set: 'q4km', tier: 'simd', st: true }), 'llm-qwen3-q4km-simd-st');
+  assert.equal(buildFileName({ set: 'all', tier: 'relaxed' }), 'llm');
+  assert.deepEqual(parseBuildName('llm-qwen3-q40-scalar'), { set: 'q40', arch: 'qwen3', tier: 'scalar', st: false, prof: false });
+  assert.deepEqual(parseBuildName('llm-simd-st'), { set: 'all', arch: null, tier: 'simd', st: true, prof: false });
+  const masks = { all: 31, q8: 1, q4km: 24, q40: 22, q6k: 16 };
+  for (const [set, mask] of Object.entries(masks)) {
+    for (const tier of ['relaxed', 'simd', 'scalar']) {
+      for (const st of [false, true]) {
+        const { ex } = await instantiate(buildFileName({ set, tier, st }));
+        assert.equal(ex.kinds(), mask, buildFileName({ set, tier, st }));
+      }
+    }
+  }
+});
+
+test('guessTypes (memory plans without a tensor list) matches the real files', async (t) => {
+  const { qwen3Config } = await import('../src/js/gguf.js');
+  let n = 0;
+  for (const f of ['Qwen3-0.6B-Q4_K_M', 'Qwen3-1.7B-Q4_K_M', 'Qwen3-0.6B-Q4_0', 'Qwen3-0.6B-Q6_K', 'Qwen3-0.6B-Q8_0']) {
+    const path = fileURLToPath(new URL(`../models/${f}.gguf`, import.meta.url));
+    if (!existsSync(path)) continue;
+    const fd = openSync(path, 'r'), hb = new Uint8Array(16 << 20);
+    readSync(fd, hb, 0, hb.length, 0);
+    closeSync(fd);
+    const h = parseGGUFHeader(hb), cfg = qwen3Config(h.metadata, h.tensors);
+    assert.deepEqual(guessTypes(cfg), cfg.types, f);
+    n++;
+  }
+  if (!n) t.skip('no model files');
+});
+
+// Real tensors: the first rows of a few tensors of each model file.
+const MODELS = ['Q4_K_M', 'Q4_0', 'Q6_K'].map((q) => fileURLToPath(new URL(`../models/Qwen3-0.6B-${q}.gguf`, import.meta.url)));
+for (const path of MODELS) {
+  const name = path.split(/[\\/]/).pop();
+  test(`${name}: real tensors - repack == JS spec, relaxed matvec vs dequantized reference`, { skip: existsSync(path) ? false : 'model not downloaded' }, async () => {
+    const fd = openSync(path, 'r'), hb = new Uint8Array(16 << 20);
+    readSync(fd, hb, 0, hb.length, 0);
+    const header = parseGGUFHeader(hb);
+    assert.ok(['q4km', 'q40', 'q6k'].includes(quantSetFor(headerKinds(header))));
+    const { ex, arena } = await instantiate('llm'), r = rng(3);
+    for (const tn of ['token_embd.weight', 'blk.0.attn_q.weight', 'blk.0.attn_v.weight', 'blk.0.ffn_down.weight', 'blk.3.ffn_down.weight', 'blk.27.ffn_up.weight']) {
+      const t = header.tensorMap.get(tn), cols = t.dims[0], rows = 45, rb = ggufRowBytes(t.type, cols);
+      const src = new Uint8Array(rows * rb);
+      readSync(fd, src, 0, src.length, t.offset + Math.min(1000, t.dims[1] - rows) * rb);
+      const m = arena.mark(), kind = kindOfType(t.type);
+      const p = load(ex, arena, t.type, src, rows, cols);
+      const xv = quantize(ex, arena, Float32Array.from({ length: cols }, () => (r() * 2 - 1) * 2));
+      const { y: ref, mag } = reference(t.type, src, rows, cols, xv.xqv, xv.xsv);
+      const py = arena.alloc(48 * 4, 16);
+      ex.matvec(kind * 8 + VARIANTS.relaxed, p.q, p.s, xv.xq, xv.xs, py, cols, 0, rows);
+      const y = arena.f32(py, rows);
+      for (let i = 0; i < rows; i++) assert.ok(Math.abs(y[i] - ref[i]) <= 1e-5 * mag[i], `${tn} (${t.typeName}) row ${i}: ${y[i]} vs ${ref[i]}`);
+      arena.reset(m);
+    }
+    closeSync(fd);
+  });
+}

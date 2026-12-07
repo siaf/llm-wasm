@@ -97,7 +97,8 @@ function mvRelaxed(name, signed) {
 
 // ---------------------------------------------------------------- prefill: 8 rows x 4 tokens, relaxed
 // Each weight v128 is loaded once per block and used for 4 tokens. Token t's activations are at
-// xq + t*3*cols (|x| at +cols, masks at +2*cols), its scales at xs + t*cols/8, its output at y + t*ys.
+// xq + t*4*cols (|x| at +cols, masks at +2*cols, sums at +3*cols), its scales at xs + t*cols/8, its
+// output at y + t*ys.
 // Per (row, token) the arithmetic is exactly the decode kernel's (same block dots, same madd), so
 // batched prefill stays bit-identical to token-by-token decode. n must be a multiple of 4.
 function mmRelaxed(name, signed) {
@@ -145,7 +146,7 @@ function mmRelaxed(name, signed) {
     (local $p0 i32) (local $p1 i32) (local $p2 i32) (local $p3 i32)
     (local $m v128) (local $a v128) (local $w0 v128) (local $w1 v128) (local $sc8 v128) (local $slo v128) (local $shi v128) (local $x4 v128)
     ${tok((t) => `(local $d0_${t} v128) (local $d1_${t} v128) (local $a0_${t} v128) (local $a1_${t} v128)`).join(' ')}
-    (local.set $xqt (i32.mul (local.get $cols) (i32.const 3)))
+    (local.set $xqt (i32.shl (local.get $cols) (i32.const 2)))
     (local.set $xst (i32.shr_u (local.get $cols) (i32.const 3)))
     (block $done
       (loop $rows
@@ -274,26 +275,540 @@ const stub = (name, type, params, exp = true) => `
   (func $${name}${exp ? ` (export "${name}")` : ''} (type ${type}) (param ${params}) unreachable)`;
 const MV = 'i32 i32 i32 i32 i32 i32 i32 i32', MM = 'i32 i32 i32 i32 i32 i32 i32 i32 i32 i32';
 
+// ================================================================ 4/6-bit kinds
+// Repacked layouts: see src/js/quants.js. Per group-block (8 rows x 32 columns) the 16 weight
+// vectors V[h][k] of the Q8_0x8 layout come from 8 nibble vectors P[k] (V[0][k] = low nibbles,
+// V[1][k] = high nibbles) plus, for Q6_K, 4 vectors of 2-bit high planes. The codes are unsigned
+// (0..15 / 0..63), i.e. valid i7 operands: relaxed_dot(x quad, codes) is exact on every engine
+// (x86 pmaddubsw / VNNI and ARM SDOT agree), no sign trick. Offsets and mins come from the
+// per-16 sums of xq (S) that quantize_q8 writes at xq + 3*cols:
+//   Q4_0: sum_c d(q-8)x = d*(dot - 8*S32)          Q4_1: d*dot + m*S32
+//   Q4_K: d*sc*dot - dmin*m*S32                    Q6_K: d*(sc0*(dot0 - 32*S16a) + sc1*(dot1 - 32*S16b))
+// Each (row, 32-block) contributes one exact i32 converted to f32 (Q4_1 / Q4_K: plus the min
+// term), accumulated in the same order by the decode and the 4-token prefill kernels, so batched
+// prefill stays bit-identical to token-by-token decode. f16 scales may be negative here: they are
+// converted with their sign ((h<<16)>>3 & 0x8fffffff = f32 bits of h * 2^-112).
+const QK = [
+  { kind: 1, id: 'q4_0', flag: 'q40', qb: 128, sb: 16, sup: 0, bs: 18, name: 'Q4_0' },
+  { kind: 2, id: 'q4_1', flag: 'q40', qb: 128, sb: 32, sup: 0, bs: 20, name: 'Q4_1' },
+  { kind: 3, id: 'q4_k', flag: 'q4k', qb: 128, sb: 20, sup: 32, bs: 144, name: 'Q4_K' },
+  { kind: 4, id: 'q6_k', flag: 'q6k', qb: 192, sb: 18, sup: 16, bs: 210, name: 'Q6_K' },
+];
+const splat8 = (v) => `(v128.const i8x16 ${Array(16).fill(v).join(' ')})`;
+const L = (n) => `(local.get ${n})`;
+// Constants live in locals set once per call (V8 re-materializes a v128.const at every use).
+const C0F = L('$k0f'), C30 = L('$k30'), MSGN = L('$kms'), CQ112 = L('$k112');
+const kInit = `(local.set $k0f ${splat8(15)}) (local.set $k30 ${splat8(48)})
+    (local.set $kms (v128.const i32x4 0x8fffffff 0x8fffffff 0x8fffffff 0x8fffffff)) (local.set $k112 ${C112})`;
+// f16 x4 (any sign) -> f32 bits of h * 2^-112 (exact; denormal f32 if h is an f16 subnormal)
+const h2f = (v, half) => `(v128.and (i32x4.shl (i32x4.extend_${half}_i16x8_s ${v}) (i32.const 13)) ${MSGN})`;
+// f16 x4 -> f32, exact incl. f16 subnormals, never an f32 denormal: Q4_K / Q6_K super-scales are
+// often f16 subnormals (Q6_K d ~ 1e-5), and x86 multiplies with denormal operands ~10x slower.
+const h2fx = (v, half) => {
+  const t = `(i32x4.extend_${half}_i16x8_s ${v})`;
+  return `(v128.or (v128.and ${t} (v128.const i32x4 0x80000000 0x80000000 0x80000000 0x80000000))
+            (v128.bitselect
+              (f32x4.mul (f32x4.convert_i32x4_s (v128.and ${t} (v128.const i32x4 0x7fff 0x7fff 0x7fff 0x7fff))) (v128.const f32x4 0x1p-24 0x1p-24 0x1p-24 0x1p-24))
+              (i32x4.add (i32x4.shl (v128.and ${t} (v128.const i32x4 0x7fff 0x7fff 0x7fff 0x7fff)) (i32.const 13)) (v128.const i32x4 0x38000000 0x38000000 0x38000000 0x38000000))
+              (i32x4.lt_s (v128.and ${t} (v128.const i32x4 0x7fff 0x7fff 0x7fff 0x7fff)) (v128.const i32x4 0x400 0x400 0x400 0x400))))`;
+};
+const set = (n, e) => `(local.set ${n} ${e})`;
+const madd = (a, b, c) => `(f32x4.relaxed_madd ${a} ${b} ${c})`;
+// group offset of row rb in a repacked array: (rb/8) * (cols/32) * bytes per group-block
+const goff = (base, bytes) => `(i32.add ${L(base)} (i32.mul (i32.mul (i32.shr_u ${L('$rb')} (i32.const 3)) (i32.shr_u ${L('$cols')} (i32.const 5))) (i32.const ${bytes})))`;
+
+// weight vectors of column quad k -> $v0 (rows 0-3), $v1 (rows 4-7)
+function unpack(K, k) {
+  const lo = `(v128.and ${L('$pk')} ${C0F})`, hi = `(v128.and (i16x8.shr_u ${L('$pk')} (i32.const 4)) ${C0F})`;
+  let s = `
+          ${set('$pk', `(v128.load offset=${16 * k} ${L('$w')})`)}`;
+  if (K.kind !== 4) return s + `
+          ${set('$v0', lo)} ${set('$v1', hi)}`;
+  if (k % 2 === 0) s += ` ${set('$hk', `(v128.load offset=${128 + 8 * k} ${L('$w')})`)}`;
+  const h0 = k % 2 === 0 ? `(i16x8.shl ${L('$hk')} (i32.const 4))` : L('$hk');
+  const h1 = k % 2 === 0 ? `(i16x8.shl ${L('$hk')} (i32.const 2))` : `(i16x8.shr_u ${L('$hk')} (i32.const 2))`;
+  return s + `
+          ${set('$v0', `(v128.or ${lo} (v128.and ${h0} ${C30}))`)}
+          ${set('$v1', `(v128.or ${hi} (v128.and ${h1} ${C30}))`)}`;
+}
+// i32x4 block dots: D0 rows 0-3, D1 rows 4-7 (Q6_K: of columns 0-15; D2 / D3 of columns 16-31)
+const dsets = (K, k, t = '') => (K.kind === 4 && k >= 4 ? [`$d2${t}`, `$d3${t}`] : [`$d0${t}`, `$d1${t}`]);
+function relaxedDot(K, k, px, t = '') {
+  const [a, b] = dsets(K, k, t);
+  return `
+          ${set('$a', `(v128.load32_splat offset=${4 * k} ${L(px)})`)}
+          ${set(a, `(i32x4.relaxed_dot_i8x16_i7x16_add_s ${L('$a')} ${L('$v0')} ${L(a)})`)}
+          ${set(b, `(i32x4.relaxed_dot_i8x16_i7x16_add_s ${L('$a')} ${L('$v1')} ${L(b)})`)}`;
+}
+// SIMD128: x quad widened to i16 [x0..x3, x0..x3]; codes widened (unsigned) per row pair; pair
+// sums [r c01, r c23, r' c01, r' c23] folded once per block
+function simdDot(K, k) {
+  const p = K.kind === 4 && k >= 4 ? 4 : 0, P = (i) => `$p${p + i}`;
+  const dot = (acc, v, half) => set(acc, `(i32x4.add ${L(acc)} (i32x4.dot_i16x8_s (i16x8.extend_${half}_i8x16_u ${L(v)}) ${L('$xv')}))`);
+  return `
+          ${set('$xv', `(i16x8.extend_low_i8x16_s (v128.load32_splat offset=${4 * k} ${L('$pa')}))`)}
+          ${dot(P(0), '$v0', 'low')} ${dot(P(1), '$v0', 'high')}
+          ${dot(P(2), '$v1', 'low')} ${dot(P(3), '$v1', 'high')}`;
+}
+const fold = (a, b) => `(i32x4.add
+            (i8x16.shuffle 0 1 2 3 8 9 10 11 16 17 18 19 24 25 26 27 ${L(a)} ${L(b)})
+            (i8x16.shuffle 4 5 6 7 12 13 14 15 20 21 22 23 28 29 30 31 ${L(a)} ${L(b)}))`;
+
+// superblock header (Q4_K / Q6_K): d (and dmin) of the 8 rows as f32 (exact, see h2fx)
+function header(K) {
+  let s = `
+          ${set('$sv', `(v128.load ${L('$sc')})`)} ${set('$dl0', h2fx(L('$sv'), 'low'))} ${set('$dl1', h2fx(L('$sv'), 'high'))}`;
+  if (K.kind === 3) s += `
+          ${set('$sv', `(v128.load offset=16 ${L('$sc')})`)} ${set('$ml0', h2fx(L('$sv'), 'low'))} ${set('$ml1', h2fx(L('$sv'), 'high'))}`;
+  return s;
+}
+// per-block scale vectors (shared by all tokens)
+function prep(K) {
+  switch (K.kind) {
+    case 1: return `
+          ${set('$sv', `(v128.load ${L('$sc')})`)} ${set('$s0', h2f(L('$sv'), 'low'))} ${set('$s1', h2f(L('$sv'), 'high'))}`;
+    case 2: return prep(QK[0]) + `
+          ${set('$sv', `(v128.load offset=16 ${L('$sc')})`)} ${set('$m0', h2f(L('$sv'), 'low'))} ${set('$m1', h2f(L('$sv'), 'high'))}`;
+    case 3: return `
+          ${set('$sv', `(v128.load ${L('$scp')})`)} ${set('$e', `(i16x8.extend_low_i8x16_u ${L('$sv')})`)}
+          ${set('$s0', `(i32x4.extend_low_i16x8_u ${L('$e')})`)} ${set('$s1', `(i32x4.extend_high_i16x8_u ${L('$e')})`)}
+          ${set('$e', `(i16x8.extend_high_i8x16_u ${L('$sv')})`)}
+          ${set('$m0', `(f32x4.mul (f32x4.convert_i32x4_s (i32x4.extend_low_i16x8_u ${L('$e')})) ${L('$ml0')})`)}
+          ${set('$m1', `(f32x4.mul (f32x4.convert_i32x4_s (i32x4.extend_high_i16x8_u ${L('$e')})) ${L('$ml1')})`)}`;
+    case 4: return `
+          ${set('$sv', `(v128.load ${L('$scp')})`)} ${set('$e', `(i16x8.extend_low_i8x16_s ${L('$sv')})`)}
+          ${set('$s0', `(i32x4.extend_low_i16x8_s ${L('$e')})`)} ${set('$s1', `(i32x4.extend_high_i16x8_s ${L('$e')})`)}
+          ${set('$e', `(i16x8.extend_high_i8x16_s ${L('$sv')})`)}
+          ${set('$m0', `(i32x4.extend_low_i16x8_s ${L('$e')})`)} ${set('$m1', `(i32x4.extend_high_i16x8_s ${L('$e')})`)}`;
+  }
+}
+// one token's block epilogue: XS / PS = i32 exprs of its xs[b] / sums[b] addresses
+function epi(K, XS, PS, t = '') {
+  const D = (i) => L(`$d${i}${t}`), A = (i) => `$acc${i}${t}`;
+  const sum = `(i32.add (i32.load16_s ${PS}) (i32.load16_s offset=2 ${PS}))`;
+  // Q4_0 / Q4_1 scales are f32 bits * 2^-112 (2^112 folded into x4); Q4_K / Q6_K exact f32
+  let s = `
+          ${set('$x4', K.sup ? `(v128.load32_splat ${XS})` : `(f32x4.mul (v128.load32_splat ${XS}) ${CQ112})`)}`;
+  const acc = (i, I, ws) => `
+          ${set(A(i), madd(`(f32x4.convert_i32x4_s ${I})`, `(f32x4.mul ${ws} ${L('$x4')})`, L(A(i))))}`;
+  switch (K.kind) {
+    case 1:
+      return s + ` ${set('$c', `(i32x4.splat (i32.shl ${sum} (i32.const 3)))`)}`
+        + acc(0, `(i32x4.sub ${D(0)} ${L('$c')})`, L('$s0')) + acc(1, `(i32x4.sub ${D(1)} ${L('$c')})`, L('$s1'));
+    case 2:
+      return s + ` ${set('$xm', `(f32x4.splat (f32.mul (f32.convert_i32_s ${sum}) (f32.mul (f32.load ${XS}) (f32.const 0x1p112))))`)}`
+        + acc(0, D(0), L('$s0')) + `
+          ${set(A(0), madd(L('$m0'), L('$xm'), L(A(0))))}` + acc(1, D(1), L('$s1')) + `
+          ${set(A(1), madd(L('$m1'), L('$xm'), L(A(1))))}`;
+    case 3:
+      return s + ` ${set('$xm', `(f32x4.splat (f32.neg (f32.mul (f32.convert_i32_s ${sum}) (f32.load ${XS}))))`)}`
+        + acc(0, `(i32x4.mul ${D(0)} ${L('$s0')})`, L('$dl0')) + `
+          ${set(A(0), madd(L('$m0'), L('$xm'), L(A(0))))}` + acc(1, `(i32x4.mul ${D(1)} ${L('$s1')})`, L('$dl1')) + `
+          ${set(A(1), madd(L('$m1'), L('$xm'), L(A(1))))}`;
+    case 4:
+      return s + ` ${set('$c', `(i32x4.splat (i32.shl (i32.load16_s ${PS}) (i32.const 5)))`)} ${set('$c1', `(i32x4.splat (i32.shl (i32.load16_s offset=2 ${PS}) (i32.const 5)))`)}`
+        + acc(0, `(i32x4.add (i32x4.mul (i32x4.sub ${D(0)} ${L('$c')}) ${L('$s0')}) (i32x4.mul (i32x4.sub ${D(2)} ${L('$c1')}) ${L('$m0')}))`, L('$dl0'))
+        + acc(1, `(i32x4.add (i32x4.mul (i32x4.sub ${D(1)} ${L('$c')}) ${L('$s1')}) (i32x4.mul (i32x4.sub ${D(3)} ${L('$c1')}) ${L('$m1')}))`, L('$dl1'));
+  }
+}
+const qLocals = `(local $w i32) (local $sc i32) (local $scp i32) (local $pa i32) (local $ps i32) (local $xsp i32) (local $xend i32) (local $bend i32)
+    (local $pk v128) (local $hk v128) (local $v0 v128) (local $v1 v128) (local $a v128) (local $xv v128)
+    (local $sv v128) (local $e v128) (local $s0 v128) (local $s1 v128) (local $m0 v128) (local $m1 v128)
+    (local $dl0 v128) (local $dl1 v128) (local $ml0 v128) (local $ml1 v128) (local $x4 v128) (local $xm v128) (local $c v128) (local $c1 v128)
+    (local $k0f v128) (local $k30 v128) (local $kms v128) (local $k112 v128)`;
+const nd = (K) => (K.kind === 4 ? 4 : 2);
+// Block loops. body: per-block code (dots + epilogue). Non-K kinds: scales at $sc (+sb per block);
+// K kinds: a header per 256 columns, per-block scales at $scp (+16).
+function blocks(K, body, adv) {
+  if (!K.sup) return `
+        (loop $blk${body}
+          ${set('$w', `(i32.add ${L('$w')} (i32.const ${K.qb}))`)} ${set('$sc', `(i32.add ${L('$sc')} (i32.const ${K.sb}))`)}${adv}
+          (br_if $blk (i32.lt_u ${L('$pa')} ${L('$xend')})))`;
+  return `
+        (loop $sblk${header(K)}
+          ${set('$scp', `(i32.add ${L('$sc')} (i32.const ${K.sup}))`)}
+          ${set('$bend', `(i32.add ${L('$pa')} (i32.const 256))`)}
+          (loop $blk${body}
+            ${set('$w', `(i32.add ${L('$w')} (i32.const ${K.qb}))`)} ${set('$scp', `(i32.add ${L('$scp')} (i32.const 16))`)}${adv}
+            (br_if $blk (i32.lt_u ${L('$pa')} ${L('$bend')})))
+          ${set('$sc', L('$scp'))}
+          (br_if $sblk (i32.lt_u ${L('$pa')} ${L('$xend')})))`;
+}
+
+// ---------------------------------------------------------------- 4/6-bit decode kernels (relaxed / simd)
+function mvQ(K, mode) {
+  const name = `mv_${K.id}_${mode}`;
+  let quads = '';
+  for (let k = 0; k < 8; k++) quads += unpack(K, k) + (mode === 'relaxed' ? relaxedDot(K, k, '$pa') : simdDot(K, k));
+  const zero = mode === 'relaxed'
+    ? [...Array(nd(K)).keys()].map((i) => set(`$d${i}`, Z)).join(' ')
+    : [...Array(2 * nd(K)).keys()].map((i) => set(`$p${i}`, Z)).join(' ');
+  const folds = mode === 'relaxed' ? '' : [...Array(nd(K)).keys()].map((i) => `
+          ${set(`$d${i}`, fold(`$p${2 * i}`, `$p${2 * i + 1}`))}`).join('');
+  const body = `
+          ${zero}${quads}${folds}${prep(K)}${epi(K, L('$xsp'), L('$ps'))}`;
+  const adv = `
+          ${set('$pa', `(i32.add ${L('$pa')} (i32.const 32))`)} ${set('$ps', `(i32.add ${L('$ps')} (i32.const 4))`)} ${set('$xsp', `(i32.add ${L('$xsp')} (i32.const 4))`)}`;
+  return `
+  (func $${name} (type $mv)
+    (param $q i32) (param $s i32) (param $xq i32) (param $xs i32) (param $y i32)
+    (param $cols i32) (param $rb i32) (param $re i32)
+    ${qLocals}
+    (local $d0 v128) (local $d1 v128) (local $d2 v128) (local $d3 v128) (local $acc0 v128) (local $acc1 v128)
+    (local $p0 v128) (local $p1 v128) (local $p2 v128) (local $p3 v128) (local $p4 v128) (local $p5 v128) (local $p6 v128) (local $p7 v128)
+    ${kInit}
+    ${set('$w', goff('$q', K.qb))}
+    ${set('$sc', goff('$s', K.sb))}
+    ${set('$xend', `(i32.add ${L('$xq')} ${L('$cols')})`)}
+    (block $done
+      (loop $rows
+        (br_if $done (i32.ge_u ${L('$rb')} ${L('$re')}))
+        ${set('$pa', L('$xq'))}
+        ${set('$ps', `(i32.add ${L('$xq')} (i32.mul ${L('$cols')} (i32.const 3)))`)}
+        ${set('$xsp', L('$xs'))}
+        ${set('$acc0', Z)} ${set('$acc1', Z)}${blocks(K, body, adv)}
+        (v128.store (i32.add ${L('$y')} (i32.shl ${L('$rb')} (i32.const 2))) ${L('$acc0')})
+        (v128.store offset=16 (i32.add ${L('$y')} (i32.shl ${L('$rb')} (i32.const 2))) ${L('$acc1')})
+        ${set('$rb', `(i32.add ${L('$rb')} (i32.const 8))`)}
+        (br $rows))))`;
+}
+
+// ---------------------------------------------------------------- 4/6-bit prefill: 8 rows x 4 tokens (relaxed)
+function mmQ(K) {
+  const T = 4, tok = (f) => [...Array(T).keys()].map(f);
+  let quads = '';
+  for (let k = 0; k < 8; k++) quads += unpack(K, k) + tok((t) => relaxedDot(K, k, `$p${t}`, `_${t}`)).join('');
+  const zeroD = tok((t) => [...Array(nd(K)).keys()].map((i) => set(`$d${i}_${t}`, Z)).join(' ')).join(' ');
+  const epis = tok((t) => epi(K, `(i32.add ${L('$xsp')} (i32.mul ${L('$xst')} (i32.const ${t})))`, `(i32.add ${L('$ps')} (i32.mul ${L('$xqt')} (i32.const ${t})))`, `_${t}`)).join('');
+  const body = `
+          ${zeroD}${quads}${prep(K)}${epis}`;
+  const adv = `
+          ${tok((t) => set(`$p${t}`, `(i32.add ${L(`$p${t}`)} (i32.const 32))`)).join(' ')}
+          ${set('$ps', `(i32.add ${L('$ps')} (i32.const 4))`)} ${set('$xsp', `(i32.add ${L('$xsp')} (i32.const 4))`)}`;
+  return `
+  (func $mm4_${K.id}_relaxed (type $mmk)
+    (param $q i32) (param $s i32) (param $xq i32) (param $xs i32) (param $y i32)
+    (param $cols i32) (param $ys i32) (param $n i32) (param $rb i32) (param $re i32)
+    ${qLocals}
+    (local $t i32) (local $yp i32) (local $xqt i32) (local $xst i32) (local $p0 i32) (local $p1 i32) (local $p2 i32) (local $p3 i32)
+    ${tok((t) => `(local $d0_${t} v128) (local $d1_${t} v128) (local $d2_${t} v128) (local $d3_${t} v128) (local $acc0_${t} v128) (local $acc1_${t} v128)`).join('\n    ')}
+    ${kInit}
+    ${set('$xqt', `(i32.shl ${L('$cols')} (i32.const 2))`)}
+    ${set('$xst', `(i32.shr_u ${L('$cols')} (i32.const 3))`)}
+    (block $done
+      (loop $rows
+        (br_if $done (i32.ge_u ${L('$rb')} ${L('$re')}))
+        ${set('$t', '(i32.const 0)')}
+        (loop $toks
+          ${set('$w', goff('$q', K.qb))}
+          ${set('$sc', goff('$s', K.sb))}
+          ${set('$p0', `(i32.add ${L('$xq')} (i32.mul ${L('$t')} ${L('$xqt')}))`)}
+          ${tok((t) => (t ? set(`$p${t}`, `(i32.add ${L('$p0')} (i32.mul ${L('$xqt')} (i32.const ${t})))`) : '')).join(' ')}
+          ${set('$ps', `(i32.add ${L('$p0')} (i32.mul ${L('$cols')} (i32.const 3)))`)}
+          ${set('$xsp', `(i32.add ${L('$xs')} (i32.mul ${L('$t')} ${L('$xst')}))`)}
+          ${set('$pa', L('$p0'))}
+          ${set('$xend', `(i32.add ${L('$p0')} ${L('$cols')})`)}
+          ${tok((t) => `${set(`$acc0_${t}`, Z)} ${set(`$acc1_${t}`, Z)}`).join(' ')}${blocks(K, body, adv + `
+          ${set('$pa', L('$p0'))}`)}${tok((t) => `
+          ${set('$yp', `(i32.add (i32.add ${L('$y')} (i32.mul (i32.add ${L('$t')} (i32.const ${t})) ${L('$ys')})) (i32.shl ${L('$rb')} (i32.const 2)))`)}
+          (v128.store ${L('$yp')} ${L(`$acc0_${t}`)})
+          (v128.store offset=16 ${L('$yp')} ${L(`$acc1_${t}`)})`).join('')}
+          ${set('$t', `(i32.add ${L('$t')} (i32.const ${T}))`)}
+          (br_if $toks (i32.lt_u ${L('$t')} ${L('$n')})))
+        ${set('$rb', `(i32.add ${L('$rb')} (i32.const 8))`)}
+        (br $rows))))`;
+}
+
+// ---------------------------------------------------------------- 4/6-bit scalar kernels (one row at a time)
+// code of column c in this row's group-block: nibble (sh = 4*h) of byte (c>>2)*16 + (c&3) at $wb
+// (+ Q6_K: 2-bit plane at 128 + (c>>3)*16 + (c&3), shift 4*((c>>2)&1) + 2*h)
+function mvScalarQ(K) {
+  const ld = (e) => `(i32.load8_u (i32.add ${L('$wb')} ${e}))`;
+  const cq = `(i32.add (i32.shl (i32.shr_u ${L('$c')} (i32.const 2)) (i32.const 4)) (i32.and ${L('$c')} (i32.const 3)))`;
+  let code = `(i32.and (i32.shr_u ${ld(cq)} ${L('$sh')}) (i32.const 15))`;
+  if (K.kind === 4) {
+    const ch = `(i32.add (i32.const 128) (i32.add (i32.shl (i32.shr_u ${L('$c')} (i32.const 3)) (i32.const 4)) (i32.and ${L('$c')} (i32.const 3))))`;
+    const shh = `(i32.add (i32.shl (i32.and (i32.shr_u ${L('$c')} (i32.const 2)) (i32.const 1)) (i32.const 2)) (i32.shr_u ${L('$sh')} (i32.const 1)))`;
+    code = `(i32.or ${code} (i32.shl (i32.and (i32.shr_u ${ld(ch)} ${shh}) (i32.const 3)) (i32.const 4)))`;
+  }
+  const prod = `(i32.mul ${code} (i32.load8_s (i32.add ${L('$xq')} (i32.add (i32.shl ${L('$b')} (i32.const 5)) ${L('$c')}))))`;
+  const accum = K.kind === 4
+    ? `${set('$v', prod)}
+            (if (i32.lt_u ${L('$c')} (i32.const 16)) (then ${set('$i0', `(i32.add ${L('$i0')} ${L('$v')})`)}) (else ${set('$i1', `(i32.add ${L('$i1')} ${L('$v')})`)}))`
+    : set('$i0', `(i32.add ${L('$i0')} ${prod})`);
+  const sp = L('$sp'), sum = `(i32.add (i32.load16_s ${sp}) (i32.load16_s offset=2 ${sp}))`;
+  const xm = (sign) => `(f32.mul (f32.convert_i32_s ${sum}) (f32.mul (f32.load (i32.add ${L('$xs')} (i32.shl ${L('$b')} (i32.const 2)))) (f32.const ${sign}0x1p112)))`;
+  const add = (e) => set('$acc', `(f32.add ${L('$acc')} ${e})`);
+  const hs = (p) => `(call $h2fs (i32.load16_u ${p}))`;
+  const r82 = `(i32.shl ${L('$r8')} (i32.const 1))`;
+  let head = '', ep;
+  if (K.sup) {
+    head = `
+          (if (i32.eqz (i32.and ${L('$b')} (i32.const 7)))
+            (then
+              ${set('$hp', `(i32.add ${L('$sg')} (i32.mul (i32.shr_u ${L('$b')} (i32.const 3)) (i32.const ${K.sb * 8})))`)}
+              ${set('$dd', `(call $f16 (i32.load16_u (i32.add ${L('$hp')} ${r82})))`)}${K.kind === 3 ? `
+              ${set('$dm', `(call $f16 (i32.load16_u (i32.add ${L('$hp')} (i32.add (i32.const 16) ${r82}))))`)}` : ''}))
+          ${set('$scp', `(i32.add (i32.add ${L('$hp')} (i32.const ${K.sup})) (i32.add (i32.shl (i32.and ${L('$b')} (i32.const 7)) (i32.const 4)) ${L('$r8')}))`)}`;
+  }
+  const sbase = `(i32.add ${L('$sg')} (i32.add (i32.mul ${L('$b')} (i32.const ${K.sb})) ${r82}))`;
+  switch (K.kind) {
+    case 1: ep = add(`(f32.mul (f32.convert_i32_s (i32.sub ${L('$i0')} (i32.shl ${sum} (i32.const 3)))) (f32.mul ${hs(sbase)} ${L('$x4')}))`); break;
+    case 2: ep = `${add(`(f32.mul (f32.convert_i32_s ${L('$i0')}) (f32.mul ${hs(sbase)} ${L('$x4')}))`)}
+          ${add(`(f32.mul ${hs(`(i32.add ${sbase} (i32.const 16))`)} ${xm('')})`)}`; break;
+    case 3: ep = `${add(`(f32.mul (f32.convert_i32_s (i32.mul ${L('$i0')} (i32.load8_u ${L('$scp')}))) (f32.mul ${L('$dd')} ${L('$x4')}))`)}
+          ${add(`(f32.mul (f32.mul (f32.convert_i32_s (i32.load8_u offset=8 ${L('$scp')})) ${L('$dm')}) (f32.neg (f32.mul (f32.convert_i32_s ${sum}) ${L('$x4')})))`)}`; break;
+    case 4: ep = add(`(f32.mul (f32.convert_i32_s (i32.add
+            (i32.mul (i32.load8_s ${L('$scp')}) (i32.sub ${L('$i0')} (i32.shl (i32.load16_s ${sp}) (i32.const 5))))
+            (i32.mul (i32.load8_s offset=8 ${L('$scp')}) (i32.sub ${L('$i1')} (i32.shl (i32.load16_s offset=2 ${sp}) (i32.const 5))))))
+            (f32.mul ${L('$dd')} ${L('$x4')}))`); break;
+  }
+  return `
+  (func $mv_${K.id}_scalar (type $mv)
+    (param $q i32) (param $s i32) (param $xq i32) (param $xs i32) (param $y i32)
+    (param $cols i32) (param $rb i32) (param $re i32)
+    (local $nb i32) (local $wb i32) (local $sg i32) (local $hp i32) (local $scp i32) (local $r8 i32) (local $sh i32) (local $b i32) (local $c i32)
+    (local $v i32) (local $i0 i32) (local $i1 i32) (local $sp i32) (local $acc f32) (local $x4 f32) (local $dd f32) (local $dm f32)
+    ${set('$nb', `(i32.shr_u ${L('$cols')} (i32.const 5))`)}
+    ${set('$re', `(i32.and (i32.add ${L('$re')} (i32.const 7)) (i32.const -8))`)}
+    (block $done
+      (loop $rows
+        (br_if $done (i32.ge_u ${L('$rb')} ${L('$re')}))
+        ${set('$r8', `(i32.and ${L('$rb')} (i32.const 7))`)}
+        ${set('$wb', `(i32.add ${goff('$q', K.qb)} (i32.shl (i32.and ${L('$r8')} (i32.const 3)) (i32.const 2)))`)}
+        ${set('$sg', goff('$s', K.sb))}
+        ${set('$sh', `(i32.shl (i32.shr_u ${L('$r8')} (i32.const 2)) (i32.const 2))`)}
+        ${set('$acc', '(f32.const 0)')}
+        ${set('$b', '(i32.const 0)')}
+        (loop $blk${head}
+          ${set('$i0', '(i32.const 0)')} ${set('$i1', '(i32.const 0)')} ${set('$c', '(i32.const 0)')}
+          (loop $in
+            ${accum}
+            ${set('$c', `(i32.add ${L('$c')} (i32.const 1))`)}
+            (br_if $in (i32.lt_u ${L('$c')} (i32.const 32))))
+          ${set('$sp', `(i32.add (i32.add ${L('$xq')} (i32.mul ${L('$cols')} (i32.const 3))) (i32.shl ${L('$b')} (i32.const 2)))`)}
+          ${set('$x4', K.sup ? `(f32.load (i32.add ${L('$xs')} (i32.shl ${L('$b')} (i32.const 2))))` : `(f32.mul (f32.load (i32.add ${L('$xs')} (i32.shl ${L('$b')} (i32.const 2)))) (f32.const 0x1p112))`)}
+          ${ep}
+          ${set('$wb', `(i32.add ${L('$wb')} (i32.const ${K.qb}))`)}
+          ${set('$b', `(i32.add ${L('$b')} (i32.const 1))`)}
+          (br_if $blk (i32.lt_u ${L('$b')} ${L('$nb')})))
+        (f32.store (i32.add ${L('$y')} (i32.shl ${L('$rb')} (i32.const 2))) ${L('$acc')})
+        ${set('$rb', `(i32.add ${L('$rb')} (i32.const 1))`)}
+        (br $rows))))`;
+}
+
+// ---------------------------------------------------------------- embedding rows (dequantized like llama.cpp)
+function embedQ(K) {
+  const cq = `(i32.add (i32.shl (i32.shr_u ${L('$c')} (i32.const 2)) (i32.const 4)) (i32.and ${L('$c')} (i32.const 3)))`;
+  let code = `(i32.and (i32.shr_u (i32.load8_u (i32.add ${L('$wb')} ${cq})) ${L('$sh')}) (i32.const 15))`;
+  if (K.kind === 4) {
+    const ch = `(i32.add (i32.const 128) (i32.add (i32.shl (i32.shr_u ${L('$c')} (i32.const 3)) (i32.const 4)) (i32.and ${L('$c')} (i32.const 3))))`;
+    const shh = `(i32.add (i32.shl (i32.and (i32.shr_u ${L('$c')} (i32.const 2)) (i32.const 1)) (i32.const 2)) (i32.shr_u ${L('$sh')} (i32.const 1)))`;
+    code = `(i32.or ${code} (i32.shl (i32.and (i32.shr_u (i32.load8_u (i32.add ${L('$wb')} ${ch})) ${shh}) (i32.const 3)) (i32.const 4)))`;
+  }
+  const r82 = `(i32.shl ${L('$r8')} (i32.const 1))`, f16 = (p) => `(call $f16 (i32.load16_u ${p}))`;
+  const sbase = `(i32.add ${L('$sg')} (i32.add (i32.mul ${L('$b')} (i32.const ${K.sb})) ${r82}))`;
+  let pre = '', val;
+  const v = `(f32.convert_i32_s ${L('$v')})`;
+  switch (K.kind) {
+    case 1: pre = set('$d', f16(sbase)); val = `(f32.mul (f32.convert_i32_s (i32.sub ${L('$v')} (i32.const 8))) ${L('$d')})`; break;
+    case 2: pre = `${set('$d', f16(sbase))} ${set('$m', f16(`(i32.add ${sbase} (i32.const 16))`))}`; val = `(f32.add (f32.mul ${v} ${L('$d')}) ${L('$m')})`; break;
+    case 3: case 4: {
+      const hp = `(i32.add ${L('$sg')} (i32.mul (i32.shr_u ${L('$b')} (i32.const 3)) (i32.const ${K.sb * 8})))`;
+      const scp = `(i32.add (i32.add ${L('$hp')} (i32.const ${K.sup})) (i32.add (i32.shl (i32.and ${L('$b')} (i32.const 7)) (i32.const 4)) ${L('$r8')}))`;
+      pre = `${set('$hp', hp)} ${set('$scp', scp)}
+        ${set('$d', f16(`(i32.add ${L('$hp')} ${r82})`))}`;
+      if (K.kind === 3) {
+        pre += `
+        ${set('$d1', `(f32.mul ${L('$d')} (f32.convert_i32_s (i32.load8_u ${L('$scp')})))`)}
+        ${set('$m1', `(f32.mul ${f16(`(i32.add ${L('$hp')} (i32.add (i32.const 16) ${r82}))`)} (f32.convert_i32_s (i32.load8_u offset=8 ${L('$scp')})))`)}`;
+        val = `(f32.sub (f32.mul ${L('$d1')} ${v}) ${L('$m1')})`;
+      } else {
+        pre += `
+        ${set('$d1', `(f32.mul ${L('$d')} (f32.convert_i32_s (i32.load8_s ${L('$scp')})))`)}
+        ${set('$m1', `(f32.mul ${L('$d')} (f32.convert_i32_s (i32.load8_s offset=8 ${L('$scp')})))`)}`;
+        val = `(f32.mul (select ${L('$m1')} ${L('$d1')} (i32.ge_u ${L('$c')} (i32.const 16))) (f32.convert_i32_s (i32.sub ${L('$v')} (i32.const 32))))`;
+      }
+    }
+  }
+  return `
+  (func $embed_${K.id} (param $q i32) (param $s i32) (param $dim i32) (param $tok i32) (param $out i32)
+    (local $nb i32) (local $b i32) (local $c i32) (local $v i32) (local $wb i32) (local $sg i32) (local $r8 i32) (local $sh i32) (local $hp i32) (local $scp i32) (local $rb i32) (local $cols i32)
+    (local $d f32) (local $m f32) (local $d1 f32) (local $m1 f32)
+    ${set('$rb', L('$tok'))} ${set('$cols', L('$dim'))}
+    ${set('$nb', `(i32.shr_u ${L('$dim')} (i32.const 5))`)}
+    ${set('$r8', `(i32.and ${L('$tok')} (i32.const 7))`)}
+    ${set('$sh', `(i32.shl (i32.shr_u ${L('$r8')} (i32.const 2)) (i32.const 2))`)}
+    ${set('$wb', `(i32.add ${goff('$q', K.qb)} (i32.shl (i32.and ${L('$r8')} (i32.const 3)) (i32.const 2)))`)}
+    ${set('$sg', goff('$s', K.sb))}
+    (loop $bl
+      ${pre}
+      ${set('$c', '(i32.const 0)')}
+      (loop $cl
+        ${set('$v', code)}
+        (f32.store ${L('$out')} ${val})
+        ${set('$out', `(i32.add ${L('$out')} (i32.const 4))`)}
+        ${set('$c', `(i32.add ${L('$c')} (i32.const 1))`)}
+        (br_if $cl (i32.lt_u ${L('$c')} (i32.const 32))))
+      ${set('$wb', `(i32.add ${L('$wb')} (i32.const ${K.qb}))`)}
+      ${set('$b', `(i32.add ${L('$b')} (i32.const 1))`)}
+      (br_if $bl (i32.lt_u ${L('$b')} ${L('$nb')}))))`;
+}
+
+// ---------------------------------------------------------------- load-time repack GGUF -> x8 (scalar)
+// Thread tid converts 8-row groups [tid*G/nt, (tid+1)*G/nt). Each group's weight bytes are zeroed
+// first, then every code is OR-ed into place (low/high nibble, 2-bit planes).
+function repackQ(K) {
+  const put = (addr, val) => `(call $or8 ${addr} ${val})`;
+  // nibble address of column expression C in the block at base B (+ this row's 4*rr)
+  const nib = (B, C) => `(i32.add ${B} (i32.add (i32.shl (i32.shr_u ${C} (i32.const 2)) (i32.const 4)) (i32.and ${C} (i32.const 3))))`;
+  const shl = (v, s) => `(i32.shl ${v} ${s})`;
+  const per = K.sup ? 256 : 32, nbk = K.sup ? 8 : 1; // columns per GGUF block, 32-blocks per GGUF block
+  let rowBody;
+  const qd = `(i32.add ${L('$qb')} (i32.shl (i32.and ${L('$r8')} (i32.const 3)) (i32.const 2)))`;
+  if (!K.sup) {
+    const qo = K.kind === 1 ? 2 : 4;
+    rowBody = `
+              (i32.store16 (i32.add ${L('$hp')} (i32.shl ${L('$r8')} (i32.const 1))) (i32.load16_u ${L('$sp')}))${K.kind === 2 ? `
+              (i32.store16 offset=16 (i32.add ${L('$hp')} (i32.shl ${L('$r8')} (i32.const 1))) (i32.load16_u offset=2 ${L('$sp')}))` : ''}
+              ${set('$qd', qd)}
+              ${set('$j', '(i32.const 0)')}
+              (loop $jl
+                ${set('$x', `(i32.load8_u offset=${qo} (i32.add ${L('$sp')} ${L('$j')}))`)}
+                ${put(nib(L('$qd'), L('$j')), shl(`(i32.and ${L('$x')} (i32.const 15))`, L('$h')))}
+                ${put(nib(L('$qd'), `(i32.add ${L('$j')} (i32.const 16))`), shl(`(i32.shr_u ${L('$x')} (i32.const 4))`, L('$h')))}
+                ${set('$j', `(i32.add ${L('$j')} (i32.const 1))`)}
+                (br_if $jl (i32.lt_u ${L('$j')} (i32.const 16))))`;
+  } else if (K.kind === 3) {
+    const sc = (j) => (j < 4 ? [`(i32.and (i32.load8_u offset=${4 + j} ${L('$sp')}) (i32.const 63))`, `(i32.and (i32.load8_u offset=${8 + j} ${L('$sp')}) (i32.const 63))`]
+      : [`(i32.or (i32.and (i32.load8_u offset=${8 + j} ${L('$sp')}) (i32.const 15)) (i32.shl (i32.shr_u (i32.load8_u offset=${j} ${L('$sp')}) (i32.const 6)) (i32.const 4)))`,
+        `(i32.or (i32.shr_u (i32.load8_u offset=${8 + j} ${L('$sp')}) (i32.const 4)) (i32.shl (i32.shr_u (i32.load8_u offset=${4 + j} ${L('$sp')}) (i32.const 6)) (i32.const 4)))`]);
+    rowBody = `
+              (i32.store16 (i32.add ${L('$hp')} (i32.shl ${L('$r8')} (i32.const 1))) (i32.load16_u ${L('$sp')}))
+              (i32.store16 offset=16 (i32.add ${L('$hp')} (i32.shl ${L('$r8')} (i32.const 1))) (i32.load16_u offset=2 ${L('$sp')}))${[...Array(8).keys()].map((j) => `
+              (i32.store8 offset=${32 + 16 * j} (i32.add ${L('$hp')} ${L('$r8')}) ${sc(j)[0]})
+              (i32.store8 offset=${40 + 16 * j} (i32.add ${L('$hp')} ${L('$r8')}) ${sc(j)[1]})`).join('')}
+              ${set('$qd', qd)}
+              ${set('$j', '(i32.const 0)')}
+              (loop $jl
+                ;; byte j of the 128 code bytes: chunk j>>5 (64 values), column (j&31) of blocks 2*(j>>5) (low) and +1 (high)
+                ${set('$x', `(i32.load8_u offset=16 (i32.add ${L('$sp')} ${L('$j')}))`)}
+                ${set('$c', `(i32.and ${L('$j')} (i32.const 31))`)}
+                ${set('$a', `(i32.add ${L('$qd')} (i32.shl (i32.shr_u ${L('$j')} (i32.const 5)) (i32.const 8)))`)}
+                ${put(nib(L('$a'), L('$c')), shl(`(i32.and ${L('$x')} (i32.const 15))`, L('$h')))}
+                ${put(nib(`(i32.add ${L('$a')} (i32.const 128))`, L('$c')), shl(`(i32.shr_u ${L('$x')} (i32.const 4))`, L('$h')))}
+                ${set('$j', `(i32.add ${L('$j')} (i32.const 1))`)}
+                (br_if $jl (i32.lt_u ${L('$j')} (i32.const 128))))`;
+  } else {
+    // Q6_K: half n = j>>5, l = j&31: H = qh[32n+l], A = ql[64n+l], B = ql[64n+32+l] -> blocks 4n..4n+3
+    const plane = (blk, v) => put(`(i32.add (i32.add ${blk} (i32.const 128)) (i32.add (i32.shl (i32.shr_u ${L('$c')} (i32.const 3)) (i32.const 4)) (i32.and ${L('$c')} (i32.const 3))))`,
+      shl(v, `(i32.add (i32.shl (i32.and (i32.shr_u ${L('$c')} (i32.const 2)) (i32.const 1)) (i32.const 2)) (i32.shr_u ${L('$h')} (i32.const 1)))`));
+    const el = (i, lo, hi) => `
+                ${set('$a', `(i32.add ${L('$qd')} (i32.add (i32.mul (i32.shr_u ${L('$j')} (i32.const 5)) (i32.const ${4 * K.qb})) (i32.const ${i * K.qb})))`)}
+                ${put(nib(L('$a'), L('$c')), shl(lo, L('$h')))}
+                ${plane(L('$a'), hi)}`;
+    rowBody = `
+              (i32.store16 (i32.add ${L('$hp')} (i32.shl ${L('$r8')} (i32.const 1))) (i32.load16_u offset=208 ${L('$sp')}))${[...Array(8).keys()].map((j) => `
+              (i32.store8 offset=${16 + 16 * j} (i32.add ${L('$hp')} ${L('$r8')}) (i32.load8_u offset=${192 + 2 * j} ${L('$sp')}))
+              (i32.store8 offset=${24 + 16 * j} (i32.add ${L('$hp')} ${L('$r8')}) (i32.load8_u offset=${193 + 2 * j} ${L('$sp')}))`).join('')}
+              ${set('$qd', qd)}
+              ${set('$j', '(i32.const 0)')}
+              (loop $jl
+                ${set('$c', `(i32.and ${L('$j')} (i32.const 31))`)}
+                ${set('$x', `(i32.load8_u offset=128 (i32.add ${L('$sp')} ${L('$j')}))`)}
+                ${set('$y', `(i32.load8_u (i32.add ${L('$sp')} (i32.add ${L('$j')} (i32.shl (i32.shr_u ${L('$j')} (i32.const 5)) (i32.const 5)))))`)}
+                ${set('$z', `(i32.load8_u offset=32 (i32.add ${L('$sp')} (i32.add ${L('$j')} (i32.shl (i32.shr_u ${L('$j')} (i32.const 5)) (i32.const 5)))))`)}${el(0, `(i32.and ${L('$y')} (i32.const 15))`, `(i32.and ${L('$x')} (i32.const 3))`)}${el(1, `(i32.and ${L('$z')} (i32.const 15))`, `(i32.and (i32.shr_u ${L('$x')} (i32.const 2)) (i32.const 3))`)}${el(2, `(i32.shr_u ${L('$y')} (i32.const 4))`, `(i32.and (i32.shr_u ${L('$x')} (i32.const 4)) (i32.const 3))`)}${el(3, `(i32.shr_u ${L('$z')} (i32.const 4))`, `(i32.shr_u ${L('$x')} (i32.const 6))`)}
+                ${set('$j', `(i32.add ${L('$j')} (i32.const 1))`)}
+                (br_if $jl (i32.lt_u ${L('$j')} (i32.const 64))))`;
+  }
+  return `
+  (func $repack_${K.id} (export "repack_${K.id}")
+    (param $src i32) (param $rows i32) (param $cols i32) (param $q i32) (param $s i32) (param $tid i32) (param $nt i32)
+    (local $nb i32) (local $nk i32) (local $g i32) (local $ge i32) (local $i i32) (local $r8 i32) (local $row i32) (local $sp i32)
+    (local $hp i32) (local $qb i32) (local $qd i32) (local $h i32) (local $j i32) (local $x i32) (local $y i32) (local $z i32) (local $a i32) (local $c i32)
+    ${set('$nb', `(i32.shr_u ${L('$cols')} (i32.const 5))`)}
+    ${set('$nk', `(i32.div_u ${L('$cols')} (i32.const ${per}))`)}
+    ${set('$ge', `(i32.shr_u (i32.add ${L('$rows')} (i32.const 7)) (i32.const 3))`)}
+    ${set('$g', `(i32.div_u (i32.mul ${L('$ge')} ${L('$tid')}) ${L('$nt')})`)}
+    ${set('$ge', `(i32.div_u (i32.mul ${L('$ge')} (i32.add ${L('$tid')} (i32.const 1))) ${L('$nt')})`)}
+    (block $done
+      (loop $groups
+        (br_if $done (i32.ge_u ${L('$g')} ${L('$ge')}))
+        ${set('$i', '(i32.const 0)')}
+        (loop $blocks
+          ;; GGUF block i of each row = ${nbk} group-block(s) at q + (g*nb + ${nbk}*i)*${K.qb}; scales at s + (g*nk + i)*${K.sb * nbk}
+          ${set('$qb', `(i32.add ${L('$q')} (i32.mul (i32.add (i32.mul ${L('$g')} ${L('$nb')}) (i32.mul ${L('$i')} (i32.const ${nbk}))) (i32.const ${K.qb})))`)}
+          ${set('$hp', `(i32.add ${L('$s')} (i32.mul (i32.add (i32.mul ${L('$g')} ${L('$nk')}) ${L('$i')}) (i32.const ${K.sb * nbk})))`)}
+          (memory.fill ${L('$qb')} (i32.const 0) (i32.const ${K.qb * nbk}))
+          ${set('$r8', '(i32.const 0)')}
+          (loop $rr
+            ${set('$row', `(i32.add (i32.shl ${L('$g')} (i32.const 3)) ${L('$r8')})`)}
+            (if (i32.lt_u ${L('$row')} ${L('$rows')})
+              (then
+              ${set('$sp', `(i32.add ${L('$src')} (i32.mul (i32.add (i32.mul ${L('$row')} ${L('$nk')}) ${L('$i')}) (i32.const ${K.bs})))`)}
+              ${set('$h', `(i32.shl (i32.shr_u ${L('$r8')} (i32.const 2)) (i32.const 2))`)}${rowBody}))
+            ${set('$r8', `(i32.add ${L('$r8')} (i32.const 1))`)}
+            (br_if $rr (i32.lt_u ${L('$r8')} (i32.const 8))))
+          ${set('$i', `(i32.add ${L('$i')} (i32.const 1))`)}
+          (br_if $blocks (i32.lt_u ${L('$i')} ${L('$nk')})))
+        ${set('$g', `(i32.add ${L('$g')} (i32.const 1))`)}
+        (br $groups))))`;
+}
+
+// ---------------------------------------------------------------- assembly
+const ifFlag = (flag, body, stubs) => lines([`  ;;#if ${flag}`, body, ...(stubs ? ['  ;;#else', stubs] : []), '  ;;#endif']);
+const stubsQ = (K) => [stub(`mv_${K.id}_scalar`, '$mv', MV, false), stub(`mv_${K.id}_simd`, '$mv', MV, false),
+  stub(`mv_${K.id}_relaxed`, '$mv', MV, false), stub(`mm4_${K.id}_relaxed`, '$mmk', MM, false)].join('');
+const kindQ = (K) => ifFlag(K.flag, lines([
+  `  ;; ---- ${K.name} (kind ${K.kind})`,
+  mvScalarQ(K),
+  ifFlag('simd', mvQ(K, 'simd'), stub(`mv_${K.id}_simd`, '$mv', MV, false)),
+  ifFlag('relaxed', mvQ(K, 'relaxed') + mmQ(K), stub(`mv_${K.id}_relaxed`, '$mv', MV, false) + stub(`mm4_${K.id}_relaxed`, '$mmk', MM, false)),
+  embedQ(K),
+  repackQ(K),
+]), stubsQ(K));
+const q8Stubs = [stub('matvec_q8_scalar', '$mv', MV), stub('matvec_q8_simd', '$mv', MV), stub('matvec_q8_relaxed', '$mv', MV),
+  stub('matvec_q8_relaxed_signed', '$mv', MV), stub('mm4_q8_relaxed', '$mmk', MM, false), stub('mm4_q8_relaxed_signed', '$mmk', MM, false)].join('');
+// kernel table: kind*8 + [scalar, simd, relaxed, relaxed_signed, mm4 x4]
+const tableFns = [
+  'matvec_q8_scalar matvec_q8_simd matvec_q8_relaxed matvec_q8_relaxed_signed mm4_none mm4_none mm4_q8_relaxed mm4_q8_relaxed_signed',
+  ...QK.map((K) => `mv_${K.id}_scalar mv_${K.id}_simd mv_${K.id}_relaxed mv_${K.id}_relaxed mm4_none mm4_none mm4_${K.id}_relaxed mm4_${K.id}_relaxed`),
+];
+const flagsOf = [['q8', 1], ['q40', 6], ['q4k', 8], ['q6k', 16]];
+const tail = `
+  (table ${8 * tableFns.length} ${8 * tableFns.length} funcref)
+  (elem (i32.const 0) func
+${tableFns.map((r) => '    ' + r.split(' ').map((f) => '$' + f).join(' ')).join('\n')})
+
+  ;; bit mask of the kinds this build has kernels for (1 << kind)
+  (func $kinds (export "kinds") (result i32) (local $m i32)
+${flagsOf.map(([f, bit]) => `    ;;#if ${f}\n    (local.set $m (i32.or (local.get $m) (i32.const ${bit})))\n    ;;#endif`).join('\n')}
+    (local.get $m))
+
+  ;; dequantized row tok of a 4/6-bit embedding matrix of kind k
+  (func $embed_k (export "embed_k") (param $k i32) (param $q i32) (param $s i32) (param $dim i32) (param $tok i32) (param $out i32)
+${QK.map((K) => `    ;;#if ${K.flag}\n    (if (i32.eq (local.get $k) (i32.const ${K.kind})) (then (call $embed_${K.id} (local.get $q) (local.get $s) (local.get $dim) (local.get $tok) (local.get $out))))\n    ;;#endif`).join('\n')}
+    )
+
+  ;; f16 bits (any sign) -> f32 with the value h * 2^-112 (the kernels fold 2^112 into the x scale)
+  (func $h2fs (param $h i32) (result f32)
+    (f32.reinterpret_i32 (i32.and (i32.shr_s (i32.shl (local.get $h) (i32.const 16)) (i32.const 3)) (i32.const 0x8fffffff))))
+  (func $or8 (param $a i32) (param $v i32)
+    (i32.store8 (local.get $a) (i32.or (i32.load8_u (local.get $a)) (local.get $v))))`;
+
 const region = lines([
   '  ;; @gen-kernels:begin  (generated by scripts/gen-kernels.mjs - edit the generator, not this region)',
-  scalar,
-  '  ;;#if simd',
-  mvSimd('matvec_q8_simd'),
-  '  ;;#else',
-  stub('matvec_q8_simd', '$mv', MV),
-  '  ;;#endif',
-  '  ;;#if relaxed',
-  mvRelaxed('matvec_q8_relaxed', false),
-  mvRelaxed('matvec_q8_relaxed_signed', true),
-  mmRelaxed('mm4_q8_relaxed', false),
-  mmRelaxed('mm4_q8_relaxed_signed', true),
-  '  ;;#else',
-  stub('matvec_q8_relaxed', '$mv', MV),
-  stub('matvec_q8_relaxed_signed', '$mv', MV),
-  stub('mm4_q8_relaxed', '$mmk', MM, false),
-  stub('mm4_q8_relaxed_signed', '$mmk', MM, false),
-  '  ;;#endif',
+  ifFlag('q8', lines([
+    scalar,
+    ifFlag('simd', mvSimd('matvec_q8_simd'), stub('matvec_q8_simd', '$mv', MV)),
+    ifFlag('relaxed', lines([mvRelaxed('matvec_q8_relaxed', false), mvRelaxed('matvec_q8_relaxed_signed', true),
+      mmRelaxed('mm4_q8_relaxed', false), mmRelaxed('mm4_q8_relaxed_signed', true)]),
+    lines([stub('matvec_q8_relaxed', '$mv', MV), stub('matvec_q8_relaxed_signed', '$mv', MV),
+      stub('mm4_q8_relaxed', '$mmk', MM, false), stub('mm4_q8_relaxed_signed', '$mmk', MM, false)])),
+  ]), q8Stubs),
+  ...QK.map(kindQ),
   stub('mm4_none', '$mmk', MM, false),
+  tail,
   '  ;; @gen-kernels:end',
 ]);
 

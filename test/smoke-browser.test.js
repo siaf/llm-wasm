@@ -52,7 +52,7 @@ test('web/smoke.html: download -> OPFS -> greedy answer; reload uses the OPFS ca
     console.log(`first load ${first.loadMs.toFixed(0)} ms (cached=${first.cached}), ${JSON.stringify(first.info)}: ${JSON.stringify(first.text)}`);
     assert.match(first.text, /Paris/);
     assert.equal(first.stats.stopReason, 'eos');
-    assert.equal(first.info.build, 'llm');
+    assert.equal(first.info.build, 'llm-qwen3-q8'); // the per-model module for a Q8_0 file
     const second = await run();
     assert.equal(second.error, undefined, second.error);
     console.log(`reload ${second.loadMs.toFixed(0)} ms (cached=${second.cached})`);
