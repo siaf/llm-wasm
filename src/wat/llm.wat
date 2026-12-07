@@ -27,11 +27,12 @@
 ;;   per token.
 ;;   y[r] = sum_b s(r,b) * xs[b] * dot_i32(W[r][32b..], xq[32b..32b+32]);  y has R8 floats.
 ;;   Kernels work on whole groups: a range [row_begin, row_end) needs row_begin % 8 == 0
-;;   and writes rows up to row_end rounded up to a multiple of 8.;;   Control block `ctl` (512 bytes, 64-byte aligned, zeroed by JS; one per pool):
+;;   and writes rows up to row_end rounded up to a multiple of 8.;;   Control block `ctl` (2048 bytes, 64-byte aligned, zeroed by JS; one per pool):
 ;;     ctl+0   barrier arrive count        ctl+64  barrier generation
 ;;     ctl+128 dynamic work counter (reset to 0 by every barrier)
 ;;     ctl+192 sleeping-waiter count       ctl+256 spin iterations before wait (JS sets)
 ;;     ctl+320 scratch (bench_read sink)
+;;     ctl+512+64*i  steal counter of thread i (i < 24; reset by every barrier)
 ;;
 ;; Exports
 ;;   quantize_q8(x, xq, xs, n)                         SIMD (scalar in -scalar builds)
@@ -47,7 +48,8 @@
 ;;   barrier(ctl, nthreads)
 ;;   quantize_mt(x, xq, xs, n, tid, nthreads, ctl)    static block split + barrier
 ;;   matvec_mt(variant, q, s, xq, xs, y, rows, cols, tid, nthreads, ctl, chunk)
-;;     chunk == 0: static even split over 8-row groups; chunk > 0: dynamic chunks of
+;;     chunk == 0: static split over 8-row groups + work stealing (2..24 threads; see the code);
+;;     chunk < 0: plain static split; chunk > 0: dynamic chunks of
 ;;     `chunk` rows (rounded up to 8) taken from ctl+128 with atomic add. Ends with barrier.
 ;;   bench_matvec(variant, q, s, qstride, sstride, ncopy, x, xq, xs, y, rows, cols, iters,
 ;;                tid, nthreads, ctl, chunk) -> f64 ms
@@ -915,7 +917,7 @@
   (func $barrier (export "barrier") (param $ctl i32) (param $n i32)
   ;;#endif
     ;;#if shared
-    (local $gen i32) (local $spin i32)
+    (local $gen i32) (local $spin i32) (local $i i32)
     (if (i32.gt_u (local.get $n) (i32.const 1))
       (then
         (local.set $gen (i32.atomic.load offset=64 (local.get $ctl)))
@@ -923,6 +925,13 @@
           (then
             (i32.atomic.store (local.get $ctl) (i32.const 0))
             (i32.atomic.store offset=128 (local.get $ctl) (i32.const 0))
+            ;; per-thread steal counters (ctl+512+64*i), see $matvec_mt
+            (if (i32.le_u (local.get $n) (i32.const 24))
+              (then
+                (loop $rs
+                  (i32.atomic.store offset=512 (i32.add (local.get $ctl) (i32.shl (local.get $i) (i32.const 6))) (i32.const 0))
+                  (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                  (br_if $rs (i32.lt_u (local.get $i) (local.get $n))))))
             (i32.atomic.store offset=64 (local.get $ctl) (i32.add (local.get $gen) (i32.const 1)))
             (if (i32.atomic.load offset=192 (local.get $ctl))
               (then (drop (memory.atomic.notify offset=64 (local.get $ctl) (i32.const -1)))))
@@ -945,6 +954,17 @@
     ;; -st builds must not contain ANY atomic opcode (Firefox rejects them unless the page is
     ;; crossOriginIsolated, even on non-shared memory): plain ops, single thread.
     (i32.store offset=128 (local.get $ctl) (i32.const 0))
+    ;;#endif
+    )
+
+  ;; Steal counter of thread v: returns ctl+512+64v and adds n (atomic in shared builds).
+  (func $sgrab (param $ctl i32) (param $v i32) (param $n i32) (result i32)
+    (local.set $ctl (i32.add (local.get $ctl) (i32.shl (local.get $v) (i32.const 6))))
+    ;;#if shared
+    (i32.atomic.rmw.add offset=512 (local.get $ctl) (local.get $n))
+    ;;#else
+    (i32.load offset=512 (local.get $ctl))
+    (i32.store offset=512 (local.get $ctl) (i32.add (i32.load offset=512 (local.get $ctl)) (local.get $n)))
     ;;#endif
     )
 
@@ -978,10 +998,41 @@
   (func $matvec_mt (export "matvec_mt")
     (param $variant i32) (param $q i32) (param $s i32) (param $xq i32) (param $xs i32) (param $y i32)
     (param $rows i32) (param $cols i32) (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32)
-    (local $g i32) (local $rb i32) (local $re i32)
-    (if (i32.eqz (local.get $chunk))
+    (local $g i32) (local $rb i32) (local $re i32) (local $v i32) (local $k i32) (local $gb i32) (local $ge i32) (local $cg i32)
+    (if (i32.and (i32.eqz (local.get $chunk)) (i32.and (i32.gt_u (local.get $nt) (i32.const 1)) (i32.le_u (local.get $nt) (i32.const 24))))
       (then
-        ;; static: contiguous 8-row-aligned ranges
+        ;; static + stealing: thread v owns 8-row groups [G*v/nt, G*(v+1)/nt) and walks them
+        ;; front to back in chunks of cg groups taken from its counter (ctl+512+64v); a thread that
+        ;; is done takes the remaining chunks of the others (v = tid+1, tid+2, ...). Streams stay
+        ;; sequential, slow cores (or SMT siblings) shed their tail. Rows are computed by the same
+        ;; code whoever takes them, so results stay bit-identical.
+        (local.set $g (i32.shr_u (i32.add (local.get $rows) (i32.const 7)) (i32.const 3)))
+        (local.set $cg (i32.div_u (local.get $g) (i32.shl (local.get $nt) (i32.const 3))))
+        (if (i32.eqz (local.get $cg)) (then (local.set $cg (i32.const 1))))
+        (if (i32.gt_u (local.get $cg) (i32.const 64)) (then (local.set $cg (i32.const 64))))
+        (loop $victims
+          (local.set $v (i32.rem_u (i32.add (local.get $tid) (local.get $k)) (local.get $nt)))
+          (local.set $gb (i32.div_u (i32.mul (local.get $g) (local.get $v)) (local.get $nt)))
+          (local.set $ge (i32.div_u (i32.mul (local.get $g) (i32.add (local.get $v) (i32.const 1))) (local.get $nt)))
+          (block $exhausted
+            (loop $chunks
+              (local.set $rb (i32.add (local.get $gb) (call $sgrab (local.get $ctl) (local.get $v) (local.get $cg))))
+              (br_if $exhausted (i32.ge_u (local.get $rb) (local.get $ge)))
+              (local.set $re (i32.add (local.get $rb) (local.get $cg)))
+              (if (i32.gt_u (local.get $re) (local.get $ge)) (then (local.set $re (local.get $ge))))
+              (local.set $rb (i32.shl (local.get $rb) (i32.const 3)))
+              (local.set $re (i32.shl (local.get $re) (i32.const 3)))
+              (if (i32.gt_u (local.get $re) (local.get $rows)) (then (local.set $re (local.get $rows))))
+              (call $matvec (local.get $variant) (local.get $q) (local.get $s) (local.get $xq) (local.get $xs)
+                (local.get $y) (local.get $cols) (local.get $rb) (local.get $re))
+              (br $chunks)))
+          (local.set $k (i32.add (local.get $k) (i32.const 1)))
+          (br_if $victims (i32.lt_u (local.get $k) (local.get $nt))))
+        (call $barrier (local.get $ctl) (local.get $nt))
+        (return)))
+    (if (i32.le_s (local.get $chunk) (i32.const 0))
+      (then
+        ;; static (chunk < 0, or one thread): contiguous 8-row-aligned ranges
         (local.set $g (i32.shr_u (i32.add (local.get $rows) (i32.const 7)) (i32.const 3)))
         (local.set $rb (i32.shl (i32.div_u (i32.mul (local.get $g) (local.get $tid)) (local.get $nt)) (i32.const 3)))
         (local.set $re (i32.shl (i32.div_u (i32.mul (local.get $g) (i32.add (local.get $tid) (i32.const 1))) (local.get $nt)) (i32.const 3)))
@@ -1762,7 +1813,7 @@
     (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32)
     (local $nh i32) (local $h i32) (local $he i32)
     (local.set $nh (i32.load offset=12 (local.get $d)))
-    (if (i32.eqz (local.get $chunk))
+    (if (i32.le_s (local.get $chunk) (i32.const 0))
       (then
         (local.set $h (i32.div_u (i32.mul (local.get $nh) (local.get $tid)) (local.get $nt)))
         (local.set $he (i32.div_u (i32.mul (local.get $nh) (i32.add (local.get $tid) (i32.const 1))) (local.get $nt)))

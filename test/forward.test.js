@@ -57,7 +57,7 @@ test('single-thread == multi-thread (static and dynamic splits), bit-identical l
   const toks = fixture.tokens;
   engine.raw.setThreads({ decode: 1 }); engine.raw.setChunk(0);
   const ref = await seqLogits(toks);
-  for (const [n, chunk] of [[2, 0], [3, 0], [THREADS, 0], [3, 64], [THREADS, 256], [THREADS, 4]]) {
+  for (const [n, chunk] of [[2, 0], [3, 0], [THREADS, 0], [3, -1], [THREADS, -1], [3, 64], [THREADS, 256], [THREADS, 4]]) {
     engine.raw.setThreads({ decode: n }); engine.raw.setChunk(chunk);
     assert.deepEqual(await seqLogits(toks), ref, `threads=${n} chunk=${chunk}`);
   }

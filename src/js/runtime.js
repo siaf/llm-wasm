@@ -5,7 +5,7 @@ import { loadWasmBytes } from './loader.js';
 import { Arena, createMemory } from './alloc.js';
 import { Pool } from './pool.js';
 
-export const CTL_BYTES = 512; // see the control-block layout at the top of src/wat/llm.wat
+export const CTL_BYTES = 2048; // see the control-block layout at the top of src/wat/llm.wat (incl. 24 steal counters)
 export const CTL_SPIN = 256;
 // Barrier spin budget (iterations of an atomic load, ~1-2 ms) before falling back to
 // memory.atomic.wait32. Workers spin only inside a wasm call (e.g. one forward pass);

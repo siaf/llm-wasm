@@ -46,7 +46,7 @@ for (const variant of ['relaxed', 'simd', 'scalar']) {
       rt.exports.matvec(VARIANTS[variant], p.q, p.s, p.xq, p.xs, p.y, cols, 0, rows);
       const ref = rt.arena.f32(p.y, rows).slice();
       for (const n of threadCounts) {
-        for (const chunk of [0, 4, 7, 32, 256]) {
+        for (const chunk of [0, -1, 4, 7, 32, 256]) { // 0: static + stealing, -1: plain static
           rt.arena.f32(p.y1, rows).fill(NaN);
           await rt.run('quantize_mt', [p.x, p.xq, p.xs, cols, '$tid', '$n', rt.ctl], n);
           await rt.run('matvec_mt', [VARIANTS[variant], p.q, p.s, p.xq, p.xs, p.y1, rows, cols, '$tid', '$n', rt.ctl, chunk], n);
@@ -63,7 +63,7 @@ test('bench_matvec: many back-to-back (quantize + matvec + barrier) iterations s
   const p = setup(rows, cols, 5);
   rt.exports.matvec(VARIANTS.relaxed, p.q, p.s, p.xq, p.xs, p.y, cols, 0, rows);
   const ref = rt.arena.f32(p.y, rows).slice();
-  for (const chunk of [0, 8]) {
+  for (const chunk of [0, -1, 8]) {
     rt.arena.f32(p.y1, rows).fill(NaN);
     const ms = await rt.run('bench_matvec', [VARIANTS.relaxed, p.q, p.s, 0, 0, 1, p.x, p.xq, p.xs, p.y1, rows, cols, 3000, '$tid', '$n', rt.ctl, chunk], MAXT);
     assert.equal(ms.length, MAXT);
