@@ -253,8 +253,10 @@ export async function searchHF(query, opts = {}) {
 /** Publishers whose GGUFs are official or widely trusted; shown first. */
 export const TRUSTED = { Qwen: 'Official', 'ggml-org': 'ggml-org', unsloth: 'unsloth' };
 export const trustOf = (id) => TRUSTED[id.split('/')[0]] || null;
+/** 2 = official (Qwen/*), 1 = other trusted publishers, 0 = everyone else. */
+export const trustScore = (id) => { const t = trustOf(id); return t === 'Official' ? 2 : t ? 1 : 0; };
 export const rankRepos = (repos) => repos.map((r, i) => ({ r, i }))
-  .sort((a, b) => (trustOf(b.r.id) ? 1 : 0) - (trustOf(a.r.id) ? 1 : 0) || a.i - b.i).map(({ r }) => r);
+  .sort((a, b) => trustScore(b.r.id) - trustScore(a.r.id) || a.i - b.i).map(({ r }) => r);
 
 /** "Fits in memory" for now: the engine's memory plan stays under its 2 GiB soft limit. */
 export const MEMORY_BUDGET = SOFT_LIMIT;

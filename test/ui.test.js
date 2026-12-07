@@ -327,7 +327,7 @@ const LLAMA_HEADER = Buffer.from(ggufBytes({ 'general.architecture': 'llama', 'g
 const HF_SEARCH = [ // most downloaded first, like the real API
   { id: 'random/Qwen3-0.6B-GGUF', downloads: 900000, likes: 50, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 751632384 } },
   { id: 'someone/Qwen3.8-27B-GGUF', downloads: 800000, likes: 900, tags: ['gguf'], gguf: { architecture: 'qwen35', total: 27320697856 } },
-  { id: 'community/Qwen3-1.7B-GGUF', downloads: 500000, likes: 40, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 2031739904 } },
+  { id: 'unsloth/Qwen3-1.7B-GGUF', downloads: 500000, likes: 40, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 2031739904 } },
   { id: 'big/Qwen3-8B-GGUF', downloads: 400000, likes: 30, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 8190735360 } },
   { id: 'mid/Qwen3-4B-GGUF', downloads: 300000, likes: 20, tags: ['gguf'], gguf: { architecture: 'qwen3', total: 4022468096 } },
   { id: 'Qwen/Qwen3-0.6B-GGUF', downloads: 123456, likes: 789, tags: ['gguf', 'qwen3'], gguf: { architecture: 'qwen3', total: 751632384 } },
@@ -342,7 +342,7 @@ const HF_TREES = {
     { type: 'file', path: 'imatrix_unsloth.gguf', size: 3000000 },
     { type: 'file', path: 'BF16/Qwen3-0.6B-BF16-00001-of-00002.gguf', size: 600000000 },
   ],
-  'community/Qwen3-1.7B-GGUF': [
+  'unsloth/Qwen3-1.7B-GGUF': [
     { type: 'file', path: 'Qwen3-1.7B-Q8_0.gguf', size: 1834426016 },
     { type: 'file', path: 'Qwen3-1.7B-Q4_K_M.gguf', size: 1107409472 },
   ],
@@ -521,9 +521,9 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   const ids = () => page.$$eval('#pk-hf-results .repo-id', (e) => e.map((x) => x.textContent));
   // official repo first despite fewer downloads; repos without runnable files hidden, and a repo
   // without architecture metadata only after a file header confirms it (here: it's llama)
-  assert.deepEqual(await ids(), ['Qwen/Qwen3-0.6B-GGUF', 'community/Qwen3-1.7B-GGUF']);
+  assert.deepEqual(await ids(), ['Qwen/Qwen3-0.6B-GGUF', 'unsloth/Qwen3-1.7B-GGUF']);
   await page.waitForFunction(() => /Show 3 unsupported/.test(document.querySelector('#pk-hf-status').textContent));
-  assert.match(await page.textContent('#pk-hf-status'), /2 compatible repositories, trusted publishers first\./);
+  assert.match(await page.textContent('#pk-hf-status'), /2 compatible repositories, official and trusted publishers first\./);
   // near misses (qwen3, but only 4-bit files / too large) are grouped separately
   const near = await page.textContent('#pk-hf-near summary');
   assert.match(near, /3 Qwen3 repositories in formats not supported yet.*4-bit kernels/);

@@ -3,7 +3,7 @@
 // Every file is checked for compatibility (GGUF header) before it can be started.
 import {
   CATALOG, hfFileUrl, fileName, sourceLabel, quickVerdict, checkModel, estimateMemory, slimCfg,
-  fetchLocalModels, searchHFPage, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, fmtParams,
+  fetchLocalModels, searchHFPage, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, trustScore, fmtParams,
 } from './models.js';
 
 const COMPAT_KEY = 'llmwasm.compat.v1';
@@ -312,7 +312,7 @@ export function createPicker(ui) {
     const { supported } = filters();
     const groups = { ok: [], near: [], bad: [] };
     for (const it of s.items) { it.state = repoState(it); groups[it.state.kind].push(it); }
-    const rank = (a, b) => (trustOf(b.r.id) ? 1 : 0) - (trustOf(a.r.id) ? 1 : 0) || a.i - b.i;
+    const rank = (a, b) => trustScore(b.r.id) - trustScore(a.r.id) || a.i - b.i; // official, trusted, then downloads
     groups.ok.sort(rank); groups.near.sort(rank);
     const main = supported ? groups.ok : [...groups.ok, ...groups.near, ...groups.bad].sort((a, b) => (a.state.kind === 'bad') - (b.state.kind === 'bad') || rank(a, b));
 
@@ -325,7 +325,7 @@ export function createPicker(ui) {
       const parts = [];
       parts.push(s.scanning
         ? `Scanning Hugging Face… ${n(s.scanned, 'repository', 'repositories')} checked, ${groups.ok.length} compatible.`
-        : `${n(groups.ok.length, 'compatible repository', 'compatible repositories')}${s.done ? '' : ` in the first ${s.scanned.toLocaleString()} results`}, trusted publishers first.`
+        : `${n(groups.ok.length, 'compatible repository', 'compatible repositories')}${s.done ? '' : ` in the first ${s.scanned.toLocaleString()} results`}, official and trusted publishers first.`
           + (s.error ? ` (Stopped: ${s.error}.)` : ''));
       status.replaceChildren(parts.join(' '));
       const link = (label, fn) => { const b = el('button', { type: 'button', class: 'link-btn', text: label }); b.addEventListener('click', fn); status.append(' ', b); };
