@@ -1,6 +1,7 @@
 // Mock of src/js/engine.js (same contract) + model-cache helpers, for UI development and tests.
 // URL params: mockspeed=<multiplier> (default 1), mockfail=1 (first load fails), mocktps=<tok/s>,
-// mockgpu=1 (backend 'auto' picks the mock WebGPU backend; 'webgpu' always does).
+// mockgpu=1 (backend 'auto' picks the mock WebGPU backend; 'webgpu' always does), mockgpu=none (no WebGPU adapter:
+// 'webgpu' fails, 'auto' falls back to the CPU), mockarch=qwen3|qwen35 (default: from the model file name).
 
 const params = new URLSearchParams(globalThis.location?.search || '');
 const SPEED = Number(params.get('mockspeed')) || 1;
@@ -36,9 +37,13 @@ export async function requestPersistence() { return true; }
 
 export async function createEngine({ model, backend = 'auto', threads = 'auto', ctx, onProgress = () => {} } = {}) {
   const features = await detectFeatures();
-  const gpu = backend === 'webgpu' || (backend === 'auto' && params.get('mockgpu') === '1');
+  const noAdapter = params.get('mockgpu') === 'none';
+  const gpu = !noAdapter && (backend === 'webgpu' || (backend === 'auto' && params.get('mockgpu') === '1'));
   const isFile = typeof model !== 'string';
-  const total = isFile ? model.size || SIZE : /1\.7B/i.test(String(model)) ? 1834426016 : SIZE;
+  const { CATALOG, estimateMemory } = await import('./models.js');
+  const fname = typeof model === 'string' ? decodeURIComponent(model.split(/[?#]/)[0].split('/').pop()) : model?.name || '';
+  const entry = CATALOG.find((e) => e.file === fname);
+  const total = isFile ? model.size || SIZE : entry?.size || SIZE;
   if (isFile || isCached(model)) {
     onProgress({ phase: 'download', loaded: total, total, cached: !isFile });
   } else {
@@ -53,6 +58,11 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
     saveCache(c);
   }
   // same phase order as engine.js: compile -> load -> tune
+  if (noAdapter && backend === 'webgpu') {
+    onProgress({ phase: 'compile', loaded: 0, total: 1, backend: 'webgpu' });
+    await sleep(100);
+    throw new Error('no WebGPU adapter');
+  }
   const be = gpu ? { backend: 'webgpu' } : {};
   onProgress({ phase: 'compile', loaded: 0, total: 1, ...be });
   await sleep(200);
@@ -65,9 +75,8 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
   const hc = features.hardwareConcurrency || 1;
   const nThreads = !features.threads ? 1 : threads === 'auto' ? Math.min(4, hc) : Math.max(1, Math.min(hc, Number(threads)));
   // like the engine: Auto fits the context to memory; a requested ctx that doesn't fit is reduced
-  const { CATALOG, estimateMemory } = await import('./models.js');
-  const fname = typeof model === 'string' ? model.split(/[?#]/)[0].split('/').pop() : model?.name || '';
-  const est = estimateMemory((CATALOG.find((e) => e.file === fname) || CATALOG[0]).cfg, Number(ctx) || undefined);
+  const est = estimateMemory((entry || CATALOG[0]).cfg, Number(ctx) || undefined);
+  const arch = params.get('mockarch') || (/qwen3\.5|qwen35/i.test(fname) ? 'qwen35' : 'qwen3');
   const nCtx = est.ctx, requested = Number(ctx) || null;
   let disposed = false;
   let past = 0;
@@ -83,7 +92,7 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
     ctx: nCtx,
     requestedCtx: requested,
     ctxClamped: est.clamped,
-    config: { arch: params.get('mockarch') || 'qwen3', n_layer: 28, n_embd: 1024, n_head: 16, n_head_kv: 8, n_ff: 3072, n_vocab: 151936 },
+    config: { arch, n_layer: 28, n_embd: 1024, n_head: 16, n_head_kv: 8, n_ff: 3072, n_vocab: 151936 },
     memoryBytes: 812 * 2 ** 20,
     weightBytes: 604 * 2 ** 20,
     kvBytes: 112 * 2 ** 20,
@@ -99,7 +108,7 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
         deviceFeatures: ['timestamp-query'], kernels: { weights: ['q8_0'], kv: 'f16 (packed)' },
       },
     });
-  } else if (backend === 'auto' && features.webgpu) info.gpuFallback = 'mock engine: WebGPU not simulated (add mockgpu=1)';
+  } else if (backend === 'auto' && noAdapter) info.gpuFallback = 'no WebGPU adapter';
 
   function* tokenize(text) {
     const re = /\s*\S+|\s+/g;
@@ -123,6 +132,8 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
     let imageEncodeMs = 0;
     for (const [i, img] of images.entries()) {
       if (encoded.has(img)) continue;
+      // like the engine: an image the browser can't decode fails the turn ("The source image could not be decoded.")
+      (await createImageBitmap(img)).close?.();
       yield { type: 'image', status: 'encoding', index: i + 1, count: images.length, tokens: 256 };
       const te = performance.now();
       for (let k = 1; k <= 13; k++) { await sleep(25, signal); opts.onImage?.({ index: i + 1, count: images.length, phase: 'encode', done: k, total: 13 }); }

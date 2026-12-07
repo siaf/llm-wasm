@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>llm.wasm — Qwen3 chat in your browser</title>
-<meta name="description" content="Chat with Qwen3-0.6B running locally in your browser on hand-written WebAssembly kernels.">
+<title>llm.wasm — Qwen chat in your browser</title>
+<meta name="description" content="Chat with small Qwen models running locally in your browser on hand-written WebAssembly kernels and WebGPU.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#16171b" media="(prefers-color-scheme: dark)">
@@ -30,6 +30,7 @@
 <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5z"/><path d="M14 3v5h5"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
   <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
+  <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
   <symbol id="i-wrap" viewBox="0 0 24 24"><path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4M4 18h5M14 15.5L11.5 18l2.5 2.5"/></symbol>
 </svg>
@@ -62,15 +63,15 @@
   <div id="scroller" class="scroller">
     <section id="onboard" class="onboard" aria-labelledby="onboard-title" hidden>
       <div class="card">
-        <h1 id="onboard-title">Chat with <span id="onboard-model">Qwen3‑0.6B</span>, entirely in your browser</h1>
-        <p class="lead">A small language model running on your CPU through hand‑written WebAssembly kernels. Your messages never leave this device.</p>
+        <h1 id="onboard-title">Chat with <span id="onboard-model">Qwen3.5‑0.8B</span>, entirely in your browser</h1>
+        <p class="lead" id="onboard-lead">A small language model running on this device — on the GPU through WebGPU, or on the CPU through hand‑written WebAssembly kernels. Your messages never leave this device.</p>
 
         <div id="load-intro">
           <div class="model-summary">
-            <div class="ms-text"><span class="ms-label">Model</span> <strong id="ms-name">Qwen3-0.6B</strong> <span id="ms-sub" class="muted"></span></div>
+            <div class="ms-text"><span class="ms-label">Model</span> <strong id="ms-name">Qwen3.5-0.8B-Q8_0</strong> <span id="ms-sub" class="muted"></span></div>
             <button type="button" id="choose-model" class="btn">Choose a different model…</button>
           </div>
-          <p class="note" id="cache-note">The model (<strong>≈ 640 MB</strong>, Q8_0) downloads once and is kept in this browser's private storage (OPFS), so later visits load it in seconds without the network.</p>
+          <p class="note" id="cache-note">The model (<strong>≈ 812 MB</strong>, Q8_0) downloads once and is kept in this browser's private storage (OPFS), so later visits load it in seconds without the network.</p>
           <ul class="facts" id="requirements"></ul>
           <div class="row">
             <button type="button" id="load-btn" class="btn primary lg">Download &amp; start</button>
@@ -94,6 +95,7 @@
           <p><strong>Couldn't load the model.</strong> <span id="error-text"></span></p>
           <details class="raw-error"><summary>Technical details</summary><pre id="error-raw"></pre></details>
           <div class="row">
+            <button type="button" id="use-cpu-btn" class="btn primary" hidden>Use CPU instead</button>
             <button type="button" id="retry-btn" class="btn primary">Try again</button>
             <button type="button" id="error-sources" class="btn">Choose another model</button>
           </div>
@@ -123,21 +125,21 @@
   <form id="composer" class="composer" autocomplete="off">
     <div id="attachments" class="attachments" role="group" aria-label="Attached images" hidden></div>
     <label for="prompt" class="sr-only">Message</label>
-    <textarea id="prompt" rows="1" placeholder="Message Qwen3…" enterkeyhint="send" aria-describedby="composer-hint"></textarea>
+    <textarea id="prompt" rows="1" placeholder="Message the model…" enterkeyhint="send" aria-describedby="composer-hint"></textarea>
     <div class="composer-bar">
       <button type="button" id="thinking" class="toggle" aria-pressed="false" title="Let the model reason step by step before answering (slower)">
-        <svg class="ico" aria-hidden="true"><use href="#i-bulb"/></svg><span>Thinking</span>
+        <svg class="ico" aria-hidden="true"><use href="#i-bulb"/></svg><span class="lbl">Thinking</span>
       </button>
       <span class="toggle-group">
         <button type="button" id="tools-toggle" class="toggle" aria-pressed="false">
-          <svg class="ico" aria-hidden="true"><use href="#i-wrench"/></svg><span>Tools</span><span id="tools-count" class="count" hidden></span>
+          <svg class="ico" aria-hidden="true"><use href="#i-wrench"/></svg><span class="lbl">Tools</span><span id="tools-count" class="count" hidden></span>
         </button>
         <button type="button" id="tools-config" class="toggle icon-only" title="Configure tools" aria-label="Configure tools">
-          <svg class="ico" aria-hidden="true"><use href="#i-gear"/></svg>
+          <svg class="ico" aria-hidden="true"><use href="#i-cog"/></svg>
         </button>
       </span>
       <button type="button" id="attach" class="toggle" title="Attach an image (you can also paste or drop one)" aria-label="Attach image" hidden>
-        <svg class="ico" aria-hidden="true"><use href="#i-image"/></svg><span>Image</span>
+        <svg class="ico" aria-hidden="true"><use href="#i-image"/></svg><span class="lbl">Image</span>
       </button>
       <span id="composer-hint" class="composer-hint">Enter to send · Shift+Enter for a new line</span>
       <button type="submit" id="send" class="send" aria-label="Send message" disabled>
@@ -162,37 +164,19 @@
     <button class="btn ghost icon" value="close" aria-label="Close settings"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
   </form>
   <div class="sheet-body">
-    <section aria-labelledby="s-sampling">
-      <h3 id="s-sampling">Sampling</h3>
-      <div class="seg" role="radiogroup" aria-label="Edit sampling for">
-        <label><input type="radio" name="mode" value="normal" checked><span>Non‑thinking</span></label>
-        <label><input type="radio" name="mode" value="thinking"><span>Thinking</span></label>
+    <section aria-labelledby="s-model">
+      <h3 id="s-model">Model</h3>
+      <p class="model-line"><strong id="model-name"></strong> <span id="model-source" class="muted"></span></p>
+      <p id="storage-settings" class="hint"></p>
+      <div class="row">
+        <button type="button" class="btn" id="change-source">Choose model…</button>
+        <button type="button" class="btn danger" id="clear-cache">Delete cached model</button>
       </div>
-      <p class="hint">Each mode keeps its own values. Defaults follow Qwen's recommendations.</p>
-      <div class="grid">
-        <div class="field"><label for="temperature">Temperature</label><input id="temperature" type="number" min="0" max="2" step="0.05" inputmode="decimal"><small>0 = greedy</small></div>
-        <div class="field"><label for="topP">Top‑p</label><input id="topP" type="number" min="0" max="1" step="0.01" inputmode="decimal"></div>
-        <div class="field"><label for="topK">Top‑k</label><input id="topK" type="number" min="0" max="1000" step="1" inputmode="numeric"><small>0 = off</small></div>
-        <div class="field"><label for="minP">Min‑p</label><input id="minP" type="number" min="0" max="1" step="0.01" inputmode="decimal"></div>
-      </div>
-      <div class="grid">
-        <div class="field"><label for="repetitionPenalty">Repetition penalty</label><input id="repetitionPenalty" type="number" min="1" max="2" step="0.01" inputmode="decimal"><small>1 = off</small></div>
-        <div class="field"><label for="maxTokens">Max new tokens</label><input id="maxTokens" type="number" min="1" max="32768" step="1" inputmode="numeric"></div>
-        <div class="field"><label for="seed">Seed</label><input id="seed" type="number" min="0" step="1" inputmode="numeric" placeholder="random"></div>
-      </div>
-      <button type="button" class="link-btn" id="reset-sampling">Reset sampling to defaults</button>
-    </section>
-
-    <section aria-labelledby="s-system">
-      <h3 id="s-system">System prompt</h3>
-      <label for="systemPrompt" class="sr-only">System prompt</label>
-      <textarea id="systemPrompt" rows="3" placeholder="Optional, e.g. “You are a concise assistant.”"></textarea>
-      <p class="hint">Applies to new messages.</p>
     </section>
 
     <section aria-labelledby="s-engine">
       <h3 id="s-engine">Engine</h3>
-      <div class="grid">
+      <div class="grid wide">
         <div class="field">
           <label for="backend">Compute</label>
           <select id="backend" aria-describedby="backend-hint">
@@ -202,9 +186,9 @@
           </select>
           <small id="backend-hint"></small>
         </div>
-        <div class="field">
+        <div class="field" id="threads-field">
           <label for="threads">Threads</label>
-          <select id="threads"></select>
+          <select id="threads" aria-describedby="threads-hint"></select>
           <small id="threads-hint"></small>
         </div>
         <div class="field">
@@ -219,14 +203,34 @@
       </div>
     </section>
 
-    <section aria-labelledby="s-model">
-      <h3 id="s-model">Model</h3>
-      <p id="model-source" class="mono-line"></p>
-      <p id="storage-settings" class="hint"></p>
-      <div class="row">
-        <button type="button" class="btn" id="change-source">Choose model…</button>
-        <button type="button" class="btn danger" id="clear-cache">Delete cached model</button>
-      </div>
+    <section aria-labelledby="s-system">
+      <h3 id="s-system">System prompt</h3>
+      <label for="systemPrompt" class="sr-only">System prompt</label>
+      <textarea id="systemPrompt" rows="3" placeholder="Optional, e.g. “You are a concise assistant.”"></textarea>
+      <p class="hint">Applies to new messages.</p>
+    </section>
+
+    <section aria-labelledby="s-sampling">
+      <details id="sampling-details" class="advanced">
+        <summary><h3 id="s-sampling">Advanced sampling</h3></summary>
+        <div class="seg" role="radiogroup" aria-label="Edit sampling for">
+          <label><input type="radio" name="mode" value="normal" checked><span>Non‑thinking</span></label>
+          <label><input type="radio" name="mode" value="thinking"><span>Thinking</span></label>
+        </div>
+        <p class="hint">Each mode keeps its own values. Defaults follow Qwen's recommendations.</p>
+        <div class="grid">
+          <div class="field"><label for="temperature">Temperature</label><input id="temperature" type="number" min="0" max="2" step="0.05" inputmode="decimal"><small>0 = greedy</small></div>
+          <div class="field"><label for="topP">Top‑p</label><input id="topP" type="number" min="0" max="1" step="0.01" inputmode="decimal"></div>
+          <div class="field"><label for="topK">Top‑k</label><input id="topK" type="number" min="0" max="1000" step="1" inputmode="numeric"><small>0 = off</small></div>
+          <div class="field"><label for="minP">Min‑p</label><input id="minP" type="number" min="0" max="1" step="0.01" inputmode="decimal"></div>
+        </div>
+        <div class="grid">
+          <div class="field"><label for="repetitionPenalty">Repetition penalty</label><input id="repetitionPenalty" type="number" min="1" max="2" step="0.01" inputmode="decimal"><small>1 = off</small></div>
+          <div class="field"><label for="maxTokens">Max new tokens</label><input id="maxTokens" type="number" min="1" max="32768" step="1" inputmode="numeric"></div>
+          <div class="field"><label for="seed">Seed</label><input id="seed" type="number" min="0" step="1" inputmode="numeric" placeholder="random"></div>
+        </div>
+        <button type="button" class="link-btn" id="reset-sampling">Reset sampling to defaults</button>
+      </details>
     </section>
   </div>
 </dialog>
@@ -237,23 +241,31 @@
     <button class="btn ghost icon" value="close" aria-label="Close model picker"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
   </form>
   <div class="sheet-body">
-    <p class="hint picker-intro">This engine runs <strong>Qwen3</strong> models with <strong>Q8_0, Q6_K, Q4_K_M or Q4_0</strong> weights. Every file is checked (by reading its header) before it can be started. RAM figures are for the context length in Settings.</p>
+    <nav class="pk-nav" aria-label="Model sources">
+      <button type="button" class="pk-jump" data-jump="pk-rec">Recommended</button>
+      <button type="button" class="pk-jump" data-jump="pk-local">On this machine</button>
+      <button type="button" class="pk-jump" data-jump="pk-cached">Downloaded</button>
+      <button type="button" class="pk-jump" data-jump="pk-hf">Hugging Face</button>
+      <button type="button" class="pk-jump" data-jump="pk-other">URL or file</button>
+    </nav>
+    <div id="pk-start" class="pk-start"></div>
     <section aria-labelledby="pk-rec-h" id="pk-rec">
-      <h3 id="pk-rec-h">Recommended</h3>
-      <ul class="model-list" id="pk-catalog"></ul>
+      <h3 id="pk-rec-h" tabindex="-1">Recommended</h3>
+      <p class="hint">Bigger files answer better; smaller ones download faster and reply quicker. RAM figures are for the context length in Settings.</p>
+      <ul class="families" id="pk-catalog"></ul>
     </section>
     <section aria-labelledby="pk-local-h" id="pk-local">
-      <h3 id="pk-local-h">On this machine</h3>
+      <h3 id="pk-local-h" tabindex="-1">On this machine</h3>
       <p class="hint" id="pk-local-note">Looking for models…</p>
       <ul class="model-list" id="pk-local-list"></ul>
     </section>
     <section aria-labelledby="pk-cached-h" id="pk-cached">
-      <h3 id="pk-cached-h">Downloaded in this browser</h3>
+      <h3 id="pk-cached-h" tabindex="-1">Downloaded in this browser</h3>
       <p class="hint" id="pk-cached-note"></p>
       <ul class="model-list" id="pk-cached-list"></ul>
     </section>
     <section aria-labelledby="pk-hf-h" id="pk-hf">
-      <h3 id="pk-hf-h">Search Hugging Face</h3>
+      <h3 id="pk-hf-h" tabindex="-1">Search Hugging Face</h3>
       <form id="pk-search" class="inline" role="search">
         <label for="pk-q" class="sr-only">Search GGUF models on Hugging Face</label>
         <input id="pk-q" type="search" value="Qwen3 GGUF" spellcheck="false" autocomplete="off" placeholder="e.g. Qwen3 GGUF">
@@ -268,7 +280,8 @@
       <div id="pk-hf-near" hidden></div>
     </section>
     <section aria-labelledby="pk-other-h" id="pk-other">
-      <h3 id="pk-other-h">Other sources</h3>
+      <h3 id="pk-other-h" tabindex="-1">Other sources</h3>
+      <p class="hint">This engine runs <strong>Qwen3</strong> and <strong>Qwen3.5</strong> models with <strong>Q8_0, Q6_K, Q5_K, Q4_K or Q4_0</strong> weights. Every file is checked (by reading its header) before it can be started.</p>
       <form id="pk-url-form" class="field-row">
         <label for="pk-url">Model URL</label>
         <div class="inline">
@@ -304,11 +317,11 @@
     <section aria-labelledby="tools-opts-h">
       <h3 id="tools-opts-h">Options</h3>
       <label class="check tool-check"><input type="checkbox" id="tools-constrained" checked>
-        <span><span class="tool-name">Constrained decoding</span><small>Inside a tool call the model can only produce JSON that matches the tool's schema, so calls are always well-formed. Tiny overhead.</small></span></label>
+        <span><span class="opt-name">Constrained decoding</span><small>Inside a tool call the model can only produce JSON that matches the tool's schema, so calls are always well-formed. Tiny overhead.</small></span></label>
       <div class="field narrow">
-        <label for="tools-max-steps">Max steps</label>
+        <label for="tools-max-steps">Max tool rounds</label>
         <input id="tools-max-steps" type="number" min="1" max="12" step="1" inputmode="numeric" aria-describedby="tools-max-steps-hint">
-        <small id="tools-max-steps-hint">Generations per answer: tool rounds + the final reply.</small>
+        <small id="tools-max-steps-hint">Model turns per answer, counting each round of tool calls and the final reply.</small>
       </div>
     </section>
     <section aria-labelledby="tools-mcp-h">
@@ -323,6 +336,11 @@
       <ul class="srv-list" id="tools-servers"></ul>
     </section>
   </div>
+</dialog>
+
+<dialog id="lightbox" class="lightbox" aria-label="Image">
+  <form method="dialog"><button class="btn ghost icon lb-close" value="close" aria-label="Close image"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></form>
+  <img id="lightbox-img" alt="">
 </dialog>
 
 <dialog id="system" class="sheet" aria-labelledby="system-title">

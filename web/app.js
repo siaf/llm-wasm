@@ -3,9 +3,11 @@ import { renderMarkdown, splitThink, hooks } from './markdown.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const DEFAULT_MODEL = '/models/Qwen3-0.6B-Q8_0.gguf';
-const DEFAULT_SIZE = 639446688;
-const DEFAULT_NAME = 'Qwen3-0.6B';
+// The default model: Qwen3.5-0.8B Q8_0 takes images and calls tools most reliably of the small models (see README),
+// fits ~1 GB of memory and runs on CPU and GPU (web/models.js DEFAULT_ID).
+const DEFAULT_MODEL = '/models/Qwen3.5-0.8B-Q8_0.gguf';
+const DEFAULT_SIZE = 811843840;
+const DEFAULT_NAME = 'Qwen3.5-0.8B';
 const STORE = 'llmwasm.settings.v1';
 
 const SAMPLING = {
@@ -96,6 +98,13 @@ function announce(msg) {
   $('live').textContent = '';
   liveTimer = setTimeout(() => { $('live').textContent = msg; }, 50);
 }
+/** Markdown source as plain text for screen-reader announcements. */
+const plainText = (md) => String(md || '')
+  .replace(/```[^\n]*\n?/g, '').replace(/`([^`]*)`/g, '$1')
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/(?<![\w*])(\*\*|__|\*|_|~~)(?=\S)([^\n]*?\S)\1(?![\w*])/g, '$2')
+  .replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, '')
+  .replace(/\|/g, ' ').replace(/\s+/g, ' ').trim();
 
 // ---------- clipboard ----------
 async function copyText(text) {
@@ -214,6 +223,7 @@ function setOnboardMode(mode) { // 'intro' | 'progress' | 'error'
 }
 
 async function refreshCacheState() {
+  snapCtx();
   isCached = false;
   if (source.kind === 'url') {
     try {
@@ -231,10 +241,26 @@ async function refreshCacheState() {
 const isLocalUrl = (src) => src.kind === 'url' && !!localModels?.some((m) => new URL(m.url, location.href).href === new URL(src.url, location.href).href);
 const sizeText = (src) => (src.size ? fmtBytes(src.size) : '');
 
+/** Where the model runs: 'webgpu' | 'wasm' when known (loaded engine, the load in progress, a forced backend), else null. */
+function expectedBackend() {
+  if (engine?.info && !loading) return engine.info.backend === 'webgpu' ? 'webgpu' : 'wasm';
+  if (loading && prog.backend) return prog.backend;
+  if (settings.backend === 'wasm' || (settings.backend === 'auto' && features.webgpu === false)) return 'wasm';
+  return settings.backend === 'webgpu' ? 'webgpu' : null;
+}
+function updateLead() {
+  const b = expectedBackend();
+  const where = b === 'webgpu' ? 'on your GPU through WebGPU'
+    : b === 'wasm' ? 'on your CPU through hand‑written WebAssembly kernels'
+      : 'on your GPU through WebGPU when it works here, otherwise on your CPU through hand‑written WebAssembly kernels';
+  $('onboard-lead').textContent = `A small language model running ${where}. Your messages never leave this device.`;
+}
+
 /** Name, size and RAM of the selected model on the onboarding card; load button label. */
 function updateModelSummary() {
   const name = shortName(source);
   $('onboard-model').textContent = name;
+  updateLead();
   $('ms-name').textContent = modelName(source);
   const mem = memoryFor(source);
   const where = source.kind === 'file' ? 'local file' : isCached ? 'downloaded' : isLocalUrl(source) ? 'on this machine' : models?.sourceLabel(source.url) || '';
@@ -286,7 +312,9 @@ function updateRequirements() {
       items.push(el('li', { class: 'warn' }, `You seem to be on a cellular or data-saver connection — the download is ${sizeText(source)}.`));
     }
   }
-  if (mem?.clamped) items.push(el('li', { class: 'warn' }, `The saved context (${nf(effectiveCtx())} tokens) doesn't fit in memory for this model; it will be reduced to ${nf(mem.ctx)}.`));
+  const snapped = ctxSnapText();
+  if (snapped) items.push(el('li', { class: 'warn' }, snapped + ' ', el('button', { type: 'button', class: 'link-btn', text: 'Change in Settings', onclick: () => openSettingsAt('ctx') })));
+  else if (mem?.clamped) items.push(el('li', { class: 'warn' }, `The saved context (${nf(effectiveCtx())} tokens) doesn't fit in memory for this model; it will be reduced to ${nf(mem.ctx)}.`));
   if (lowMemDevice() && ctxSetting() === 'auto') items.push(el('li', {}, 'This device reports 4 GB of memory or less, so a shorter 2,048-token context is used.'));
   $('requirements').replaceChildren(...items);
   $('requirements').hidden = !items.length;
@@ -332,6 +360,12 @@ let prog = { phase: null, samples: [], cached: false, raf: 0, last: null };
 function onProgress(p) {
   prog.last = p;
   if (p.phase === 'download' && p.cached) prog.cached = true;
+  if (p.phase === 'download' && p.total > 0 && p.loaded >= p.total) prog.downloadDone = true;
+  if (['compile', 'load', 'tune'].includes(p.phase)) {
+    prog.downloadDone = true;
+    const b = p.backend === 'webgpu' ? 'webgpu' : 'wasm';
+    if (b !== prog.backend) { prog.backend = b; updateLead(); }
+  }
   if (p.phase === 'download' && !p.cached) {
     const t = performance.now();
     prog.samples.push({ t, loaded: p.loaded });
@@ -347,15 +381,20 @@ function drawProgress() {
   const phase = PHASES.includes(p.phase) ? p.phase : 'download';
   const idx = PHASES.indexOf(phase);
   const skipDone = phase === 'download' && p.cached;
+  const gpu = p.backend === 'webgpu';
+  // the dev server's models/ folder: a local copy into browser storage, not a download
+  const local = source.kind === 'url' && isLocalUrl(source);
   document.querySelectorAll('.phases li').forEach((li, k) => {
     li.classList.toggle('done', k < idx || (k === idx && skipDone));
     li.classList.toggle('active', k === idx && !skipDone);
     if (k === idx) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
-    if (k === 0) li.querySelector('.ph-name').textContent = source.kind === 'file' ? 'Local file' : prog.cached ? 'From cache' : 'Download';
+    if (k === 0) li.querySelector('.ph-name').textContent = prog.cached ? 'From cache' : source.kind === 'file' || local ? 'Local file' : 'Download';
+    if (k === 1) li.querySelector('.ph-name').textContent = gpu ? 'Set up GPU' : 'Compile';
   });
   if (phase !== prog.phase) {
     prog.phase = phase;
-    announce(phase === 'download' ? (p.cached ? 'Model found in browser cache' : 'Downloading model') : PHASE_ANNOUNCE[phase]);
+    announce(phase === 'download' ? (p.cached ? 'Model found in browser cache' : local ? 'Reading the local model file' : 'Downloading model')
+      : gpu ? { compile: 'Setting up the GPU', load: 'Uploading weights to the GPU', tune: 'Tuning GPU kernels' }[phase] : PHASE_ANNOUNCE[phase]);
   }
   // one overall bar that only moves forward: phases get fixed slices of 0..100%
   let frac = p.total > 0 ? Math.min(1, p.loaded / p.total) : null;
@@ -376,11 +415,12 @@ function drawProgress() {
       label = 'Loaded from cache';
       detail = `· ${fmtBytes(p.total)}, no download needed`;
     } else {
-      label = 'Downloading' + pct;
+      label = (local ? 'Reading local file' : 'Downloading') + pct;
       const s = prog.samples;
       const dt = s.length > 1 ? (s.at(-1).t - s[0].t) / 1000 : 0;
       const speed = dt > 0.3 ? (s.at(-1).loaded - s[0].loaded) / dt : 0;
       detail = p.total ? `${fmtBytes(p.loaded)} of ${fmtBytes(p.total)}` : fmtBytes(p.loaded);
+      if (local) detail += ' · copying into browser storage';
       if (speed > 0) {
         detail += ` · ${fmtBytes(speed)}/s`;
         const eta = p.total ? (p.total - p.loaded) / speed : NaN;
@@ -388,31 +428,49 @@ function drawProgress() {
       }
     }
   } else if (phase === 'compile') {
-    label = 'Compiling WebAssembly…';
-    detail = '· allocating memory and starting worker threads';
+    label = gpu ? 'Setting up the GPU…' : 'Compiling WebAssembly…';
+    detail = gpu ? '· creating the WebGPU device and compiling the shaders' : '· allocating memory and starting worker threads';
   } else if (phase === 'load') {
-    label = 'Loading weights' + pct;
-    detail = '· repacking the weights for the SIMD kernels';
+    label = (gpu ? 'Uploading weights' : 'Loading weights') + pct;
+    detail = gpu ? '· copying the weights into GPU memory' : '· repacking the weights for the SIMD kernels';
   } else {
     label = 'Tuning' + pct;
-    detail = p.backend === 'webgpu' ? '· measuring which GPU kernel variants are fastest (once per device)' : '· measuring which thread count is fastest on this device';
+    detail = gpu ? '· measuring which GPU kernel variants are fastest (once per device)' : '· measuring which thread count is fastest on this device';
   }
   $('progress-label').textContent = label;
   $('progress-detail').textContent = detail;
-  $('progress-hint').hidden = phase !== 'download' || p.cached || source.kind === 'file';
+  $('progress-hint').hidden = phase !== 'download' || p.cached || source.kind === 'file' || local;
 }
 
-// non-blocking, dismissible notice at the top of the chat (role=status)
+// non-blocking, dismissible notice at the top of the chat (role=status); actions: [[label, onClick]]
 let noticeTimer = 0;
-function showNotice(text) {
+function showNotice(text, { actions = [], sticky = false } = {}) {
   const n = $('notice');
   const close = el('button', { type: 'button', class: 'btn ghost icon', title: 'Dismiss', 'aria-label': 'Dismiss notice', onclick: hideNotice }, icon('x'));
-  n.replaceChildren(icon('warn'), el('p', { text }), close);
+  const btns = actions.map(([label, fn]) => el('button', { type: 'button', class: 'btn', text: label, onclick: () => { hideNotice(); fn(); } }));
+  n.replaceChildren(icon('warn'), el('p', { text }), ...btns, close);
   n.hidden = false;
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(hideNotice, 15000);
+  if (!sticky && !actions.length) noticeTimer = setTimeout(hideNotice, 15000);
 }
 function hideNotice() { clearTimeout(noticeTimer); $('notice').hidden = true; }
+const openSettingsAt = (id) => { openSettings(); requestAnimationFrame(() => $(id)?.focus()); };
+
+// A saved context length that can't fit this model (e.g. an old global 32,768) is changed to the largest that does.
+let ctxSnap = null; // { key, from, to }
+function snapCtx(src = source) {
+  const saved = ctxSetting(src), cfg = cfgFor(src);
+  if (saved === 'auto' || !cfg) return;
+  const n = Number(saved);
+  if (!models.estimateMemory(cfg, n).clamped && !(cfg.ctxLen && n > cfg.ctxLen)) return;
+  const best = models.ctxOptions(cfg).filter((o) => o.fits && !o.overMax && o.ctx <= n).at(-1);
+  const key = modelKey(src);
+  if (best) settings.ctxByModel[key] = String(best.ctx); else delete settings.ctxByModel[key];
+  saveSettings();
+  ctxSnap = { key, from: n, to: best?.ctx ?? null };
+}
+const ctxSnapText = (src = source) => (ctxSnap?.key === modelKey(src)
+  ? `Your saved context (${nf(ctxSnap.from)} tokens) doesn't fit in memory for ${shortName(src)}, so it was changed to ${ctxSnap.to ? `${nf(ctxSnap.to)} tokens` : 'Auto'}.` : '');
 
 async function loadModel(src = source) {
   if (loading) return;
@@ -420,7 +478,10 @@ async function loadModel(src = source) {
   loading = true;
   source = src;
   delete $('onboard').dataset.forced;
-  prog = { phase: null, samples: [], cached: false, raf: 0, overall: 0, downloaded: 0, last: { phase: 'download', loaded: 0, total: 0 } };
+  visionPromise = null;
+  snapCtx(src);
+  prog = { phase: null, samples: [], cached: false, raf: 0, overall: 0, downloaded: 0, downloadDone: false, backend: null, last: { phase: 'download', loaded: 0, total: 0 } };
+  updateModelSummary();
   drawProgress();
   $('progress-label').textContent = 'Starting…';
   $('progress-detail').textContent = '';
@@ -435,15 +496,24 @@ async function loadModel(src = source) {
     if (src.kind === 'url') backend.requestPersistence?.().catch?.(() => {});
     engine = await backend.createEngine(opts);
     loadedWith = { backend: settings.backend, threads: settings.threads, ctx: ctxSetting(src), source: src };
+    const toSettings = ['Change in Settings', () => openSettingsAt('ctx')];
     if (engine.info?.ctxClamped) {
-      showNotice(`Context reduced to ${nf(engine.info.ctx)} tokens (from ${nf(engine.info.requestedCtx)}) so ${shortName(src)} fits in memory.`);
+      showNotice(`Context reduced to ${nf(engine.info.ctx)} tokens (from ${nf(engine.info.requestedCtx)}) so ${shortName(src)} fits in memory.`, { actions: [toSettings] });
+    } else if (ctxSnapText(src)) {
+      showNotice(ctxSnapText(src), { actions: [toSettings] });
+    } else if (engine.info?.gpuFallback && settings.backend === 'auto' && features.webgpu && !gpuFallbackNoticed()) {
+      // once: Auto wanted the GPU but runs on the CPU
+      try { localStorage.setItem(GPU_NOTICE_KEY, '1'); } catch { /* private mode */ }
+      showNotice(`Running on the CPU: WebGPU isn't usable here (${engine.info.gpuFallback}). Replies are slower than on a GPU.`, { actions: [['Details', openSystem]] });
     } else hideNotice();
+    ctxSnap = null;
     loading = false;
-    announce(`Model loaded${engine.info?.backend === 'webgpu' ? ', running on the GPU' : engine.info?.threads ? `, ${engine.info.threads} thread${engine.info.threads > 1 ? 's' : ''}` : ''}. Ready to chat.`);
+    announce(`${shortName(src)} loaded${engine.info?.backend === 'webgpu' ? ', running on the GPU' : engine.info?.threads ? `, ${engine.info.threads} thread${engine.info.threads > 1 ? 's' : ''}` : ''}. Ready to chat.`);
     showView();
     updateChip();
     updateStats();
     updateReloadNote();
+    updateSuggestions();
     refreshCacheState();
     if (settings.tools.enabled) getToolsUi().then((tu) => tu.prepare()).catch((e) => console.warn(e));
     prompt.focus();
@@ -453,21 +523,33 @@ async function loadModel(src = source) {
     loading = false;
     engine = null;
     const raw = String(e?.message || e);
+    const noGpu = isGpuError(raw) && settings.backend === 'webgpu';
     $('error-text').textContent = describeLoadError(raw, src);
     $('error-raw').textContent = raw;
     // the cache commits 32 MiB chunks, so an interrupted download resumes from the last full chunk
-    const resumeAt = src.kind === 'url' && !prog.cached ? Math.floor(prog.downloaded / (32 * 2 ** 20)) * 32 * 2 ** 20 : 0;
+    const resumeAt = src.kind === 'url' && !prog.cached && !prog.downloadDone ? Math.floor(prog.downloaded / (32 * 2 ** 20)) * 32 * 2 ** 20 : 0;
     $('retry-btn').textContent = resumeAt > 0 ? `Try again (resumes at ${fmtBytes(resumeAt)})` : 'Try again';
+    $('use-cpu-btn').hidden = !noGpu;
+    $('retry-btn').classList.toggle('primary', !noGpu);
     setOnboardMode('error');
     showView();
     updateChip();
     announce('Loading the model failed. ' + $('error-text').textContent);
     refreshCacheState();
-    $('retry-btn').focus();
+    (noGpu ? $('use-cpu-btn') : $('retry-btn')).focus();
   }
 }
 
+const GPU_NOTICE_KEY = 'llmwasm.gpuFallbackNoticed';
+const gpuFallbackNoticed = () => { try { return localStorage.getItem(GPU_NOTICE_KEY) === '1'; } catch { return true; } };
+const isGpuError = (msg) => /webgpu|adapter|gpu device|requestDevice/i.test(msg);
+
 function describeLoadError(msg, src) {
+  if (isGpuError(msg)) {
+    return /no WebGPU adapter|navigator\.gpu/i.test(msg)
+      ? 'The GPU (WebGPU) isn\'t available in this browser — no usable graphics adapter was found. The CPU works everywhere: switch Compute to CPU and load again.'
+      : 'The GPU (WebGPU) couldn\'t run this model here. The CPU works everywhere: switch Compute to CPU and load again.';
+  }
   if (/HTTP 404/.test(msg)) return 'The model file was not found at this address.';
   if (/HTTP \d/.test(msg)) return 'The server refused to send the model file.';
   if (/memory|allocat|RangeError/i.test(msg)) return 'The browser could not reserve enough memory. Close other tabs, or pick a shorter context length in Settings, then try again.';
@@ -496,16 +578,30 @@ function updateChip() {
 // ---------- chat rendering ----------
 function addUserMessage(text, images = []) {
   const bubble = el('div', { class: 'bubble' });
-  if (images.length) bubble.append(el('div', { class: 'images' }, ...images.map((a, i) => el('img', { src: a.url, alt: a.name || `Image ${i + 1}` }))));
+  if (images.length) {
+    bubble.append(el('div', { class: 'images' }, ...images.map((a, i) => {
+      const alt = images.length > 1 ? `Image ${i + 1} of ${images.length}${a.name ? ` (${a.name})` : ''}` : a.name || 'Image';
+      const img = el('img', { src: a.url, alt });
+      a.img = img;
+      return el('button', { type: 'button', class: 'img-btn', title: 'View larger', 'aria-label': `View ${alt} larger`, onclick: () => openLightbox(a.url, alt) }, img);
+    })));
+  }
   if (text) bubble.append(text);
   const said = images.length ? `You sent ${images.length} image${images.length > 1 ? 's' : ''}${text ? ' and said' : ''}: ` : 'You said: ';
   const node = el('li', { class: 'msg user' }, el('span', { class: 'sr-only', text: said }), bubble);
   $('messages').append(node);
   // with images the message is a content list: the images, then the text (the Qwen3.5 template renders each image as vision tokens)
   const content = images.length ? [...images.map((a) => ({ type: 'image', image: a.blob })), ...(text ? [{ type: 'text', text }] : [])] : text;
-  const entry = { role: 'user', content, node };
+  const entry = { role: 'user', content, node, images };
   chat.push(entry);
   return entry;
+}
+function openLightbox(url, alt) {
+  const d = $('lightbox');
+  $('lightbox-img').src = url;
+  $('lightbox-img').alt = alt;
+  d.setAttribute('aria-label', alt);
+  d.showModal();
 }
 
 function addAssistantMessage() {
@@ -513,11 +609,12 @@ function addAssistantMessage() {
   const reasoning = el('details', { class: 'reasoning', hidden: true }, el('summary', {}, summaryText), el('div', { class: 'think' }));
   const body = el('div', { class: 'body' });
   const waiting = el('div', { class: 'waiting', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
+  const pending = el('div', { class: 'pending', hidden: true }, el('span', { class: 'pending-text' }), el('span', { class: 'mini-bar', 'aria-hidden': 'true' }, el('span')));
   const meta = el('div', { class: 'meta', hidden: true });
-  const node = el('li', { class: 'msg assistant', 'aria-busy': 'true' }, el('span', { class: 'sr-only', text: 'Qwen3 said: ' }), reasoning, waiting, body, meta);
+  const node = el('li', { class: 'msg assistant', 'aria-busy': 'true' }, el('span', { class: 'sr-only', text: `${shortName(source)} said: ` }), reasoning, waiting, pending, body, meta);
   $('messages').append(node);
   const entry = {
-    role: 'assistant', raw: '', node, reasoning, summaryText, body, meta, waiting,
+    role: 'assistant', raw: '', node, reasoning, summaryText, body, meta, waiting, pending,
     md: {}, userToggled: false, tokens: 0, thinkTokens: 0, thinkClosed: false, enableThinking: false,
     t0: 0, tFirst: 0, tThinkEnd: 0, raf: 0,
   };
@@ -560,7 +657,7 @@ function scheduleRender(entry) {
   if (!entry.raf) entry.raf = requestAnimationFrame(() => renderEntry(entry));
 }
 
-const STOP_TEXT = { eos: 'finished', length: 'hit the max-token limit', ctx: 'context full', abort: 'stopped by you', max_steps: 'reached the max number of tool steps' };
+const STOP_TEXT = { eos: 'finished', length: 'hit the max-token limit', ctx: 'context full', abort: 'stopped by you', max_steps: 'reached the max number of tool rounds' };
 const fmtMs = (ms) => (ms >= 1000 ? `${nf(ms / 1000, 1)} s` : `${Math.round(ms || 0)} ms`);
 
 function statsTitle(s) {
@@ -599,13 +696,22 @@ function finishEntry(entry, stats, error) {
   }
   meta.replaceChildren(...items);
   entry.node.querySelector('.notice')?.remove();
+  entry.pending.hidden = true;
   let notice = null;
   if (error) {
     notice = el('p', { class: 'notice err', role: 'alert' }, `Generation failed: ${error.message || error}`);
+    if (entry.badImages?.length) {
+      const n = entry.badImages.length;
+      notice = el('p', { class: 'notice err', role: 'alert' },
+        `${n === 1 ? 'An image' : `${n} images`} in this chat couldn't be read (${error.message || error}). ${n === 1 ? 'It is' : 'They are'} left out from now on.`,
+        isLast ? el('button', { type: 'button', class: 'btn', text: n === 1 ? 'Remove image & retry' : 'Remove images & retry', onclick: () => removeBadImagesAndRetry(entry) }) : null);
+    }
   } else if (stats?.stopReason === 'length') {
     notice = el('p', { class: 'notice' }, `Reached the max‑token limit (${nf(settings.maxTokens)}). Continue, or raise “Max new tokens” in Settings.`);
   } else if (stats?.stopReason === 'max_steps') {
-    notice = el('p', { class: 'notice' }, `Stopped after ${stats.steps} steps (the tool-step limit). Raise “Max steps” in the Tools panel, or ask again.`);
+    const n = stats.steps || 0;
+    notice = el('p', { class: 'notice' }, `Stopped after ${n} tool round${n === 1 ? '' : 's'} (the limit). Raise “Max tool rounds” in the Tools settings, or ask again.`,
+      el('button', { type: 'button', class: 'btn', text: 'Open Tools settings', onclick: async () => { (await getToolsUi()).openPanel(); $('tools-max-steps')?.focus(); } }));
   } else if (stats?.stopReason === 'ctx') {
     notice = el('p', { class: 'notice' }, 'The context window is full. Start a new chat to continue (or reload with a longer context in Settings).');
   }
@@ -615,12 +721,18 @@ function finishEntry(entry, stats, error) {
 }
 
 // ---------- generation ----------
+const brokenImages = new WeakSet(); // image blobs the engine couldn't decode: left out of later turns
+const withoutBroken = (content) => {
+  if (!Array.isArray(content)) return content;
+  const kept = content.filter((x) => x.type !== 'image' || !brokenImages.has(x.image));
+  return kept.some((x) => x.type === 'image') ? kept : kept.map((x) => x.text ?? '').join('');
+};
 function buildMessages(uptoIndex) {
   const msgs = [];
   if (settings.systemPrompt.trim()) msgs.push({ role: 'system', content: settings.systemPrompt.trim() });
   for (let k = 0; k < uptoIndex; k++) {
     const m = chat[k];
-    if (m.role === 'user') msgs.push({ role: 'user', content: m.content });
+    if (m.role === 'user') msgs.push({ role: 'user', content: withoutBroken(m.content) });
     else if (m.agentMessages && settings.tools.enabled) msgs.push(...m.agentMessages);
     else if (m.content?.trim()) msgs.push({ role: 'assistant', content: m.content });
   }
@@ -658,7 +770,16 @@ async function runGeneration(entry, { cont = false } = {}) {
   entry.tFirst = 0;
   let stats = null, error = null;
   const images = history.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((x) => x.type === 'image').map((x) => x.image) : []));
-  if (settings.tools.enabled && !cont && images.length) showNotice('Tools are not used in chats with images yet; this reply is a plain answer.');
+  // the message is posted right away; the image add-on (vision projector) may still be loading
+  if (images.length && !engine.info?.vision) {
+    updateStats();
+    const ok = await ensureVision();
+    if (!ok || gen?.entry !== entry || controller.signal.aborted) {
+      return finishGeneration(entry, controller.signal.aborted ? localStats(entry, 'abort') : null,
+        controller.signal.aborted ? null : new Error('the image add-on (vision projector) isn\'t loaded'), resolveDone);
+    }
+    entry.t0 = performance.now();
+  }
   if (settings.tools.enabled && !cont && !images.length) {
     entry.agent = true;
     const tu = await getToolsUi();
@@ -677,6 +798,7 @@ async function runGeneration(entry, { cont = false } = {}) {
     entry.agentMessages = r.messages;
     entry.reasoning.classList.remove('live');
     if (!entry.userToggled) entry.reasoning.open = false;
+    entry.summaryText.textContent = 'Reasoning'; // also after a stop (step limit, Stop) mid-thought
     if (!stats && !error) stats = localStats(entry, controller.signal.aborted ? 'abort' : 'eos');
     if (stats) ctxUsed = Math.max(0, stats.ctxUsed ?? (stats.promptTokens || 0) + (stats.genTokens || 0));
     return finishGeneration(entry, stats, error, resolveDone);
@@ -713,6 +835,7 @@ async function runGeneration(entry, { cont = false } = {}) {
     if (e?.name === 'AbortError' || controller.signal.aborted) stats = stats || localStats(entry, 'abort');
     else { error = e; console.error(e); }
   }
+  if (error && images.length) entry.badImages = await findBadImages(images);
   if (!stats && !error) stats = localStats(entry, controller.signal.aborted ? 'abort' : 'eos');
   if (stats) {
     ctxUsed = (stats.promptTokens || 0) + (stats.genTokens || 0) - (entry.thinkClosed ? entry.thinkTokens : entry.enableThinking ? stats.genTokens || 0 : 0);
@@ -732,9 +855,9 @@ function finishGeneration(entry, stats, error, resolveDone) {
     updateChip();
     updateStats();
     if (hadFocus || document.activeElement === document.body || !document.activeElement) prompt.focus();
-    const text = entry.content.trim();
+    const text = plainText(entry.content);
     announce(error ? 'Generation failed.'
-      : `${stats?.stopReason === 'abort' ? 'Stopped. ' : ''}${text ? `Qwen3: ${text.slice(0, 150)}${text.length > 150 ? '…' : ''}` : 'No answer.'}`);
+      : `${stats?.stopReason === 'abort' ? 'Stopped. ' : ''}${text ? `${shortName(source)}: ${text.slice(0, 150)}${text.length > 150 ? '…' : ''}` : 'No answer.'}`);
     resolveDone();
   }
 }
@@ -753,17 +876,24 @@ async function getToolsUi() {
   return toolsUi;
 }
 
+// tools aren't offered in chats with images yet (the reply is a plain answer)
+const chatHasImages = () => attachments.length > 0 || chat.some((m) => m.images?.some((a) => !brokenImages.has(a.blob)));
 function updateToolsToggle() {
   const b = $('tools-toggle');
   const on = settings.tools.enabled;
+  const blocked = chatHasImages();
   b.setAttribute('aria-pressed', String(on));
+  if (blocked) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
   const n = toolsUi ? toolsUi.enabledCount() : Object.values(settings.tools.builtin).filter(Boolean).length;
   $('tools-count').textContent = on ? String(n) : '';
-  $('tools-count').hidden = !on;
-  b.title = on ? `Tools on: the model can call ${n} tool${n === 1 ? '' : 's'}. Click to turn off.` : 'Tools off. Click to let the model call tools (calculator, time, MCP servers…).';
+  $('tools-count').hidden = !on || blocked;
+  b.title = blocked ? 'Tools aren\'t available in chats with images yet. Start a new chat to use tools.'
+    : on ? `Tools on: the model can call ${n} tool${n === 1 ? '' : 's'}. Click to turn off.` : 'Tools off. Click to let the model call tools (calculator, time, MCP servers…).';
+  updateSuggestions();
 }
 
 $('tools-toggle').addEventListener('click', async () => {
+  if ($('tools-toggle').getAttribute('aria-disabled') === 'true') { announce($('tools-toggle').title); return; }
   settings.tools.enabled = !settings.tools.enabled;
   saveSettings();
   updateToolsToggle();
@@ -791,9 +921,13 @@ async function stopGeneration() {
 async function send(text) {
   text = text.trim();
   const images = attachments.slice();
-  if ((!text && !images.length) || !engine || gen || loading || visionLoad) return;
-  if (images.length && !(await ensureVision())) return;
-  if (gen || !engine) return;
+  if ((!text && !images.length) || !engine || gen || loading) return;
+  // images need the add-on: its download starts now if the user hasn't answered the prompt yet; an unknown
+  // projector (the user has to pick the file) keeps the message in the composer until it's chosen
+  if (images.length && !engine.info?.vision && !visionPromise) {
+    if (!knownProjector()) { askVision(); return; }
+    startVision();
+  }
   attachments = [];
   renderAttachments();
   addUserMessage(text, images);
@@ -801,6 +935,8 @@ async function send(text) {
   prompt.value = '';
   autoGrow();
   stickToBottom(true);
+  updateToolsToggle();
+  updateSuggestions();
   runGeneration(entry);
 }
 
@@ -829,32 +965,61 @@ async function newChat() {
   ctxUsed = 0;
   updateStats();
   showView();
+  updateToolsToggle();
   announce('New chat started.');
   prompt.focus();
 }
 
 // ---------- stats ----------
+const pctOf = (done, total) => (total > 0 ? Math.min(100, Math.floor((100 * done) / total)) : null);
+/** The slow step before the first token, for the status line and the pending reply: { text, pct } (pct null = no bar). */
+function pendingStep(g) {
+  if (!g || g.tFirst) return null;
+  if (visionLoad) {
+    const v = visionLoad, pct = pctOf(v.loaded, v.total);
+    return { text: v.phase === 'download' && !v.cached ? `Downloading the image add-on${pct != null ? ` ${pct}%` : '…'}${v.total ? ` of ${fmtBytes(v.total)}` : ''}` : `Loading the image add-on${pct != null ? ` ${pct}%` : '…'}`, pct: pct ?? -1 };
+  }
+  if (visionPromise) return { text: 'Waiting for the image add-on…', pct: -1 };
+  const im = g.imageStatus?.status === 'encoding' ? g.imageStatus : null, ip = g.imageProgress;
+  if (im) {
+    const pct = ip?.total ? pctOf(ip.done, ip.total) : null;
+    return { text: `Reading image${im.count > 1 ? ` ${im.index} of ${im.count}` : ''}…${pct != null ? ` ${pct}%` : ''}`, pct: pct ?? -1 };
+  }
+  const secs = (performance.now() - g.t0) / 1000;
+  return { text: `Reading prompt… ${nf(secs, 1)} s`, pct: null, quiet: secs < 0.8 };
+}
+function updatePending(g, step) {
+  const p = g?.pending;
+  if (!p) return;
+  p.hidden = !step || step.quiet;
+  if (p.hidden) { if (step && !g.tFirst) g.waiting.hidden = false; return; }
+  p.querySelector('.pending-text').textContent = step.text;
+  const bar = p.querySelector('.mini-bar');
+  bar.hidden = step.pct == null;
+  bar.classList.toggle('indeterminate', step.pct === -1);
+  bar.firstChild.style.width = step.pct >= 0 ? step.pct + '%' : '';
+  g.waiting.hidden = true;
+}
 // Status line: live numbers while generating, otherwise just the context meter.
 function updateStats() {
   const box = $('stats');
   const ctx = engine?.info?.ctx;
   const parts = [];
   const g = gen?.entry;
+  const step = pendingStep(g);
   if (g) {
+    updatePending(g, step);
     const now = performance.now();
-    const im = g.imageStatus?.status === 'encoding' ? g.imageStatus : null, ip = g.imageProgress;
-    if (!g.tFirst && im) parts.push(el('span', { text: `Reading image${im.count > 1 ? ` ${im.index} of ${im.count}` : ''}… ${ip?.total ? Math.round((100 * ip.done) / ip.total) + '%' : ''}` }));
-    else if (!g.tFirst) parts.push(el('span', { text: `Reading prompt… ${nf((now - g.t0) / 1000, 1)} s` }));
+    if (step) parts.push(el('span', { text: step.text }));
     else {
       const dt = (now - g.tFirst) / 1000;
       parts.push(el('span', {}, el('b', { text: fmtRate(g.tokens > 1 && dt > 0 ? (g.tokens - 1) / dt : 0) }), ' tok/s'));
       parts.push(el('span', { text: `${nf(g.tokens)} tokens` }));
       parts.push(el('span', { class: 'opt', text: `first token after ${nf((g.tFirst - g.t0) / 1000, 2)} s` }));
     }
-  }
-  if (visionLoad) {
-    const v = visionLoad, pct = v.total > 0 ? ` ${Math.floor((100 * v.loaded) / v.total)}%` : '…';
-    parts.push(el('span', { text: v.phase === 'download' && !v.cached ? `Downloading the vision projector${pct}${v.total ? ` of ${fmtBytes(v.total)}` : ''}` : `Loading the vision projector${pct}` }));
+  } else if (visionLoad) {
+    const v = visionLoad, pct = pctOf(v.loaded, v.total);
+    parts.push(el('span', { text: `${v.phase === 'download' && !v.cached ? 'Downloading' : 'Loading'} the image add-on${pct != null ? ` ${pct}%` : '…'}${v.total && v.phase === 'download' ? ` of ${fmtBytes(v.total)}` : ''}` }));
   }
   if (engine && ctx) {
     const used = ctxUsed + (g ? keptTokens(g) : 0);
@@ -900,10 +1065,10 @@ function updateComposer() {
   sendBtn.replaceChildren(icon(generating ? 'stop' : 'send'));
   sendBtn.setAttribute('aria-label', generating ? 'Stop generating' : 'Send message');
   sendBtn.title = generating ? 'Stop (Esc)' : 'Send (Enter)';
-  sendBtn.disabled = !generating && (!engine || loading || !!visionLoad || (!prompt.value.trim() && !attachments.length));
+  sendBtn.disabled = !generating && (!engine || loading || (!prompt.value.trim() && !attachments.length));
   $('attach').hidden = !visionCapable();
-  $('attach').disabled = generating || !!visionLoad;
-  prompt.placeholder = engine && !loading ? 'Message Qwen3…' : loading ? 'Model loading… you can type ahead' : 'Load the model to start chatting';
+  $('attach').disabled = generating;
+  prompt.placeholder = engine && !loading ? `Message ${shortName(source)}…` : loading ? 'Model loading… you can type ahead' : 'Load the model to start chatting';
   $('composer').classList.toggle('inactive', !engine || loading);
   $('new-chat').disabled = !engine || loading;
   document.querySelectorAll('.msg .regen, .msg .continue').forEach((b) => { b.disabled = generating; });
@@ -950,15 +1115,24 @@ const SUGGESTIONS = [
   ['What is the capital of France?', 'a quick factual check'],
   ['Give me 3 ideas for a weekend project', 'something I can build in a day'],
 ];
-$('suggestions').replaceChildren(...SUGGESTIONS.map(([title, sub]) => {
-  const b = el('button', { type: 'button' }, title, el('small', { text: sub }));
-  b.addEventListener('click', () => send(sub.startsWith('a quick') ? title : `${title} ${sub}`));
-  return b;
-}));
+/** Empty-chat suggestions; the first ones show what the loaded model can do (images, tools). */
+function updateSuggestions() {
+  const list = [];
+  if (visionCapable()) list.push(['Describe an image', 'attach a photo or screenshot', () => $('image-input').click()]);
+  if (settings.tools.enabled && !chatHasImages()) list.push(['What is 23 × 47 + 12?', 'the model can use the calculator tool', () => send('What is 23 * 47 + 12?')]);
+  for (const [title, sub] of SUGGESTIONS) if (list.length < 4) list.push([title, sub, () => send(sub.startsWith('a quick') ? title : `${title} ${sub}`)]);
+  $('suggestions').replaceChildren(...list.map(([title, sub, fn]) => el('button', { type: 'button', onclick: fn }, title, el('small', { text: sub }))));
+}
 
 // ---------- onboarding actions ----------
 $('load-btn').addEventListener('click', () => loadModel(source));
 $('retry-btn').addEventListener('click', () => loadModel(source));
+$('use-cpu-btn').addEventListener('click', () => {
+  settings.backend = 'wasm';
+  saveSettings();
+  announce('Compute set to CPU.');
+  loadModel(source);
+});
 $('back-btn').addEventListener('click', () => { delete $('onboard').dataset.forced; showView(); prompt.focus(); });
 $('error-sources').addEventListener('click', () => openPicker());
 $('choose-model').addEventListener('click', () => openPicker());
@@ -997,7 +1171,12 @@ addEventListener('drop', (e) => {
   if (!f) return;
   if (loading) return;
   if (addAttachments(e.dataTransfer.files)) return;
-  if (/mmproj/i.test(f.name) && visionCapable()) { loadProjector(f); return; }
+  if (/mmproj/i.test(f.name) && visionCapable()) { startVision(f); return; }
+  // only model files open the picker; anything else gets a notice where the user is looking
+  if (!/\.gguf$/i.test(f.name)) {
+    showNotice(`${f.name} isn't a model or an image. Drop a .gguf model file to load it${visionCapable() ? ', or an image to attach it' : ''}.`);
+    return;
+  }
   if (picker) picker.useFile(f); // checks the GGUF header first
   else loadModel({ kind: 'file', file: f, name: f.name.replace(/\.gguf$/i, ''), size: f.size });
 });
@@ -1007,10 +1186,18 @@ const visionCapable = () => !!engine?.loadVision && engine?.info?.config?.arch =
 function renderAttachments() {
   const box = $('attachments');
   box.hidden = !attachments.length;
-  box.replaceChildren(...attachments.map((a, i) => el('span', { class: 'thumb' },
-    el('img', { src: a.url, alt: a.name }),
-    el('button', { type: 'button', class: 'thumb-x', title: 'Remove image', 'aria-label': `Remove ${a.name}`, onclick: () => removeAttachment(i) }, icon('x')))));
+  const n = attachments.length;
+  box.replaceChildren(...attachments.map((a, i) => {
+    const label = n > 1 ? `Remove image ${i + 1} of ${n}` : 'Remove image';
+    return el('span', { class: 'thumb' },
+      el('img', { src: a.url, alt: n > 1 ? `Image ${i + 1} of ${n} (${a.name})` : a.name }),
+      el('button', { type: 'button', class: 'thumb-x', title: `${label} (${a.name})`, 'aria-label': label, onclick: () => removeAttachment(i) }, icon('x')));
+  }));
   updateComposer();
+  updateToolsToggle();
+}
+async function decodable(blob) {
+  try { const b = await createImageBitmap(blob); b.close?.(); return true; } catch { return false; }
 }
 /** Attach the image files among `files`; true if there were any (even if this model can't take them). */
 function addAttachments(files) {
@@ -1020,10 +1207,18 @@ function addAttachments(files) {
     showNotice(engine ? `${shortName(source)} doesn't take images (image input needs a Qwen3.5 model).` : 'Load a Qwen3.5 model to attach images.');
     return true;
   }
-  for (const x of imgs) attachments.push({ blob: x, url: URL.createObjectURL(x), name: x.name || 'pasted image' });
-  renderAttachments();
-  announce(`${imgs.length} image${imgs.length > 1 ? 's' : ''} attached.`);
-  prompt.focus();
+  (async () => {
+    // an image the browser can't decode would break every later turn of the chat: refuse it here
+    const ok = [], bad = [];
+    for (const x of imgs) ((await decodable(x)) ? ok : bad).push(x);
+    if (bad.length) showNotice(`Couldn't read ${bad.map((x) => x.name || 'the pasted image').join(', ')}: ${bad.length === 1 ? 'it isn\'t a valid image' : 'they aren\'t valid images'} (or the format isn't supported by this browser).`);
+    if (!ok.length) return;
+    for (const x of ok) attachments.push({ blob: x, url: URL.createObjectURL(x), name: x.name || 'pasted image' });
+    renderAttachments();
+    announce(`${ok.length} image${ok.length > 1 ? 's' : ''} attached.`);
+    prompt.focus();
+    if (!engine.info?.vision && !visionPromise) askVision();
+  })();
   return true;
 }
 function removeAttachment(i) {
@@ -1032,27 +1227,93 @@ function removeAttachment(i) {
   renderAttachments();
   prompt.focus();
 }
-// The model's vision projector: paired with the model (catalog, models/ folder, Hugging Face repo), else the
-// user picks the mmproj file. Loaded (downloaded and cached like models) once per engine.
+/** After an image error: which of these images can't be decoded. They're marked and left out of later turns. */
+async function findBadImages(blobs) {
+  const bad = [];
+  for (const blob of blobs) if (!(await decodable(blob))) { brokenImages.add(blob); bad.push(blob); }
+  for (const m of chat) {
+    for (const a of m.images || []) {
+      if (!brokenImages.has(a.blob) || !a.img) continue;
+      a.img.classList.add('broken');
+      a.img.closest('.img-btn').title = 'This image couldn\'t be read; it is left out';
+    }
+  }
+  updateToolsToggle();
+  return bad;
+}
+function removeBadImagesAndRetry(entry) {
+  if (chat.at(-1) !== entry || gen) return;
+  for (const m of chat) {
+    if (!m.images?.some((a) => brokenImages.has(a.blob))) continue;
+    for (const a of m.images) if (brokenImages.has(a.blob)) a.img?.closest('.img-btn')?.replaceWith(el('span', { class: 'img-removed', text: `(${a.name || 'image'} removed: it couldn't be read)` }));
+    m.images = m.images.filter((a) => !brokenImages.has(a.blob));
+    m.content = withoutBroken(m.content);
+  }
+  announce('Image removed. Retrying.');
+  regenerate();
+}
+
+// The model's vision projector (the "image add-on"): paired with the model (catalog, models/ folder, Hugging Face
+// repo), else the user picks the mmproj file. Loaded (downloaded and cached like models) once per engine; the user
+// is asked before it downloads, when the first image is attached.
+let visionPromise = null; // Promise<boolean> while / once the projector loads for this engine
+const knownProjector = () => models?.projectorFor(source, localModels || []) ?? null;
+async function projectorCached(proj) {
+  try { return !!(await backend.listCachedModels?.())?.some((c) => c.complete && c.url === new URL(proj.url, location.href).href); } catch { return false; }
+}
+async function askVision() {
+  const proj = knownProjector();
+  if (!proj) {
+    const file = await askProjector();
+    if (file) startVision(file);
+    else if (!engine.info?.vision && !visionPromise) clearAttachments('Images removed: they need the vision projector file.');
+    return;
+  }
+  if (await projectorCached(proj)) { startVision(); return; }
+  if (engine.info?.vision || visionPromise) return;
+  const size = proj.size ? `${fmtBytes(proj.size)} ` : '';
+  const local = localModels?.some((m) => m.url === proj.url);
+  showNotice(`Image input needs a one-time ${size}add-on (the vision projector)${local ? ', copied from this machine' : ''}. It is kept in this browser for later.`, {
+    actions: [['Download', () => startVision()], ['Cancel', () => { if (!visionPromise) clearAttachments('Images removed.'); }]],
+  });
+}
+function clearAttachments(msg) {
+  for (const a of attachments) URL.revokeObjectURL(a.url);
+  attachments = [];
+  renderAttachments();
+  announce(msg);
+}
+function startVision(file) {
+  if (engine.info?.vision) return (visionPromise = Promise.resolve(true));
+  if (visionPromise) return visionPromise;
+  const proj = file ? null : knownProjector();
+  if (!file && !proj) return Promise.resolve(false);
+  if (!$('notice').hidden && /add-on|projector/.test($('notice').textContent)) hideNotice();
+  const eng = engine;
+  const p = (file ? loadProjector(file) : loadProjector(proj.url, proj)).then((ok) => {
+    if (!ok && visionPromise === p) visionPromise = null;
+    return ok && engine === eng;
+  });
+  visionPromise = p;
+  updateStats();
+  return p;
+}
 async function ensureVision() {
   if (engine.info?.vision) return true;
-  const proj = models?.projectorFor(source, localModels || []) ?? null;
-  if (proj) return loadProjector(proj.url, proj);
-  const file = await askProjector();
-  return file ? loadProjector(file) : false;
+  return startVision();
 }
 async function loadProjector(input, meta = { name: input.name, size: input.size }) {
   visionLoad = { phase: typeof input === 'string' ? 'download' : 'load', loaded: 0, total: meta.size || 0, name: meta.name };
   updateStats();
   updateComposer();
-  announce('Loading the vision projector…');
+  announce('Loading the image add-on (vision projector)…');
   try {
     await engine.loadVision(input, { onProgress: (p) => { visionLoad = { ...visionLoad, ...p }; updateStats(); } });
-    announce('Vision projector loaded.');
+    announce('Image add-on loaded.');
     return true;
   } catch (e) {
     console.warn('vision projector:', e);
-    showNotice(`Could not load the vision projector (${meta.name || 'mmproj'}): ${e.message || e}`);
+    showNotice(`Could not load the image add-on (vision projector ${meta.name || 'mmproj'}): ${e.message || e}`);
     return false;
   } finally {
     visionLoad = null;
@@ -1099,7 +1360,13 @@ function fillSettings() {
   $('backend').value = settings.backend;
   updateBackendHint();
   buildCtxOptions();
-  $('model-source').textContent = source.kind === 'file' ? `Local file: ${source.file.name} (${fmtBytes(source.file.size)})` : new URL(source.url, location.href).href;
+  const cat = source.kind === 'url' ? models?.catalogEntry(source.url, source.size) : null;
+  const quant = cat?.quant || source.quant || (models ? models.quantFromName(source.kind === 'file' ? source.file.name : models.fileName(source.url)) : '') || '';
+  $('model-name').textContent = [shortName(source), quant && !shortName(source).endsWith(quant) ? quant : ''].filter(Boolean).join(' · ');
+  const where = source.kind === 'file' ? `local file ${source.file.name} (${fmtBytes(source.file.size)})`
+    : isLocalUrl(source) ? 'this machine (models/ folder)' : models?.sourceLabel(source.url) || new URL(source.url, location.href).host;
+  $('model-source').textContent = `· ${where}${source.size ? ` · ${fmtBytes(source.size)}` : ''}`;
+  $('model-source').title = source.kind === 'file' ? source.file.name : new URL(source.url, location.href).href;
   updateReloadNote();
 }
 
@@ -1116,7 +1383,7 @@ function buildThreadOptions() {
     : 'Unavailable: the page is not cross-origin isolated.';
 }
 
-/** Compute backend select: WebGPU availability, what the loaded engine runs on. */
+/** Compute backend select: WebGPU availability, what the loaded engine runs on. Threads only matter on the CPU. */
 function updateBackendHint() {
   const gpuOpt = $('backend').querySelector('option[value=webgpu]');
   gpuOpt.disabled = !features.webgpu && settings.backend !== 'webgpu';
@@ -1124,8 +1391,9 @@ function updateBackendHint() {
   const on = info?.backend === 'webgpu' ? `Now: GPU (${gpuName(info.gpu?.adapter)}).`
     : info ? `Now: CPU${info.gpuFallback ? ` (WebGPU not used: ${info.gpuFallback})` : ''}.` : '';
   $('backend-hint').textContent = (features.webgpu
-    ? 'Auto uses the GPU when WebGPU works here, else the CPU. '
-    : 'WebGPU is not available in this browser, so the CPU is used. ') + on;
+    ? 'Auto: the GPU when WebGPU works, else the CPU. '
+    : 'No WebGPU in this browser: the CPU is used. ') + on;
+  $('threads-field').hidden = settings.backend === 'webgpu' || (settings.backend === 'auto' && info?.backend === 'webgpu');
 }
 const gpuName = (a) => [a?.vendor, a?.architecture].filter(Boolean).join(' ') || a?.description || 'WebGPU adapter';
 
@@ -1178,7 +1446,7 @@ $('seed').addEventListener('change', () => {
   saveSettings();
 });
 $('systemPrompt').addEventListener('input', () => { settings.systemPrompt = $('systemPrompt').value; saveSettings(); });
-$('backend').addEventListener('change', () => { settings.backend = $('backend').value; saveSettings(); updateBackendHint(); updateReloadNote(); });
+$('backend').addEventListener('change', () => { settings.backend = $('backend').value; saveSettings(); updateBackendHint(); updateReloadNote(); updateLead(); });
 $('threads').addEventListener('change', () => { settings.threads = $('threads').value; saveSettings(); updateReloadNote(); updateRequirements(); });
 $('ctx').addEventListener('change', () => {
   const v = $('ctx').value;
@@ -1201,13 +1469,14 @@ $('reset-sampling').addEventListener('click', () => {
 $('apply-reload').addEventListener('click', () => { $('settings').close(); loadModel(source); });
 $('change-source').addEventListener('click', () => { $('settings').close(); openPicker(); });
 
-$('open-settings').addEventListener('click', () => {
+function openSettings() {
   editMode = settings.thinking ? 'thinking' : 'normal';
   document.querySelector(`input[name=mode][value=${editMode}]`).checked = true;
   fillSettings();
   refreshStorage();
-  $('settings').showModal();
-});
+  if (!$('settings').open) $('settings').showModal();
+}
+$('open-settings').addEventListener('click', openSettings);
 
 // ---------- system dialog ----------
 const yesNo = (v, yes = 'Yes', no = 'No') => el('span', { class: v ? 'yes' : 'no', text: v ? yes : no });
@@ -1300,10 +1569,13 @@ async function boot() {
     });
   } catch (e) { console.warn('Model picker unavailable:', e); $('choose-model').hidden = true; }
   localModels = models ? await models.fetchLocalModels() : null;
-  // the default model isn't in this server's models/ folder: fetch it from Hugging Face instead
-  if (localModels && source.url === DEFAULT_MODEL && !localModels.some((m) => m.url === DEFAULT_MODEL)) {
-    const e = models.CATALOG[0];
-    source = { kind: 'url', url: models.hfFileUrl(e.repo, e.file), name: e.name, size: e.size, cfg: e.cfg };
+  if (models && source.kind === 'url') {
+    const cat = models.catalogEntry(source.url, source.size);
+    // a catalog model that isn't in this server's models/ folder: fetch it from Hugging Face instead
+    const local = new URL(source.url, location.href);
+    if (cat && localModels && local.origin === location.origin && local.pathname.startsWith('/models/') && !localModels.some((m) => m.url === source.url)) {
+      source = { kind: 'url', url: models.hfFileUrl(cat.repo, cat.file), name: cat.name, size: cat.size, cfg: cat.cfg };
+    } else if (cat && !source.size) source = { ...source, name: cat.name, size: cat.size, cfg: cat.cfg }; // saved before modelInfo existed
   }
   buildThreadOptions();
   updateBanner();

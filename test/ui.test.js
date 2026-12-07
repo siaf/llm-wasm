@@ -40,9 +40,13 @@ after(async () => {
   server?.kill();
 });
 
+// Most tests use Qwen3-0.6B (text only, catalog Q8_0); pin: false starts like a new visitor (the default model)
+const PIN_06B = { modelUrl: '/models/Qwen3-0.6B-Q8_0.gguf', modelInfo: { name: 'Qwen3-0.6B', size: 639446688 } };
 async function open(opts = {}, query = 'mock=1&mockspeed=3') {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'light', ...opts });
+  const { pin = true, ...ctxOpts } = opts;
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'light', ...ctxOpts });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base }).catch(() => {});
+  if (pin) await ctx.addInitScript((s) => { try { if (!localStorage.getItem('llmwasm.settings.v1')) localStorage.setItem('llmwasm.settings.v1', JSON.stringify(s)); } catch { /* sandboxed frames */ } }, PIN_06B);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -79,7 +83,9 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
   assert.match(await page.textContent('#load-btn'), localModel ? /^Load model \(639 MB\)$/ : /^Download & start \(639 MB\)$/);
   assert.equal(await page.isDisabled('#send'), true);
   await page.click('#load-btn');
-  await page.waitForFunction(() => /Downloading \d+%/.test(document.querySelector('#progress-label').textContent) && /MB\/s/.test(document.querySelector('#progress-detail').textContent));
+  await page.waitForFunction(() => /(Downloading|Reading local file) \d+%/.test(document.querySelector('#progress-label').textContent) && /MB\/s/.test(document.querySelector('#progress-detail').textContent));
+  if (localModel) assert.equal(await page.textContent('.phases li[data-phase=download] .ph-name'), 'Local file');
+  assert.match(await page.textContent('#onboard-title'), /Chat with Qwen3-0\.6B/);
   await page.screenshot({ path: join(shots, 'ui-desktop-light-loading.png') });
   await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
   assert.match(await page.textContent('#model-chip'), /^Qwen3-0\.6B · \d+ threads? — change model$/);
@@ -117,7 +123,9 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
   // the actions row of a finished answer is scrolled into view, and the answer is announced
   const below = await page.evaluate(() => document.querySelector('.msg.assistant:last-child .meta').getBoundingClientRect().bottom - document.querySelector('#scroller').getBoundingClientRect().bottom);
   assert.ok(below <= 0, `actions row visible (${below}px below)`);
-  await page.waitForFunction(() => /^Qwen3: Here is a small example/.test(document.querySelector('#live').textContent));
+  await page.waitForFunction(() => /^Qwen3-0\.6B: Here is a small example/.test(document.querySelector('#live').textContent));
+  assert.equal(await page.textContent('.msg.assistant .sr-only'), 'Qwen3-0.6B said: ');
+  assert.equal(await page.getAttribute('#prompt', 'placeholder'), 'Message Qwen3-0.6B…');
   assert.equal(await page.textContent('.msg.user .sr-only'), 'You said: ');
   await page.click('.msg.assistant .meta button[aria-label="Copy response"]');
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /function fib/);
@@ -171,6 +179,11 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
 
   // settings: thread/ctx change asks for a reload; values persist
   await page.click('#open-settings');
+  // order: Model, Engine, System prompt, then the collapsed sampling options
+  assert.deepEqual(await page.$$eval('#settings h3', (h) => h.map((x) => x.textContent)), ['Model', 'Engine', 'System prompt', 'Advanced sampling']);
+  assert.match(await page.textContent('#settings .model-line'), /^Qwen3-0\.6B · Q8_0 · (this machine \(models\/ folder\)|Qwen\/Qwen3-0\.6B-GGUF) · 639 MB$/);
+  assert.equal(await page.isVisible('#temperature'), false);
+  await page.click('#sampling-details summary');
   assert.equal(await page.inputValue('#temperature'), '0.6');
   await page.click('input[name=mode][value=normal]', { force: true });
   assert.equal(await page.inputValue('#temperature'), '0.7');
@@ -245,6 +258,7 @@ test('compute backend: Settings select, GPU chip, System panel adapter', { timeo
   assert.equal(await page.inputValue('#backend'), 'auto');
   assert.match(await page.textContent('#backend-hint'), /Now: CPU/);
   await page.selectOption('#backend', 'webgpu');
+  assert.equal(await page.isVisible('#threads'), false, 'threads only matter on the CPU');
   assert.equal(await page.isVisible('#reload-note'), true);
   assert.equal((await page.evaluate(() => JSON.parse(localStorage.getItem('llmwasm.settings.v1')))).backend, 'webgpu');
   await page.click('#apply-reload');
@@ -355,6 +369,201 @@ test('screenshots: dark desktop and 375 px mobile', { timeout: 90000 }, async (t
   }
 });
 
+// ------------------------------------------------------------------ second UX review (default model, images, small screens, errors)
+const localDefault = existsSync(join(root, 'models', 'Qwen3.5-0.8B-Q8_0.gguf'));
+const BROKEN_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('not really a png')]);
+const dropFile = (page, name, type, text = 'x') => page.evaluate(([n, ty, tx]) => {
+  const dt = new DataTransfer();
+  dt.items.add(new File([tx], n, { type: ty }));
+  window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+}, [name, type, text]);
+
+test('default model Qwen3.5-0.8B: onboarding names it, image add-on asked on attach, message posted at once with progress inside it', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { encodePNG, shapes } = await import('./fixtures/images.js');
+  const png = encodePNG(shapes(160, 100));
+  const { ctx, page, errors } = await open({ pin: false }, 'mock=1&mockspeed=0.6');
+  assert.match(await page.textContent('#onboard-title'), /^Chat with Qwen3\.5-0\.8B, entirely in your browser$/);
+  assert.match(await page.textContent('#load-btn'), localDefault ? /^Load model \(812 MB\)$/ : /^Download & start \(812 MB\)$/);
+  await page.screenshot({ path: join(shots, 'ui-default-onboard.png') });
+  await page.click('#load-btn');
+  await page.waitForFunction(() => /\d+%/.test(document.querySelector('#progress-label').textContent));
+  assert.match(await page.textContent('#onboard-title'), /Qwen3\.5-0\.8B/);
+  assert.match(await page.textContent('#model-chip'), /Loading Qwen3\.5-0\.8B/);
+  if (localDefault) assert.match(await page.textContent('#progress-label'), /^Reading local file \d+%$/);
+  await page.screenshot({ path: join(shots, 'ui-default-loading.png') });
+  await page.waitForSelector('#empty:not([hidden])', { timeout: 30000 });
+  assert.match(await page.textContent('#model-chip'), /^Qwen3\.5-0\.8B · \d+ threads? — change model$/);
+  assert.equal(await page.evaluate(() => window.llmUI.engine.info.config.arch), 'qwen35');
+  // capability-aware suggestions: images first; the calculator once tools are on
+  assert.equal(await page.$eval('#suggestions button', (b) => b.firstChild.textContent), 'Describe an image');
+  await page.click('#tools-toggle');
+  await page.waitForFunction(() => [...document.querySelectorAll('#suggestions button')].some((b) => /23 × 47/.test(b.textContent)));
+  // attach: the one-time add-on is offered right away (not downloaded silently on Enter)
+  await page.setInputFiles('#image-input', { name: 'shapes.png', mimeType: 'image/png', buffer: png });
+  await page.waitForSelector('#notice:not([hidden]) >> text=/one-time 116 MB add-on/');
+  assert.equal(await page.getAttribute('#tools-toggle', 'aria-disabled'), 'true');
+  assert.match(await page.getAttribute('#tools-toggle', 'title'), /aren't available in chats with images/);
+  await page.screenshot({ path: join(shots, 'ui-default-addon-prompt.png') });
+  await page.click('#notice button:has-text("Download")');
+  await page.fill('#prompt', 'What is in this image?');
+  await page.press('#prompt', 'Enter');
+  await page.waitForSelector('.msg.user .images img');
+  assert.equal(await page.inputValue('#prompt'), '', 'posted right away');
+  await page.waitForFunction(() => /Downloading the image add-on \d+% of 116 MB|Loading the image add-on|Reading image/.test(document.querySelector('.msg.assistant .pending:not([hidden])')?.textContent || ''));
+  await page.screenshot({ path: join(shots, 'ui-default-image-pending.png') });
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 30000 });
+  assert.match(await lastAssistant(page).locator('.body').innerText(), /1 image/);
+  // tools stay off for the rest of this chat; a new chat brings them back
+  await page.click('#new-chat');
+  await page.waitForFunction(() => !document.querySelector('#tools-toggle').hasAttribute('aria-disabled'));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('bad images: refused on attach; one that fails later is left out, with "Remove image & retry"', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { encodePNG, shapes } = await import('./fixtures/images.js');
+  const png = encodePNG(shapes(160, 100));
+  const { ctx, page, errors } = await open({ pin: false }, 'mock=1&mockspeed=4');
+  await loadMock(page);
+  await page.setInputFiles('#image-input', { name: 'broken.png', mimeType: 'image/png', buffer: BROKEN_PNG });
+  await page.waitForSelector('#notice:not([hidden]) >> text=/Couldn\'t read broken\\.png/');
+  assert.equal(await page.locator('#attachments .thumb').count(), 0);
+  await page.screenshot({ path: join(shots, 'ui-image-rejected.png') });
+  // an image that passes the browser check but then fails to decode (simulated by skipping the check once)
+  await page.evaluate(() => { window.__cib = window.createImageBitmap; window.createImageBitmap = async () => ({ close() {} }); });
+  await page.setInputFiles('#image-input', [{ name: 'broken.png', mimeType: 'image/png', buffer: BROKEN_PNG }, { name: 'good.png', mimeType: 'image/png', buffer: png }]);
+  await page.waitForSelector('#attachments .thumb >> nth=1');
+  await page.evaluate(() => { window.createImageBitmap = window.__cib; });
+  await page.click('#notice button:has-text("Download")');
+  await page.fill('#prompt', 'What is this?');
+  await page.press('#prompt', 'Enter');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  assert.match(await page.textContent('.msg.assistant:last-child .notice.err'), /An image in this chat couldn't be read.*left out from now on/);
+  assert.equal(await page.locator('.msg.user img.broken').count(), 1);
+  await page.screenshot({ path: join(shots, 'ui-image-broken.png') });
+  await page.click('.msg.assistant:last-child button:has-text("Remove image & retry")');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  assert.equal(await page.locator('.msg.assistant:last-child .notice.err').count(), 0);
+  assert.match(await lastAssistant(page).locator('.body').innerText(), /1 image/);
+  assert.match(await page.textContent('.msg.user .img-removed'), /broken\.png removed/);
+  // and the chat goes on
+  await sendAndWait(page, 'Just say hello.');
+  assert.equal(await page.locator('.msg.assistant:last-child .notice.err').count(), 0);
+  assert.deepEqual(errors.filter((e) => !/could not be decoded/.test(e)), []);
+  await ctx.close();
+});
+
+test('360 px: Send stays on screen with Thinking, Tools and Image (icon-only toggles); dropped non-model files get a notice', { timeout: 60000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({ pin: false, viewport: { width: 360, height: 700 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, 'mock=1&mockspeed=4');
+  await loadMock(page);
+  await page.click('#thinking');
+  await page.click('#tools-toggle');
+  assert.ok(await page.isVisible('#attach'));
+  const r = await page.evaluate(() => {
+    const box = (s) => document.querySelector(s).getBoundingClientRect();
+    return { send: box('#send'), composer: box('#composer'), scroll: document.documentElement.scrollWidth, coarse: matchMedia('(pointer: coarse)').matches, toggle: box('#thinking').height };
+  });
+  assert.ok(r.send.right <= r.composer.right && r.send.left >= 0 && r.send.right <= 360, JSON.stringify(r.send));
+  assert.ok(r.scroll <= 360, `no sideways scroll (${r.scroll})`);
+  if (r.coarse) assert.ok(r.toggle >= 44 && r.send.height >= 44, `44 px touch targets (${r.toggle}, ${r.send.height})`);
+  // the labels are hidden visually but still name the buttons
+  assert.equal(await page.getByRole('button', { name: 'Thinking' }).count(), 1);
+  assert.ok(await page.$eval('#thinking .lbl', (e) => e.getBoundingClientRect().width <= 1), 'label visually hidden');
+  assert.equal(await page.evaluate(noOverflow), true);
+  await page.screenshot({ path: join(shots, 'ui-mobile-360-composer.png') });
+  await sendAndWait(page, 'What is 2 * 21?');
+  assert.ok(await page.evaluate(() => document.querySelector('#send').getBoundingClientRect().right <= 360));
+  // a PDF dropped mid-chat: a notice, not the model picker
+  await dropFile(page, 'paper.pdf', 'application/pdf', '%PDF-1.4');
+  await page.waitForSelector('#notice:not([hidden]) >> text=/paper\\.pdf isn\'t a model or an image/');
+  assert.equal(await page.evaluate(() => document.querySelector('#picker').open), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('GPU without a WebGPU adapter: clear error with "Use CPU instead"; Auto falling back to the CPU says so once', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  {
+    const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4&mockgpu=none');
+    await page.click('#open-settings');
+    await page.selectOption('#backend', 'webgpu');
+    await page.keyboard.press('Escape');
+    assert.match(await page.textContent('#onboard-lead'), /on your GPU through WebGPU/);
+    await page.click('#load-btn');
+    await page.waitForSelector('#load-error:not([hidden])');
+    assert.match(await page.textContent('#error-text'), /GPU \(WebGPU\) isn't available in this browser/);
+    assert.match(await page.textContent('#error-raw'), /no WebGPU adapter/);
+    assert.equal(await page.textContent('#retry-btn'), 'Try again', 'nothing to resume: the file is complete');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'use-cpu-btn');
+    await page.screenshot({ path: join(shots, 'ui-gpu-noadapter.png') });
+    await page.click('#use-cpu-btn');
+    await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
+    assert.match(await page.textContent('#model-chip'), /threads? — change model$/);
+    assert.equal((await page.evaluate(() => JSON.parse(localStorage.getItem('llmwasm.settings.v1')))).backend, 'wasm');
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  {
+    const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4&mockgpu=none');
+    const webgpu = await page.evaluate(() => !!navigator.gpu);
+    await loadMock(page);
+    if (webgpu) {
+      await page.waitForSelector('#notice:not([hidden]) >> text=/Running on the CPU: WebGPU isn\'t usable here \\(no WebGPU adapter\\)/');
+      await page.screenshot({ path: join(shots, 'ui-gpu-auto-fallback.png') });
+      await page.click('#notice button[aria-label="Dismiss notice"]');
+      await page.reload();
+      await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
+      assert.equal(await page.isVisible('#notice'), false, 'only once');
+    }
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});
+
+test('tools: step limit message (plural, Open Tools settings), Reasoning header, MCP errors in words', { timeout: 60000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
+  await loadMock(page);
+  await page.click('#tools-toggle');
+  await page.click('#tools-config');
+  await page.waitForSelector('#tools-dialog[open]');
+  assert.equal(await page.textContent('label[for=tools-max-steps]'), 'Max tool rounds');
+  assert.notEqual(await page.$eval('#tools-dialog .opt-name', (e) => getComputedStyle(e).fontFamily), await page.$eval('#tools-dialog .tool-name', (e) => getComputedStyle(e).fontFamily));
+  await page.fill('#tools-max-steps', '1');
+  await page.press('#tools-max-steps', 'Tab');
+  // an MCP endpoint that isn't there: named by host, the 404 explained
+  await page.fill('#tools-server-url', `${base}/nope/mcp`);
+  await page.click('#tools-add-server button[type=submit]');
+  await page.waitForSelector('.srv .badge.bad', { timeout: 15000 });
+  assert.equal(await page.textContent('.srv-name'), new URL(base).host);
+  assert.match(await page.textContent('.srv-error'), /Nothing found at this address \(HTTP 404\)\. Check the path/);
+  await page.locator('.srv button[aria-label^="Remove server"]').click();
+  await page.keyboard.press('Escape');
+  await page.click('#thinking');
+  await page.fill('#prompt', 'What is 2 + 2?');
+  await page.press('#prompt', 'Enter');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  assert.match(await page.textContent('.msg.assistant:last-child .notice'), /^Stopped after 1 tool round \(the limit\)\. Raise “Max tool rounds” in the Tools settings/);
+  assert.equal(await page.textContent('.msg.assistant:last-child .reasoning summary'), 'Reasoning');
+  // the announcement has no markdown
+  await page.click('.msg.assistant:last-child button:has-text("Open Tools settings")');
+  await page.waitForSelector('#tools-dialog[open]');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'tools-max-steps');
+  await page.screenshot({ path: join(shots, 'ui-tools-max-rounds.png') });
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('llmwasm.settings.v1')); s.tools.maxSteps = 4; localStorage.setItem('llmwasm.settings.v1', JSON.stringify(s)); });
+  await page.reload();
+  await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
+  await page.click('#thinking');
+  await sendAndWait(page, 'What is 17 * 23 + 4?');
+  await page.waitForFunction(() => /^Qwen3-0\.6B: Here is what calculator returned: 395$/.test(document.querySelector('#live').textContent));
+  assert.deepEqual(errors.filter((e) => !/Failed to load resource/.test(e)), []);
+  await ctx.close();
+});
+
 // ------------------------------------------------------------------ model picker
 const QWEN = join(root, 'models', 'Qwen3-0.6B-Q8_0.gguf');
 const LLAMA_HEADER = Buffer.from(ggufBytes({ 'general.architecture': 'llama', 'general.name': 'Llama test' }));
@@ -456,13 +665,39 @@ test('model picker: catalog, local models, HF search with header checks, cached 
   const hits = await stubHF(page);
   await page.click('#choose-model');
   await page.waitForSelector('#picker[open]');
-  assert.equal(await page.locator('#pk-catalog .model-row').count(), 6); // Qwen3 0.6B / 1.7B, Qwen3.5 0.8B in Q8_0 and Q4_K_M
-  assert.match(await page.textContent('#pk-catalog'), /Qwen3-0\.6B.*639 MB · ~[\d.]+ GB RAM at [\d,]+ ctx · On this machine/);
+  // "Start here" (the default, Qwen3.5-0.8B Q8_0), then the catalog grouped by family with a smaller-vs-better choice
+  assert.match(await page.textContent('#pk-start'), /Start here — best for most devices.*Qwen3\.5-0\.8B.*Q8_0.*Images.*Tools.*Runs here/);
+  assert.deepEqual(await page.$$eval('#pk-catalog .family-title', (h) => h.map((x) => x.textContent)), ['Qwen3.5 (text + images)', 'Qwen3 (text)']);
+  assert.equal(await page.locator('#pk-catalog .variant').count(), 6); // Qwen3 0.6B / 1.7B, Qwen3.5 0.8B in Q8_0 and Q4_K_M
+  assert.match(await page.textContent('#pk-catalog .family-row:has-text("Qwen3-0.6B")'), /Q8_0better quality.*639 MB · ~[\d.]+ GB RAM at [\d,]+ ctx · On this machine.*Q4_K_Msmaller, faster/);
+  // the pinned Qwen3-0.6B is marked once (by file name), its quantization is in every button's name, no primary buttons in the list
+  assert.equal(await page.locator('#picker .badge.current:has-text("Selected")').count(), 1);
+  assert.equal(await page.locator('#pk-catalog button[aria-label="Load Qwen3-0.6B Q8_0"]').count(), 1);
+  assert.equal(await page.locator('#pk-catalog .btn.primary').count(), 0);
+  // 1.7B Q8_0 at Auto gets a shorter context: a tight fit, saying so
+  const v17 = page.locator('#pk-catalog .family-row:has-text("Qwen3-1.7B") .variant').first();
+  assert.match(await v17.textContent(), /Tight fit.*2,048 ctx \(capped to fit\).*Context capped at 2,048 tokens/);
+  // local files that are catalog models aren't listed twice
+  await page.waitForFunction(() => /recommended models? (is|are) listed above/.test(document.querySelector('#pk-local-note').textContent));
+  assert.equal(await page.locator('#pk-local-list .model-row:has-text("Qwen3-0.6B-Q8_0")').count(), 0);
   // local files are header-checked
   // (a vision projector file, e.g. Qwen3.5's mmproj, is listed as such: it loads with its model when an image is attached)
-  await page.waitForFunction(() => document.querySelectorAll('#pk-local-list .badge.ok, #pk-local-list .badge.vision').length === document.querySelectorAll('#pk-local-list .model-row').length);
-  assert.match(await page.textContent('#pk-local-list'), /Qwen3-0\.6B-Q8_0.*Runs here.*models\/Qwen3-0\.6B-Q8_0\.gguf/);
+  await page.waitForFunction(() => document.querySelectorAll('#pk-local-list .badge.ok, #pk-local-list .badge.warn, #pk-local-list .badge.bad, #pk-local-list .badge.vision').length === document.querySelectorAll('#pk-local-list .model-row').length);
+  if (existsSync(join(root, 'models', 'Qwen3-0.6B-Q6_K.gguf'))) assert.match(await page.textContent('#pk-local-list'), /Qwen3-0\.6B-Q6_K.*Runs here.*models\/Qwen3-0\.6B-Q6_K\.gguf/);
+  if (existsSync(join(root, 'models', 'Qwen3.5-4B-Q4_K_M.gguf'))) assert.match(await page.textContent('#pk-local-list .model-row:has-text("Qwen3.5-4B-Q4_K_M")'), /Tight fit.*more than the ~2 GB/);
   await page.screenshot({ path: join(shots, 'ui-picker-desktop-light.png') });
+  // section links scroll the list, never the dialog; tabbing to the hidden file input doesn't blank the dialog
+  await page.click('.pk-jump[data-jump="pk-other"]');
+  assert.equal(await page.evaluate(() => document.querySelector('#picker').scrollTop), 0);
+  assert.ok(await page.evaluate(() => {
+    const t = document.querySelector('#pk-other').getBoundingClientRect().top, b = document.querySelector('#picker .sheet-body').getBoundingClientRect();
+    return t >= b.top - 4 && t < b.top + b.height - 120;
+  }), 'the section is scrolled into view');
+  await page.focus('#pk-file');
+  assert.equal(await page.evaluate(() => document.querySelector('#picker').scrollTop), 0);
+  assert.ok(await page.isVisible('#picker-title'));
+  await page.screenshot({ path: join(shots, 'ui-picker-file-focus.png') });
+  await page.click('.pk-jump[data-jump="pk-rec"]');
 
   // Hugging Face search (stubbed): the official repo is boosted and opened; unsupported files are filtered out
   await page.click('#pk-search button[type=submit]');
@@ -493,15 +728,25 @@ test('model picker: catalog, local models, HF search with header checks, cached 
   await page.waitForFunction(() => !document.querySelector('#pk-cached-list .model-row'));
 
   // switching to a local model loads it right away
-  await page.locator('#pk-local-list .model-row:has-text("Qwen3-0.6B-Q8_0") button:has-text("Load")').click();
-  await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
-  assert.equal(await page.evaluate(() => window.llmUI.source.url), '/models/Qwen3-0.6B-Q8_0.gguf');
+  const local = existsSync(join(root, 'models', 'Qwen3-0.6B-Q4_K_M.gguf')) ? '/models/Qwen3-0.6B-Q4_K_M.gguf' : null;
+  if (local) {
+    await page.locator('#pk-catalog button[aria-label="Load Qwen3-0.6B Q4_K_M"]').click();
+    await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
+    assert.equal(await page.evaluate(() => window.llmUI.source.url), local);
+  }
 
-  // local file: header check rejects other architectures
+  // local file: header check rejects other architectures; the picker shows the reason in view
   await page.click('#model-chip');
+  const before = await page.evaluate(() => window.llmUI.source.url);
   await page.setInputFiles('#pk-file', { name: 'Llama-Q8_0.gguf', mimeType: 'application/octet-stream', buffer: LLAMA_HEADER });
   await page.waitForFunction(() => /llama architecture/.test(document.querySelector('#pk-file-result').textContent));
-  assert.equal(await page.evaluate(() => window.llmUI.source.url), '/models/Qwen3-0.6B-Q8_0.gguf');
+  assert.equal(await page.evaluate(() => window.llmUI.source.url), before);
+  assert.equal(await page.evaluate(() => document.querySelector('#picker').scrollTop), 0);
+  // Esc in the search box closes the picker and keeps the query
+  await page.fill('#pk-q', 'Qwen3.5 GGUF');
+  await page.press('#pk-q', 'Escape');
+  await page.waitForFunction(() => !document.querySelector('#picker').open);
+  assert.equal(await page.inputValue('#pk-q'), 'Qwen3.5 GGUF');
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -516,10 +761,13 @@ test('model picker degrades: no /api/models (static hosting), Hugging Face offli
   await stubHF(page, { offline: true });
   await page.goto(`${base}/?mock=1&mockspeed=4`);
   await page.waitForSelector('body[data-ready="1"]');
-  assert.match(await page.textContent('#load-btn'), /^Download & start \(639 MB\)$/);
+  assert.match(await page.textContent('#load-btn'), /^Download & start \(812 MB\)$/);
+  assert.match(await page.textContent('#onboard-title'), /Chat with Qwen3\.5-0\.8B/);
   await page.click('#choose-model');
   await page.waitForFunction(() => /Not available here/.test(document.querySelector('#pk-local-note').textContent));
   assert.match(await page.textContent('#pk-catalog'), /639 MB download/);
+  // the default is recognised by its file name even without the models/ listing
+  assert.match(await page.textContent('#pk-start'), /Selected/);
   await page.click('#pk-search button[type=submit]');
   await page.waitForFunction(() => /Couldn't reach Hugging Face/.test(document.querySelector('#pk-hf-status').textContent));
   assert.equal(await page.evaluate(noOverflow), true);
@@ -559,8 +807,8 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   // official repo first despite fewer downloads; repos without runnable files hidden, and a repo
   // without architecture metadata only after a file header confirms it (here: it's llama)
   assert.deepEqual(await ids(), ['Qwen/Qwen3-0.6B-GGUF', 'unsloth/Qwen3-1.7B-GGUF']);
-  await page.waitForFunction(() => /Show 3 unsupported/.test(document.querySelector('#pk-hf-status').textContent));
-  assert.match(await page.textContent('#pk-hf-status'), /2 compatible repositories, official and trusted publishers first\./);
+  await page.waitForFunction(() => /Show 6 unsupported/.test(document.querySelector('#pk-hf-status').textContent));
+  assert.match(await page.textContent('#pk-hf-status'), /2 compatible repositories \(official and trusted publishers first\)\./);
   // near misses (qwen3, but only 4-bit files / too large) are grouped separately
   const near = await page.textContent('#pk-hf-near summary');
   assert.match(near, /3 Qwen3 repositories in formats not supported yet.*other quantizations/);
@@ -580,6 +828,7 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   await page.click('#pk-hf-status button:has-text("unsupported")');
   assert.equal(await page.isChecked('#pk-f-supported'), false);
   const all = await page.textContent('#pk-hf-results');
+  assert.match(all, /random\/Qwen3-0\.6B-GGUFCommunity/, 'other publishers are tagged Community');
   assert.match(all, /someone\/Qwen3\.8-27B-GGUF.*qwen38 architecture isn't supported/);
   assert.match(all, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
   assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q3_K_M files/);
@@ -598,14 +847,14 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   await ctx.close();
 });
 
-test('context length is per model; a too-large saved ctx is clamped on load with a notice', { timeout: 90000, skip: !localModel && 'needs the local models' }, async (t) => {
+test('context length is per model; a saved ctx that can\'t fit is snapped to one that does, with a lasting notice', { timeout: 90000, skip: !localModel && 'needs the local models' }, async (t) => {
   if (skip) return t.skip(skip);
   const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
   const k06 = new URL('/models/Qwen3-0.6B-Q8_0.gguf', base).href, k17 = new URL('/models/Qwen3-1.7B-Q8_0.gguf', base).href;
   // old global setting (ctx 32768) is migrated to Auto; 0.6B is saved at 16384 and 1.7B at 32768 (the reported bug)
-  await page.evaluate(([a, b]) => {
-    localStorage.setItem('llmwasm.settings.v1', JSON.stringify({ ctx: '32768', ctxByModel: { [a]: '16384', [b]: '32768' } }));
-  }, [k06, k17]);
+  await page.evaluate(([a, b, pin]) => {
+    localStorage.setItem('llmwasm.settings.v1', JSON.stringify({ ...pin, ctx: '32768', ctxByModel: { [a]: '16384', [b]: '32768' } }));
+  }, [k06, k17, PIN_06B]);
   await page.reload();
   await page.waitForSelector('body[data-ready="1"]');
   await loadMock(page);
@@ -623,25 +872,27 @@ test('context length is per model; a too-large saved ctx is clamped on load with
   assert.equal(opts06.find((o) => o[0] === '4096')[1].includes('high'), false);
   await page.keyboard.press('Escape');
 
-  // switch to 1.7B: loads with a reduced context and a notice instead of failing
+  // switch to 1.7B: its saved 32,768 can't fit, so it becomes 16,384 (the largest that does); the notice stays
   await page.click('#model-chip');
-  await page.locator('#pk-local-list .model-row:has-text("Qwen3-1.7B-Q8_0") button:has-text("Load")').click();
-  await page.waitForSelector('#notice:not([hidden])', { timeout: 20000 });
-  const info = await page.evaluate(() => window.llmUI.engine.info);
-  assert.equal(info.ctxClamped, true);
-  assert.ok(info.ctx < 32768 && info.ctx % 256 === 0, String(info.ctx));
-  assert.match(await page.textContent('#notice'), new RegExp(`Context reduced to ${info.ctx.toLocaleString('en-US')} tokens \\(from 32,768\\) so Qwen3-1\\.7B fits in memory`));
+  await page.locator('#pk-catalog button[aria-label="Load Qwen3-1.7B Q8_0"]').click();
+  await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
+  await page.waitForSelector('#notice:not([hidden])');
+  assert.equal(await page.evaluate(() => window.llmUI.engine.info.ctx), 16384);
+  assert.match(await page.textContent('#notice'), /Your saved context \(32,768 tokens\) doesn't fit in memory for Qwen3-1\.7B, so it was changed to 16,384 tokens\./);
   await page.screenshot({ path: join(shots, 'ui-ctx-clamped-notice.png') });
+  await page.waitForTimeout(400);
+  assert.equal(await page.isVisible('#notice'), true, 'no auto-hide');
 
-  // settings for 1.7B: options that can't fit are disabled, 16K is high memory, the saved 32768 shows as Auto
-  await page.click('#open-settings');
+  // "Change in Settings": the context select shows the snapped value, never a misleading Auto
+  await page.click('#notice button:has-text("Change in Settings")');
+  await page.waitForSelector('#settings[open]');
   assert.match(await page.textContent('#ctx-label'), /Qwen3-1\.7B/);
   const opts17 = await page.$$eval('#ctx option', (o) => o.map((x) => [x.value, x.textContent, x.disabled]));
   assert.equal(opts17.find((o) => o[0] === '32768')[2], true);
   assert.match(opts17.find((o) => o[0] === '32768')[1], /too large for browser memory/);
   assert.match(opts17.find((o) => o[0] === '16384')[1], /high memory/);
   assert.equal(opts17.find((o) => o[0] === '16384')[2], false);
-  assert.equal(await page.inputValue('#ctx'), 'auto');
+  assert.equal(await page.inputValue('#ctx'), '16384');
   assert.match(opts17[0][1], /^Auto \([\d,]+ tokens · [\d.]+ GB\)$/);
   await page.screenshot({ path: join(shots, 'ui-ctx-settings-1.7b.png') });
   await page.selectOption('#ctx', 'auto');
@@ -706,7 +957,7 @@ test('HF search: empty state with suggestions; a new query cancels the running s
   await page.click('#pk-search button[type=submit]');
   await page.waitForSelector('#pk-hf-results .empty-search');
   assert.match(await page.textContent('#pk-hf-results .empty-search'), /No compatible models found.*newer architectures.*Qwen3 and Qwen3\.5/);
-  assert.match(await page.textContent('#pk-hf-status'), /0 compatible repositories.*Show 240 unsupported/);
+  assert.match(await page.textContent('#pk-hf-status'), /^No compatible repositories\..*Show 240 unsupported/);
   const sugg = await page.$$eval('.empty-search button', (b) => b.map((x) => x.textContent));
   assert.deepEqual(sugg, ['Qwen3-0.6B', 'Qwen3-1.7B', 'Qwen3.5-0.8B']);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
@@ -898,12 +1149,17 @@ test('images (Qwen3.5 mock): attach, paste, remove, projector prompt, thumbnails
   if (skip) return t.skip(skip);
   const { encodePNG, shapes } = await import('./fixtures/images.js');
   const png = encodePNG(shapes(160, 100));
-  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4&mockarch=qwen35');
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=1&mockarch=qwen35');
   await loadMock(page);
   assert.ok(await page.isVisible('#attach'), 'Image button visible for a Qwen3.5 model');
   // attach two images (file input), remove one
   await page.setInputFiles('#image-input', [{ name: 'shapes.png', mimeType: 'image/png', buffer: png }, { name: 'second.png', mimeType: 'image/png', buffer: png }]);
   await page.waitForSelector('#attachments:not([hidden]) .thumb >> nth=1');
+  assert.deepEqual(await page.$$eval('.thumb-x', (b) => b.map((x) => [x.getAttribute('aria-label'), x.getBoundingClientRect().width])), [['Remove image 1 of 2', 32], ['Remove image 2 of 2', 32]]);
+  // this model (pinned Qwen3-0.6B, pretending to be Qwen3.5) has no known projector: the user is asked for the mmproj file right away
+  await page.waitForSelector('#notice:not([hidden]) >> text=Choose projector file');
+  // tools are off for chats with images (instead of being skipped silently)
+  assert.equal(await page.getAttribute('#tools-toggle', 'aria-disabled'), 'true');
   await page.click('.thumb >> nth=1 >> .thumb-x');
   assert.equal(await page.locator('#attachments .thumb').count(), 1);
   // paste an image from the clipboard (DataTransfer with a File)
@@ -914,14 +1170,21 @@ test('images (Qwen3.5 mock): attach, paste, remove, projector prompt, thumbnails
     document.getElementById('prompt').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   }, png.toString('base64'));
   await page.waitForSelector('#attachments .thumb >> nth=1');
+  await page.setInputFiles('#mmproj-input', { name: 'mmproj-Qwen3.5-0.8B-Q8_0.gguf', mimeType: 'application/octet-stream', buffer: Buffer.alloc(4096) });
   await page.fill('#prompt', 'What is in these images?');
   await page.press('#prompt', 'Enter');
-  // the default (non-catalog) model has no known projector: the user is asked for the mmproj file
-  await page.waitForSelector('#notice:not([hidden]) >> text=Choose projector file');
-  await page.setInputFiles('#mmproj-input', { name: 'mmproj-Qwen3.5-0.8B-Q8_0.gguf', mimeType: 'application/octet-stream', buffer: Buffer.alloc(4096) });
-  await page.waitForSelector('#stats >> text=/Reading image|Loading the vision projector/', { timeout: 10000 });
+  // the message is posted at once; the slow steps show inside the pending reply, with a bar
+  await page.waitForSelector('.msg.user .images');
+  await page.waitForFunction(() => /Reading image \d of 2…|image add-on/.test(document.querySelector('.msg.assistant:last-child .pending:not([hidden]) .pending-text')?.textContent || ''), null, { timeout: 10000 });
+  await page.screenshot({ path: join(shots, 'ui-images-pending.png') });
   await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  assert.equal(await page.isHidden('.msg.assistant:last-child .pending'), true);
   assert.equal(await page.locator('.msg.user').last().locator('.images img').count(), 2);
+  // thumbnails are capped; a click shows the image larger
+  assert.ok((await page.locator('.msg.user .images img').first().boundingBox()).height <= 120);
+  await page.click('.msg.user .img-btn >> nth=0');
+  await page.waitForSelector('#lightbox[open]');
+  await page.keyboard.press('Escape');
   assert.match(await lastAssistant(page).locator('.body').innerText(), /2 images/);
   assert.match(await lastAssistant(page).locator('.msg-stats').innerText(), /2 images/);
   assert.match(await lastAssistant(page).locator('.msg-stats').getAttribute('title'), /Images: 2 \(512 tokens\), encoded in/);

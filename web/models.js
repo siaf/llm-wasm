@@ -25,39 +25,72 @@ const QWEN35_08B_MMPROJ = { repo: 'ggml-org/Qwen3.5-0.8B-GGUF', file: 'mmproj-Qw
 export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q5_K_S', 'Q4_K_M', 'Q4_K_S', 'Q4_0', 'Q4_1'];
 const RUNS = 'this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0 files';
 
-/** Curated models known to work with this engine (cfg = dims from the GGUF, for RAM estimates). */
+/**
+ * Curated models known to work with this engine (cfg = dims from the GGUF, for RAM estimates).
+ * family groups them in the picker; caps: what the model can do besides text ('images', 'tools');
+ * default: the "Start here" model (DEFAULT_ID).
+ */
 export const CATALOG = [
   {
     id: 'qwen3-0.6b-q8_0', name: 'Qwen3-0.6B', quant: 'Q8_0', repo: 'Qwen/Qwen3-0.6B-GGUF', file: 'Qwen3-0.6B-Q8_0.gguf',
-    size: 639446688, supported: true, blurb: 'Fastest. Good for quick questions, rewriting and simple code.',
+    size: 639446688, supported: true, family: 'qwen3', caps: ['tools'], blurb: 'Fastest. Good for quick questions, rewriting and simple code.',
     cfg: { ...QWEN3_BASE, nLayers: 28, dim: 1024, hiddenDim: 3072, fileType: 'Q8_0' },
   },
   {
     id: 'qwen3-1.7b-q8_0', name: 'Qwen3-1.7B', quant: 'Q8_0', repo: 'Qwen/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q8_0.gguf',
-    size: 1834426016, supported: true, blurb: 'Noticeably smarter, about 3× slower; needs more memory.',
+    size: 1834426016, supported: true, family: 'qwen3', caps: ['tools'], blurb: 'Noticeably smarter, about 3× slower; needs more memory.',
     cfg: { ...QWEN3_BASE, nLayers: 28, dim: 2048, hiddenDim: 6144, fileType: 'Q8_0' },
   },
   {
     id: 'qwen3-0.6b-q4_k_m', name: 'Qwen3-0.6B', quant: 'Q4_K_M', repo: 'unsloth/Qwen3-0.6B-GGUF', file: 'Qwen3-0.6B-Q4_K_M.gguf',
-    size: 396705472, supported: true, blurb: '4-bit: ~40% smaller download and ~1.4× faster replies, slightly less accurate.',
+    size: 396705472, supported: true, family: 'qwen3', caps: ['tools'], blurb: '4-bit: ~40% smaller download and ~1.4× faster replies, slightly less accurate.',
     cfg: { ...QWEN3_BASE, nLayers: 28, dim: 1024, hiddenDim: 3072, fileType: 'Q4_K_M' },
   },
   {
     id: 'qwen3-1.7b-q4_k_m', name: 'Qwen3-1.7B', quant: 'Q4_K_M', repo: 'unsloth/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q4_K_M.gguf',
-    size: 1107409472, supported: true, blurb: 'The smarter model at 4-bit: 1.1 GB instead of 1.8 GB, faster than its Q8_0.',
+    size: 1107409472, supported: true, family: 'qwen3', caps: ['tools'], blurb: 'The smarter model at 4-bit: 1.1 GB instead of 1.8 GB, faster than its Q8_0.',
     cfg: { ...QWEN3_BASE, nLayers: 28, dim: 2048, hiddenDim: 6144, fileType: 'Q4_K_M' },
   },
   {
     id: 'qwen3.5-0.8b-q8_0', name: 'Qwen3.5-0.8B', quant: 'Q8_0', repo: 'unsloth/Qwen3.5-0.8B-GGUF', file: 'Qwen3.5-0.8B-Q8_0.gguf',
-    size: 811843840, supported: true, blurb: 'Newer hybrid model (Gated DeltaNet): long chats need little memory. Understands images.',
+    size: 811843840, supported: true, family: 'qwen35', caps: ['images', 'tools'], default: true,
+    blurb: 'Understands images, picks the right tool most reliably, and long chats need little memory.',
     cfg: { ...QWEN35_08B, fileType: 'Q8_0' }, mmproj: QWEN35_08B_MMPROJ,
   },
   {
     id: 'qwen3.5-0.8b-q4_k_m', name: 'Qwen3.5-0.8B', quant: 'Q4_K_M', repo: 'unsloth/Qwen3.5-0.8B-GGUF', file: 'Qwen3.5-0.8B-Q4_K_M.gguf',
-    size: 532517120, supported: true, blurb: 'Qwen3.5 at 4-bit: smaller download, faster replies. Understands images.',
+    size: 532517120, supported: true, family: 'qwen35', caps: ['images', 'tools'], blurb: 'Qwen3.5 at 4-bit: smaller download, faster replies. Understands images.',
     cfg: { ...QWEN35_08B, fileType: 'Q4_K_M' }, mmproj: QWEN35_08B_MMPROJ,
   },
 ];
+/** The model new visitors start with (see CATALOG). */
+export const DEFAULT_ID = 'qwen3.5-0.8b-q8_0';
+export const DEFAULT_ENTRY = CATALOG.find((e) => e.id === DEFAULT_ID);
+/** Picker groups, in display order. */
+export const FAMILIES = [
+  { id: 'qwen35', title: 'Qwen3.5 (text + images)' },
+  { id: 'qwen3', title: 'Qwen3 (text)' },
+];
+/** The catalog entry of a model file name (+ size when known), or undefined. */
+export const catalogEntry = (name, size) => CATALOG.find((e) => e.file === fileName(name || '') && (!size || e.size === size));
+
+/**
+ * How well a model fits here, at the context it would get (`ctx` = the saved value, undefined = Auto):
+ * { kind: 'ok' | 'tight' | 'bad', bytes, ctx, capped, reason }. tight = over the ~2 GB target, Auto had to
+ * shorten the context to fit, or it needs more than half the RAM the device reports; bad = over the 4 GiB limit.
+ */
+export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.deviceMemory } = {}) {
+  const est = estimateMemory(cfg, ctx);
+  const target = Math.min(4096, cfg.ctxLen || 4096);
+  const capped = !ctx && est.ctx < target;
+  if (est.bytes > HARD_LIMIT) return { kind: 'bad', ...est, capped, reason: `Needs ~${fmtSize(est.bytes)} of memory; browsers allow at most 4 GB.` };
+  const tightRam = deviceMemory > 0 && est.bytes > deviceMemory * 2 ** 30 / 2;
+  const reason = est.clamped ? `The saved context doesn't fit; it would be reduced to ${est.ctx.toLocaleString('en-US')} tokens.`
+    : capped ? `Context capped at ${est.ctx.toLocaleString('en-US')} tokens to fit browser memory.`
+      : est.bytes > SOFT_LIMIT ? `Needs ~${fmtSize(est.bytes)}, more than the ~2 GB that works on most devices; it may fail to load.`
+        : tightRam ? `Needs ~${fmtSize(est.bytes)}; this device reports ${deviceMemory} GB of RAM.` : '';
+  return { kind: reason ? 'tight' : 'ok', ...est, capped, reason };
+}
 
 export const hfFileUrl = (repo, file) => `${HF}/${repo}/resolve/main/${file.split('/').map(encodeURIComponent).join('/')}`;
 export const isRepoId = (s) => /^[\w.-]+\/[\w.-]+$/.test(s);

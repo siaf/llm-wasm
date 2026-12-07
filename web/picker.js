@@ -2,7 +2,7 @@
 // downloaded in this browser (OPFS), Hugging Face search and other sources (URL / local file).
 // Every file is checked for compatibility (GGUF header) before it can be started.
 import {
-  CATALOG, hfFileUrl, fileName, sourceLabel, quickVerdict, checkModel, estimateMemory, slimCfg,
+  CATALOG, DEFAULT_ENTRY, FAMILIES, catalogEntry, fitState, hfFileUrl, fileName, sourceLabel, quickVerdict, checkModel, estimateMemory, slimCfg,
   fetchLocalModels, searchHFPage, projectorFor, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, trustScore, fmtParams,
 } from './models.js';
 
@@ -49,15 +49,21 @@ export function createPicker(ui) {
   const ramText = (cfg, url) => {
     if (!cfg) return null;
     const est = estimateMemory(cfg, ui.getCtx(url));
-    return `~${ui.fmtBytes(est.bytes)} RAM at ${est.ctx.toLocaleString()} ctx`;
+    const capped = !ui.getCtx(url) && est.ctx < Math.min(4096, cfg.ctxLen || 4096);
+    return `~${ui.fmtBytes(est.bytes)} RAM at ${est.ctx.toLocaleString()} ctx${capped ? ' (capped to fit)' : ''}`;
   };
+  // does a model that runs here also fit comfortably? (Runs here / Tight fit / Not supported)
+  const withFit = (st, url) => (st?.ok && st.cfg ? { ...st, fit: fitState(st.cfg, ui.getCtx(url)) } : st);
 
   const statusBadge = (st) => {
     if (!st) return el('span', { class: 'badge muted', text: 'Not checked' });
     if (st.checking) return el('span', { class: 'badge muted checking', text: 'Checking…' });
     if (st.vision) return el('span', { class: 'badge muted vision', text: 'Vision projector' });
+    if (st.ok && st.fit?.kind === 'tight') return el('span', { class: 'badge warn', text: 'Tight fit', title: st.fit.reason });
+    if (st.ok && st.fit?.kind === 'bad') return el('span', { class: 'badge bad', text: 'Not supported', title: st.fit.reason });
     return st.ok ? el('span', { class: 'badge ok', text: 'Runs here' }) : el('span', { class: 'badge bad', text: st.error ? 'Couldn\'t check' : 'Not supported' });
   };
+  const noteFor = (st, fallback = '') => (st && !st.ok && st.reason ? st.reason : st?.fit?.reason || fallback);
 
   /** One model row. o: { title, tag, meta: [str], note, status, current, actions: [Element] } */
   function row(o) {
@@ -67,7 +73,8 @@ export function createPicker(ui) {
     if (o.current) head.append(el('span', { class: 'badge current', text: o.current }));
     head.append(statusBadge(o.status));
     const main = el('div', { class: 'mr-main' }, head, el('div', { class: 'mr-meta', text: o.meta.filter(Boolean).join(' · ') }));
-    const note = el('div', { class: 'mr-note', text: o.status && !o.status.ok && o.status.reason ? o.status.reason : o.note || '' });
+    const note = el('div', { class: 'mr-note', text: noteFor(o.status, o.note) });
+    note.dataset.ok = o.note || '';
     if (!note.textContent) note.hidden = true;
     main.append(note);
     li.append(main, el('div', { class: 'mr-actions' }, ...o.actions));
@@ -79,8 +86,9 @@ export function createPicker(ui) {
   function applyStatus(li, st, { metaFor, button } = {}) {
     li.querySelector('.badge:not(.current):not(.tag)').replaceWith(statusBadge(st));
     if (st && !st.checking) {
-      li._note.textContent = st.ok ? li._note.dataset.ok || '' : st.reason || '';
+      li._note.textContent = st.ok ? st.fit?.reason || li._note.dataset.ok || '' : st.reason || '';
       li._note.hidden = !li._note.textContent;
+      li.classList.toggle('tight', st.fit?.kind === 'tight');
       if (st.ok && metaFor) li.querySelector('.mr-meta').textContent = metaFor(st.cfg);
     }
     if (button) {
@@ -102,6 +110,12 @@ export function createPicker(ui) {
 
   const isCurrent = (url) => { const c = ui.current(); return c.url && abs(c.url) === abs(url); };
   const currentLabel = (url) => (isCurrent(url) ? (ui.engineLoaded() ? 'In use' : 'Selected') : null);
+  // a catalog model is current whichever copy of it is used (models/ folder, Hugging Face, OPFS): by file name
+  const catalogCurrent = (e) => {
+    const c = ui.current();
+    if (!c.url || fileName(c.url) !== e.file) return null;
+    return ui.engineLoaded() ? 'In use' : 'Selected';
+  };
 
   function actionButton(label, onClick, { primary = false, disabled = false, describedBy } = {}) {
     const b = el('button', { type: 'button', class: 'btn' + (primary ? ' primary' : ''), text: label });
@@ -117,21 +131,66 @@ export function createPicker(ui) {
   }
 
   // ------------------------------------------------------------- sections
+  const CAP_LABEL = { images: 'Images', tools: 'Tools' };
+  const capChips = (e) => (e.caps || []).map((c) => el('span', { class: `cap cap-${c}`, text: CAP_LABEL[c] || c }));
+
+  /** Where a catalog entry comes from here: models/ folder, this browser (OPFS) or a Hugging Face download. */
+  function resolveEntry(e, locals, cached) {
+    const local = locals?.find((m) => m.name === e.file && m.size === e.size);
+    const hfUrl = hfFileUrl(e.repo, e.file);
+    const hit = cached.find((c) => c.complete && (c.url === abs(hfUrl) || (local && c.url === abs(local.url))));
+    const url = local ? local.url : hit ? hit.url : hfUrl;
+    const needsDownload = !local && !hit;
+    const where = local ? 'On this machine' : hit ? 'Downloaded' : `${fmtSize(e.size)} download`;
+    const status = withFit(e.supported ? { ok: true, cfg: e.cfg } : { ok: false, reason: 'Coming soon.' }, url);
+    return { url, needsDownload, where, status, src: { kind: 'url', url, name: e.name, size: e.size, cfg: e.cfg, quant: e.quant } };
+  }
+
+  function entryButton(e, r, { primary = false } = {}) {
+    const label = r.needsDownload ? (primary ? `Download (${fmtSize(e.size)})` : 'Download') : 'Load';
+    return actionButton(label, () => choose(r.src, r.needsDownload), { primary, disabled: !r.status.ok || r.status.fit?.kind === 'bad', describedBy: `${e.name} ${e.quant}` });
+  }
+
   async function renderCatalog(locals, cached) {
-    const list = $('pk-catalog');
-    list.replaceChildren(...CATALOG.map((e) => {
-      const local = locals?.find((m) => m.name === e.file && m.size === e.size);
-      const hfUrl = hfFileUrl(e.repo, e.file);
-      const hit = cached.find((c) => c.complete && (c.url === abs(hfUrl) || (local && c.url === abs(local.url))));
-      const url = local ? local.url : hit ? hit.url : hfUrl;
-      const where = local ? 'On this machine' : hit ? 'Downloaded' : `${fmtSize(e.size)} download`;
-      const status = e.supported ? { ok: true } : { ok: false, reason: 'Coming soon.' };
-      const src = { kind: 'url', url, name: e.name, size: e.size, cfg: e.cfg, quant: e.quant };
-      const needsDownload = !local && !hit;
-      const cur = currentLabel(url);
-      const actions = cur && ui.engineLoaded() ? [] : [actionButton(needsDownload ? 'Select' : 'Load', () => choose(src, needsDownload), { primary: !needsDownload, disabled: !status.ok, describedBy: e.name })];
-      return row({ title: e.name, tag: e.quant, meta: [fmtSize(e.size), ramText(e.cfg, url), where], note: e.blurb, status, current: cur, actions });
-    }));
+    // "Start here": the one default for most devices
+    const d = DEFAULT_ENTRY, rd = resolveEntry(d, locals, cached), curD = catalogCurrent(d);
+    const start = el('div', { class: 'start-card' + (curD ? ' current' : '') },
+      el('div', { class: 'sc-kicker', text: 'Start here — best for most devices' }),
+      el('div', { class: 'mr-title' }, el('span', { class: 'mr-name', text: d.name }), el('span', { class: 'tag', text: d.quant }), ...capChips(d),
+        curD ? el('span', { class: 'badge current', text: curD }) : null, statusBadge(rd.status)),
+      el('p', { class: 'sc-blurb', text: d.blurb }),
+      el('div', { class: 'mr-meta', text: [fmtSize(d.size), ramText(d.cfg, rd.url), rd.where].filter(Boolean).join(' · ') }),
+      rd.status.fit?.reason ? el('div', { class: 'mr-note', text: rd.status.fit.reason }) : null,
+      curD && ui.engineLoaded() ? null : el('div', { class: 'sc-actions' }, entryButton(d, rd, { primary: true })));
+    $('pk-start').replaceChildren(start);
+
+    // the rest, grouped by family; one row per model with its quantizations as a smaller-vs-better choice
+    const groups = FAMILIES.map((f) => {
+      const names = [...new Set(CATALOG.filter((e) => e.family === f.id).map((e) => e.name))];
+      const rows = names.map((name) => {
+        const variants = CATALOG.filter((e) => e.family === f.id && e.name === name).sort((a, b) => b.size - a.size);
+        const first = variants[0];
+        const li = el('li', { class: 'model-row family-row' });
+        const vlist = el('ul', { class: 'variants', 'aria-label': `${name} versions` }, ...variants.map((e, k) => {
+          const r = resolveEntry(e, locals, cached), cur = catalogCurrent(e);
+          if (cur) li.classList.add('current');
+          const kind = variants.length < 2 ? '' : k === 0 ? 'better quality' : 'smaller, faster';
+          return el('li', { class: 'variant model-row' + (cur ? ' current' : '') + (r.status.fit?.kind === 'tight' ? ' tight' : '') },
+            el('div', { class: 'mr-main' },
+              el('div', { class: 'mr-title' }, el('span', { class: 'tag', text: e.quant }), kind ? el('span', { class: 'v-kind', text: kind }) : null,
+                cur ? el('span', { class: 'badge current', text: cur }) : null, statusBadge(r.status)),
+              el('div', { class: 'mr-meta', text: [fmtSize(e.size), ramText(e.cfg, r.url), r.where].filter(Boolean).join(' · ') }),
+              r.status.fit?.reason ? el('div', { class: 'mr-note', text: r.status.fit.reason }) : null),
+            el('div', { class: 'mr-actions' }, ...(cur && ui.engineLoaded() ? [] : [entryButton(e, r)])));
+        }));
+        li.append(el('div', { class: 'mr-main' },
+          el('div', { class: 'mr-title' }, el('span', { class: 'mr-name', text: name }), ...capChips(first)),
+          el('div', { class: 'mr-note', text: first.blurb }), vlist));
+        return li;
+      });
+      return el('li', { class: 'family' }, el('h4', { class: 'family-title', text: f.title }), el('ul', { class: 'model-list' }, ...rows));
+    });
+    $('pk-catalog').replaceChildren(...groups);
   }
 
   async function renderLocal(locals) {
@@ -141,20 +200,25 @@ export function createPicker(ui) {
       list.replaceChildren();
       return;
     }
-    note.textContent = locals.length ? 'GGUF files in the server\'s models/ folder.' : 'No .gguf files in the server\'s models/ folder yet.';
-    const rows = locals.map((m) => {
+    // the recommended models found here are listed (as "On this machine") under Recommended
+    const known = locals.filter((m) => catalogEntry(m.name, m.size));
+    const others = locals.filter((m) => !catalogEntry(m.name, m.size));
+    note.textContent = !locals.length ? 'No .gguf files in the server\'s models/ folder yet.'
+      : `Other GGUF files in the server's models/ folder${known.length ? ` (${known.length} recommended model${known.length === 1 ? ' is' : 's are'} listed above)` : ''}.`;
+    const rows = others.map((m) => {
       const key = compatKey(m.url, m.size + ':' + (m.mtime ?? ''));
-      let st = compatCache.get(key) || { checking: true };
+      let st = withFit(compatCache.get(key), m.url) || { checking: true };
       const name = m.name.replace(/\.gguf$/i, '');
-      const btn = actionButton('Load', () => choose({ kind: 'url', url: m.url, name, size: m.size, cfg: st.cfg }, false), { primary: true, describedBy: name });
+      const btn = actionButton('Load', () => choose({ kind: 'url', url: m.url, name, size: m.size, cfg: st.cfg }, false), { describedBy: name });
       const cur = currentLabel(m.url);
-      const li = row({ title: name, tag: quickVerdict(m.name).quant, meta: [fmtSize(m.size), ramText(st.cfg, m.url), `models/${m.name}`], status: st, current: cur, actions: cur && ui.engineLoaded() ? [] : [btn] });
+      const metaFor = (cfg) => [fmtSize(m.size), ramText(cfg, m.url), `models/${m.name}`].filter(Boolean).join(' · ');
+      const li = row({ title: name, tag: quickVerdict(m.name).quant, meta: [metaFor(st.cfg)], status: st, current: cur, actions: cur && ui.engineLoaded() ? [] : [btn] });
       applyStatus(li, st, { button: btn });
       if (st.checking) {
         check(key, m.url, { size: m.size }).then((r) => {
           if (!r) return;
-          st = r;
-          applyStatus(li, r, { button: btn, metaFor: (cfg) => [fmtSize(m.size), ramText(cfg, m.url), `models/${m.name}`].filter(Boolean).join(' · ') });
+          st = withFit(r, m.url);
+          applyStatus(li, st, { button: btn, metaFor });
         });
       }
       return li;
@@ -170,7 +234,8 @@ export function createPicker(ui) {
       const name = fileName(c.url).replace(/\.gguf$/i, '');
       const key = compatKey(c.url, c.size);
       const cat = CATALOG.find((e) => fileName(c.url) === e.file && c.size === e.size);
-      const st = compatCache.get(key) || (cat ? { ok: true, cfg: cat.cfg } : null);
+      const qv = quickVerdict(fileName(c.url));
+      const st = withFit(qv.ok === false ? qv : compatCache.get(key) || (cat ? { ok: true, cfg: cat.cfg } : null), c.url);
       const cur = currentLabel(c.url);
       const meta = [
         c.complete ? fmtSize(c.size) : `Partial: ${fmtSize(c.downloaded)} of ${fmtSize(c.size)}`,
@@ -178,8 +243,8 @@ export function createPicker(ui) {
       ];
       const src = { kind: 'url', url: c.url, name, size: c.size, cfg: st?.cfg };
       const actions = [];
-      if (!(cur && ui.engineLoaded())) {
-        actions.push(actionButton(c.complete ? 'Load' : 'Resume', () => choose(src, !c.complete), { primary: c.complete, disabled: st ? !st.ok : false, describedBy: name }));
+      if (!(cur && ui.engineLoaded()) && !qv.vision) {
+        actions.push(actionButton(c.complete ? 'Load' : 'Resume', () => choose(src, !c.complete), { disabled: st ? !st.ok : false, describedBy: name }));
       }
       const del = el('button', { type: 'button', class: 'btn ghost icon danger', title: `Delete ${name} from this browser`, 'aria-label': `Delete ${name} from this browser` }, icon('trash'));
       del.addEventListener('click', async () => {
@@ -325,15 +390,19 @@ export function createPicker(ui) {
       status.textContent = `Couldn't reach Hugging Face (${s.error}). Local models and the URL option still work.`;
     } else {
       const parts = [];
+      const nOk = groups.ok.length, unsupported = groups.bad.length + groups.near.length;
+      const scope = s.done ? '' : ` in the first ${s.scanned.toLocaleString()} results`;
       parts.push(s.scanning
-        ? `Scanning Hugging Face… ${n(s.scanned, 'repository', 'repositories')} checked, ${groups.ok.length} compatible.`
-        : `${n(groups.ok.length, 'compatible repository', 'compatible repositories')}${s.done ? '' : ` in the first ${s.scanned.toLocaleString()} results`}, official and trusted publishers first.`
+        ? `Scanning Hugging Face… ${n(s.scanned, 'repository', 'repositories')} checked, ${nOk} compatible.`
+        : (nOk ? `${n(nOk, 'compatible repository', 'compatible repositories')}${scope} (official and trusted publishers first).`
+          : `No compatible repositories${scope}.`)
           + (s.error ? ` (Stopped: ${s.error}.)` : ''));
       status.replaceChildren(parts.join(' '));
       const link = (label, fn) => { const b = el('button', { type: 'button', class: 'link-btn', text: label }); b.addEventListener('click', fn); status.append(' ', b); };
       if (s.scanning) link('Stop', () => { searchAc.abort(); });
       else if (!s.done && s.next) link('Scan more', () => scan(searchSeq));
-      if (supported && groups.bad.length) link(`Show ${groups.bad.length} unsupported`, () => { $('pk-f-supported').checked = false; renderSearch(); });
+      // one count for everything the filter hides (other architectures, near misses, errors)
+      if (supported && unsupported) link(`Show ${unsupported} unsupported`, () => { $('pk-f-supported').checked = false; renderSearch(); });
     }
 
     const open = new Set([...document.querySelectorAll('#pk-hf .repo-btn[aria-expanded=true]')].map((b) => b.dataset.id));
@@ -378,14 +447,16 @@ export function createPicker(ui) {
     const filesId = 'pk-files-' + r.id.replace(/\W/g, '-');
     const files = el('ul', { class: 'model-list files', id: filesId, hidden: true });
     const trust = trustOf(r.id);
-    const sizes = (it.files || []).filter((x) => fileState(x).kind !== 'bad').map((x) => x.f.size);
+    // the size range of the files this repo is counted for (projectors, unsupported and filtered-out files excluded)
+    const sizes = (it.files || []).filter((x) => { const k = fileState(x).kind; return k === 'ok' || (k === 'large' && !fits); }).map((x) => x.f.size);
     const count = state.ok + (fits ? 0 : state.large);
     const summary = state.kind !== 'ok' ? state.reason
       : `${count} compatible file${count === 1 ? '' : 's'}`
         + (sizes.length ? ` · ${fmtSize(Math.min(...sizes))}${sizes.length > 1 ? ` – ${fmtSize(Math.max(...sizes))}` : ''}` : '');
     const btn = el('button', { type: 'button', class: 'repo-btn', 'aria-expanded': 'false', 'aria-controls': filesId },
       el('span', { class: 'chev', 'aria-hidden': 'true' }), el('span', { class: 'repo-id', text: r.id }),
-      trust ? el('span', { class: 'badge current', text: trust === 'Official' ? 'Official' : 'Trusted' }) : null,
+      trust ? el('span', { class: 'badge current', text: trust === 'Official' ? 'Official' : 'Trusted' })
+        : el('span', { class: 'badge muted', text: 'Community', title: 'Uploaded by a community member, not by Qwen or a widely trusted publisher' }),
       r.arch ? el('span', { class: 'tag', text: r.arch }) : null,
       r.params ? el('span', { class: 'tag', text: fmtParams(r.params) }) : null,
       el('span', { class: 'repo-stats', text: `${compact(r.downloads)} downloads · ${compact(r.likes)} likes` }),
@@ -424,11 +495,7 @@ export function createPicker(ui) {
     const meta = (cfg) => [fmtSize(f.size), ramText(cfg, f.url)].filter(Boolean).join(' · ');
     const li = row({ title, tag: v.quant, meta: [meta(st.cfg)], status: st, actions: [btn] });
     const settle = (r) => {
-      applyStatus(li, r, { button: btn, metaFor: meta });
-      if (r.ok && r.cfg && !fitsBudget(r.cfg)) {
-        li._note.textContent = `Needs ~${ui.fmtBytes(estimateMemory(r.cfg).bytes)}, more than the ~2 GB memory budget; it may fail to load.`;
-        li._note.hidden = false;
-      }
+      applyStatus(li, withFit(r, f.url), { button: btn, metaFor: meta });
       // a candidate that failed its header check: re-render so filters and counts account for it
       if (!r.ok && search) renderSearch();
     };
@@ -459,7 +526,7 @@ export function createPicker(ui) {
     const r = await checkModel(file);
     if (!r.ok) {
       announce(`Can't use ${file.name}: ${r.reason}`);
-      if (!dlg.open) open('pk-other');
+      if (!dlg.open) open('pk-other'); else jump('pk-other');
       $('pk-file-result').textContent = `Can't use ${file.name}: ${r.reason}`;
       return false;
     }
@@ -491,14 +558,27 @@ export function createPicker(ui) {
     await renderCached(cached);
   }
 
+  // scroll the sheet body (never the dialog itself) so a section starts at its top
+  function jump(id) {
+    const body = dlg.querySelector('.sheet-body'), t = $(id);
+    if (!body || !t) return;
+    body.scrollTop += t.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  }
+  for (const b of dlg.querySelectorAll('[data-jump]')) b.addEventListener('click', () => { jump(b.dataset.jump); $(b.dataset.jump)?.querySelector('h3')?.focus({ preventScroll: true }); });
+  // Esc in the search box closes the picker (instead of clearing the query)
+  $('pk-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); dlg.close(); } });
+
   function open(focusSection) {
     ac?.abort();
     ac = new AbortController();
     $('pk-file-result').textContent = '';
     $('pk-url-result').textContent = '';
     if (!dlg.open) dlg.showModal();
-    refresh();
-    if (focusSection) $(focusSection)?.scrollIntoView({ block: 'start' });
+    const done = refresh();
+    if (focusSection) {
+      jump(focusSection);
+      done.then(() => jump(focusSection)); // the lists above it change height once they're filled in
+    }
   }
 
   return { open, refresh, useFile };
