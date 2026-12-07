@@ -77,6 +77,8 @@ const stream = engine.generate(messagesOrPrompt, {
   maxTokens: 1024, temperature: 0.7, topK: 20, topP: 0.8, minP: 0, repetitionPenalty: 1,
   seed, enableThinking: false, signal, raw: false,   // raw: the string is the exact prompt (no chat template)
   stopTokens: [], ignoreEos: false,
+  logitsProcessor,   // optional (logits: Float32Array, generatedIds: number[]) => void, edits logits in place
+                     // before each sample (constrained decoding); its time is in stats.processorMs
 });
 for await (const ev of stream) {
   // {type: 'token', text, id} ... then {type: 'done', stats: {promptTokens, cachedTokens, genTokens,
@@ -85,7 +87,8 @@ for await (const ev of stream) {
 engine.reset();          // forget the KV cache
 await engine.dispose();  // terminate workers, drop every reference to the wasm Memory (idempotent)
 ```
-- A string without `raw` is one user message; an array is a chat (`formatChat`, Qwen3 ChatML).
+- A string without `raw` is one user message; an array is a chat (`formatChat`, Qwen3 ChatML); an
+  array of numbers (or an Int32Array) is used as the prompt token ids directly.
   Greedy when `temperature <= 0`; otherwise repetition penalty (last 64 tokens) → temperature →
   top-k → min-p → top-p → seeded draw (`sampler.js`, mulberry32).
 - **Multi-turn**: the KV cache is kept across calls; the new prompt is compared with the cached
@@ -100,6 +103,140 @@ await engine.dispose();  // terminate workers, drop every reference to the wasm 
 - Model-agnostic: all dimensions come from GGUF metadata (tied or separate `output.weight`); the
   memory plan is computed before allocating, `ctx` auto-shrinks if the allocation fails, and a
   clear `RangeError` (`code: 'memory'`) is thrown if nothing fits.
+
+## Tool calling + MCP (M3.5)
+
+Everything here lives in separate ES modules that the core engine never imports; a page loads them
+with `import()` only when tools are enabled. The only engine changes are two generic options:
+prompts as token ids, and `logitsProcessor`.
+
+**Template** (`src/js/tools-template.js`): an exact port of the Qwen3 GGUF `tokenizer.chat_template`
+— tools go into the system turn as `# Tools … <tools>\n{json per tool}\n</tools> …`, assistant
+`tool_calls` render as `<tool_call>\n{"name": …, "arguments": …}\n</tool_call>`, and consecutive
+`role: 'tool'` messages are grouped into one user turn of `<tool_response>` blocks. The output
+matches HF `apply_chat_template` byte for byte, and the token ids match too (fixtures in
+`test/fixtures/tools-template-cases.json`). `formatChat(messages, {tools, enableThinking,
+addGenerationPrompt})`. Tools may be registry tools, MCP tools (`inputSchema`) or OpenAI-style
+definitions. `<tool_call>` (151657) and `</tool_call>` (151658) are single tokens in Qwen3's
+vocabulary.
+
+**Agent loop** (`src/js/agent.js`):
+```js
+const { runAgent, runAgentToEnd, prepareConstraint } = await import('./src/js/agent.js');
+const { builtinTools } = await import('./src/js/tools/builtin.js');      // calculator, current_time, fetch_page_text
+const { connectMcp } = await import('./src/js/mcp.js');
+const mcp = await connectMcp('http://127.0.0.1:8765/mcp', { prefix: '' }); // -> {client, tools, serverInfo}
+for await (const ev of runAgent(engine, messagesOrString, {
+  tools: [...builtinTools, ...mcp.tools], // {name, description, parameters (JSON schema), call(args, {signal}) -> string | JSON}
+  maxSteps: 4,           // generations per run (tool rounds + final answer)
+  constrained: true,     // schema-constrained decoding inside <tool_call>
+  toolChoice: 'auto',    // 'auto' | 'none' | 'required' | {name} (first step; forcing assumes thinking off)
+  enableThinking: false, maxTokens: 512, toolTimeoutMs: 30000, signal, onEvent,
+  temperature, topK, topP, minP, repetitionPenalty, seed,   // passed to engine.generate
+})) {
+  // {type:'step_start', step, promptTokens}
+  // {type:'text', step, text, thinking}                     visible text; thinking = inside <think>
+  // {type:'tool_call_start', step, index} / {type:'tool_call_delta', step, index, text}   streaming JSON
+  // {type:'tool_call', step, index, id, name, arguments, raw, repaired?, error?}
+  // {type:'tool_result', step, id, name, ok, output, error?, durationMs}
+  // {type:'step', step, stats}   engine stats + prefilledTokens, calls, constraint {ms, maxMs, steps, constrainedSteps, ...}
+  // {type:'done', stopReason: 'answer'|'max_steps'|'abort'|'length'|'ctx', text, messages, steps, totals}
+}
+```
+Each step streams text while a parser (`tool-parser.js`) holds back anything that could start a
+`<tool_call>` tag. Once generation stops, the parsed calls (tolerant JSON: code fences, trailing
+commas, Python literals, unterminated strings, stringified arguments) are checked against their
+tool's schema. Valid calls run in order, with a timeout and the abort signal. A failed call (bad
+JSON, unknown tool, schema error, exception, MCP `isError`) still produces a result, sent back to
+the model as `Error: …` so it can retry. Results are appended as `<tool_response>` turns and
+generation resumes, up to `maxSteps` generations. `done.messages` is the full OpenAI-style
+transcript (`assistant.tool_calls`, `role: 'tool'`), so it can be passed straight back in for the
+next user turn.
+
+**Prefix reuse**: within a run, the prompt for step k+1 is the step-k prompt, plus the tokens the
+model actually generated, plus the tool-response turn. So the engine's prefix cache prefills only
+that last turn (`stats.prefilledTokens`, `stats.cachedTokens`). The test with the mock engine
+checks the token-level prefix. Across runs, the system/tools block is identical, so a new
+question prefills only its own user turn (the eval prompts are about 900 tokens and about 60 new
+tokens per question in the dry run). Re-rendering with the template instead would drop the empty
+`<think></think>` of intermediate assistant turns, which is the only difference
+(`exactTemplate: true` re-renders).
+
+**Constrained decoding** (`src/js/constrain/`): once the model emits `<tool_call>`, a
+`logitsProcessor` allows only tokens that keep `\n{"name": <tool enum>, "arguments": <that
+tool's schema>}\n` valid. After the closing brace only `</tool_call>` is allowed, and special
+tokens are never allowed inside the call. Outside a call the model is free (it decides whether to
+call a tool).
+- `json-grammar.js` compiles the schema to a byte-level pushdown automaton. A state is an
+  immutable stack of small frames, so states can be shared and hashed. Supported: object
+  properties/required (in schema order; optional ones can be skipped; unknown keys rejected),
+  string, `enum`/`const`, number/integer, boolean, null, arrays (`items`, `minItems`/`maxItems`),
+  nested objects, `anyOf`/`oneOf`/`type: [...]`, `allOf` (merged), local `$ref`, and free-form
+  JSON for `{}`. Formatting is fixed to the template's canonical `{"a": 1, "b": [1, 2]}`
+  (`", "` and `": "`), which keeps the automaton small and the call in-distribution. Not enforced:
+  `pattern`, `format`, lengths, and numeric ranges.
+- `token-mask.js`: every non-special token (151,643) is sorted by its bytes into a byte trie
+  (333k nodes, typed arrays, built once in 0.2–0.4 s; call `prepareConstraint(engine.tokenizer)`
+  ahead of time). A mask is a DFS that advances the automaton per trie edge and prunes rejected
+  prefixes, so structural states touch only a few nodes. Inside a free string, the subtree is
+  scanned linearly and only tokens containing `"`, `\` or a control byte are simulated. Masks are
+  cached per automaton state (allow list, or deny list when most tokens pass).
+- Measured without a model, on Qwen3's vocabulary, while other benchmarks loaded the machine: mask +
+  bookkeeping costs **0.17 ms/token warm** (random walks over the 5 test schemas) and 0.2–0.4
+  ms/token cold. The worst single step is 11–19 ms: the first free-string mask on a cold cache,
+  paid once per string type. A Qwen3-0.6B decode step takes about 13–20 ms here (67–74 tok/s), so
+  the warm overhead is about 1%. The in-model numbers come from `npm run eval:tools`
+  (`constraint ms/token`).
+- Tests: grammar accept/reject suites; trie masks identical to brute force (fake vocabulary and
+  spot checks on the real one); masked random walks always end in a complete, schema-valid,
+  canonical call; the canonical tokenization of calls is never masked.
+
+**MCP** (`src/js/mcp.js`): `McpClient` speaks the Streamable HTTP transport (2025-06-18, also
+accepts 2025-03-26 and 2024-11-05): JSON-RPC POSTs; `application/json` or `text/event-stream`
+replies (server notifications go to `onNotification`, server pings are answered); the
+`initialize` → `notifications/initialized` handshake; `Mcp-Session-Id` and `MCP-Protocol-Version`
+headers; re-initialize once on 404 (expired session); `tools/list` with `nextCursor` pagination;
+`tools/call` → `{content, isError, structuredContent, text}` (text parts joined, other parts
+summarized); cancellation notifications on abort; DELETE on `close()`. `client.toRegistry(tools,
+{prefix})` maps MCP tools to the agent's registry format (`inputSchema` → `parameters`; `isError`
+throws). Limits:
+- **stdio servers need a bridge** (out of scope): a page cannot spawn processes, so run them
+  behind a stdio ↔ Streamable HTTP proxy (e.g. `npx supergateway --stdio "…"`).
+- In browsers the server must send CORS headers: `Access-Control-Allow-Origin`; allow headers
+  `content-type, mcp-session-id, mcp-protocol-version`; expose `mcp-session-id`.
+- No OAuth flow (pass `headers: {authorization: 'Bearer …'}`), and no resources, prompts,
+  sampling or legacy HTTP+SSE.
+
+`scripts/mcp-test-server.mjs` (`npm run mcp:test-server -- --port 8765 [--sse]`) is a zero-dependency
+server with CORS and tools `get_weather(city, unit?)`, `add(a, b)` and `lookup_order(order_id)`,
+backed by canned data. Its page size is 2, to exercise pagination. `test/mcp.test.js` runs the
+client against it in both response modes and drives the agent loop through it.
+
+**Built-in tools** (`src/js/tools/builtin.js`):
+- `calculator`: a recursive-descent parser, never `eval`.
+- `current_time`: IANA time zones via `Intl`.
+- `fetch_page_text`: fetch → readable text, truncated. In browsers this is subject to CORS: most
+  sites block cross-origin reads, so it only works on CORS-enabled pages or through a proxy. In
+  Node it works for any URL.
+
+**Eval** (`npm run eval:tools -- [--n 24] [--model …] [--thinking] [--configs unconstrained,constrained] [--dry-run]`):
+`bench/tool-eval.json` has 24 fixed prompts over 8 tools: calculator, time zones, weather with a
+unit enum, order ids, currency (number + 2 enums), timer (integer + optional label), email (3
+string arguments), fetch, plus 3 prompts that need no tool. Each run scores the first assistant
+turn with greedy decoding and reports:
+- tool-selection accuracy (including "no tool");
+- argument accuracy, with normalized matchers (case and whitespace insensitive, numeric equality,
+  substring, and calculator expressions compared by their evaluated value);
+- the valid-JSON rate (parsed without repair and schema-valid);
+- latency and tokens per call, decode ms/token, and constraint ms/token.
+
+| Qwen3, thinking off, greedy | tool selection | args | valid JSON | no-tool correct | avg call latency | constraint ms/token |
+|---|---|---|---|---|---|---|
+| 0.6B unconstrained | pending | | | | | — |
+| 0.6B constrained | pending | | | | | |
+
+(Model runs are pending: the CPU was busy with the M3 benchmark runs. `--dry-run` has validated
+the harness.)
 
 ## Build / test / bench
 
@@ -528,5 +665,13 @@ bench/prompts/       fixed prompts (prompt-128.txt: exactly 128 Qwen3 tokens; pr
 test/forward.test.js   WAT vs reference logits, thread/batch bit-identity, engine (chat, multi-turn, ctx, abort, seeds), -st / scalar builds
 test/smoke-browser.test.js   web/smoke.html in Chromium: download -> OPFS -> answer, reload from OPFS
 test/model-cache.test.js, ui.test.js, ui-markdown.test.js   OPFS resume/verify; chat UI flows (mock engine) + markdown safety
+src/js/tools-template.js   Qwen3 chat template with tools (<tools>, tool_calls, role "tool")      [M3.5, lazy]
+src/js/tool-parser.js     streaming <tool_call> parser + tolerant JSON;  src/js/agent.js  runAgent loop
+src/js/constrain/         json-grammar.js (schema -> byte automaton), token-mask.js (vocab trie masks),
+                          tool-constraint.js (logitsProcessor), validate.js (schema validator)
+src/js/mcp.js             MCP client (Streamable HTTP);  src/js/tools/builtin.js  calculator, current_time, fetch_page_text
+scripts/mcp-test-server.mjs   zero-dep MCP test server;  scripts/tool-eval.mjs + bench/tool-eval.json  tool-calling eval
+scripts/tools-template-oracle.mjs   HF apply_chat_template fixtures (test/fixtures/tools-template-cases.json)
+test/tools-template, tool-parser, constrain, builtin-tools, agent, mcp .test.js;  test/agent-real.e2e.mjs (real model + MCP)
 docs/future-ideas.md   parked ideas
 ```

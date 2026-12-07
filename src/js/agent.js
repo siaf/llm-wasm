@@ -15,6 +15,8 @@ import { createToolCallParser } from './tool-parser.js';
 import { createToolCallConstraint } from './constrain/tool-constraint.js';
 import { validate } from './constrain/validate.js';
 
+export { prepareConstraint } from './constrain/tool-constraint.js';
+
 const now = () => performance.now();
 
 /**

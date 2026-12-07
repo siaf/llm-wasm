@@ -12,6 +12,13 @@ import { createMasker, applyMask } from './token-mask.js';
 const now = () => performance.now();
 const cache = new WeakMap(); // tokenizer -> masker (trie + per-state masks shared across calls)
 
+/** Build the vocabulary trie ahead of time (~0.2–0.4 s for Qwen3's 151k tokens) so the first constrained call doesn't pay for it. */
+export function prepareConstraint(tokenizer) {
+  let masker = cache.get(tokenizer);
+  if (!masker) { masker = createMasker(tokenizer); cache.set(tokenizer, masker); }
+  return { trieMs: masker.trie.buildMs, tokens: masker.trie.tokens, nodes: masker.trie.nodes };
+}
+
 /**
  * @param {object} o
  * @param {import('../tokenizer.js').Tokenizer} o.tokenizer
@@ -22,8 +29,8 @@ const cache = new WeakMap(); // tokenizer -> masker (trie + per-state masks shar
 export function createToolCallConstraint({ tokenizer, tools, toolChoice = 'auto' }) {
   const OPEN = tokenizer.tokenToId('<tool_call>'), CLOSE = tokenizer.tokenToId('</tool_call>');
   if (OPEN == null || CLOSE == null) throw new Error('tokenizer has no <tool_call> / </tool_call> tokens');
-  let masker = cache.get(tokenizer);
-  if (!masker) { masker = createMasker(tokenizer); cache.set(tokenizer, masker); }
+  prepareConstraint(tokenizer);
+  const masker = cache.get(tokenizer);
   const grammar = tools.length ? compileToolCallGrammar(tools) : null;
   const only = toolChoice && typeof toolChoice === 'object' ? toolChoice.name : null;
   const forceFirst = toolChoice === 'required' || only != null;
