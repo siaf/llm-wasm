@@ -53,6 +53,12 @@ async function loadMock(page) {
   await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
 }
 
+// no element sticks out to the right of the viewport
+const noOverflow = () => [...document.querySelectorAll('body *')].every((e) => {
+  const r = e.getBoundingClientRect();
+  return !r.width || e.closest('.sr-only, pre, .table-wrap, dialog:not([open])') || r.right <= innerWidth + 0.5;
+});
+
 const lastAssistant = (page) => page.locator('.msg.assistant').last();
 
 async function sendAndWait(page, text) {
@@ -72,7 +78,8 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
   await page.waitForFunction(() => /Downloading \d+%/.test(document.querySelector('#progress-label').textContent) && /MB\/s/.test(document.querySelector('#progress-detail').textContent));
   await page.screenshot({ path: join(shots, 'ui-desktop-light-loading.png') });
   await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
-  assert.match(await page.textContent('#model-chip'), /Qwen3-0\.6B-Q8_0/);
+  assert.match(await page.textContent('#model-chip'), /^Qwen3-0\.6B · \d+ threads? — details$/);
+  assert.equal(await page.getAttribute('#model-chip', 'aria-label'), null);
   // composer stays docked at the bottom whether or not the banner is shown
   for (const hide of [false, true]) {
     const gap = await page.evaluate((h) => { document.querySelector('#banner').hidden = h; return innerHeight - document.querySelector('.composer-wrap').getBoundingClientRect().bottom; }, hide);
@@ -85,6 +92,9 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
   await page.fill('#prompt', 'Show me a code example');
   assert.equal(await page.isDisabled('#send'), false);
   await page.press('#prompt', 'Enter');
+  await page.waitForSelector('.msg.assistant[aria-busy] .code-block.writing');
+  assert.match(await page.textContent('.code-block.writing .code-status'), /writing/);
+  assert.equal(await page.isDisabled('.code-block.writing button[aria-label="Copy code"]'), true);
   await page.waitForSelector('.msg.assistant[aria-busy] .body p');
   assert.equal(await page.getAttribute('#send', 'aria-label'), 'Stop generating');
   const partial = await lastAssistant(page).locator('.body').textContent();
@@ -93,8 +103,18 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
   assert.ok(full.length > partial.length, 'text streamed incrementally');
   assert.equal(await page.locator('.msg.assistant .code-block code').count(), 1);
   assert.match(await page.textContent('.msg.assistant .code-block code'), /function fib/);
-  assert.match(await page.textContent('.msg.assistant .msg-stats'), /tokens · [\d.]+ tok\/s · prefill/);
-  assert.match(await page.textContent('#stats'), /tok\/s.*prefill.*ctx/);
+  assert.match(await page.textContent('.msg.assistant .msg-stats'), /^\d+ tokens · [\d.]+ tok\/s$/);
+  assert.match(await page.getAttribute('.msg.assistant .msg-stats', 'title'), /Prompt: \d+ tokens/);
+  assert.match(await page.textContent('#stats'), /^[\d,]+ \/ 4,096 context$/);
+  assert.equal(await page.locator('.code-block.writing').count(), 0);
+  assert.equal(await page.isDisabled('.msg.assistant button[aria-label="Copy code"]'), false);
+  await page.click('.msg.assistant .code-wrap');
+  assert.equal(await page.locator('.code-block.wrapped').count(), 1);
+  // the actions row of a finished answer is scrolled into view, and the answer is announced
+  const below = await page.evaluate(() => document.querySelector('.msg.assistant:last-child .meta').getBoundingClientRect().bottom - document.querySelector('#scroller').getBoundingClientRect().bottom);
+  assert.ok(below <= 0, `actions row visible (${below}px below)`);
+  await page.waitForFunction(() => /^Qwen3: Here is a small example/.test(document.querySelector('#live').textContent));
+  assert.equal(await page.textContent('.msg.user .sr-only'), 'You said: ');
   await page.click('.msg.assistant .meta button[aria-label="Copy response"]');
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /function fib/);
 
@@ -102,10 +122,27 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
   await page.fill('#prompt', 'Tell me about markdown');
   await page.press('#prompt', 'Enter');
   await page.waitForFunction(() => document.querySelector('.msg.assistant:last-child .body')?.textContent.length > 20);
-  await page.click('#send');
+  await page.focus('#send');
+  await page.keyboard.press('Enter'); // keyboard Stop
   await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])');
   assert.match(await lastAssistant(page).locator('.msg-stats').textContent(), /stopped/);
   assert.equal(await page.getAttribute('#send', 'aria-label'), 'Send message');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'prompt', 'focus returns to the prompt after Stop');
+  // continue the stopped answer
+  const stoppedText = await lastAssistant(page).locator('.body').textContent();
+  await page.click('.msg.assistant:last-child .continue');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])');
+  const continued = await lastAssistant(page).locator('.body').textContent();
+  assert.ok(continued.startsWith(stoppedText.trim()) && continued.endsWith('completes the continued answer.'), continued);
+  assert.equal(await page.locator('.continue').count(), 0);
+  // Esc stops from anywhere on the page
+  await page.fill('#prompt', 'Tell me about markdown');
+  await page.press('#prompt', 'Enter');
+  await page.waitForFunction(() => document.querySelector('.msg.assistant:last-child .body')?.textContent.length > 20);
+  await page.click('.msg.user .bubble >> nth=0');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])');
+  assert.match(await lastAssistant(page).locator('.msg-stats').textContent(), /stopped/);
 
   // thinking: reasoning block open while thinking, collapsed once the answer starts
   await page.click('#thinking');
@@ -173,7 +210,11 @@ test('load error shows retry; markdown output is not interpreted as HTML', { tim
   const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4&mockfail=1');
   await page.click('#load-btn');
   await page.waitForSelector('#load-error:not([hidden])');
-  assert.match(await page.textContent('#error-text'), /network error/);
+  assert.match(await page.textContent('#error-text'), /download was interrupted/);
+  assert.match(await page.textContent('#error-raw'), /network error/);
+  assert.match(await page.textContent('#retry-btn'), /^Try again \(resumes at \d+ MB\)$/);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'retry-btn');
+  await page.screenshot({ path: join(shots, 'ui-desktop-light-error.png') });
   await page.click('#retry-btn');
   await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
   // inject hostile text through the renderer
@@ -241,6 +282,7 @@ test('screenshots: dark desktop and 375 px mobile', { timeout: 90000 }, async (t
     const { ctx, page } = await open({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, colorScheme: scheme });
     if (scheme === 'light') await page.screenshot({ path: join(shots, 'ui-mobile-light-onboard.png') });
     await loadMock(page);
+    assert.equal(await page.evaluate(noOverflow), true);
     if (scheme === 'light') await page.screenshot({ path: join(shots, 'ui-mobile-light-empty.png') });
     await page.click('#thinking');
     await sendAndWait(page, 'What is the capital of France?');
@@ -253,6 +295,16 @@ test('screenshots: dark desktop and 375 px mobile', { timeout: 90000 }, async (t
       await page.click('#open-settings');
       await page.screenshot({ path: join(shots, 'ui-mobile-light-settings.png') });
     }
+    await ctx.close();
+  }
+  for (const [w, h] of [[375, 740], [360, 700]]) {
+    const { ctx, page } = await open({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, 'mock=1&mockspeed=0.4');
+    await page.click('#load-btn');
+    await page.waitForFunction(() => /MB\/s/.test(document.querySelector('#progress-detail').textContent));
+    const box = await page.evaluate(() => [document.querySelector('.card').getBoundingClientRect().right, document.querySelector('#bar').getBoundingClientRect().right]);
+    assert.ok(box[0] <= w && box[1] <= w, `card/bar fit in ${w}px: ${box}`);
+    assert.equal(await page.evaluate(noOverflow), true);
+    await page.screenshot({ path: join(shots, `ui-mobile-${w}-loading.png`) });
     await ctx.close();
   }
   {

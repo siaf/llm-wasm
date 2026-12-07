@@ -79,14 +79,16 @@ export async function createEngine({ model, threads = 'auto', ctx, onProgress = 
 
   async function* generate(messages, opts = {}) {
     if (disposed) throw new Error('engine disposed');
-    const { maxTokens = 512, enableThinking = false, signal } = opts;
+    const { maxTokens = 512, enableThinking = false, signal, raw = false } = opts;
     const conv = typeof messages === 'string' ? [{ role: 'user', content: messages }] : messages;
     const last = [...conv].reverse().find((m) => m.role === 'user')?.content || '';
     const promptTokens = Math.max(8, Math.round(conv.reduce((n, m) => n + m.content.length, 0) / 3.6) + 6 * conv.length);
     const t0 = performance.now();
     await sleep(Math.min(600, 60 + promptTokens * 2), signal);
     const tPrefill = performance.now();
-    const text = (enableThinking ? `<think>\n${thinkingFor(last)}\n</think>\n\n` : '') + answerFor(last);
+    // raw prompts are continuations (chat template + partial answer): just finish the thought
+    const text = raw ? ' — and that completes the continued answer.'
+      : (enableThinking ? `<think>\n${thinkingFor(last)}\n</think>\n\n` : '') + answerFor(last);
     let gen = 0;
     let stopReason = 'eos';
     for (const piece of tokenize(text)) {

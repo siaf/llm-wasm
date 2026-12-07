@@ -49,7 +49,8 @@ function fmtDur(s) {
   if (!isFinite(s) || s < 0) return '';
   if (s < 60) return Math.ceil(s) + ' s';
   const m = Math.floor(s / 60);
-  return m < 60 ? `${m} min ${Math.round(s % 60)} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  if (m >= 5 && m < 60) return `${Math.round(s / 60)} min`;
+  return m < 60 ? `${m} min ${Math.floor(s % 60)} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 const fmtRate = (r) => (isFinite(r) && r > 0 ? nf(r, r < 10 ? 2 : 1) : '—');
 const modelName = (src) => {
@@ -111,6 +112,7 @@ function copyButton(getText, label = 'Copy') {
   return b;
 }
 hooks.makeCopyButton = copyButton;
+hooks.makeIcon = icon;
 
 // ---------- backend ----------
 let backend;
@@ -144,7 +146,6 @@ let loading = false;
 let isCached = false;
 let gen = null; // {controller, entry, done: Promise}
 const chat = []; // {role, content, node} | {role:'assistant', raw, node, ...}
-let lastStats = null;
 let ctxUsed = 0;
 
 const scroller = $('scroller');
@@ -163,11 +164,20 @@ function updateBanner() {
     parts.push('Running single-threaded: this page is not cross-origin isolated, so worker threads are unavailable and generation is slower.');
   }
   const b = $('banner');
-  b.hidden = !parts.length;
-  if (!parts.length) return;
+  const key = parts.join(' ');
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem('llmwasm.banner.dismissed') === key; } catch { /* ignore */ }
+  b.hidden = !parts.length || dismissed;
+  if (b.hidden) return;
   const more = el('button', { type: 'button', class: 'link-btn', text: 'Details' });
   more.addEventListener('click', openSystem);
-  b.replaceChildren(icon('warn'), el('p', {}, parts.join(' ') + ' '), more);
+  const close = el('button', { type: 'button', class: 'btn ghost icon banner-close', title: 'Dismiss', 'aria-label': 'Dismiss notice' }, icon('x'));
+  close.addEventListener('click', () => {
+    try { sessionStorage.setItem('llmwasm.banner.dismissed', key); } catch { /* ignore */ }
+    b.hidden = true;
+    prompt.focus();
+  });
+  b.replaceChildren(icon('warn'), el('p', {}, parts.join(' ') + ' '), more, close);
 }
 
 // ---------- view switching ----------
@@ -198,7 +208,30 @@ async function refreshCacheState() {
     : isDefault
       ? ['The model (', el('strong', { text: '≈ 640 MB' }), ', Q8_0) downloads once and is kept in this browser\'s private storage (OPFS), so later visits load it in seconds without the network.']
       : [`Model: ${modelName(source)}. It downloads once and is kept in this browser's private storage (OPFS).`]));
+  updateRequirements();
   await refreshStorage();
+}
+
+// Memory: ~685 MB (weights + activations) + f32 KV cache of 28 layers x 8 heads x 128 x 2 x 4 B per token
+const KV_BYTES_PER_TOKEN = 229376;
+const lowMemDevice = () => navigator.deviceMemory > 0 && navigator.deviceMemory <= 4;
+const effectiveCtx = () => (settings.ctx !== 'auto' ? Number(settings.ctx) : lowMemDevice() ? 2048 : undefined);
+const memEstimate = (ctx) => 684.7e6 + ctx * KV_BYTES_PER_TOKEN;
+
+function updateRequirements() {
+  const ctx = effectiveCtx() ?? 4096;
+  const items = [el('li', {}, `Uses about ${fmtBytes(memEstimate(ctx))} of memory while running (${nf(ctx)}-token context; adjustable in Settings).`)];
+  const conn = navigator.connection;
+  if (!isCached && source.kind === 'url' && source.url === DEFAULT_MODEL) {
+    const mbps = conn?.downlink;
+    if (mbps > 0 && mbps < 10) items.push(el('li', {}, `Download: about ${fmtDur((DEFAULT_SIZE * 8) / (mbps * 1e6))} on your connection (${nf(mbps, 1)} Mbps).`));
+    else items.push(el('li', {}, 'Download: about 1 minute at 100 Mbps, 10 minutes at 10 Mbps.'));
+    if (conn?.saveData || conn?.type === 'cellular') {
+      items.push(el('li', { class: 'warn' }, 'You seem to be on a cellular or data-saver connection — the download is 640 MB.'));
+    }
+  }
+  if (lowMemDevice() && settings.ctx === 'auto') items.push(el('li', {}, 'This device reports 4 GB of memory or less, so a shorter 2,048-token context is used.'));
+  $('requirements').replaceChildren(...items);
 }
 
 async function refreshStorage() {
@@ -249,12 +282,18 @@ function drawProgress() {
     prog.phase = phase;
     announce(phase === 'download' ? (p.cached ? 'Model found in browser cache' : 'Downloading model') : PHASE_ANNOUNCE[phase]);
   }
-  const bar = $('bar');
+  // one overall bar that only moves forward: phases get fixed slices of 0..100%
   let frac = p.total > 0 ? Math.min(1, p.loaded / p.total) : null;
   if (phase === 'compile' && frac < 1) frac = null;
-  bar.classList.toggle('indeterminate', frac == null);
-  bar.firstElementChild.style.width = frac == null ? '' : (frac * 100).toFixed(1) + '%';
-  if (frac == null) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', Math.round(frac * 100));
+  const slices = prog.cached || source.kind === 'file'
+    ? { download: [0, 0], compile: [0, 0.1], load: [0.1, 0.85], tune: [0.85, 1] }
+    : { download: [0, 0.8], compile: [0.8, 0.83], load: [0.83, 0.95], tune: [0.95, 1] };
+  const [a, b] = slices[phase];
+  prog.overall = Math.max(prog.overall || 0, a + (b - a) * (frac ?? 0));
+  const bar = $('bar');
+  bar.firstElementChild.style.width = (prog.overall * 100).toFixed(1) + '%';
+  bar.setAttribute('aria-valuenow', Math.round(prog.overall * 100));
+  if (phase === 'download' && !p.cached && p.loaded > 0) prog.downloaded = p.loaded;
   let label, detail = '';
   const pct = frac == null ? '…' : ` ${Math.floor(frac * 100)}%`;
   if (phase === 'download') {
@@ -294,7 +333,7 @@ async function loadModel(src = source) {
   loading = true;
   source = src;
   delete $('onboard').dataset.forced;
-  prog = { phase: null, samples: [], cached: false, raf: 0, last: { phase: 'download', loaded: 0, total: 0 } };
+  prog = { phase: null, samples: [], cached: false, raf: 0, overall: 0, downloaded: 0, last: { phase: 'download', loaded: 0, total: 0 } };
   drawProgress();
   $('progress-label').textContent = 'Starting…';
   $('progress-detail').textContent = '';
@@ -305,11 +344,10 @@ async function loadModel(src = source) {
   try {
     if (engine) { const old = engine; engine = null; await old.dispose?.(); }
     const opts = { model: src.kind === 'file' ? src.file : src.url, threads: settings.threads === 'auto' ? 'auto' : Number(settings.threads), onProgress };
-    if (settings.ctx !== 'auto') opts.ctx = Number(settings.ctx);
+    if (effectiveCtx()) opts.ctx = effectiveCtx();
     if (src.kind === 'url') backend.requestPersistence?.().catch?.(() => {});
     engine = await backend.createEngine(opts);
     loadedWith = { threads: settings.threads, ctx: settings.ctx, source: src };
-    lastStats = null;
     loading = false;
     announce(`Model loaded${engine.info?.threads ? `, ${engine.info.threads} thread${engine.info.threads > 1 ? 's' : ''}` : ''}. Ready to chat.`);
     showView();
@@ -323,24 +361,33 @@ async function loadModel(src = source) {
     console.warn('Model load failed:', e);
     loading = false;
     engine = null;
-    $('error-text').textContent = describeLoadError(e, src);
+    const raw = String(e?.message || e);
+    $('error-text').textContent = describeLoadError(raw, src);
+    $('error-raw').textContent = raw;
+    // the cache commits 32 MiB chunks, so an interrupted download resumes from the last full chunk
+    const resumeAt = src.kind === 'url' && !prog.cached ? Math.floor(prog.downloaded / (32 * 2 ** 20)) * 32 * 2 ** 20 : 0;
+    $('retry-btn').textContent = resumeAt > 0 ? `Try again (resumes at ${fmtBytes(resumeAt)})` : 'Try again';
     setOnboardMode('error');
     showView();
     updateChip();
-    announce('Loading the model failed.');
+    announce('Loading the model failed. ' + $('error-text').textContent);
     refreshCacheState();
+    $('retry-btn').focus();
   }
 }
 
-function describeLoadError(e, src) {
-  const msg = String(e?.message || e);
-  if (src.kind === 'url' && /fetch|network|cors|load failed/i.test(msg) && !/HTTP \d/.test(msg)) {
+function describeLoadError(msg, src) {
+  if (/HTTP 404/.test(msg)) return 'The model file was not found at this address.';
+  if (/HTTP \d/.test(msg)) return 'The server refused to send the model file.';
+  if (/memory|allocat|RangeError/i.test(msg)) return 'The browser could not reserve enough memory. Close other tabs, or pick a shorter context length in Settings, then try again.';
+  if (src.kind === 'url' && /fetch|network|cors|load failed|abort|incomplete/i.test(msg)) {
     const cross = new URL(src.url, location.href).origin !== location.origin;
-    return msg + (cross ? ' — the server may not allow cross-origin requests (CORS), or you are offline.' : ' — check your connection.');
+    return cross
+      ? 'The download failed. You may be offline, or the server may not allow cross-origin (CORS) requests.'
+      : 'The download was interrupted. Check your connection and try again.';
   }
-  if (/HTTP 404/.test(msg)) return msg + ' — the model file was not found at this URL.';
-  if (/memory|allocation|RangeError/i.test(msg)) return msg + ' — the browser could not allocate enough memory. Close other tabs or choose a smaller context length.';
-  return msg;
+  if (/gguf|magic|tensor|arch|unsupported/i.test(msg)) return 'This file doesn\'t look like a supported Qwen3 Q8_0 GGUF model.';
+  return 'Something went wrong while loading the model.';
 }
 
 function updateChip() {
@@ -350,14 +397,14 @@ function updateChip() {
   chip.classList.toggle('busy', loading || !!gen);
   const info = engine?.info || {};
   const text = loading ? `Loading ${modelName(source)}…`
-    : [modelName(source), info.variant, info.threads ? `${info.threads} thread${info.threads > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
-  chip.replaceChildren(el('span', { class: 'led', 'aria-hidden': 'true' }), el('span', { text }));
+    : [modelName(source).replace(/-Q8_0$/i, ''), info.threads ? `${info.threads} thread${info.threads > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
+  chip.replaceChildren(el('span', { class: 'led', 'aria-hidden': 'true' }), el('span', { text }), el('span', { class: 'sr-only', text: ' — details' }));
   chip.title = 'Model and system details';
 }
 
 // ---------- chat rendering ----------
 function addUserMessage(text) {
-  const node = el('li', { class: 'msg user' }, el('div', { class: 'bubble', text }));
+  const node = el('li', { class: 'msg user' }, el('span', { class: 'sr-only', text: 'You said: ' }), el('div', { class: 'bubble', text }));
   $('messages').append(node);
   const entry = { role: 'user', content: text, node };
   chat.push(entry);
@@ -370,11 +417,12 @@ function addAssistantMessage() {
   const body = el('div', { class: 'body' });
   const waiting = el('div', { class: 'waiting', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
   const meta = el('div', { class: 'meta', hidden: true });
-  const node = el('li', { class: 'msg assistant', 'aria-busy': 'true' }, reasoning, waiting, body, meta);
+  const node = el('li', { class: 'msg assistant', 'aria-busy': 'true' }, el('span', { class: 'sr-only', text: 'Qwen3 said: ' }), reasoning, waiting, body, meta);
   $('messages').append(node);
   const entry = {
     role: 'assistant', raw: '', node, reasoning, summaryText, body, meta, waiting,
-    md: {}, userToggled: false, tokens: 0, t0: 0, tFirst: 0, tThinkEnd: 0, raf: 0,
+    md: {}, userToggled: false, tokens: 0, thinkTokens: 0, thinkClosed: false, enableThinking: false,
+    t0: 0, tFirst: 0, tThinkEnd: 0, raf: 0,
   };
   reasoning.querySelector('summary').addEventListener('click', () => { entry.userToggled = true; });
   chat.push(entry);
@@ -396,7 +444,7 @@ function renderEntry(entry, final = false) {
     const secs = ((entry.tThinkEnd || performance.now()) - (entry.tFirst || entry.t0)) / 1000;
     entry.summaryText.textContent = thinking && !final ? 'Thinking…' : `Reasoning · ${secs < 1 ? '<1' : nf(secs, secs < 10 ? 1 : 0)} s`;
   }
-  renderMarkdown(entry.body, answer, entry.md);
+  renderMarkdown(entry.body, answer, entry.md, { streaming: !final });
   entry.waiting.hidden = final || !!entry.raw.trim();
   // blinking cursor at the end of the last text block while streaming
   entry.body.querySelector('.cursor')?.classList.remove('cursor');
@@ -414,10 +462,22 @@ function scheduleRender(entry) {
   if (!entry.raf) entry.raf = requestAnimationFrame(() => renderEntry(entry));
 }
 
+const STOP_TEXT = { eos: 'finished', length: 'hit the max-token limit', ctx: 'context full', abort: 'stopped by you' };
+
+function statsTitle(s) {
+  const lines = [`Generated ${nf(s.genTokens)} tokens at ${fmtRate(s.decodeTokS)} tok/s (${nf(s.decodeMs / 1000, 1)} s)`];
+  if (s.promptTokens) {
+    const fresh = s.promptTokens - (s.cachedTokens || 0);
+    lines.push(`Prompt: ${nf(s.promptTokens)} tokens${s.cachedTokens ? `, ${nf(s.cachedTokens)} reused from cache` : ''}; processed ${nf(fresh)} at ${fmtRate(s.prefillTokS)} tok/s (${nf(s.prefillMs / 1000, 2)} s)`);
+  }
+  if (STOP_TEXT[s.stopReason]) lines.push(`Stop: ${STOP_TEXT[s.stopReason]}`);
+  return lines.join('\n');
+}
+
 function finishEntry(entry, stats, error) {
   entry.node.removeAttribute('aria-busy');
   entry.stats = stats;
-  document.querySelectorAll('.msg .regen').forEach((b) => b.remove());
+  document.querySelectorAll('.msg .regen, .msg .continue').forEach((b) => b.remove());
   cancelAnimationFrame(entry.raf);
   renderEntry(entry, true);
   const meta = entry.meta;
@@ -426,15 +486,13 @@ function finishEntry(entry, stats, error) {
   const items = [copyButton(() => entry.content || entry.raw, 'Copy response')];
   if (isLast) {
     items.push(el('button', { type: 'button', class: 'btn ghost icon regen', title: 'Regenerate response', 'aria-label': 'Regenerate response', onclick: regenerate }, icon('redo')));
-  }
-  if (stats) {
-    const parts = [`${nf(stats.genTokens)} tokens`, `${fmtRate(stats.decodeTokS)} tok/s`];
-    if (stats.promptTokens) {
-      const fresh = stats.promptTokens - (stats.cachedTokens || 0);
-      parts.push(`prefill ${nf(fresh)} tok @ ${fmtRate(stats.prefillTokS)} tok/s` + (stats.cachedTokens ? ` (+${nf(stats.cachedTokens)} cached)` : ''));
+    if (!error && entry.tokens > 0 && (stats?.stopReason === 'abort' || stats?.stopReason === 'length')) {
+      items.push(el('button', { type: 'button', class: 'btn ghost continue', title: 'Continue this response', onclick: () => continueEntry(entry) }, icon('play'), el('span', { text: 'Continue' })));
     }
-    if (stats.stopReason === 'abort') parts.push('stopped');
-    items.push(el('span', { class: 'msg-stats', text: parts.join(' · ') }));
+  }
+  if (stats && stats.genTokens > 0) {
+    const text = `${nf(stats.genTokens)} tokens · ${fmtRate(stats.decodeTokS)} tok/s` + (stats.stopReason === 'abort' ? ' · stopped' : '');
+    items.push(el('span', { class: 'msg-stats', title: statsTitle(stats), text }));
   }
   meta.replaceChildren(...items);
   entry.node.querySelector('.notice')?.remove();
@@ -442,12 +500,13 @@ function finishEntry(entry, stats, error) {
   if (error) {
     notice = el('p', { class: 'notice err', role: 'alert' }, `Generation failed: ${error.message || error}`);
   } else if (stats?.stopReason === 'length') {
-    notice = el('p', { class: 'notice' }, `Reached the max‑token limit (${nf(stats.genTokens)}). Regenerate, or raise “Max new tokens” in Settings.`);
+    notice = el('p', { class: 'notice' }, `Reached the max‑token limit (${nf(settings.maxTokens)}). Continue, or raise “Max new tokens” in Settings.`);
   } else if (stats?.stopReason === 'ctx') {
     notice = el('p', { class: 'notice' }, 'The context window is full. Start a new chat to continue (or reload with a longer context in Settings).');
   }
   if (notice) entry.body.after(notice);
   if (!entry.raw.trim() && !error) entry.body.replaceChildren(el('p', { class: 'muted', text: stats?.stopReason === 'abort' ? '(stopped before any output)' : '(empty response)' }));
+  stickToBottom();
 }
 
 // ---------- generation ----------
@@ -462,34 +521,53 @@ function buildMessages(uptoIndex) {
   return msgs;
 }
 
-function genOptions(signal) {
-  const mode = settings.thinking ? 'thinking' : 'normal';
-  const s = settings.sampling[mode];
+function genOptions(signal, enableThinking) {
+  const s = settings.sampling[enableThinking ? 'thinking' : 'normal'];
   const o = {
     maxTokens: settings.maxTokens, temperature: s.temperature, topK: s.topK, topP: s.topP, minP: s.minP,
-    repetitionPenalty: settings.repetitionPenalty, enableThinking: settings.thinking, signal,
+    repetitionPenalty: settings.repetitionPenalty, enableThinking, signal,
   };
   if (settings.seed !== '' && settings.seed != null) o.seed = Number(settings.seed);
   return o;
 }
 
-async function runGeneration(entry) {
+// Tokens of this answer that stay in the conversation (reasoning is dropped from history).
+const keptTokens = (e) => (e.thinkClosed ? e.tokens - e.thinkTokens : e.enableThinking ? 0 : e.tokens);
+
+async function runGeneration(entry, { cont = false } = {}) {
   const controller = new AbortController();
   let resolveDone;
   gen = { controller, entry, done: new Promise((r) => { resolveDone = r; }) };
-  document.querySelectorAll('.msg .regen').forEach((b) => b.remove());
+  document.querySelectorAll('.msg .regen, .msg .continue').forEach((b) => b.remove());
+  entry.node.setAttribute('aria-busy', 'true');
+  entry.node.querySelector('.notice')?.remove();
+  entry.meta.hidden = true;
   updateComposer();
   updateChip();
-  announce('Generating response…');
-  const messages = buildMessages(chat.indexOf(entry));
+  announce(cont ? 'Continuing response…' : 'Generating response…');
+  const prev = cont ? entry.stats : null;
+  if (!cont) entry.enableThinking = settings.thinking;
+  const history = buildMessages(chat.indexOf(entry));
   entry.t0 = performance.now();
+  entry.tFirst = 0;
   let stats = null, error = null;
   try {
-    for await (const ev of engine.generate(messages, genOptions(controller.signal))) {
+    let input = history, opts = genOptions(controller.signal, entry.enableThinking);
+    if (cont) {
+      // continue the cut-off answer: the chat prompt plus the partial answer, as a raw prompt
+      const { formatChat } = await import('../src/js/chat-template.js');
+      input = formatChat(history, { enableThinking: entry.enableThinking }) + entry.raw;
+      opts = { ...opts, raw: true };
+    }
+    for await (const ev of engine.generate(input, opts)) {
       if (ev.type === 'token') {
         if (!entry.tFirst) entry.tFirst = performance.now();
         entry.tokens++;
         entry.raw += ev.text ?? '';
+        if (!entry.thinkClosed && entry.raw.slice(-((ev.text?.length || 0) + 8)).includes('</think>')) {
+          entry.thinkClosed = true;
+          entry.thinkTokens = entry.tokens;
+        }
         scheduleRender(entry);
       } else if (ev.type === 'done') {
         stats = ev.stats || null;
@@ -501,9 +579,11 @@ async function runGeneration(entry) {
   }
   if (!stats && !error) stats = localStats(entry, controller.signal.aborted ? 'abort' : 'eos');
   if (stats) {
-    lastStats = stats;
-    ctxUsed = stats.ctxUsed ?? stats.nPast ?? ((stats.promptTokens || 0) + (stats.genTokens || 0));
+    ctxUsed = (stats.promptTokens || 0) + (stats.genTokens || 0) - (entry.thinkClosed ? entry.thinkTokens : entry.enableThinking ? stats.genTokens || 0 : 0);
+    if (prev) stats = { ...stats, genTokens: (prev.genTokens || 0) + (stats.genTokens || 0) };
+    ctxUsed = Math.max(0, ctxUsed);
   }
+  const hadFocus = document.activeElement === sendBtn;
   gen = null;
   try {
     finishEntry(entry, stats, error);
@@ -511,7 +591,10 @@ async function runGeneration(entry) {
     updateComposer();
     updateChip();
     updateStats();
-    announce(error ? 'Generation failed.' : stats?.stopReason === 'abort' ? 'Generation stopped.' : 'Response complete.');
+    if (hadFocus || document.activeElement === document.body || !document.activeElement) prompt.focus();
+    const text = entry.content.trim();
+    announce(error ? 'Generation failed.'
+      : `${stats?.stopReason === 'abort' ? 'Stopped. ' : ''}${text ? `Qwen3: ${text.slice(0, 150)}${text.length > 150 ? '…' : ''}` : 'No answer.'}`);
     resolveDone();
   }
 }
@@ -554,12 +637,17 @@ function regenerate() {
   runGeneration(entry);
 }
 
+function continueEntry(entry) {
+  if (gen || !engine || chat.at(-1) !== entry) return;
+  stickToBottom(true);
+  runGeneration(entry, { cont: true });
+}
+
 async function newChat() {
   await stopGeneration();
   chat.length = 0;
   $('messages').replaceChildren();
   try { engine?.reset(); } catch (e) { console.warn(e); }
-  lastStats = null;
   ctxUsed = 0;
   updateStats();
   showView();
@@ -568,6 +656,7 @@ async function newChat() {
 }
 
 // ---------- stats ----------
+// Status line: live numbers while generating, otherwise just the context meter.
 function updateStats() {
   const box = $('stats');
   const ctx = engine?.info?.ctx;
@@ -575,26 +664,21 @@ function updateStats() {
   const g = gen?.entry;
   if (g) {
     const now = performance.now();
-    if (!g.tFirst) parts.push(el('span', { text: `Processing prompt… ${nf((now - g.t0) / 1000, 1)} s` }));
+    if (!g.tFirst) parts.push(el('span', { text: `Reading prompt… ${nf((now - g.t0) / 1000, 1)} s` }));
     else {
       const dt = (now - g.tFirst) / 1000;
       parts.push(el('span', {}, el('b', { text: fmtRate(g.tokens > 1 && dt > 0 ? (g.tokens - 1) / dt : 0) }), ' tok/s'));
-      parts.push(el('span', { text: `first token ${nf((g.tFirst - g.t0) / 1000, 2)} s` }));
       parts.push(el('span', { text: `${nf(g.tokens)} tokens` }));
+      parts.push(el('span', { class: 'opt', text: `first token after ${nf((g.tFirst - g.t0) / 1000, 2)} s` }));
     }
-  } else if (lastStats) {
-    parts.push(el('span', { title: 'Decode speed' }, el('b', { text: fmtRate(lastStats.decodeTokS) }), ' tok/s'));
-    if (lastStats.prefillTokS) parts.push(el('span', { title: 'Prompt processing speed' }, 'prefill ', el('b', { text: fmtRate(lastStats.prefillTokS) }), ' tok/s'));
-    parts.push(el('span', { text: `${nf(lastStats.genTokens)} tokens` }));
-  } else if (engine) {
-    parts.push(el('span', { text: 'Ready' }));
   }
   if (engine && ctx) {
-    const used = ctxUsed + (g ? g.tokens : 0);
+    const used = ctxUsed + (g ? keptTokens(g) : 0);
     const frac = Math.min(1, used / ctx);
     const meter = el('span', { class: 'ctx-meter' + (frac > 0.85 ? ' high' : ''), 'aria-hidden': 'true' }, el('span'));
     meter.firstChild.style.width = (frac * 100).toFixed(1) + '%';
-    parts.push(el('span', { title: 'Context used / context length' }, meter, `${g ? '≈' : ''}${nf(used)} / ${nf(ctx)} ctx`));
+    parts.push(el('span', { class: 'ctx', title: 'Conversation length / context window, in tokens. Reasoning is not kept in the history, so it does not count.' },
+      meter, `${nf(used)} / ${nf(ctx)} context`));
   }
   box.replaceChildren(...parts);
 }
@@ -633,9 +717,10 @@ function updateComposer() {
   sendBtn.setAttribute('aria-label', generating ? 'Stop generating' : 'Send message');
   sendBtn.title = generating ? 'Stop (Esc)' : 'Send (Enter)';
   sendBtn.disabled = !generating && (!engine || loading || !prompt.value.trim());
-  prompt.placeholder = engine && !loading ? 'Message Qwen3…' : loading ? 'Loading the model…' : 'Load the model to start chatting';
+  prompt.placeholder = engine && !loading ? 'Message Qwen3…' : loading ? 'Model loading… you can type ahead' : 'Load the model to start chatting';
+  $('composer').classList.toggle('inactive', !engine || loading);
   $('new-chat').disabled = !engine || loading;
-  document.querySelectorAll('.msg .regen').forEach((b) => { b.disabled = generating; });
+  document.querySelectorAll('.msg .regen, .msg .continue').forEach((b) => { b.disabled = generating; });
 }
 prompt.addEventListener('input', () => { autoGrow(); updateComposer(); });
 prompt.addEventListener('keydown', (e) => {
@@ -669,6 +754,8 @@ $('thinking').addEventListener('click', () => {
 $('new-chat').addEventListener('click', newChat);
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); if (engine && !loading) newChat(); }
+  // Esc stops generation from anywhere on the page (dialogs handle their own Esc)
+  else if (e.key === 'Escape' && gen && !e.defaultPrevented && !document.querySelector('dialog[open]')) { e.preventDefault(); stopGeneration(); }
 });
 
 const SUGGESTIONS = [
@@ -770,13 +857,14 @@ function fillSettings() {
 function buildThreadOptions() {
   const hc = features.hardwareConcurrency || navigator.hardwareConcurrency || 1;
   const sel = $('threads');
-  const opts = [el('option', { value: 'auto', text: 'Auto (tuned at load)' })];
+  const opts = [el('option', { value: 'auto', text: 'Auto' })];
   for (let n = 1; n <= hc; n++) opts.push(el('option', { value: String(n), text: `${n} thread${n > 1 ? 's' : ''}` }));
   sel.replaceChildren(...opts);
+  $('ctx').options[0].textContent = lowMemDevice() ? 'Default (2,048 on this device)' : 'Default (4,096 tokens)';
   const mt = features.threads !== false && features.crossOriginIsolated !== false;
   sel.disabled = !mt;
   $('threads-hint').textContent = mt
-    ? `${hc} logical cores. Memory-bound: 2–4 threads are usually fastest.`
+    ? `Auto measures the fastest count at load. ${hc} logical cores; usually 2–6 threads win.`
     : 'Unavailable: the page is not cross-origin isolated.';
 }
 
@@ -804,7 +892,7 @@ $('seed').addEventListener('change', () => {
 });
 $('systemPrompt').addEventListener('input', () => { settings.systemPrompt = $('systemPrompt').value; saveSettings(); });
 for (const id of ['threads', 'ctx']) {
-  $(id).addEventListener('change', () => { settings[id] = $(id).value; saveSettings(); updateReloadNote(); });
+  $(id).addEventListener('change', () => { settings[id] = $(id).value; saveSettings(); updateReloadNote(); updateRequirements(); });
 }
 document.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener('change', () => { editMode = r.value; fillSettings(); }));
 $('reset-sampling').addEventListener('click', () => {

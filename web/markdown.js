@@ -260,14 +260,27 @@ function renderInline(nodes, parent) {
   return parent;
 }
 
-/** Hook for code-block copy buttons (set by the app). */
-export const hooks = { makeCopyButton: null };
+/** Hooks set by the app: makeCopyButton(getText, label), makeIcon(name). */
+export const hooks = { makeCopyButton: null, makeIcon: null };
 
 function renderCode(b) {
   const wrap = el('div', 'code-block');
   const head = el('div', 'code-head');
-  head.append(el('span', 'code-lang', b.lang || 'code'));
-  if (hooks.makeCopyButton) head.append(hooks.makeCopyButton(() => wrap.querySelector('code').textContent, 'Copy code'));
+  head.append(el('span', 'code-lang', b.lang || 'code'), el('span', 'code-status'));
+  const tools = el('span', 'code-tools');
+  const wrapBtn = el('button', 'btn ghost icon code-wrap');
+  wrapBtn.type = 'button';
+  wrapBtn.title = 'Wrap long lines';
+  wrapBtn.setAttribute('aria-label', 'Wrap long lines');
+  wrapBtn.setAttribute('aria-pressed', 'false');
+  if (hooks.makeIcon) wrapBtn.append(hooks.makeIcon('wrap')); else wrapBtn.textContent = '\u21a9';
+  wrapBtn.addEventListener('click', () => {
+    const on = wrap.classList.toggle('wrapped');
+    wrapBtn.setAttribute('aria-pressed', String(on));
+  });
+  tools.append(wrapBtn);
+  if (hooks.makeCopyButton) tools.append(hooks.makeCopyButton(() => wrap.querySelector('code').textContent, 'Copy code'));
+  head.append(tools);
   const pre = el('pre');
   pre.tabIndex = 0; // scrollable region must be keyboard reachable
   const code = el('code', null, b.text);
@@ -320,7 +333,7 @@ function renderBlock(b) {
  * Render markdown into container, reusing DOM for blocks whose source is unchanged
  * (while streaming, usually only the last block changes). state is a per-container object.
  */
-export function renderMarkdown(container, text, state) {
+export function renderMarkdown(container, text, state, { streaming = false } = {}) {
   const blocks = parseBlocks(text);
   const prev = state.blocks || [];
   const next = [];
@@ -339,4 +352,15 @@ export function renderMarkdown(container, text, state) {
   });
   for (let k = blocks.length; k < prev.length; k++) prev[k].node.remove();
   state.blocks = next;
+  // a code block whose closing fence hasn't streamed in yet is still being written
+  blocks.forEach((b, k) => {
+    if (b.type !== 'code') return;
+    const open = streaming && !b.closed;
+    const node = next[k].node;
+    if (node.classList.contains('writing') === open) return;
+    node.classList.toggle('writing', open);
+    node.querySelector('.code-status').textContent = open ? 'writing…' : '';
+    const copy = node.querySelector('.code-tools button:last-child');
+    if (copy) copy.disabled = open;
+  });
 }

@@ -27,6 +27,8 @@
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
   <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.01"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5z"/><path d="M14 3v5h5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+  <symbol id="i-wrap" viewBox="0 0 24 24"><path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4M4 18h5M14 15.5L11.5 18l2.5 2.5"/></symbol>
 </svg>
 
 <a class="skip" href="#prompt">Skip to message box</a>
@@ -36,7 +38,7 @@
     <img src="/web/icon.svg" alt="" width="24" height="24">
     <span class="name">llm<span class="dot">.</span>wasm</span>
   </div>
-  <button type="button" id="model-chip" class="chip" hidden aria-label="Model and system details"></button>
+  <button type="button" id="model-chip" class="chip" hidden></button>
   <nav class="actions" aria-label="Chat actions">
     <button type="button" id="new-chat" class="btn ghost" title="New chat (Ctrl+Shift+O)">
       <svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg><span class="lbl">New chat</span>
@@ -61,6 +63,7 @@
 
         <div id="load-intro">
           <p class="note" id="cache-note">The model (<strong>≈ 640 MB</strong>, Q8_0) downloads once and is kept in this browser's private storage (OPFS), so later visits load it in seconds without the network.</p>
+          <ul class="facts" id="requirements"></ul>
           <div class="row">
             <button type="button" id="load-btn" class="btn primary lg">Download &amp; start</button>
             <button type="button" id="back-btn" class="btn lg" hidden>Back to chat</button>
@@ -99,6 +102,7 @@
 
         <div id="load-error" class="error" role="alert" hidden>
           <p><strong>Couldn't load the model.</strong> <span id="error-text"></span></p>
+          <details class="raw-error"><summary>Technical details</summary><pre id="error-raw"></pre></details>
           <div class="row">
             <button type="button" id="retry-btn" class="btn primary">Try again</button>
             <button type="button" id="error-sources" class="btn">Choose another source</button>
@@ -242,6 +246,10 @@
     <section aria-labelledby="sys-model" id="sys-model-sec" hidden>
       <h3 id="sys-model">Model config</h3>
       <dl id="config-list" class="kv"></dl>
+    </section>
+    <section aria-labelledby="sys-more">
+      <h3 id="sys-more">More</h3>
+      <p class="hint">Everything runs locally in this tab. Measure the raw matrix-vector kernels on this device with the <a href="/web/bench.html">kernel benchmark</a>.</p>
     </section>
   </div>
 </dialog>
