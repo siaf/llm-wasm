@@ -16,6 +16,8 @@ export const GGML_TYPES = {
   13: { name: 'Q5_K', blockSize: 256, typeSize: 176 },
   14: { name: 'Q6_K', blockSize: 256, typeSize: 210 },
   15: { name: 'Q8_K', blockSize: 256, typeSize: 292 },
+  20: { name: 'IQ4_NL', blockSize: 32, typeSize: 18 },
+  23: { name: 'IQ4_XS', blockSize: 256, typeSize: 136 },
   24: { name: 'I8', blockSize: 1, typeSize: 1 },
   25: { name: 'I16', blockSize: 1, typeSize: 2 },
   26: { name: 'I32', blockSize: 1, typeSize: 4 },
@@ -189,6 +191,27 @@ export function ggufFileSize(header) {
   return end;
 }
 
+/** `name-00001-of-00003.gguf` -> { index: 0, count: 3, name(i) } (the i-th shard's file name), else null. */
+export function splitName(file) {
+  const m = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/i.exec(file);
+  if (!m) return null;
+  const count = +m[3];
+  return { index: +m[2] - 1, count, name: (i) => `${m[1]}-${String(i + 1).padStart(5, '0')}-of-${m[3]}.gguf` };
+}
+
+/**
+ * Merge the headers of a split GGUF (llama-gguf-split: shard 0 holds the metadata, every shard its own
+ * tensors with offsets relative to its own data section). Tensors get `shard` (index into `headers`).
+ */
+export function mergeSplitHeaders(headers) {
+  if (headers.length === 1) { for (const t of headers[0].tensors) t.shard = 0; return headers[0]; }
+  const tensors = [];
+  headers.forEach((h, i) => { for (const t of h.tensors) { t.shard = i; tensors.push(t); } });
+  const want = headers[0].metadata.get('split.tensors.count');
+  if (want != null && want !== tensors.length) throw new Error(`split GGUF: ${tensors.length} tensors in ${headers.length} files, the header says ${want}`);
+  return { ...headers[0], tensors, tensorMap: new Map(tensors.map((t) => [t.name, t])), shards: headers };
+}
+
 function meta(md, key) {
   return md instanceof Map ? md.get(key) : md[key];
 }
@@ -248,7 +271,7 @@ export function modelConfig(metadata, tensors) {
     tiedEmbeddings: tied,
     fileType: ft != null ? FILE_TYPES[ft] ?? `ftype ${ft}` : undefined,
   };
-  if (arch === 'qwen35') {
+  if (arch === 'qwen35' || arch === 'qwen4exp') {
     const n = cfg.nLayers, rec = g('attention.recurrent_layers'), every = g('full_attention_interval') ?? 4;
     cfg.layerTypes = Array.from({ length: n }, (_, i) => ((rec ? !!rec[i] : (i + 1) % every !== 0) ? 'deltanet' : 'attn'));
     const headK = g('ssm.state_size'), nK = g('ssm.group_count'), nV = g('ssm.time_step_rank'), inner = g('ssm.inner_size');
@@ -260,6 +283,27 @@ export function modelConfig(metadata, tensors) {
     const sec = g('rope.dimension_sections');
     if (sec) cfg.ropeSections = Array.from(sec);
     cfg.attnGate = true;
+  }
+  if (arch === 'qwen4exp') {
+    // Qwen4 (llama.cpp src/models/qwen4exp.cpp): hyper-connections (hc residual streams mixed by low-rank gates,
+    // no layer norms), MoE FFN (softmax router, top-k renormalized, sigmoid-gated shared expert), the Gated
+    // DeltaNet output gate is sigmoid (not silu), PLE n-gram hash embeddings in one layer, QSA sparse attention
+    // (dense up to indexer.top_k keys), no output_norm (the final hc mixer), untied lm_head
+    cfg.hiddenDim = g('expert_feed_forward_length');
+    cfg.hc = { n: g('hyper_connection.count'), rank: g('hyper_connection.low_rank') };
+    cfg.moe = { nExpert: g('expert_count'), nUsed: g('expert_used_count'), ffExp: g('expert_feed_forward_length'), ffShexp: g('expert_shared_feed_forward_length') };
+    const pl = g('ple.layers');
+    if (pl?.length) {
+      const big = (a) => Array.from(a, (v) => BigInt(v));
+      const nGram = g('ple.ngram_size'), per = g('ple.heads_per_ngram');
+      cfg.ple = {
+        layer: Number(pl[0]), nGram, perGram: per, heads: (nGram - 1) * per, headDim: g('embedding_length_per_layer_input'), conv: g('ple.conv_kernel'),
+        eos: g('ple.eos_token_id'), image: g('ple.image_token_id') || g('ple.eos_token_id'),
+        mult: big(g('ple.layer_multipliers')), offsets: big(g('ple.head_offsets')), vocabs: big(g('ple.head_vocab_sizes')),
+      };
+    }
+    const ratios = g('attention.compress_ratios');
+    cfg.indexer = { heads: g('attention.indexer.head_count'), keyLen: g('attention.indexer.key_length'), topK: g('attention.indexer.top_k'), ratio: ratios ? Math.max(...Array.from(ratios).slice(0, cfg.nLayers)) : 0 };
   }
   if (types) Object.defineProperty(cfg, 'types', { value: types, enumerable: false });
   return cfg;
@@ -362,4 +406,25 @@ export function readF32Tensor(fileBytes, tensor) {
     return out;
   }
   throw new Error(`readF32Tensor: unsupported type ${tensor.typeName} for ${tensor.name}`);
+}
+
+/** Rows of the PLE table for token `tok` with predecessors prev[0] (1 back), prev[1] (2 back)... (llama.cpp set_input). */
+export function pleRows(ple, tok, prev) {
+  const ctx = [BigInt(tok)];
+  let cut = false;
+  for (let s = 1; s < ple.nGram; s++) {
+    const t = cut ? -1 : (prev[s - 1] ?? -1);
+    cut = cut || t < 0 || t === ple.eos;
+    ctx.push(BigInt(cut ? ple.eos : t));
+  }
+  const rows = [];
+  for (let n = 2; n <= ple.nGram; n++) {
+    let mixed = BigInt.asUintN(64, ctx[0] * ple.mult[0]);
+    for (let j = 1; j < n; j++) mixed ^= BigInt.asUintN(64, ctx[j] * ple.mult[j]);
+    for (let g = 0; g < ple.perGram; g++) {
+      const h = (n - 2) * ple.perGram + g;
+      rows.push(Number(mixed % ple.vocabs[h] + ple.offsets[h]));
+    }
+  }
+  return rows;
 }

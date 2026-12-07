@@ -4,7 +4,7 @@
 // tensor data is read in ~32 MB slabs (Blob.slice in browsers, fs reads in Node), SLOTS of them in
 // flight, into a staging area inside wasm memory (the not-yet-used KV cache), and repacked there by
 // the workers (repack_q8_0 / repack_q4_k / ...) while the next slabs are being read.
-import { parseGGUFHeader, NeedMoreDataError, modelConfig, inprojParts, ARCHS, GGML_TYPE, GGML_TYPES } from './gguf.js';
+import { parseGGUFHeader, NeedMoreDataError, modelConfig, inprojParts, ARCHS, GGML_TYPE, GGML_TYPES, splitName, mergeSplitHeaders } from './gguf.js';
 import { isNode, VARIANTS } from './features.js';
 import { KIND, KINDS, kindOfType, matBytes, rowOffsets, ggufRowBytes, SUPPORTED_TYPES, guessTypes } from './quants.js';
 
@@ -17,8 +17,52 @@ const pad8 = (n) => (n + 7) & ~7;
 export { KIND };
 
 // ---------------------------------------------------------------- model sources
-/** Wrap a model (Node file path, Blob/File, ArrayBuffer/Uint8Array) as { size, readInto(offset, u8), close }. */
+/**
+ * Wrap a model (Node file path, Blob/File, ArrayBuffer/Uint8Array) as { size, readInto(offset, u8), close }.
+ * Split GGUFs (llama-gguf-split, `name-00001-of-0000N.gguf`): pass an array of the parts (paths / Files, in order),
+ * or (Node) the path of any part - the others are opened from the same directory. The parts are read as one
+ * virtual file (part i at offset sum(size of parts < i)); readHeader merges their headers onto those offsets.
+ */
 export async function openSource(model) {
+  if (Array.isArray(model)) {
+    if (model.length === 1) return openSource(model[0]);
+    // parts in split order (a file picker may list them in any order)
+    const order = (m) => splitName(String(typeof m === 'string' ? m : m?.name ?? '').split(/[\\/]/).pop())?.index ?? 0;
+    model = [...model].sort((a, b) => order(a) - order(b));
+    return multiSource(await Promise.all(model.map((m) => openOne(m))));
+  }
+  const name = typeof model === 'string' ? model : typeof Blob !== 'undefined' && model instanceof Blob ? model.name : null;
+  const sp = name ? splitName(String(name).split(/[\\/]/).pop()) : null;
+  if (sp && sp.count > 1) {
+    if (typeof model !== 'string') throw new Error(`${name} is part ${sp.index + 1} of a ${sp.count}-part GGUF: select all ${sp.count} files`);
+    const dir = model.slice(0, model.length - String(model).split(/[\\/]/).pop().length);
+    return multiSource(await Promise.all(Array.from({ length: sp.count }, (_, i) => openOne(dir + sp.name(i)))));
+  }
+  return openOne(model);
+}
+
+function multiSource(parts) {
+  const bases = [];
+  let size = 0;
+  for (const p of parts) { bases.push(size); size += p.size; }
+  return {
+    size, parts, bases,
+    async readInto(offset, dst) {
+      const jobs = [];
+      for (let i = 0, done = 0; i < parts.length && done < dst.length; i++) {
+        const o = offset + done, end = bases[i] + parts[i].size;
+        if (o >= end) continue;
+        const n = Math.min(dst.length - done, end - o);
+        jobs.push(parts[i].readInto(o - bases[i], dst.subarray(done, done + n)));
+        done += n;
+      }
+      await Promise.all(jobs);
+    },
+    async close() { await Promise.all(parts.map((p) => p.close())); },
+  };
+}
+
+async function openOne(model) {
   if (typeof model === 'string' || model instanceof URL) {
     if (!isNode) throw new Error('model URLs must be fetched first (see model-cache.js fetchModel)');
     const { open } = await import('node:fs/promises');
@@ -55,8 +99,17 @@ export async function openSource(model) {
   throw new TypeError('model must be a file path (Node), Blob/File or ArrayBuffer');
 }
 
-/** Parse the GGUF header from a prefix of the source (8 MB, more if needed). */
+/** Parse the GGUF header from a prefix of the source (8 MB, more if needed); split sources: every part's header, merged. */
 export async function readHeader(src) {
+  if (src.parts) {
+    const hs = [];
+    for (const [i, p] of src.parts.entries()) {
+      const h = await readHeader(p);
+      for (const t of h.tensors) t.offset += src.bases[i];
+      hs.push(h);
+    }
+    return mergeSplitHeaders(hs);
+  }
   let n = Math.min(HEADER_PREFIX, src.size);
   for (;;) {
     const buf = new Uint8Array(n);

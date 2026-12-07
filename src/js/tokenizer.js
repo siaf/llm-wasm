@@ -19,7 +19,7 @@ const preSource = (marks) => {
     `|${S}+`;
 };
 const PRETOKENIZE_SOURCE = preSource(false);
-const PRETOKENIZERS = { qwen2: PRETOKENIZE_SOURCE, qwen35: preSource(true) };
+const PRETOKENIZERS = { qwen2: PRETOKENIZE_SOURCE, qwen35: preSource(true), qwen4: preSource(true) }; // llama.cpp: qwen4 = QWEN35
 
 function bytesToUnicode() {
   const bs = [];

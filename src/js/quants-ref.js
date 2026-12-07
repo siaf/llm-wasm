@@ -7,6 +7,8 @@ import { KIND, KINDS, kindOfType, matBytes, ggufRowBytes } from './quants.js';
 const f = Math.fround;
 const h16 = (u8, o) => f16ToF32(u8[o] | (u8[o + 1] << 8));
 const i8 = (v) => (v << 24) >> 24;
+/** llama.cpp kvalues_iq4nl: the 16 non-linear levels of IQ4_NL / IQ4_XS codes. */
+export const IQ4NL = Int8Array.of(-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113);
 
 /** llama.cpp get_scale_min_k4: 6-bit scale and min of sub-block j from the 12 scale bytes at o. */
 export function scaleMinK4(u8, o, j) {
@@ -90,6 +92,33 @@ export function dequantRow(type, u8, off, n, out = new Float32Array(n)) {
         }
       }
       return out;
+    case 20: // IQ4_NL: y = d * kvalues_iq4nl[q]
+      for (let b = 0; b < n / 32; b++) {
+        const o = off + b * 18, d = h16(u8, o);
+        for (let j = 0; j < 16; j++) {
+          out[b * 32 + j] = f(d * IQ4NL[u8[o + 2 + j] & 0xf]);
+          out[b * 32 + j + 16] = f(d * IQ4NL[u8[o + 2 + j] >> 4]);
+        }
+      }
+      return out;
+    case 23: // IQ4_XS: 256-value super-block, 6-bit scale ls per 32: y = d * (ls - 32) * kvalues_iq4nl[q]
+      for (let i = 0; i < n / 256; i++) {
+        const o = off + i * 136, d = h16(u8, o), sh = u8[o + 2] | (u8[o + 3] << 8);
+        for (let ib = 0; ib < 8; ib++) {
+          const ls = ((u8[o + 4 + (ib >> 1)] >> (4 * (ib & 1))) & 0xf) | (((sh >> (2 * ib)) & 3) << 4);
+          const dl = f(d * (ls - 32)), q = o + 8 + 16 * ib, y = i * 256 + 32 * ib;
+          for (let j = 0; j < 16; j++) {
+            out[y + j] = f(dl * IQ4NL[u8[q + j] & 0xf]);
+            out[y + j + 16] = f(dl * IQ4NL[u8[q + j] >> 4]);
+          }
+        }
+      }
+      return out;
+    case 30: { // BF16
+      const w = new Uint32Array(1), fl = new Float32Array(w.buffer);
+      for (let i = 0; i < n; i++) { w[0] = (u8[off + 2 * i] | (u8[off + 2 * i + 1] << 8)) << 16; out[i] = fl[0]; }
+      return out;
+    }
   }
   throw new Error(`dequantRow: unsupported type ${GGML_TYPES[type]?.name ?? type}`);
 }
@@ -206,6 +235,7 @@ export function randomRows(type, rows, cols, rnd, { f16 } = {}) {
     if (type === 3) put(o + 2, f16(true));
     if (type === 12 || type === 13) { put(o, f16(false)); put(o + 2, f16(false)); }
     if (type === 14) put(o + 208, f16(true));
+    if (type === 20 || type === 23) put(o, f16(true));
   }
   return u8;
 }
