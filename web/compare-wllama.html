@@ -24,6 +24,9 @@ import { installHarness, log } from './compare-common.js';
 
 const WASM = new URL('../node_modules/@wllama/wllama/esm/wasm/wllama.wasm', import.meta.url).href;
 const quiet = { debug: () => {}, log: () => {}, warn: (...a) => console.warn('[wllama]', ...a), error: (...a) => console.error('[wllama]', ...a) };
+// verbose loads keep llama.cpp's own log (buffer sizes: model / KV / compute) for the lifecycle report
+const nativeLog = [];
+const capture = { ...quiet, debug: (...a) => nativeLog.push(a.join(' ')), log: (...a) => nativeLog.push(a.join(' ')), warn: (...a) => nativeLog.push(a.join(' ')) };
 let wllama = null, loadParams = null;
 
 installHarness({
@@ -32,7 +35,8 @@ installHarness({
   // o: {threads: number|'auto', ctx}
   async load(source, o = {}) {
     if (wllama) throw new Error('already loaded');
-    wllama = new Wllama({ default: WASM }, { logger: quiet, suppressNativeLog: !o.verbose });
+    wllama = new Wllama({ default: WASM }, { logger: o.verbose ? capture : quiet, suppressNativeLog: !o.verbose });
+    nativeLog.length = 0;
     loadParams = {
       n_ctx: o.ctx ?? 4096, n_gpu_layers: 0, n_parallel: 1, seed: 1,
       ...(o.threads === 'auto' || o.threads == null ? {} : { n_threads: o.threads }),
@@ -70,6 +74,7 @@ installHarness({
     return {
       libllama: Wllama.getLibllamaVersion(), multithread: wllama.isMultithread(), threads: wllama.getNumThreads(),
       n_ctx: c.n_ctx, n_batch: c.n_batch, n_ubatch: c.n_ubatch, loadParams,
+      buffers: nativeLog.filter((l) => /buffer size|KV self size|kv_cache/.test(l)).slice(0, 20),
     };
   },
 });

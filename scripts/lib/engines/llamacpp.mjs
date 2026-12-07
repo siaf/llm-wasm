@@ -114,7 +114,10 @@ export function createLlamaCpp({ dir = process.env.LLAMA_CPP_DIR || join(root, '
       ]);
       const m = await mon.stop();
       const p = perf(lc.stderr);
-      return { code: lc.code, wallMs: lc.wallMs, loadMs: p.loadMs, ttftMs: p.promptMs, threads: p.threads, peakWs: m.topPeakWs, peakPriv: m.topPeakPriv, samples: m.samples };
+      return {
+        code: lc.code, wallMs: lc.wallMs, loadMs: p.loadMs, ttftMs: p.promptMs, threads: p.threads, peakWs: m.topPeakWs, peakPriv: m.topPeakPriv, samples: m.samples,
+        buffers: lc.stderr.split(/\r?\n/).filter((l) => /buffer size\s*=/.test(l)).map((l) => l.replace(/^[\d.]+ \w /, '').trim()),
+      };
     },
     info: () => ({ dir, backend, cpuFeatures }),
   };

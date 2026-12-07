@@ -13,8 +13,8 @@ import { startMonitor, totals } from '../procmon.mjs';
 
 /** channel 'chromium' = full Chromium in new headless mode (has measureUserAgentSpecificMemory; the
  *  default headless shell does not). */
-export async function launchBrowser({ headed = false, userDataDir = null } = {}) {
-  const opts = { channel: 'chromium', headless: !headed, args: CHROMIUM_ARGS };
+export async function launchBrowser({ headed = false, userDataDir = null, extraArgs = [] } = {}) {
+  const opts = { channel: 'chromium', headless: !headed, args: [...CHROMIUM_ARGS, ...extraArgs] };
   if (userDataDir) {
     const context = await chromium.launchPersistentContext(userDataDir, opts);
     return { context, version: context.browser()?.version() ?? null, close: () => context.close() };
@@ -41,6 +41,8 @@ const wllamaDir = () => {
   const req = createRequire(import.meta.url);
   return join(req.resolve('@wllama/wllama/package.json'), '..');
 };
+
+export const ENGINE_PAGES = { llmwasm: 'compare-llmwasm', wllama: 'compare-wllama' };
 
 const ENGINES = {
   llmwasm: {
