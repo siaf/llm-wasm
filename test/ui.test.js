@@ -9,6 +9,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync, openSync, readSync, closeSync } from 'node:fs';
 import { ggufBytes } from './fixtures/gguf-writer.js';
+import { startMcpTestServer } from '../scripts/mcp-test-server.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shots = join(root, 'results');
@@ -681,5 +682,137 @@ test('HF search: empty state with suggestions; a new query cancels the running s
   await page.waitForFunction((n) => !/Scanning/.test(document.querySelector('#pk-hf-status').textContent), before);
   assert.ok(hits.search > before);
   assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// ------------------------------------------------------------------ tools (M3.5)
+const loadedScripts = (page) => page.evaluate(() => performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname));
+
+test('tools: lazy-loaded, streaming tool-call card, result, stats, stop, persisted settings', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4&mocktps=30');
+  await loadMock(page);
+  const before = await loadedScripts(page);
+  for (const m of ['/web/tools-ui.js', '/src/js/agent.js', '/src/js/tools/builtin.js', '/src/js/mcp.js']) assert.ok(!before.includes(m), `${m} not loaded before tools are used`);
+  await page.click('#tools-toggle');
+  assert.equal(await page.getAttribute('#tools-toggle', 'aria-pressed'), 'true');
+  await page.waitForFunction(() => document.querySelector('#tools-count').textContent === '2');
+  await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => e.name.endsWith('/src/js/mcp.js')));
+  const after = await loadedScripts(page);
+  for (const m of ['/web/tools-ui.js', '/src/js/tools/builtin.js', '/src/js/mcp.js']) assert.ok(after.includes(m), `${m} loaded lazily`);
+
+  // a calculator call: the card streams its arguments, then shows the result; the answer follows
+  await page.fill('#prompt', 'What is 17 * 23 + 4?');
+  await page.press('#prompt', 'Enter');
+  await page.waitForSelector('.msg.assistant:last-child .tool-card.running');
+  await page.waitForFunction(() => /17 \* 23/.test(document.querySelector('.msg.assistant:last-child .tc-args')?.textContent || ''));
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  const card = page.locator('.msg.assistant:last-child .tool-card');
+  assert.match(await card.getAttribute('class'), /\bok\b/);
+  assert.match(await card.locator('summary').textContent(), /calculator\(expression: "17 \* 23 \+ 4"\)\d+ ms/);
+  assert.equal(await card.locator('.tc-result').textContent(), '395');
+  assert.match(await page.textContent('.msg.assistant:last-child .body'), /calculator returned: 395$/);
+  assert.match(await page.textContent('.msg.assistant:last-child .msg-stats'), /tokens · [\d.]+ tok\/s · 2 steps · 1 tool call \(\d+ ms\)/);
+  assert.match(await page.getAttribute('.msg.assistant:last-child .msg-stats', 'title'), /Agent: 2 steps, 1 tool call/);
+  const agentMsgs = await page.evaluate(() => window.llmUI.chat.at(-1).agentMessages.map((m) => m.role));
+  assert.deepEqual(agentMsgs, ['assistant', 'tool', 'assistant']);
+  await card.locator('summary').click();
+  assert.equal(await card.evaluate((d) => d.open), true);
+
+  // thinking + tools: reasoning goes to the Reasoning block, not the answer
+  await page.click('#thinking');
+  await page.fill('#prompt', 'What time is it in Tokyo?');
+  await page.press('#prompt', 'Enter');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  assert.match(await page.textContent('.msg.assistant:last-child .think'), /current_time tool/);
+  assert.match(await page.textContent('.msg.assistant:last-child .tc-args'), /Asia\/Tokyo/);
+  await page.click('#thinking');
+  await page.screenshot({ path: join(shots, 'ui-tools-desktop-light.png') });
+
+  // Stop aborts the agent run mid tool call
+  await page.fill('#prompt', 'What is 123 * 456?');
+  await page.press('#prompt', 'Enter');
+  await page.waitForSelector('.msg.assistant:last-child .tool-card.running');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 10000 });
+  assert.match(await page.textContent('.msg.assistant:last-child .msg-stats'), /stopped/);
+  assert.equal(await page.locator('.msg.assistant:last-child .tool-card.running').count(), 0, 'no spinner left running');
+
+  // panel: options persist
+  await page.click('#tools-config');
+  await page.waitForSelector('#tools-dialog[open]');
+  await page.locator('#tools-builtin label:has-text("fetch_page_text") input').check();
+  await page.uncheck('#tools-constrained');
+  await page.fill('#tools-max-steps', '6');
+  await page.press('#tools-max-steps', 'Tab');
+  await page.reload();
+  await page.waitForSelector('body[data-ready="1"]');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('llmwasm.settings.v1')).tools);
+  assert.deepEqual([saved.enabled, saved.builtin.fetch_page_text, saved.constrained, saved.maxSteps], [true, true, false, 6]);
+  assert.equal(await page.getAttribute('#tools-toggle', 'aria-pressed'), 'true');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('tools: MCP server (Streamable HTTP) — connect, list tools, call through the agent, errors, remove', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const mcp = await startMcpTestServer({ port: 0 });
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
+  try {
+    await loadMock(page);
+    await page.click('#tools-toggle');
+    await page.click('#tools-config');
+    await page.fill('#tools-server-url', mcp.url);
+    await page.click('#tools-add-server button[type=submit]');
+    await page.waitForSelector('.srv .badge.ok', { timeout: 15000 });
+    const srv = page.locator('.srv').first();
+    assert.match(await srv.locator('.srv-name').textContent(), /\S/);
+    const names = await srv.locator('.srv-tools .tool-name').allTextContents();
+    assert.deepEqual(names, ['get_weather', 'add', 'lookup_order']); // all pages of tools/list
+    // a dead server shows an error with the CORS hint
+    await page.fill('#tools-server-url', 'http://127.0.0.1:1/mcp');
+    await page.click('#tools-add-server button[type=submit]');
+    await page.waitForSelector('.srv .badge.bad', { timeout: 20000 });
+    assert.match(await page.textContent('.srv-error'), /CORS/);
+    await page.screenshot({ path: join(shots, 'ui-tools-panel.png') });
+    await page.locator('.srv:has-text("127.0.0.1:1/") button[aria-label^="Remove server"]').click();
+    assert.equal(await page.locator('.srv').count(), 1);
+    // disabling a server tool removes it from the count
+    await page.locator('.srv-tools label:has-text("add") input').uncheck();
+    await page.waitForFunction(() => document.querySelector('#tools-count').textContent === '4');
+    await page.keyboard.press('Escape');
+
+    await page.fill('#prompt', 'What is the weather in Tokyo?');
+    await page.press('#prompt', 'Enter');
+    await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+    const card = page.locator('.msg.assistant:last-child .tool-card');
+    assert.match(await card.locator('.tc-name').textContent(), /^get_weather$/);
+    assert.match(await card.locator('.tc-result').textContent(), /"temp_c": 22/);
+    assert.ok(mcp.log.some(([m]) => m === 'tools/call'), 'the call reached the MCP server');
+    // a tool error from the server is shown on the card
+    await page.fill('#prompt', 'What is the weather in Atlantis?');
+    await page.press('#prompt', 'Enter');
+    await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+    const bad = page.locator('.msg.assistant:last-child .tool-card');
+    assert.match(await bad.getAttribute('class'), /\berr\b/);
+    assert.match(await bad.locator('.tc-result').textContent(), /No weather data for "Atlantis"/);
+    assert.match(await page.textContent('.msg.assistant:last-child .body'), /get_weather tool failed/);
+    assert.deepEqual(errors.filter((e) => !/Failed to load resource/.test(e)), []); // the dead server's refused request
+  } finally { await ctx.close(); mcp.close(); }
+});
+
+test('tools: mobile layout', { timeout: 60000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page } = await open({ viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, 'mock=1&mockspeed=4');
+  await loadMock(page);
+  await page.click('#tools-toggle');
+  await page.fill('#prompt', 'What is 17 * 23 + 4?');
+  await page.press('#prompt', 'Enter');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  await page.click('.msg.assistant:last-child .tool-card summary');
+  assert.equal(await page.evaluate(noOverflow), true);
+  await page.screenshot({ path: join(shots, 'ui-tools-mobile.png') });
+  await page.click('#tools-config');
+  await page.screenshot({ path: join(shots, 'ui-tools-panel-mobile.png') });
   await ctx.close();
 });

@@ -20,6 +20,8 @@ const DEFAULTS = {
   seed: '',
   threads: 'auto',
   ctxByModel: {}, // { [model key]: '1024' | ... }; missing = Auto (the engine fits it to memory)
+  // tool calling (M3.5); the modules load only when used (web/tools-ui.js)
+  tools: { enabled: false, builtin: { calculator: true, current_time: true, fetch_page_text: false }, constrained: true, maxSteps: 4, servers: [] },
   systemPrompt: '',
   modelUrl: DEFAULT_MODEL,
   modelInfo: null, // { name, size, cfg } of the selected URL model (for size / RAM before loading)
@@ -33,6 +35,7 @@ function loadSettings() {
     return {
       ...structuredClone(DEFAULTS), ...s,
       ctxByModel: { ...(s.ctxByModel || {}) },
+      tools: { ...DEFAULTS.tools, ...s.tools, builtin: { ...DEFAULTS.tools.builtin, ...s.tools?.builtin }, servers: Array.isArray(s.tools?.servers) ? s.tools.servers : [] },
       sampling: { normal: { ...SAMPLING.normal, ...s.sampling?.normal }, thinking: { ...SAMPLING.thinking, ...s.sampling?.thinking } },
     };
   } catch { return structuredClone(DEFAULTS); }
@@ -439,6 +442,7 @@ async function loadModel(src = source) {
     updateStats();
     updateReloadNote();
     refreshCacheState();
+    if (settings.tools.enabled) getToolsUi().then((tu) => tu.prepare()).catch((e) => console.warn(e));
     prompt.focus();
     stickToBottom(true);
   } catch (e) {
@@ -516,6 +520,7 @@ function addAssistantMessage() {
 
 function renderEntry(entry, final = false) {
   entry.raf = 0;
+  if (entry.agent) return; // tool turns render themselves (web/tools-ui.js)
   const { reasoning, answer, thinking } = splitThink(entry.raw);
   entry.content = answer;
   if (reasoning !== null) {
@@ -546,7 +551,8 @@ function scheduleRender(entry) {
   if (!entry.raf) entry.raf = requestAnimationFrame(() => renderEntry(entry));
 }
 
-const STOP_TEXT = { eos: 'finished', length: 'hit the max-token limit', ctx: 'context full', abort: 'stopped by you' };
+const STOP_TEXT = { eos: 'finished', length: 'hit the max-token limit', ctx: 'context full', abort: 'stopped by you', max_steps: 'reached the max number of tool steps' };
+const fmtMs = (ms) => (ms >= 1000 ? `${nf(ms / 1000, 1)} s` : `${Math.round(ms || 0)} ms`);
 
 function statsTitle(s) {
   const lines = [`Generated ${nf(s.genTokens)} tokens at ${fmtRate(s.decodeTokS)} tok/s (${nf(s.decodeMs / 1000, 1)} s)`];
@@ -554,6 +560,7 @@ function statsTitle(s) {
     const fresh = s.promptTokens - (s.cachedTokens || 0);
     lines.push(`Prompt: ${nf(s.promptTokens)} tokens${s.cachedTokens ? `, ${nf(s.cachedTokens)} reused from cache` : ''}; processed ${nf(fresh)} at ${fmtRate(s.prefillTokS)} tok/s (${nf(s.prefillMs / 1000, 2)} s)`);
   }
+  if (s.steps) lines.push(`Agent: ${s.steps} step${s.steps === 1 ? '' : 's'}, ${s.toolCalls} tool call${s.toolCalls === 1 ? '' : 's'} taking ${fmtMs(s.toolMs)}${s.constraintMs ? `, constrained decoding ${fmtMs(s.constraintMs)}` : ''}`);
   if (STOP_TEXT[s.stopReason]) lines.push(`Stop: ${STOP_TEXT[s.stopReason]}`);
   return lines.join('\n');
 }
@@ -570,12 +577,13 @@ function finishEntry(entry, stats, error) {
   const items = [copyButton(() => entry.content || entry.raw, 'Copy response')];
   if (isLast) {
     items.push(el('button', { type: 'button', class: 'btn ghost icon regen', title: 'Regenerate response', 'aria-label': 'Regenerate response', onclick: regenerate }, icon('redo')));
-    if (!error && entry.tokens > 0 && (stats?.stopReason === 'abort' || stats?.stopReason === 'length')) {
+    if (!error && !entry.agent && entry.tokens > 0 && (stats?.stopReason === 'abort' || stats?.stopReason === 'length')) {
       items.push(el('button', { type: 'button', class: 'btn ghost continue', title: 'Continue this response', onclick: () => continueEntry(entry) }, icon('play'), el('span', { text: 'Continue' })));
     }
   }
   if (stats && stats.genTokens > 0) {
-    const text = `${nf(stats.genTokens)} tokens · ${fmtRate(stats.decodeTokS)} tok/s` + (stats.stopReason === 'abort' ? ' · stopped' : '');
+    const tools = stats.toolCalls ? ` · ${stats.toolCalls} tool call${stats.toolCalls === 1 ? '' : 's'} (${fmtMs(stats.toolMs)})` : '';
+    const text = `${nf(stats.genTokens)} tokens · ${fmtRate(stats.decodeTokS)} tok/s${stats.steps > 1 ? ` · ${stats.steps} steps` : ''}${tools}` + (stats.stopReason === 'abort' ? ' · stopped' : '');
     items.push(el('span', { class: 'msg-stats', title: statsTitle(stats), text }));
   }
   meta.replaceChildren(...items);
@@ -585,6 +593,8 @@ function finishEntry(entry, stats, error) {
     notice = el('p', { class: 'notice err', role: 'alert' }, `Generation failed: ${error.message || error}`);
   } else if (stats?.stopReason === 'length') {
     notice = el('p', { class: 'notice' }, `Reached the max‑token limit (${nf(settings.maxTokens)}). Continue, or raise “Max new tokens” in Settings.`);
+  } else if (stats?.stopReason === 'max_steps') {
+    notice = el('p', { class: 'notice' }, `Stopped after ${stats.steps} steps (the tool-step limit). Raise “Max steps” in the Tools panel, or ask again.`);
   } else if (stats?.stopReason === 'ctx') {
     notice = el('p', { class: 'notice' }, 'The context window is full. Start a new chat to continue (or reload with a longer context in Settings).');
   }
@@ -600,6 +610,7 @@ function buildMessages(uptoIndex) {
   for (let k = 0; k < uptoIndex; k++) {
     const m = chat[k];
     if (m.role === 'user') msgs.push({ role: 'user', content: m.content });
+    else if (m.agentMessages && settings.tools.enabled) msgs.push(...m.agentMessages);
     else if (m.content?.trim()) msgs.push({ role: 'assistant', content: m.content });
   }
   return msgs;
@@ -635,6 +646,28 @@ async function runGeneration(entry, { cont = false } = {}) {
   entry.t0 = performance.now();
   entry.tFirst = 0;
   let stats = null, error = null;
+  if (settings.tools.enabled && !cont) {
+    entry.agent = true;
+    const tu = await getToolsUi();
+    const r = await tu.run(entry, history, genOptions(controller.signal, entry.enableThinking), {
+      onToken: () => { if (!entry.tFirst) entry.tFirst = performance.now(); entry.tokens++; },
+      onThinking: (on) => {
+        entry.reasoning.classList.toggle('live', on);
+        if (!entry.userToggled) entry.reasoning.open = on;
+        entry.summaryText.textContent = on ? 'Thinking…' : 'Reasoning';
+      },
+      onRender: (final) => { entry.waiting.hidden = final || !!entry.body.textContent.trim(); if (gen?.entry === entry) updateStats(); stickToBottom(); },
+    }).catch((e) => ({ error: e }));
+    stats = r.stats || null;
+    error = r.error || null;
+    if (error) console.error(error);
+    entry.agentMessages = r.messages;
+    entry.reasoning.classList.remove('live');
+    if (!entry.userToggled) entry.reasoning.open = false;
+    if (!stats && !error) stats = localStats(entry, controller.signal.aborted ? 'abort' : 'eos');
+    if (stats) ctxUsed = Math.max(0, stats.ctxUsed ?? (stats.promptTokens || 0) + (stats.genTokens || 0));
+    return finishGeneration(entry, stats, error, resolveDone);
+  }
   try {
     let input = history, opts = genOptions(controller.signal, entry.enableThinking);
     if (cont) {
@@ -667,6 +700,10 @@ async function runGeneration(entry, { cont = false } = {}) {
     if (prev) stats = { ...stats, genTokens: (prev.genTokens || 0) + (stats.genTokens || 0) };
     ctxUsed = Math.max(0, ctxUsed);
   }
+  finishGeneration(entry, stats, error, resolveDone);
+}
+
+function finishGeneration(entry, stats, error, resolveDone) {
   const hadFocus = document.activeElement === sendBtn;
   gen = null;
   try {
@@ -682,6 +719,39 @@ async function runGeneration(entry, { cont = false } = {}) {
     resolveDone();
   }
 }
+
+// ---------- tools (lazy) ----------
+let toolsUi = null;
+async function getToolsUi() {
+  if (!toolsUi) {
+    const { createToolsUi } = await import('./tools-ui.js');
+    toolsUi = createToolsUi({
+      el, icon, $, announce, nf, settings, saveSettings, backend, copyButton,
+      getEngine: () => engine,
+      onChange: updateToolsToggle,
+    });
+  }
+  return toolsUi;
+}
+
+function updateToolsToggle() {
+  const b = $('tools-toggle');
+  const on = settings.tools.enabled;
+  b.setAttribute('aria-pressed', String(on));
+  const n = toolsUi ? toolsUi.enabledCount() : Object.values(settings.tools.builtin).filter(Boolean).length;
+  $('tools-count').textContent = on ? String(n) : '';
+  $('tools-count').hidden = !on;
+  b.title = on ? `Tools on: the model can call ${n} tool${n === 1 ? '' : 's'}. Click to turn off.` : 'Tools off. Click to let the model call tools (calculator, time, MCP servers…).';
+}
+
+$('tools-toggle').addEventListener('click', async () => {
+  settings.tools.enabled = !settings.tools.enabled;
+  saveSettings();
+  updateToolsToggle();
+  announce(settings.tools.enabled ? 'Tools on' : 'Tools off');
+  if (settings.tools.enabled) (await getToolsUi()).prepare().then(updateToolsToggle);
+});
+$('tools-config').addEventListener('click', async () => (await getToolsUi()).openPanel());
 
 function localStats(entry, stopReason) {
   const now = performance.now();
@@ -1072,6 +1142,7 @@ for (const d of document.querySelectorAll('dialog')) {
 // ---------- boot ----------
 async function boot() {
   updateThinking();
+  updateToolsToggle();
   updateComposer();
   backend = await loadBackend();
   try { features = (await backend.detectFeatures()) || {}; } catch (e) { console.warn(e); features = {}; }

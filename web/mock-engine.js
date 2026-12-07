@@ -156,3 +156,108 @@ function answerFor(q) {
     + '| Kernel | Speed |\n|---|---:|\n| relaxed | 1.4× |\n| simd | 1.0× |\n\n'
     + '> Everything runs locally in your browser.';
 }
+
+// ---------------------------------------------------------------- mock agent loop (tools)
+// Same event protocol as src/js/agent.js runAgent(). Picks a tool from keywords in the last user
+// message, streams the call JSON, really calls the tool (built-in or MCP), then answers with it.
+export function prepareConstraint() {}
+
+function pickCall(question, tools) {
+  const has = (n) => tools.find((t) => t.name === n || t.name.endsWith('_' + n));
+  const q = question;
+  let m;
+  if (/weather/i.test(q) && has('get_weather')) {
+    const city = (/weather (?:in|for) ([A-Z][\w ]*?)(?:[?.!,]|$)/i.exec(q) || [, 'Paris'])[1];
+    return { tool: has('get_weather'), args: { city } };
+  }
+  if ((m = /order\s+([A-Z]-\d+)/i.exec(q)) && has('lookup_order')) return { tool: has('lookup_order'), args: { order_id: m[1] } };
+  if ((m = /([\d.]+\s*(?:[-+*/^x×]\s*[\d.]+\s*)+)/.exec(q)) && has('calculator')) return { tool: has('calculator'), args: { expression: m[1].replace(/[x×]/g, '*').trim() } };
+  if (/time/i.test(q) && has('current_time')) {
+    const tz = /in (Tokyo|Paris|London|New York)/i.exec(q);
+    const zones = { tokyo: 'Asia/Tokyo', paris: 'Europe/Paris', london: 'Europe/London', 'new york': 'America/New_York' };
+    return { tool: has('current_time'), args: tz ? { timezone: zones[tz[1].toLowerCase()] } : {} };
+  }
+  if ((m = /(https?:\/\/\S+)/.exec(q)) && has('fetch_page_text')) return { tool: has('fetch_page_text'), args: { url: m[1] } };
+  return null;
+}
+
+export async function* runAgent(engine, messages, { tools = [], maxSteps = 4, enableThinking = false, signal, toolTimeoutMs = 30000 } = {}) {
+  const transcript = [...messages];
+  const question = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+  const steps = [];
+  let stopReason = 'answer', finalText = '', seq = 0;
+  const tokens = (text) => text.match(/\s*\S+|\s+/g) || [];
+  const wait = (ms) => sleep(ms, signal);
+  let pending = pickCall(question, tools);
+  for (let step = 1; step <= maxSteps; step++) {
+    const t0 = performance.now();
+    yield { type: 'step_start', step, promptTokens: 120 * step };
+    await wait(80);
+    let gen = 0, content = '';
+    const aborted = () => signal?.aborted;
+    if (enableThinking && step === 1) {
+      for (const w of tokens(pending ? `I should use the ${pending.tool.name} tool for this.` : 'I can answer this directly.')) {
+        if (aborted()) break;
+        await wait(1000 / TPS); gen++;
+        yield { type: 'text', step, text: w, thinking: true };
+      }
+    }
+    const calls = [];
+    if (pending && !aborted()) {
+      const call = pending;
+      pending = null;
+      yield { type: 'tool_call_start', step, index: 0 };
+      const json = JSON.stringify({ name: call.tool.name, arguments: call.args }).replace(/":/g, '": ').replace(/,"/g, ', "');
+      for (const piece of json.match(/.{1,6}/g)) {
+        if (aborted()) break;
+        await wait(1000 / TPS); gen++;
+        yield { type: 'tool_call_delta', step, index: 0, text: piece };
+      }
+      if (!aborted()) {
+        const ev = { type: 'tool_call', step, index: 0, id: `call_${++seq}`, name: call.tool.name, arguments: call.args, raw: json };
+        calls.push(ev);
+        yield ev;
+      }
+    } else if (!aborted()) {
+      const last = transcript.at(-1);
+      finalText = last?.role === 'tool'
+        ? (last.content.startsWith('Error:') ? `Sorry, the ${last.name} tool failed: ${last.content.slice(7)}` : `Here is what **${last.name}** returned: \`${last.content.length > 120 ? last.content.slice(0, 117) + '…' : last.content}\``)
+        : 'No tool was needed for this one. ' + answerFor(question).split('\n')[0];
+      for (const w of tokens(finalText)) {
+        if (aborted()) break;
+        await wait(1000 / TPS); gen++; content += w;
+        yield { type: 'text', step, text: w, thinking: false };
+      }
+    }
+    const decodeMs = performance.now() - t0;
+    const st = { step, promptTokens: 120 * step, cachedTokens: step > 1 ? 100 * step : 0, genTokens: gen, prefillMs: 40, decodeMs,
+      prefilledTokens: step > 1 ? 20 * step : 120, calls: calls.length, stopReason: aborted() ? 'abort' : 'eos',
+      constraint: { ms: calls.length ? 1.2 : 0, maxMs: 0.4, steps: gen, constrainedSteps: calls.length ? gen : 0, masksBuilt: 3, cacheHits: 5 } };
+    steps.push(st);
+    yield { type: 'step', step, stats: st };
+    const assistant = { role: 'assistant', content: content.trim() };
+    if (calls.length) assistant.tool_calls = calls.map((c) => ({ type: 'function', id: c.id, function: { name: c.name, arguments: c.arguments } }));
+    transcript.push(assistant);
+    if (aborted()) { stopReason = 'abort'; finalText = content; break; }
+    if (!calls.length) { stopReason = 'answer'; finalText = content.trim(); break; }
+    if (step === maxSteps) { stopReason = 'max_steps'; break; }
+    for (const c of calls) {
+      const t1 = performance.now();
+      let ok = false, output, error;
+      try {
+        const tool = tools.find((t) => t.name === c.name);
+        output = await Promise.race([tool.call(c.arguments, { signal }), new Promise((_, rej) => setTimeout(() => rej(new Error(`tool timed out after ${toolTimeoutMs} ms`)), toolTimeoutMs))]);
+        ok = true;
+      } catch (e) { error = e?.message || String(e); }
+      if (aborted()) { stopReason = 'abort'; break; }
+      const text = ok ? (typeof output === 'string' ? output : JSON.stringify(output)) : `Error: ${error}`;
+      transcript.push({ role: 'tool', tool_call_id: c.id, name: c.name, content: text });
+      yield { type: 'tool_result', step, id: c.id, name: c.name, ok, output: text, ...(ok ? {} : { error }), durationMs: performance.now() - t1 };
+    }
+    if (stopReason === 'abort') break;
+  }
+  const sum = (k) => steps.reduce((a, x) => a + (x[k] ?? 0), 0);
+  yield { type: 'done', stopReason, text: finalText, messages: transcript, steps,
+    totals: { steps: steps.length, promptTokens: steps.at(-1)?.promptTokens ?? 0, prefilledTokens: sum('prefilledTokens'), genTokens: sum('genTokens'),
+      prefillMs: sum('prefillMs'), decodeMs: sum('decodeMs'), toolCalls: sum('calls'), constraintMs: steps.reduce((a, x) => a + (x.constraint?.ms ?? 0), 0) } };
+}
