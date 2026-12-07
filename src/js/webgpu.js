@@ -10,7 +10,7 @@
 // No wasm memory is allocated on this path. A matrix (or a fused [Wq; Wk; Wv]) is a list of chunks
 // (one GPUBuffer each): consecutive parts of one quant type share a chunk, and chunks are split by
 // rows to stay under maxStorageBufferBindingSize / maxBufferSize (e.g. a 128 MiB binding limit).
-import { GGML_TYPE, GGML_TYPES } from './gguf.js';
+import { GGML_TYPE, GGML_TYPES, inprojParts } from './gguf.js';
 import { KIND, kindOfType, ggufRowBytes, SUPPORTED_TYPES } from './quants.js';
 import * as WG from './webgpu-kernels.js';
 
@@ -179,7 +179,7 @@ export async function createWebGPUBackend({
       if (types[l] === 'deltanet') {
         layers.push({
           type: 1, ...ffn, o: mat(inner, [[b + 'ssm_out.weight', dim]]),
-          qkv: mat(dim, [[b + 'attn_qkv.weight', SS.convDim], [b + 'attn_gate.weight', inner], [b + 'ssm_beta.weight', SS.nV], [b + 'ssm_alpha.weight', SS.nV]]),
+          qkv: mat(dim, inprojParts(cfg, l)),
         });
       } else {
         layers.push({

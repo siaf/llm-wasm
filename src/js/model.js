@@ -4,7 +4,7 @@
 // tensor data is read in ~32 MB slabs (Blob.slice in browsers, fs reads in Node), SLOTS of them in
 // flight, into a staging area inside wasm memory (the not-yet-used KV cache), and repacked there by
 // the workers (repack_q8_0 / repack_q4_k / ...) while the next slabs are being read.
-import { parseGGUFHeader, NeedMoreDataError, modelConfig, ARCHS, GGML_TYPE, GGML_TYPES } from './gguf.js';
+import { parseGGUFHeader, NeedMoreDataError, modelConfig, inprojParts, ARCHS, GGML_TYPE, GGML_TYPES } from './gguf.js';
 import { isNode, VARIANTS } from './features.js';
 import { KIND, KINDS, kindOfType, matBytes, rowOffsets, ggufRowBytes, SUPPORTED_TYPES, guessTypes } from './quants.js';
 
@@ -134,7 +134,7 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
       // in-proj = [Wqkv (conv channels); Wz (inner); Wbeta (nV); Walpha (nV)]; states: conv [3][convDim], ssm [nV][dv][dk]
       p.layers.push({
         ...common, type: 1, kvl: 0,
-        inproj: mat(m.dim, [[b + 'attn_qkv.weight', S.convDim], [b + 'attn_gate.weight', m.inner], [b + 'ssm_beta.weight', S.nV], [b + 'ssm_alpha.weight', S.nV]]),
+        inproj: mat(m.dim, inprojParts(cfg, l)),
         o: mat(m.inner, [[b + 'ssm_out.weight', m.dim]]),
         conv: f32(4 * S.convDim), a: f32(S.nV), dtb: f32(S.nV), ssmNorm: f32(S.headV),
       });
@@ -243,8 +243,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
     if (!t) throw new Error(`missing tensor ${name}`);
     return t;
   };
-  let total = 0;
-  for (const t of header.tensors) total += t.nbytes;
+  let total = 0; // bytes of the tensors read (set below; unused tensors such as an MTP block are skipped)
   let loaded = 0;
   const progress = (n) => { loaded += n; onProgress({ phase: 'load', loaded, total }); };
 
@@ -281,10 +280,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
     f32(b + 'attn_norm.weight', L.attnNorm, m.dim);
     if (L.type === 1) {
       const S = m.ssm;
-      q8(b + 'attn_qkv.weight', S.convDim, m.dim, L.inproj);
-      q8(b + 'attn_gate.weight', m.inner, m.dim, L.inproj);
-      q8(b + 'ssm_beta.weight', S.nV, m.dim, L.inproj);
-      q8(b + 'ssm_alpha.weight', S.nV, m.dim, L.inproj);
+      for (const [name, rows] of inprojParts(cfg, l)) q8(name, rows, m.dim, L.inproj);
       q8(b + 'ssm_out.weight', m.dim, m.inner, L.o);
       f32(b + 'ssm_conv1d.weight', L.conv, 4 * S.convDim); // [convDim][4], transposed below
       f32(b + 'ssm_a', L.a, S.nV);
@@ -305,6 +301,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   }
   // Slabs: consecutive pieces (file order) whose span fits a staging slot are read with one call.
   pieces.sort((x, y) => x.off - y.off);
+  for (const pc of pieces) total += pc.len;
   const slabs = [];
   for (const pc of pieces) {
     const s = slabs.at(-1);

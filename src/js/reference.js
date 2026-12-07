@@ -52,6 +52,11 @@ export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
     if (t.dims[0] !== cols || (t.dims[1] ?? 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
     return t;
   };
+  // rows [row0, row0 + n) of a merged GGUF matrix as a tensor record of its own
+  const rows = (name, cols, row0, n) => {
+    const t = tensor(name), rb = ggufRowBytes(t.type, cols);
+    return { ...t, offset: t.offset + row0 * rb, dims: [cols, n], nelements: cols * n, nbytes: n * rb };
+  };
   const f32 = (name) => readF32Tensor(u8, tensor(name));
 
   const tokEmbd = q8('token_embd.weight', dim, vocabSize);
@@ -70,10 +75,15 @@ export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
     if (qwen35 && config.layerTypes[l] === 'deltanet') {
       Object.assign(L, {
         type: 'deltanet',
-        wqkv: q8(p + 'attn_qkv.weight', dim, S.convDim),
-        wz: q8(p + 'attn_gate.weight', dim, S.inner),
-        wBeta: q8(p + 'ssm_beta.weight', dim, S.nV),
-        wAlpha: q8(p + 'ssm_alpha.weight', dim, S.nV),
+        ...(S.merged ? {
+          wqkv: rows(p + 'attn_qkv_gate.weight', dim, 0, S.convDim), wz: rows(p + 'attn_qkv_gate.weight', dim, S.convDim, S.inner),
+          wBeta: rows(p + 'ssm_beta_alpha.weight', dim, 0, S.nV), wAlpha: rows(p + 'ssm_beta_alpha.weight', dim, S.nV, S.nV),
+        } : {
+          wqkv: q8(p + 'attn_qkv.weight', dim, S.convDim),
+          wz: q8(p + 'attn_gate.weight', dim, S.inner),
+          wBeta: q8(p + 'ssm_beta.weight', dim, S.nV),
+          wAlpha: q8(p + 'ssm_alpha.weight', dim, S.nV),
+        }),
         conv: f32(p + 'ssm_conv1d.weight'), // [convDim][convKernel]
         a: f32(p + 'ssm_a'), dtBias: f32(p + 'ssm_dt.bias'), ssmNorm: f32(p + 'ssm_norm.weight'),
         wOut: q8(p + 'ssm_out.weight', S.inner, dim),

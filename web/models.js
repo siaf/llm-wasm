@@ -1,7 +1,7 @@
 // Model discovery for the chat UI: curated catalog, models served by the dev server (/api/models),
 // Hugging Face search, and GGUF compatibility checks that read only the file header (HTTP Range
 // requests / Blob.slice). No DOM here (unit-tested in Node).
-import { parseGGUFHeader, NeedMoreDataError, modelConfig, ARCHS } from '../src/js/gguf.js';
+import { parseGGUFHeader, NeedMoreDataError, modelConfig, inprojParts, ARCHS } from '../src/js/gguf.js';
 import { planMemory, chooseCtx, HARD_LIMIT, SOFT_LIMIT } from '../src/js/model.js';
 import { SUPPORTED_TYPES } from '../src/js/quants.js';
 
@@ -115,10 +115,10 @@ export function checkCompat(header) {
   const need = ['token_embd.weight', 'output_norm.weight'];
   for (let l = 0; l < cfg.nLayers; l++) {
     const attn = ['attn_q', 'attn_k', 'attn_v', 'attn_q_norm', 'attn_k_norm', 'attn_output'];
-    const dn = ['attn_qkv', 'attn_gate', 'ssm_alpha', 'ssm_beta', 'ssm_out', 'ssm_conv1d', 'ssm_norm'];
+    const dn = ['ssm_out', 'ssm_conv1d', 'ssm_norm'];
     const parts = cfg.arch === 'qwen35' ? [...(cfg.layerTypes[l] === 'attn' ? attn : dn), 'post_attention_norm'] : [...attn, 'ffn_norm'];
     for (const s of ['attn_norm', ...parts, 'ffn_gate', 'ffn_up', 'ffn_down']) need.push(`blk.${l}.${s}.weight`);
-    if (cfg.layerTypes?.[l] === 'deltanet') need.push(`blk.${l}.ssm_a`, `blk.${l}.ssm_dt.bias`);
+    if (cfg.layerTypes?.[l] === 'deltanet') need.push(`blk.${l}.ssm_a`, `blk.${l}.ssm_dt.bias`, ...inprojParts(cfg, l).map(([n]) => n));
   }
   const missing = need.find((n) => !header.tensorMap.has(n));
   if (missing) return { ok: false, name, cfg, reason: `Missing tensor ${missing} (not a standard ${cfg.arch === 'qwen35' ? 'Qwen3.5' : 'Qwen3'} GGUF).` };

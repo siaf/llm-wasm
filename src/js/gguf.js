@@ -219,16 +219,19 @@ export function modelConfig(metadata, tensors) {
   const dim = g('embedding_length');
   const nHeads = g('attention.head_count');
   const tokens = meta(metadata, 'tokenizer.ggml.tokens');
-  let tied = undefined, types;
+  let tied = undefined, types, merged = false;
   if (tensors) {
     const list = tensors instanceof Map ? [...tensors.values()] : tensors;
     tied = !list.some((t) => t.name === 'output.weight');
+    merged = list.some((t) => t.name.endsWith('.attn_qkv_gate.weight'));
     if (list[0]?.type != null) types = Object.fromEntries(list.filter((t) => t.dims?.length >= 2).map((t) => [t.name, t.type]));
   }
   const ft = meta(metadata, 'general.file_type');
+  // MTP / NextN draft blocks (newer conversions) are appended after the trunk: not run here
+  const nextn = g('nextn_predict_layers') ?? 0;
   const cfg = {
     arch,
-    nLayers: g('block_count'),
+    nLayers: g('block_count') - nextn,
     dim,
     nHeads,
     nKvHeads: g('attention.head_count_kv') ?? nHeads,
@@ -250,6 +253,9 @@ export function modelConfig(metadata, tensors) {
     cfg.layerTypes = Array.from({ length: n }, (_, i) => ((rec ? !!rec[i] : (i + 1) % every !== 0) ? 'deltanet' : 'attn'));
     const headK = g('ssm.state_size'), nK = g('ssm.group_count'), nV = g('ssm.time_step_rank'), inner = g('ssm.inner_size');
     cfg.ssm = { convKernel: g('ssm.conv_kernel'), headK, headV: inner / nV, nK, nV, inner, convDim: 2 * nK * headK + inner };
+    // llama.cpp conversions since mid-2026 merge attn_qkv + attn_gate -> attn_qkv_gate and ssm_beta + ssm_alpha -> ssm_beta_alpha
+    if (merged) cfg.ssm.merged = true;
+    if (nextn) cfg.nextnLayers = nextn;
     cfg.ropeDims = g('rope.dimension_count') ?? cfg.headDim;
     const sec = g('rope.dimension_sections');
     if (sec) cfg.ropeSections = Array.from(sec);
@@ -258,6 +264,17 @@ export function modelConfig(metadata, tensors) {
   if (types) Object.defineProperty(cfg, 'types', { value: types, enumerable: false });
   return cfg;
 }
+/**
+ * In-projection of Qwen3.5 Gated DeltaNet layer l as [tensor name, rows] parts in the fused row order
+ * [Wqkv; Wz; Wbeta; Walpha] (merged conversions already store [qkv | z] and [beta | alpha]).
+ */
+export function inprojParts(cfg, l) {
+  const b = `blk.${l}.`, S = cfg.ssm;
+  return S.merged
+    ? [[b + 'attn_qkv_gate.weight', S.convDim + S.inner], [b + 'ssm_beta_alpha.weight', 2 * S.nV]]
+    : [[b + 'attn_qkv.weight', S.convDim], [b + 'attn_gate.weight', S.inner], [b + 'ssm_beta.weight', S.nV], [b + 'ssm_alpha.weight', S.nV]];
+}
+
 /** @deprecated name kept for callers written before Qwen3.5; same as modelConfig. */
 export const qwen3Config = modelConfig;
 

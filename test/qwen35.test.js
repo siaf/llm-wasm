@@ -9,9 +9,12 @@ import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createEngine } from '../src/js/engine.js';
 import { argmax, topK } from '../src/js/reference.js';
+import { parseGGUFHeader, modelConfig, inprojParts } from '../src/js/gguf.js';
+import { ggufBytes } from './fixtures/gguf-writer.js';
 
 const path = (q) => fileURLToPath(new URL(`../models/Qwen3.5-0.8B-${q}.gguf`, import.meta.url));
 const MODEL = path('Q8_0'), MODEL_Q4 = path('Q4_K_M');
+const MERGED = fileURLToPath(new URL('../models/ggml-org-Qwen3.5-0.8B-Q8_0.gguf', import.meta.url));
 const skip = existsSync(MODEL) ? false : 'model not downloaded (models/Qwen3.5-0.8B-Q8_0.gguf)';
 const skipQ4 = existsSync(MODEL_Q4) ? false : 'model not downloaded (models/Qwen3.5-0.8B-Q4_K_M.gguf)';
 const fixture = (q) => JSON.parse(readFileSync(new URL(`./fixtures/reference-logits-qwen35-${q}.json`, import.meta.url), 'utf8'));
@@ -165,4 +168,33 @@ test('Qwen3.5: single-thread (-st), simd and scalar builds agree with the relaxe
       }
     } finally { await e.dispose(); }
   }
+});
+
+test('newer llama.cpp conversions: merged attn_qkv_gate / ssm_beta_alpha and an MTP block', async () => {
+  const meta = {
+    'general.architecture': 'qwen35', 'qwen35.block_count': 3, 'qwen35.nextn_predict_layers': 1, 'qwen35.embedding_length': 64,
+    'qwen35.attention.head_count': 2, 'qwen35.attention.head_count_kv': 1, 'qwen35.attention.key_length': 32, 'qwen35.feed_forward_length': 128,
+    'qwen35.full_attention_interval': 2, 'qwen35.ssm.state_size': 16, 'qwen35.ssm.group_count': 2, 'qwen35.ssm.time_step_rank': 2,
+    'qwen35.ssm.inner_size': 32, 'qwen35.ssm.conv_kernel': 4, 'qwen35.rope.dimension_count': 16,
+  };
+  const h = parseGGUFHeader(ggufBytes(meta, [{ name: 'blk.0.attn_qkv_gate.weight', dims: [64, 128], type: 8 }, { name: 'blk.2.nextn.eh_proj.weight', dims: [128, 64], type: 8 }]));
+  const cfg = modelConfig(h.metadata, h.tensors);
+  assert.equal(cfg.nLayers, 2); // block 2 is the MTP block
+  assert.deepEqual(cfg.layerTypes, ['deltanet', 'attn']);
+  assert.equal(cfg.ssm.merged, true);
+  assert.deepEqual(inprojParts(cfg, 0), [['blk.0.attn_qkv_gate.weight', 96 + 32], ['blk.0.ssm_beta_alpha.weight', 4]]);
+  assert.deepEqual(inprojParts({ ssm: { ...cfg.ssm, merged: false } }, 1).map(([n, r]) => `${n}:${r}`),
+    ['blk.1.attn_qkv.weight:96', 'blk.1.attn_gate.weight:32', 'blk.1.ssm_beta.weight:2', 'blk.1.ssm_alpha.weight:2']);
+});
+
+test('ggml-org Qwen3.5-0.8B Q8_0 (merged tensors + MTP block): loads, logits match the JS reference', { skip: existsSync(MERGED) ? false : `${MERGED} not downloaded` }, async () => {
+  const e = await createEngine({ model: MERGED, backend: 'wasm', threads: THREADS, ctx: 256, batch: 32 });
+  try {
+    assert.equal(e.info.config.nLayers, 24);
+    const fx = JSON.parse(readFileSync(new URL('./fixtures/reference-logits-qwen35-merged-Q8_0.json', import.meta.url), 'utf8'));
+    const worst = await checkFixture(e, fx, 0.5);
+    console.log(`merged Q8_0: max |delta| top-5 logits vs reference: ${worst.toFixed(3)}`);
+    const r = await collect(e.generate('The capital of France is', { raw: true, temperature: 0, maxTokens: 2 }));
+    assert.equal(r.text, ' Paris.');
+  } finally { await e.dispose(); }
 });

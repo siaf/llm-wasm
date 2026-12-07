@@ -205,7 +205,8 @@ describe('WebGPU engine (Qwen3-0.6B-Q8_0)', { skip: existsSync(model('Qwen3-0.6B
   });
 });
 
-for (const file of ['Qwen3-1.7B-Q8_0.gguf', 'Qwen3-1.7B-Q4_K_M.gguf']) {
+// ggml-org's Qwen3.5 conversion: merged attn_qkv_gate / ssm_beta_alpha matrices + an MTP block (skipped)
+for (const file of ['Qwen3-1.7B-Q8_0.gguf', 'Qwen3-1.7B-Q4_K_M.gguf', 'ggml-org-Qwen3.5-0.8B-Q8_0.gguf']) {
   test(`WebGPU ${file}: greedy " Paris"`, { skip: existsSync(model(file)) ? false : `models/${file} not downloaded`, timeout: 180e3 }, async (t) => {
     if (skip) return t.skip(skip);
     const page = await openPage(model(file));
