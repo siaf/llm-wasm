@@ -105,7 +105,7 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   p.t.xq = p.t.xb + a64(m.maxCols * 4);
   p.t.xs = p.t.xq + a64(m.maxCols);
   p.t.sc = p.t.xs + a64(m.maxCols / 8);
-  p.tstride = Math.ceil((p.t.sc + (ctx + 8) * 4) / 256) * 256;
+  p.tstride = Math.ceil((p.t.sc + 2 * (ctx + 8) * 4) / 256) * 256; // 2 score rows (fused GQA pair)
   p.tbase = alloc(threads * p.tstride, 256);
   // batched prefill buffers
   p.bx = f32(tmax * m.dim); p.bxq = alloc(tmax * m.maxCols, 64); p.bxs = alloc(tmax * m.maxCols / 8, 64);
