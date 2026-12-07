@@ -182,6 +182,24 @@ test('toolChoice: none forbids <tool_call>, required forces it first', () => {
   assert.deepEqual(allowed, ['a']);
 });
 
+test('a <tool_call> tag spelled as plain-text tokens also engages the constraint', () => {
+  const tok = fakeTokenizer();
+  const c = createToolCallConstraint({ tokenizer: tok, tools: TOOLS });
+  const ids = ['O', 'k', ' ', '<', 't', 'o', 'o', 'l', '_', 'c', 'a', 'l', 'l', '>'].map((s) => tok.tokenToId(s));
+  const logits = new Float32Array(tok.vocabSize).fill(1);
+  for (let i = 1; i < ids.length; i++) { c.process(logits.fill(1), ids.slice(0, i)); assert.ok(!c.inCall); }
+  c.process(logits.fill(1), ids);
+  assert.ok(c.inCall);
+  assert.equal(c.stats.textTags, 1);
+  // only the newline that starts the body (the grammar's first byte) may follow
+  const allowed = [...logits].map((x, i) => (x > -Infinity ? tok.tokens[i] : null)).filter(Boolean);
+  assert.ok(allowed.length > 0 && allowed.every((t) => t.startsWith('\n')), JSON.stringify(allowed));
+  // with toolChoice 'none' the text tag is ignored
+  const n = createToolCallConstraint({ tokenizer: tok, tools: TOOLS, toolChoice: 'none' });
+  n.process(logits.fill(1), ids);
+  assert.ok(!n.inCall);
+});
+
 test('applyMask: allow and deny forms', () => {
   const l = Float32Array.from([1, 2, 3, 4, 5]);
   applyMask(l, { allow: Int32Array.of(1, 3) });

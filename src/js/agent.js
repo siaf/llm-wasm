@@ -20,6 +20,15 @@ export { prepareConstraint } from './constrain/tool-constraint.js';
 const now = () => performance.now();
 
 /**
+ * A generic tool-use instruction for small models, which otherwise often answer from memory
+ * ("The current time is 12:34") instead of calling a tool. Opt-in: `runAgent(…, {systemPrompt:
+ * TOOL_SYSTEM_PROMPT})`; it is prepended only when the conversation has no system message.
+ */
+export const TOOL_SYSTEM_PROMPT = 'You are a helpful assistant with access to tools. Call a tool whenever one can answer the request: ' +
+  'anything that depends on live or external data you cannot know (the current date or time, weather, web pages, records in other systems) ' +
+  'or that needs an exact calculation. Never guess or make up such values. If no tool fits the request, answer directly.';
+
+/**
  * @typedef {{name: string, description?: string, parameters?: object,
  *   call(args: object, ctx: {signal?: AbortSignal}): any}} Tool  (call may be async; returns string | JSON value)
  */
@@ -49,13 +58,15 @@ const now = () => performance.now();
  * @param {number} [opts.maxTokens=512]  per generation
  * @param {number} [opts.toolTimeoutMs=30000]
  * @param {boolean} [opts.exactTemplate=false]
+ * @param {string} [opts.systemPrompt]  prepended as a system message if there is none (e.g. TOOL_SYSTEM_PROMPT)
+ * @param {number} [opts.maxResultChars=8000]  longer tool results are truncated (with a note) before they go into the context; 0 = never
  * @param {AbortSignal} [opts.signal]
  * @param {(ev: object) => void} [opts.onEvent]
  *   ...sampling options for engine.generate (temperature, topK, topP, minP, repetitionPenalty, seed)
  */
 export async function* runAgent(engine, messages, {
   tools = [], maxSteps = 4, constrained = true, toolChoice = 'auto', enableThinking = false, maxTokens = 512,
-  toolTimeoutMs = 30000, exactTemplate = false, signal, onEvent, ...sampling
+  toolTimeoutMs = 30000, exactTemplate = false, systemPrompt, maxResultChars = 8000, signal, onEvent, ...sampling
 } = {}) {
   const tok = engine.tokenizer;
   const THINK = tok.tokenToId('<think>'), UNTHINK = tok.tokenToId('</think>');
@@ -66,6 +77,7 @@ export async function* runAgent(engine, messages, {
   }
   const schemas = tools.map(toolSchema);
   const transcript = typeof messages === 'string' ? [{ role: 'user', content: messages }] : [...messages];
+  if (systemPrompt && tools.length && transcript[0]?.role !== 'system') transcript.unshift({ role: 'system', content: systemPrompt });
   const emit = (ev) => { onEvent?.(ev); return ev; };
   const render = () => tok.encode(formatChat(transcript, { tools: schemas, enableThinking }));
 
@@ -148,7 +160,8 @@ export async function* runAgent(engine, messages, {
           error = e?.message ?? String(e);
         }
       }
-      const text = ok ? (typeof output === 'string' ? output : toJson(output ?? null)) : `Error: ${error}`;
+      let text = ok ? (typeof output === 'string' ? output : toJson(output ?? null)) : `Error: ${error}`;
+      if (maxResultChars > 0 && text.length > maxResultChars) text = text.slice(0, maxResultChars) + `\n… [truncated: ${text.length - maxResultChars} more characters]`;
       results.push(text);
       transcript.push({ role: 'tool', tool_call_id: c.id, name: c.name, content: text });
       yield emit({ type: 'tool_result', step, id: c.id, name: c.name, ok, output: text, ...(ok ? {} : { error }), durationMs: now() - t0 });

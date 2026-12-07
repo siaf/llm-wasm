@@ -3,12 +3,12 @@
 // schema-constrained decoding. Greedy. Tools are not executed.
 //
 //   node scripts/tool-eval.mjs [--model models/Qwen3-0.6B-Q8_0.gguf] [--n 24] [--configs unconstrained,constrained]
-//        [--thinking] [--max-tokens 128] [--ctx 2048] [--threads N] [--json results/tool-eval-....json]
+//        [--thinking] [--system none|default|<text>] [--max-tokens 128] [--ctx 2048] [--threads N] [--json results/tool-eval-....json]
 //        [--dry-run]   (no model: a scripted engine emits the expected calls; checks the harness)
 import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync } from 'node:fs';
 import { basename } from 'node:path';
-import { runAgent } from '../src/js/agent.js';
-import { toJson } from '../src/js/tools-template.js';
+import { runAgent, TOOL_SYSTEM_PROMPT } from '../src/js/agent.js';
+import { toJson, formatChat, toolSchema } from '../src/js/tools-template.js';
 import { evaluateExpression } from '../src/js/tools/builtin.js';
 
 const argv = process.argv.slice(2);
@@ -19,6 +19,8 @@ const thinking = flag('thinking');
 const maxTokens = Number(opt('max-tokens', thinking ? 768 : 128));
 const configs = opt('configs', 'unconstrained,constrained').split(',');
 const dryRun = flag('dry-run');
+const systemOpt = opt('system', 'none'); // none | default (agent.js TOOL_SYSTEM_PROMPT) | any other text
+const systemPrompt = systemOpt === 'none' ? undefined : systemOpt === 'default' ? TOOL_SYSTEM_PROMPT : systemOpt;
 const spec = JSON.parse(readFileSync(new URL('../bench/tool-eval.json', import.meta.url), 'utf8'));
 const cases = spec.cases.slice(0, Number(opt('n', spec.cases.length)));
 const tools = spec.tools.map((t) => ({ ...t, call: () => { throw new Error('not executed in the eval'); } }));
@@ -77,7 +79,18 @@ async function loadEngine() {
 
 const engine = await loadEngine();
 const modelName = dryRun ? 'dry-run' : basename(MODEL, '.gguf');
-console.log(`model ${modelName}  cases ${cases.length}  thinking ${thinking}  maxTokens ${maxTokens}  ${engine.info.threads ? `threads ${engine.info.threads}/${engine.info.prefillThreads} ctx ${engine.info.ctx}` : ''}`);
+console.log(`model ${modelName}  system ${systemOpt}  cases ${cases.length}  thinking ${thinking}  maxTokens ${maxTokens}  ${engine.info.threads ? `threads ${engine.info.threads}/${engine.info.prefillThreads} ctx ${engine.info.ctx}` : ''}`);
+
+// Warm-up: prefill the shared system/tools block once (and JIT the decode path), so per-call
+// latencies are the steady state of a chat session (only the user turn is new) rather than
+// charging the first case with the cold ~900-token prefill.
+let warmup = null;
+if (!dryRun) {
+  for await (const ev of engine.generate(engine.tokenizer.encode(formatChat([...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []), { role: 'user', content: 'Hello' }], { tools: tools.map(toolSchema), enableThinking: thinking })), { maxTokens: 2, temperature: 0 })) {
+    if (ev.type === 'done') warmup = ev.stats;
+  }
+  console.log(`warm-up: prefilled ${warmup.promptTokens} tokens in ${warmup.prefillMs.toFixed(0)} ms (${(warmup.promptTokens / warmup.prefillMs * 1000).toFixed(0)} tok/s)`);
+}
 
 const results = {};
 for (const cfg of configs) {
@@ -88,7 +101,7 @@ for (const cfg of configs) {
     const t0 = performance.now();
     let call = null, stats = null, text = '';
     for await (const ev of runAgent(engine, [{ role: 'user', content: c.prompt }], {
-      tools, maxSteps: 1, constrained, enableThinking: thinking, temperature: 0, maxTokens,
+      tools, maxSteps: 1, constrained, enableThinking: thinking, temperature: 0, maxTokens, systemPrompt,
     })) {
       if (ev.type === 'tool_call' && !call) call = ev;
       else if (ev.type === 'text' && !ev.thinking) text += ev.text;
@@ -134,15 +147,15 @@ for (const cfg of configs) {
 
 const pct = (x) => (x == null ? '—' : `${(100 * x).toFixed(0)}%`);
 const f1 = (x, d = 1) => (x == null ? '—' : x.toFixed(d));
-console.log(`\n| ${modelName}${thinking ? ' (thinking)' : ''} | tool selection | args (all tool cases) | args given right tool | valid JSON | no-tool correct | avg call latency | ms/token decode | constraint ms/token |`);
+console.log(`\n| ${modelName}${thinking ? ' (thinking)' : ''}${systemPrompt ? ' + system prompt' : ''} | tool selection | args (all tool cases) | args given right tool | valid JSON | no-tool correct | avg call latency | ms/token decode | constraint ms/token |`);
 console.log('|---|---|---|---|---|---|---|---|---|');
 for (const [cfg, { summary: s }] of Object.entries(results)) {
   console.log(`| ${cfg} | ${pct(s.selectionAcc)} | ${pct(s.argsAcc)} | ${pct(s.argsAccGivenSelection)} | ${pct(s.validJsonRate)} | ${pct(s.noToolAcc)} | ${f1(s.avgCallMs, 0)} ms (${f1(s.avgCallTokens)} tok) | ${f1(s.decodeMsPerToken, 2)} | ${s.constraintMsPerToken == null ? '—' : `${f1(s.constraintMsPerToken, 3)} (${f1(s.constraintMsPerConstrainedToken, 3)} per constrained, max ${f1(s.constraintMaxMs)})`} |`);
 }
 const first = Object.values(results)[0];
 console.log(`\nprompt ${f1(first.summary.avgPromptTokens, 0)} tokens avg, prefilled ${f1(first.summary.avgPrefilled, 0)} avg (the shared tools/system block is reused from the KV cache)`);
-const out = opt('json', `results/tool-eval-${modelName}${thinking ? '-thinking' : ''}.json`);
+const out = opt('json', `results/tool-eval-${modelName}${thinking ? '-thinking' : ''}${systemOpt === 'none' ? '' : systemOpt === 'default' ? '-sys' : '-custom'}.json`);
 mkdirSync('results', { recursive: true });
-writeFileSync(out, JSON.stringify({ model: modelName, thinking, maxTokens, info: dryRun ? null : { threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, build: engine.info.build }, date: new Date().toISOString(), results }, null, 1));
+writeFileSync(out, JSON.stringify({ model: modelName, thinking, system: systemOpt, maxTokens, info: dryRun ? null : { threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, build: engine.info.build }, date: new Date().toISOString(), warmup: warmup && { promptTokens: warmup.promptTokens, prefillMs: warmup.prefillMs }, results }, null, 1));
 console.log(`wrote ${out}`);
 await engine.dispose();

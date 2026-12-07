@@ -34,8 +34,9 @@ export function createToolCallConstraint({ tokenizer, tools, toolChoice = 'auto'
   const grammar = tools.length ? compileToolCallGrammar(tools) : null;
   const only = toolChoice && typeof toolChoice === 'object' ? toolChoice.name : null;
   const forceFirst = toolChoice === 'required' || only != null;
-  const stats = { steps: 0, constrainedSteps: 0, ms: 0, maxMs: 0, calls: 0, errors: 0, masksBuilt: 0, cacheHits: 0, trieMs: masker.trie.buildMs };
-  let state = null, seen = 0;
+  const stats = { steps: 0, constrainedSteps: 0, ms: 0, maxMs: 0, calls: 0, errors: 0, textTags: 0, masksBuilt: 0, cacheHits: 0, trieMs: masker.trie.buildMs };
+  let state = null, seen = 0, tail = '';
+  const TAG = '<tool_call>';
   const onlyOpen = { allow: Int32Array.of(OPEN), size: 1 }, onlyClose = { allow: Int32Array.of(CLOSE), size: 1 };
   const noOpen = { deny: Int32Array.of(OPEN), size: tokenizer.vocabSize - 1, vocabSize: Infinity };
 
@@ -48,7 +49,19 @@ export function createToolCallConstraint({ tokenizer, tools, toolChoice = 'auto'
         if (id === CLOSE) { state = null; stats.calls++; continue; }
         state = advBytes(state, tokenizer.tokenBytes(id));
         if (!state) { stats.errors++; state = null; } // only possible if the mask was bypassed
-      } else if (id === OPEN && grammar) state = grammar.start(only);
+      } else if (id === OPEN && grammar) { state = grammar.start(only); tail = ''; }
+      else if (grammar && toolChoice !== 'none') {
+        // the model may also spell the tag as plain text (`<`, `tool`, `_call`, `>`): the parser
+        // accepts that, so constrain the body as well (from the bytes after the tag on)
+        if (tokenizer.isSpecial(id)) { tail = ''; continue; }
+        tail += String.fromCharCode.apply(null, tokenizer.tokenBytes(id));
+        const i = tail.indexOf(TAG);
+        if (i < 0) { tail = tail.slice(-(TAG.length - 1)); continue; }
+        const rest = tail.slice(i + TAG.length);
+        tail = '';
+        const s = advBytes(grammar.start(only), Uint8Array.from(rest, (ch) => ch.charCodeAt(0)));
+        if (s) { state = s; stats.textTags++; } else stats.errors++; // e.g. `<tool_call> {`: left to the tolerant parser
+      }
     }
     stats.steps++;
     if (state) {

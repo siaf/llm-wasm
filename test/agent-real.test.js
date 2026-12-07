@@ -1,6 +1,7 @@
-// Run: node --test test/agent-real.e2e.mjs   (not in npm test until validated on this machine)
-// End-to-end: the real model (Qwen3-0.6B) calls a tool on the local MCP test server and uses the
-// result in its answer; checks KV prefix reuse across agent steps. Skipped without the model.
+// End-to-end with the real model (Qwen3-0.6B, greedy): it calls a tool on the local MCP test server
+// and uses the result in its answer; checks KV prefix reuse across agent steps, across a follow-up
+// turn and across conversations (prefill tokens per step are logged). Skipped without the model;
+// ~10 s on 8 threads.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -54,6 +55,19 @@ test('model calls an MCP tool and answers with its result; later steps prefill o
   const [s1, s2] = r.steps;
   assert.equal(s2.cachedTokens, s1.promptTokens + s1.genTokens, 'step 2 reuses prompt + generated call');
   assert.ok(s2.prefilledTokens < 80, `step 2 prefilled ${s2.prefilledTokens}`);
+
+  // follow-up turn on the returned transcript: the KV cache is reused up to the previous assistant
+  // turn (the template re-renders it without the empty <think></think> block, so the cache diverges
+  // right after "<|im_start|>assistant\n"); only the previous exchange and the new question are prefilled
+  const f = await runAgentToEnd(engine, [...r.messages, { role: 'user', content: 'And in Paris?' }], {
+    tools: [...mcp.tools, calculator], maxSteps: 3, constrained: true, temperature: 0, maxTokens: 96,
+  });
+  log(f);
+  const fc = f.events.find((e) => e.type === 'tool_call');
+  assert.equal(fc?.name, 'get_weather');
+  assert.match(fc.arguments.city, /paris/i);
+  assert.match(f.text, /18|rain/i);
+  assert.ok(f.steps[0].cachedTokens >= s1.promptTokens - 4, `follow-up cached ${f.steps[0].cachedTokens} of ${f.steps[0].promptTokens}`);
 });
 
 test('a second question reuses the tools block from the KV cache', { skip }, async () => {

@@ -36,7 +36,7 @@ export function createToolsUi(ui) {
       import('../src/js/tools/builtin.js'),
       import('../src/js/mcp.js'),
     ]);
-    mods = { runAgent: agent.runAgent, prepareConstraint: agent.prepareConstraint, builtinTools: builtin.builtinTools, connectMcp: mcp.connectMcp };
+    mods = { runAgent: agent.runAgent, prepareConstraint: agent.prepareConstraint, systemPrompt: agent.TOOL_SYSTEM_PROMPT, builtinTools: builtin.builtinTools, connectMcp: mcp.connectMcp };
     return mods;
   }
 
@@ -228,6 +228,8 @@ export function createToolsUi(ui) {
     const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); };
     const toolTime = { ms: 0, calls: 0 };
     let done = null, error = null;
+    // without a system prompt of the user's, small models often answer from memory instead of calling a tool
+    if (tools.length && mods.systemPrompt && history[0]?.role !== 'system') history = [{ role: 'system', content: mods.systemPrompt }, ...history];
     const inputLen = history.length;
     try {
       for await (const ev of mods.runAgent(ui.getEngine(), history, {

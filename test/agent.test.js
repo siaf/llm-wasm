@@ -154,6 +154,20 @@ test('maxSteps caps the loop; toolChoice none / required', { skip }, async () =>
   assert.equal(qc.error, undefined, JSON.stringify(qc));
 });
 
+test('systemPrompt is prepended once; long tool results are truncated with a note', { skip }, async () => {
+  const big = { name: 'big', description: 'Long output.', parameters: { type: 'object', properties: {} }, call: () => 'x'.repeat(5000) };
+  const eng = mockEngine(['<tool_call>\n{"name": "big", "arguments": {}}\n</tool_call>', 'Done.']);
+  const r = await runAgentToEnd(eng, user, { tools: [big], systemPrompt: 'Use tools.', maxResultChars: 100 });
+  assert.deepEqual(r.messages[0], { role: 'system', content: 'Use tools.' });
+  assert.ok(tok.decode(eng.prompts[0]).startsWith('<|im_start|>system\nUse tools.\n\n# Tools'));
+  const res = r.events.find((e) => e.type === 'tool_result');
+  assert.equal(res.output, 'x'.repeat(100) + '\n… [truncated: 4900 more characters]');
+  assert.ok(tok.decode(eng.prompts[1]).includes(res.output));
+  // an existing system message wins
+  const r2 = await runAgentToEnd(mockEngine(['Hi.']), [{ role: 'system', content: 'Mine.' }, ...user], { tools: [big], systemPrompt: 'Use tools.' });
+  assert.deepEqual(r2.messages.filter((m) => m.role === 'system'), [{ role: 'system', content: 'Mine.' }]);
+});
+
 test('thinking text is tagged and kept out of the answer; abort stops the run', { skip }, async () => {
   const r = await runAgentToEnd(mockEngine(['<think>\nEasy.\n</think>\n\nIt is 4.']), user, { tools: TOOLS, enableThinking: true });
   const texts = r.events.filter((e) => e.type === 'text');
