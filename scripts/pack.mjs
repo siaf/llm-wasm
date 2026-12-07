@@ -45,6 +45,7 @@ const extra = {
     'or paste that Hugging Face URL into the chat page\'s model URL field.\n',
 };
 if (benchKit) {
+  extra['version.json'] = JSON.stringify({ version, sha, packed: new Date().toISOString() });
   extra['start-bench.sh'] = '#!/bin/sh\ncd "$(dirname "$0")" && echo "open http://localhost:${1:-8080}/web/bench-kit.html" && exec node scripts/serve.mjs "${1:-8080}"\n';
   extra['start-bench.cmd'] = '@echo off\r\ncd /d "%~dp0"\r\necho open http://localhost:8080/web/bench-kit.html\r\nnode scripts\\serve.mjs %1\r\n';
 }

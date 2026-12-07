@@ -52,12 +52,14 @@ async function main() {
     regimes: (q.get('regimes') ?? ($('regimes').checked ? '1' : '0')) !== '0',
     prefill: [32, 128, 512, 2048],
     depths: (q.get('depths') ?? '2048,8192').split(',').map(Number),
-    label: $('label').value || null,
+    label: q.get('label') ?? ($('label').value || null),
   };
   const prompt = await (await fetch('/bench/prompts/prompt-128.txt')).text();
   const longIds = (await (await fetch('/bench/prompts/long.ids')).text()).split(',').map(Number);
   const out = { kind: 'llm-wasm-bench-kit', version: 1, date: new Date().toISOString(), label: cfg.label, cfg, browser: await browserInfo(), machine: null, engines: {}, runs: [], regimes: [] };
   try { out.machine = await (await fetch('/api/machine')).json(); } catch { /* static hosting */ }
+  try { out.build = await (await fetch('/version.json')).json(); } catch { /* repo checkout: no version.json */ }
+  if (out.build && out.engines) out.llmwasmVersion = `llm.wasm ${out.build.version} (${out.build.sha})`;
   log(`browser: ${out.browser.userAgent}`);
   log(`machine: ${out.machine ? `${out.machine.cpu}, ${(out.machine.ramBytes / 2 ** 30).toFixed(0)} GB, ${out.machine.os}` : 'unknown (no /api/machine)'}`);
   log(`config: engines ${cfg.engines}, threads ${cfg.threads}, ${cfg.runs} runs, ${cfg.gen} tokens, model ${cfg.model}`);
@@ -66,7 +68,7 @@ async function main() {
   for (const e of cfg.engines) {
     try {
       const p = await openEngine(e);
-      out.engines[e] = { version: p.w.benchEngine.version };
+      out.engines[e] = { version: e === 'llmwasm' && out.llmwasmVersion ? out.llmwasmVersion : p.w.benchEngine.version };
       const l = await p.w.benchLoad({ source: cfg.model, threads: 'auto', ctx: 512 });
       out.engines[e].firstVisitMs = l.loadMs;
       log(`${e}: first load (download + OPFS) ${l.loadMs.toFixed(0)} ms`);

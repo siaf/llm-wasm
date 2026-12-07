@@ -33,7 +33,7 @@ download is cached in the browser (OPFS) so it happens once.
 Cross-origin isolation (COOP/COEP headers, sent by `scripts/serve.mjs`) is required for threads;
 without it the engine falls back to a single thread (`-st` builds), and the UI says so.
 
-## Testing on Apple Silicon (e.g. MacBook M4)
+## Benchmarking on other machines (Intel + NVIDIA laptop, Apple Silicon Mac, …)
 
 One `.wasm` runs everywhere; the differences are detected at load and shown in the chat UI's
 **System** panel and on `/web/bench.html`:
@@ -47,14 +47,35 @@ One `.wasm` runs everywhere; the differences are detected at load and shown in t
   the thread count is auto-tuned at load (override in Settings).
 - **Fallbacks.** relaxed SIMD → SIMD128 → scalar builds; no cross-origin isolation → single thread.
 
-Steps:
-1. On this machine: `npm run pack` → copy `results/llm-wasm-<version>-<sha>.zip` to the Mac.
-2. On the Mac (Node 18+ installed): unzip, put the model in `models/` (see `models/README.txt`),
-   run `./start.sh`, open <http://localhost:8080/>.
-3. Try Chrome, Safari and Firefox (recent versions; Safari 26+ has relaxed SIMD + WebGPU).
-4. Send back, per browser: the **System** panel contents (features, `relaxedDot`, kernel variant,
-   threads), the chat stats for "What is the capital of France?" (thinking off; prefill and decode
-   tok/s), and the table from `/web/bench-e2e.html` and `/web/bench.html` (Run button).
+**Benchmark kit** (`npm run pack:bench`): a self-contained zip (≈ 4 MB, no `node_modules`, no
+Playwright) with llm.wasm, a vendored copy of wllama 4.0.0 (wasm + JS, MIT), the COOP/COEP server,
+the kit page and the native llama.cpp script. Needs only Node 18+ on the target machine.
+
+1. Here: `npm run pack:bench` → copy `results/llm-wasm-bench-<version>-<sha>.zip` to the machine.
+2. There: unzip, put `Qwen3-0.6B-Q8_0.gguf` in `models/` (see `models/README.txt`; the same file
+   for every engine), close other apps, plug in the charger.
+3. **Browser engines:** run `./start-bench.sh` (macOS/Linux) or `start-bench.cmd` (Windows), open
+   <http://localhost:8080/web/bench-kit.html> in a browser, give the run a label (e.g.
+   `m4-max-chrome`), press **Start**, keep the tab in the foreground (~15–30 min). It downloads the
+   model once into each engine's OPFS cache, then measures llm.wasm and wllama interleaved
+   (threads 1/4/8/auto, 3 runs; decode, prefill, TTFT, load from OPFS), a prefill sweep
+   (32–2048 tokens), decode at depth 2K/8K and the llm.wasm in-cache kernels. The server writes
+   `results/kit-browser-<label>-<time>.json` (there is also a download link). Repeat per browser
+   (Chrome, Edge, Firefox, Safari 26+). wllama on Safari uses its compat build, fetched from a CDN.
+4. **Native llama.cpp:** `node scripts/native-bench.mjs --label <machine>` downloads the matching
+   prebuilt llama.cpp release (b13041: Windows x64 CPU by default, `--backend cuda` for the CUDA 12.4
+   build + runtime, ~770 MB, or `--backend vulkan`; macOS arm64 Metal) into `tools/` and runs
+   llama-bench (CPU at threads 1/4/8/auto, prefill sweep, depth 2K/8K/16K; GPU builds also with all
+   layers on the GPU) and llama-batched-bench → `results/kit-native-*.json`. `--quick` skips depth and
+   batched runs.
+5. Send back the `results/kit-*.json` files. Here, `npm run report:kit` merges any number of
+   machines into `results/kit-report.md` (one section per machine + a cross-machine table).
+   Machine info (CPU, cores, P/E split, RAM type/speed, GPUs, OS, power source, browser UA,
+   WebGPU adapter) is recorded automatically.
+- llm.asm (Linux x86-64 only): N/A on the Mac; on the Intel laptop it can run under WSL2 with the
+  full harness (`npm run bench:compare` in a repo checkout, see "Results (M3)").
+- The plain `npm run pack` zip (chat UI only) still works as before: `./start.sh`, open
+  <http://localhost:8080/>.
 
 ## Engine API (`src/js/engine.js`)
 

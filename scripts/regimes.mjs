@@ -145,15 +145,16 @@ async function batchedBench() {
 async function nativeKernel() {
   const [where, path] = opts.tbo.startsWith('wsl:') ? ['wsl', opts.tbo.slice(4)] : ['win', opts.tbo];
   const r = where === 'wsl'
-    ? await wslShAsync(`test -x '${path}' && OMP_NUM_THREADS=${opts.threads} '${path}' -o MUL_MAT -m perf -b CPU 2>&1 | grep -E 'type_a=q8_0' | grep -E 'type_b=f32'`)
-    : (existsSync(path) ? await run(path, ['-o', 'MUL_MAT', '-m', 'perf', '-b', 'CPU']) : { code: 1, stdout: '' });
-  const lines = (r.stdout ?? '').split(/\r?\n/).filter((l) => /type_a=q8_0/.test(l) && /GFLOPS/.test(l));
+    ? await wslShAsync(`test -x '${path}' && '${path}' perf -o MUL_MAT -b CPU -p 'type_a=q8_0,type_b=f32' 2>&1`)
+    : (existsSync(path) ? await run(path, ['perf', '-o', 'MUL_MAT', '-b', 'CPU', '-p', 'type_a=q8_0,type_b=f32']) : { code: 1, stdout: '' });
+  const lines = (r.stdout ?? '').split(/\r?\n/).filter((l) => /type_a=q8_0/.test(l) && /[GT]FLOPS/.test(l));
   if (!lines.length) return { available: false, reason: `no test-backend-ops at ${opts.tbo} (llama.cpp release builds do not ship it; build it from source)` };
   return {
-    available: true, where, threads: opts.threads,
+    available: true, where, threads: 'test-backend-ops default (CPU backend picks the thread count)',
+    note: 'fixed shapes m=4096 k=14336 (62 MB of q8_0 weights: n=1..8 stream from DRAM; n=512 reuses each weight 512x = compute-bound GEMM); built from source at the same commit with GGML_NATIVE=ON (GCC, WSL2)',
     results: lines.map((l) => ({
       m: Number(/\bm=(\d+)/.exec(l)?.[1]), n: Number(/\bn=(\d+)/.exec(l)?.[1]), k: Number(/\bk=(\d+)/.exec(l)?.[1]),
-      gflops: Number(/([\d.]+) GFLOPS/.exec(l)?.[1]) * (/TFLOPS/.test(l) ? 1000 : 1), line: l.trim(),
+      gflops: Number(/([\d.]+) [GT]FLOPS/.exec(l)?.[1]) * (/TFLOPS/.test(l) ? 1000 : 1), line: l.trim().replace(/\s+/g, ' '),
     })),
   };
 }
@@ -244,7 +245,7 @@ if (has('kernel')) {
     for (const k of R.summary.kernel.llmwasm) L.push(`| ${k.shape} | ${k.threads} | ${fmtStat(k.gemmGmacs)} | ${fmtStat(k.gemvGmacs)} |`);
   }
   if (R.nativeKernel?.available) {
-    L.push('', `llama.cpp test-backend-ops MUL_MAT q8_0 x f32 (${R.nativeKernel.where}, ${opts.threads} threads): ` + R.nativeKernel.results.map((x) => `m=${x.m} n=${x.n} k=${x.k}: ${(x.gflops / 2).toFixed(0)} GMAC/s`).join('; '));
+    L.push('', `llama.cpp test-backend-ops MUL_MAT q8_0 x f32 (${R.nativeKernel.where}; ${R.nativeKernel.note}): ` + R.nativeKernel.results.map((x) => `m=${x.m} n=${x.n} k=${x.k}: ${(x.gflops / 2).toFixed(0)} GMAC/s`).join('; '));
   } else if (R.nativeKernel) L.push('', `llama.cpp kernel: ${R.nativeKernel.reason}`);
   L.push('');
 }
