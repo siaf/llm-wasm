@@ -15,6 +15,7 @@
 //   npm run bench:regimes -- [--engines llmwasm,wllama,llamacpp,llamacppwsl,llmasm] [--runs 3] [--threads 8]
 //     [--prefill 32,128,512,2048] [--depths 2048,8192,16384] [--steps 32] [--sections kernel,prefill,depth,batched]
 //     [--tbo "wsl:/root/llama.cpp-src/build/bin/test-backend-ops"] [--out results/regimes-<date>.json]
+//     [--llmasm-model /root/models/X.asmbin]  (llm.asm caps the context at the .asmbin header's max_seq_len)
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
@@ -107,7 +108,7 @@ async function llamaBenchSuite(wsl) {
 
 async function llmAsmSuite(asm) {
   const res = { prefill: [], depth: [] };
-  const asmbin = `/root/models/${basename(opts.model).replace(/\.gguf$/i, '')}.asmbin`;
+  const asmbin = a['llmasm-model'] ?? `/root/models/${basename(opts.model).replace(/\.gguf$/i, '')}.asmbin`;
   // the id list goes through a file: 16K ids do not fit on a Windows command line
   const idsFile = join(root, 'results', '.regimes-ids.txt');
   const go = async (ids, gen) => {
