@@ -262,7 +262,8 @@ function updateRequirements() {
   if (!isCached && source.kind === 'url' && !isLocalUrl(source) && source.size) {
     const mbps = conn?.downlink;
     const at = (r) => fmtDur((source.size * 8) / (r * 1e6));
-    if (mbps > 0 && mbps < 10) items.push(el('li', {}, `Download: about ${at(mbps)} on your connection (${nf(mbps, 1)} Mbps).`));
+    // Chrome caps navigator.connection.downlink at 10 Mbps, so only trust clearly slower values
+    if (mbps > 0 && mbps < 9) items.push(el('li', {}, `Download: about ${at(mbps)} on your connection (${nf(mbps, 1)} Mbps).`));
     else items.push(el('li', {}, `Download: about ${at(100)} at 100 Mbps, ${at(10)} at 10 Mbps.`));
     if (conn?.saveData || conn?.type === 'cellular') {
       items.push(el('li', { class: 'warn' }, `You seem to be on a cellular or data-saver connection — the download is ${sizeText(source)}.`));

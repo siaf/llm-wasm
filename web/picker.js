@@ -82,6 +82,7 @@ export function createPicker(ui) {
       if (st.ok && metaFor) li.querySelector('.mr-meta').textContent = metaFor(st.cfg);
     }
     if (button) {
+      button.hidden = st?.ok === false; // never startable: no dead button
       button.disabled = !st?.ok;
       button.title = st?.ok ? '' : st?.checking ? 'Checking compatibility…' : st?.reason || '';
     }
@@ -231,7 +232,9 @@ export function createPicker(ui) {
         return;
       }
       if (!list.length) { files.replaceChildren(el('li', { class: 'hint', text: 'No .gguf files in this repository.' })); return; }
-      files.replaceChildren(...list.map((f) => fileRow(r.id, f)));
+      // likely-compatible files first (unsupported quantizations are recognised by name)
+      const rank = (f) => (quickVerdict(f.name).ok === false ? 1 : 0);
+      files.replaceChildren(...list.sort((a, b) => rank(a) - rank(b) || a.size - b.size).map((f) => fileRow(r.id, f)));
     });
     li.append(btn, files);
     return li;

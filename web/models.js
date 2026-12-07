@@ -133,8 +133,8 @@ export const blobRangeReader = (blob) => async (start, end) => new Uint8Array(aw
  * Parse the GGUF header reading as little as possible: 4 MB first (Qwen tokenizers make the
  * header ~6 MB), then more as parseGGUFHeader asks for it. Returns { header, bytesRead }.
  */
-export async function readGGUFHeader(readRange, { size = Infinity, first = 4 * 2 ** 20, max = 64 * 2 ** 20 } = {}) {
-  let buf = new Uint8Array(0);
+export async function readGGUFHeader(readRange, { size = Infinity, first = 4 * 2 ** 20, max = 64 * 2 ** 20, initial } = {}) {
+  let buf = initial || new Uint8Array(0);
   let want = Math.min(first, size);
   for (;;) {
     if (want > buf.length) {
@@ -157,6 +157,24 @@ export async function readGGUFHeader(readRange, { size = Infinity, first = 4 * 2
   }
 }
 
+/**
+ * general.architecture from the first bytes of a GGUF (it is normally the first metadata key),
+ * so other architectures can be rejected without reading the whole ~6 MB header. null if not found.
+ */
+export function peekArchitecture(u8) {
+  const key = new TextEncoder().encode('general.architecture');
+  outer: for (let i = 24; i + key.length + 12 <= u8.length; i++) {
+    for (let k = 0; k < key.length; k++) if (u8[i + k] !== key[k]) continue outer;
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let p = i + key.length;
+    if (dv.getUint32(p, true) !== 8) return null; // value type must be string
+    const n = Number(dv.getBigUint64(p + 4, true));
+    p += 12;
+    return n < 256 && p + n <= u8.length ? new TextDecoder().decode(u8.subarray(p, p + n)) : null;
+  }
+  return null;
+}
+
 /** Check a URL or Blob/File: { ok, reason, cfg, name, bytesRead }. Network errors become ok:false with a reason. */
 export async function checkModel(source, { signal, fetch = globalThis.fetch, size } = {}) {
   const isBlob = typeof Blob !== 'undefined' && source instanceof Blob;
@@ -164,7 +182,12 @@ export async function checkModel(source, { signal, fetch = globalThis.fetch, siz
   if (v.ok === false) return { ...v, quick: true };
   try {
     const reader = isBlob ? blobRangeReader(source) : urlRangeReader(source, { signal, fetch });
-    const { header, bytesRead } = await readGGUFHeader(reader, { size: isBlob ? source.size : size });
+    const total = isBlob ? source.size : size;
+    const head = await reader(0, Math.min(64 * 1024, total ?? Infinity));
+    if (head.length >= 4 && new DataView(head.buffer, head.byteOffset).getUint32(0, true) !== 0x46554747) return { ok: false, reason: 'Not a GGUF file.' };
+    const arch = peekArchitecture(head);
+    if (arch && arch !== 'qwen3') return { ok: false, reason: `The ${arch} architecture isn't supported (this engine runs Qwen3).`, bytesRead: head.length };
+    const { header, bytesRead } = await readGGUFHeader(reader, { size: total, initial: head });
     return { ...checkCompat(header), bytesRead };
   } catch (e) {
     if (e?.name === 'AbortError') throw e;

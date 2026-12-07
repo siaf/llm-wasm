@@ -151,7 +151,7 @@ main { position: relative; min-height: 0; }
 .field-row > label, .label-like { display: block; font-size: .85rem; font-weight: 600; margin-bottom: .3rem; }
 .inline { display: flex; gap: .5rem; }
 .inline input { flex: 1; min-width: 0; }
-input[type=url], input[type=number], input[type=text], select, textarea {
+input[type=url], input[type=number], input[type=text], input[type=search], select, textarea {
   border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); padding: .4rem .6rem; min-height: 36px;
 }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: var(--focus); }

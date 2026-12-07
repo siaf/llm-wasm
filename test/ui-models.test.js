@@ -23,7 +23,13 @@ test('quantization tag and quick verdicts from file names', () => {
 test('header check: wrong architecture, non-Q8_0 weights, not GGUF', async () => {
   const llama = new Blob([ggufBytes({ 'general.architecture': 'llama' })]);
   llama.name = 'Llama-Q8_0.gguf';
-  assert.match((await checkModel(llama)).reason, /llama architecture isn't supported/);
+  const rl = await checkModel(llama);
+  assert.match(rl.reason, /llama architecture isn't supported/);
+  // a big llama header is rejected from the first 64 KB
+  const bigLlama = new Blob([ggufBytes({ 'general.architecture': 'llama', pad: 'x'.repeat(5e6) })]);
+  const rb = await checkModel(Object.assign(bigLlama, { name: 'big-Q8_0.gguf' }));
+  assert.match(rb.reason, /llama architecture/);
+  assert.equal(rb.bytesRead, 64 * 1024);
   const q4 = new Blob([ggufBytes(
     { 'general.architecture': 'qwen3', 'qwen3.block_count': 1, 'qwen3.embedding_length': 64, 'qwen3.attention.head_count': 2, 'qwen3.feed_forward_length': 128 },
     [{ name: 'token_embd.weight', dims: [64, 100], type: 12 }, { name: 'output_norm.weight', dims: [64], type: 0 }],
