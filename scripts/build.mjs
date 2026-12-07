@@ -13,6 +13,7 @@
 //     llm-qwen35-<set>[-tier][-st] Qwen3.5 (;;#if qwen35: Gated DeltaNet layers): q8, q4km5 (Q4_K + Q5_K + Q6_K + Q8_0)
 //   (ARCH_SETS lists the sets built per arch; qwen3 modules carry no qwen35 code.)
 //   llm-prof.wasm       llm + per-phase profiling timers (engine.raw.profile())
+//   vision[-simd][-st]  src/wat/vision.wat, the vision encoder (imports the matmul / quantizer / barrier of an llm module)
 // The loader (features.js wasmBuildName) picks the smallest set that covers a file's tensor types.
 // Every module is also written as dist/*.wasm.br (brotli, quality 11; scripts/serve.mjs sends it with
 // Content-Encoding: br to clients that accept it). --no-br skips that.
@@ -49,6 +50,11 @@ for (const [set, arch] of sets) {
     }
   }
 }
+// vision.wat (the lazily loaded vision encoder, imports the LLM module's matmul): per SIMD tier x threads only;
+// it needs SIMD128 (vision[-simd][-st].wasm)
+const VISION_VARIANTS = TIERS.filter((t) => t.tier !== 'scalar').flatMap(({ tier, defs }) => [false, true].map((st) => ({
+  name: `vision${tier === 'relaxed' ? '' : '-' + tier}${st ? '-st' : ''}`, defs: [...defs, ...(st ? [] : ['shared'])],
+})));
 VARIANTS.push({ name: 'llm-prof', defs: ['simd', 'relaxed', 'shared', 'prof', ...QUANT_SETS.all, ...Object.values(ARCH_FLAGS).flat()] }); // per-phase timers (thread 0)
 
 // Keep/drop lines according to ;;#if/;;#else/;;#endif. Dropped lines become blank so
@@ -108,7 +114,7 @@ for (const f of readdirSync(srcDir).filter((f) => f.endsWith('.wat'))) {
   const name = basename(f, '.wat');
   const text = readFileSync(join(srcDir, f), 'utf8');
   if (!/^\s*;;#if\b/m.test(text)) { jobs.push(() => assemble(join(srcDir, f), join(outDir, name + '.wasm'))); continue; }
-  for (const v of VARIANTS) {
+  for (const v of name === 'vision' ? VISION_VARIANTS : VARIANTS) {
     const out = v.name.replace(/^llm/, name);
     const gen = join(genDir, out + '.wat');
     let src = preprocess(text, v.defs);

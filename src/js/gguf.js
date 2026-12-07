@@ -356,5 +356,10 @@ export function readF32Tensor(fileBytes, tensor) {
   if (tensor.type === GGML_TYPE.Q8_0) {
     return dequantRowQ8_0(u8, tensor.offset, n);
   }
+  if (tensor.type === GGML_TYPE.BF16) {
+    const out = new Float32Array(n), w = new Uint32Array(out.buffer);
+    for (let i = 0; i < n; i++) w[i] = (u8[tensor.offset + 2 * i] | (u8[tensor.offset + 2 * i + 1] << 8)) << 16;
+    return out;
+  }
   throw new Error(`readF32Tensor: unsupported type ${tensor.typeName} for ${tensor.name}`);
 }

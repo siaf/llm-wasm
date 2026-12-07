@@ -43,13 +43,23 @@ export class Pool {
   // Resolves with the per-thread return values. A trap or error in one worker rejects
   // immediately and breaks the pool: the other workers may be stuck in a barrier
   // (memory.atomic.wait32) forever, so all workers are terminated and later runs reject.
-  run(fn, args, n = this.threads) {
+  run(fn, args, n = this.threads, mod) {
     if (this.broken) return Promise.reject(new Error(`worker pool is broken: ${this.broken.message}`));
     if (n < 1 || n > this.size) throw new RangeError(`threads ${n} not in 1..${this.size}`);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { left: n, results: new Array(n), resolve, reject });
-      for (let t = 0; t < n; t++) this.workers[t].postMessage({ type: 'run', id, fn, args, n });
+      for (let t = 0; t < n; t++) this.workers[t].postMessage({ type: 'run', id, fn, args, n, mod });
+    });
+  }
+
+  // Instantiate `module` in every worker over the shared memory, importing the worker's main exports as "llm".
+  link(name, module) {
+    if (this.broken) return Promise.reject(new Error(`worker pool is broken: ${this.broken.message}`));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { left: this.size, results: new Array(this.size), resolve, reject });
+      for (const w of this.workers) w.postMessage({ type: 'link', id, name, module });
     });
   }
 

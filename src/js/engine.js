@@ -17,6 +17,7 @@ import { formatChat, templateFor } from './chat-template.js';
 import { sample, createRng } from './sampler.js';
 
 const MiB = 1 << 20;
+const VISION_HEADROOM_MB = 1536; // vision projector weights (Q8_0) + activations of the largest image
 const now = () => performance.now();
 
 /**
@@ -43,10 +44,14 @@ const now = () => performance.now();
  *   counts tuned on an earlier load (localStorage, keyed by CPU count, pool size, build and model shape),
  *   or always re-tune, or never tune (use the whole pool)
  * @param {number} [o.warmupTokens=16]  JIT warm-up batch run before tuning (a smaller one mis-tunes)
+ * @param {string|URL|Blob} [o.mmproj]  vision projector GGUF (Qwen3.5 / Qwen3-VL mmproj) loaded after the model; or
+ *   later with engine.loadVision(mmproj). Chat messages may then contain {type: 'image', image} items (image:
+ *   {width, height, data: RGB u8} or, in browsers, a Blob / ImageBitmap)
+ * @param {{minTokens?: number, maxTokens?: number}} [o.vision]  image token budget (default 8..2116 tokens per image, as llama.cpp)
  */
 export async function createEngine({
   model, backend = 'auto', gpu = {}, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
-  decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16, stateCheckpoints,
+  decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16, stateCheckpoints, mmproj, vision = {},
 } = {}) {
   const tStart = now(), timings = {};
   const userProgress = onProgress;
@@ -77,6 +82,7 @@ export async function createEngine({
         e.info.timings = { ...timings, ...e.info.timings, totalMs: now() - tStart };
         e.info.requestedCtx = ctx ?? null;
         e.info.ctxClamped = !!ctx && e.info.ctx < Math.min(ctx, cfg.ctxLen || Infinity);
+        if (mmproj) await e.loadVision(mmproj, { ...vision, onProgress, signal });
         return e;
       }
       gpuFallback = r.reason;
@@ -87,16 +93,20 @@ export async function createEngine({
     const poolSize = !shared ? 1 : threads === 'auto' ? Math.max(1, Math.min(hc, 16)) : Math.max(1, threads | 0);
     const tmax = Math.max(1, batch | 0);
 
-    // one memory, sized once for everything; shrink the context if it doesn't fit (unless ctxStrict)
+    // one memory, sized once for everything; shrink the context if it doesn't fit (unless ctxStrict). Models that
+    // can take images (Qwen3.5) may grow it later by up to VISION_HEADROOM_MB for a vision projector (reserved
+    // address space only; dropped if the browser refuses the larger maximum)
     let ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize, strict: ctxStrict, slots });
+    let headroom = cfg.arch === 'qwen35' && vision !== false ? VISION_HEADROOM_MB : 0;
     onProgress({ phase: 'compile', loaded: 0, total: 1 });
     for (;;) {
       const mb = Math.ceil(planMemory(cfg, { ctx: ctxLen, tmax, threads: poolSize, slots }).total / MiB) + 2;
       try {
-        rt = await createRuntime({ build: build ?? buildName, auto: !build, threads: poolSize, initialMB: mb, maxMB: mb, features, spin });
+        rt = await createRuntime({ build: build ?? buildName, auto: !build, threads: poolSize, initialMB: mb, maxMB: Math.min(4095, mb + headroom), features, spin });
         break;
       } catch (e) {
         if (!(e instanceof RangeError)) throw e;
+        if (headroom) { headroom = 0; continue; }
         if (ctxStrict || ctxLen <= 256) {
           const err = memoryError(cfg, ctxLen, tmax, poolSize, (mb - 1) * MiB, slots);
           err.message = `could not allocate ${mb} MiB of wasm memory (${e.message}); ${err.message}`;
@@ -119,6 +129,7 @@ export async function createEngine({
     engine.info.requestedCtx = ctx ?? null;
     engine.info.ctxClamped = !!ctx && ctxLen < Math.min(ctx, cfg.ctxLen || Infinity);
     if (gpuFallback) engine.info.gpuFallback = gpuFallback;
+    if (mmproj) await engine.loadVision(mmproj, { ...vision, onProgress, signal });
     return engine;
   } catch (e) {
     await rt?.close();
@@ -147,7 +158,9 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       const part = tokens.slice(i, i + tmax), last = i + tmax >= tokens.length, logitsNow = last && want !== 'none';
       const due = snaps.filter((s) => s.pos > pos0 + i && s.pos <= pos0 + i + part.length);
       if (due.length) setSnapshots(due);
-      if (part.length === 1 && logitsNow) await forward(part[0], pos0 + i);
+      // image tokens (negative ids): their embeddings go straight into the batch's residual rows
+      for (let t = 0; t < part.length; t++) if (part[t] < 0) new Float32Array(rt.memory.buffer, m.plan.bx + t * cfg.dim * 4, cfg.dim).set(be.imageRow(part[t]));
+      if (part.length === 1 && logitsNow && part[0] >= 0) await forward(part[0], pos0 + i);
       else await forwardBatch(part, pos0 + i, logitsNow);
       if (due.length) setSnapshots([]);
     }
@@ -235,6 +248,12 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     kvBytes: m.kvBytes, stateBytes: m.stateBytes, stateSlots: m.stateSlots, checkpointBytes: m.checkpointBytes, wasmBytes: rt.wasmBytes, tuning,
   };
   const be = { forward, prefill, logits, close: () => rt.close() };
+  // M-RoPE rows of slots [from, from + rows.length / rd) (images; see finishEngine)
+  be.writeRope = (from, rows) => new Float32Array(rt.memory.buffer, m.plan.rope + from * m.plan.m.ropeDims * 4, rows.length).set(rows);
+  be.loadVision = async (src, header, opts) => {
+    const { createWasmVision } = await import('./vision-wasm.js');
+    return createWasmVision(rt, src, header, { threads: thr.prefill, chunk: prefillChunk, ...opts });
+  };
   if (m.stateBytes) {
     // Gated DeltaNet states (one contiguous region) and their checkpoint slots live in wasm memory (planned
     // with the model); forward_batch snapshots into the slots mid-prompt (see setSnapshots), saveState /
@@ -369,9 +388,16 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
     await be.saveState(claimSlot(tokens, pos).slot, pos);
   }
 
+  // images: an ImageContext (src/js/vision.js, loaded with the projector) expands <|image_pad|> into per-image
+  // token ids (negative), encodes images and keeps the rope rows in line with the prompt's M-RoPE layout
+  let vis = null;
+  be.imageRow = (id) => vis.row(id);
+  const imageItems = (input) => (Array.isArray(input) ? input.flatMap((m) => (Array.isArray(m?.content) ? m.content : []))
+    .filter((it) => it && typeof it === 'object' && !('text' in it) && !(it.type === 'video' || 'video' in it)).map((it) => it.image ?? it.image_url ?? it) : []);
+
   async function* run(input, {
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
-    seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor,
+    seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor, onImage,
   } = {}) {
     while (busy) await busy;
     if (disposed) throw new Error('engine disposed');
@@ -380,9 +406,13 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
     try {
       const isIds = ArrayBuffer.isView(input) || (Array.isArray(input) && typeof input[0] === 'number');
       const chat = (msgs) => formatChat(msgs, { enableThinking, template });
-      const tokens = isIds ? Array.from(input) : tokenizer.encode(typeof input !== 'string' ? chat(input)
+      const imgs = isIds ? [] : imageItems(input);
+      if (imgs.length && !vis) throw new Error('image input needs a vision projector: engine.loadVision(mmproj) (or createEngine({ mmproj }))');
+      let tokens = isIds ? Array.from(input) : tokenizer.encode(typeof input !== 'string' ? chat(input)
         : raw ? input : chat([{ role: 'user', content: input }]));
+      if (imgs.length) tokens = await vis.expand(tokens, imgs);
       const stats = { promptTokens: tokens.length, cachedTokens: 0, genTokens: 0, prefillMs: 0, decodeMs: 0, prefillTokS: 0, decodeTokS: 0, stopReason: '' };
+      if (imgs.length) Object.assign(stats, { images: imgs.length, imageTokens: 0, imageEncodeMs: 0 });
       if (logitsProcessor) stats.processorMs = 0;
       if (!tokens.length) throw new Error('empty prompt');
       if (tokens.length >= ctxLen) {
@@ -407,6 +437,7 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
       }
       kvTokens.length = p;
       stats.cachedTokens = p;
+      if (vis) yield* vis.prepare(tokens, p, { stats, onImage, writeRope: be.writeRope, ctx: ctxLen });
       if (recurrent) {
         const keep = anchors(tokens);
         pinned = new Set(checkpoints.filter((c) => keep.includes(c.pos) && samePrefix(c.tokens, tokens, c.pos)));
@@ -517,6 +548,34 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
     generate: (input, opts) => run(input, opts),
     /** Forget the KV cache and the recurrent-state checkpoints (next generate re-prefills everything). */
     reset() { kvTokens = []; checkpoints = []; },
+    /**
+     * Load a vision projector (mmproj GGUF: Qwen3.5 / Qwen3-VL qwen3vl_merger): URL (browser: fetched + cached in
+     * OPFS), file path (Node), Blob. opts: { minTokens, maxTokens (per image), onProgress, signal }. Returns info.vision.
+     */
+    async loadVision(mmproj, { onProgress, signal, ...opts } = {}) {
+      while (busy) await busy;
+      if (!be.loadVision) throw new Error(`image input is not supported on the ${info.backend} backend`);
+      if (info.config.arch !== 'qwen35') throw new Error(`image input needs a Qwen3.5 model (this is ${info.config.arch})`);
+      let input = mmproj;
+      if ((typeof mmproj === 'string' || mmproj instanceof URL) && !(isNode && !/^https?:/i.test(String(mmproj)))) {
+        const { fetchModel } = await import('./model-cache.js');
+        input = await fetchModel(String(mmproj), { signal, onProgress: (p) => onProgress?.({ phase: 'download', ...p }) });
+      }
+      const src = await openSource(input);
+      try {
+        const v = await be.loadVision(src, await readHeader(src), { onProgress, signal, ...opts });
+        if (v.cfg.projDim !== info.config.dim) throw new Error(`vision projector output ${v.cfg.projDim} != model dim ${info.config.dim} (mmproj of another model?)`);
+        const { ImageContext } = await import('./vision.js');
+        vis = new ImageContext(v, { padId: tokenizer.tokenToId('<|image_pad|>'), config: info.config });
+      } finally { await src.close(); }
+      info.vision = vis.encoder.info;
+      return info.vision;
+    },
+    /** Encode one image ({width, height, data} or a Blob / ImageBitmap in browsers): {embeddings, nx, ny, ms, ...} (tests, benchmarks). */
+    async encodeImage(image, opts) {
+      if (!vis) throw new Error('no vision projector loaded');
+      return vis.encoder.encode(await vis.rgb(image), opts);
+    },
     /** Release the backend (wasm: terminate the workers and drop the memory; WebGPU: destroy the device). Idempotent. */
     async dispose() {
       if (disposed) return;

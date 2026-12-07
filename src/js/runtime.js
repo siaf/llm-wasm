@@ -58,9 +58,17 @@ export async function createRuntime({ build, set, arch, auto = !build, threads, 
   rt.variant = pickVariant(buildName, { signedQualified: rt.signed.ok });
   // Run an export on n threads ('$tid'/'$n' placeholders); falls back to the main thread
   // for non-shared (-st) builds.
-  rt.run = (fn, args, n = pool?.threads ?? 1) => pool
-    ? pool.run(fn, args, n)
-    : Promise.resolve([instance.exports[fn](...args.map((a) => (a === '$tid' ? 0 : a === '$n' ? 1 : a)))]);
+  // mod: name of a module added with rt.link (default: the main module).
+  const linked = {};
+  rt.run = (fn, args, n = pool?.threads ?? 1, mod) => pool
+    ? pool.run(fn, args, n, mod)
+    : Promise.resolve([(mod ? linked[mod] : instance).exports[fn](...args.map((a) => (a === '$tid' ? 0 : a === '$n' ? 1 : a)))]);
+  // Instantiate an extra module (e.g. vision.wasm) on the main thread and in every worker: same memory, imports
+  // the main module's exports as "llm" (each worker links to its own instance).
+  rt.link = async (name, mod) => {
+    linked[name] = await WebAssembly.instantiate(mod, { env: { mem: memory }, llm: instance.exports });
+    if (pool) await pool.link(name, mod);
+  };
   // Terminate the workers and drop every reference this runtime holds to the module, instance
   // and memory, so the (up to GBs of) wasm memory can be garbage-collected. Idempotent.
   rt.close = async () => {

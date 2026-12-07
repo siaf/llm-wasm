@@ -54,7 +54,7 @@ const a35Name = perModel35.length ? perModel35.reduce((x, y) => (wasmVariants[y]
 const a35 = a35Name ? wasmVariants[a35Name] : { raw: 0, gzip: 0, brotli: 0 };
 
 // (b) minimal runtime JS alone; main-thread runtime + the worker script are separate entry points
-const rt = await bundle(['src/js/engine.js', 'src/js/worker.js'], { external: ['/webgpu\\.js'] });
+const rt = await bundle(['src/js/engine.js', 'src/js/worker.js'], { external: ['/webgpu\\.js', '/vision[\\w-]*\\.js'] });
 const js = sum(rt.files);
 const b = sum([a, js]);
 const forbidden = rt.inputs.filter((p) => /reference|bench|picker|models\.js$|mcp|agent|tools\//.test(p));
@@ -68,13 +68,16 @@ const c = sum([a, ...page.files, ...staticFiles]);
 // (d): the WebGPU module alone (gguf.js / quants.js are shared with the runtime)
 const gpuBundle = await bundle(['src/js/webgpu.js'], { external: ['/gguf\\.js', '/quants\\.js'] });
 const d = sum(gpuBundle.files);
+// (e): the vision input modules (preprocessing + the wasm encoder's loader; + dist/vision.wasm), loaded with the first image
+const visBundle = await bundle(['src/js/vision-wasm.js'], { external: ['/gguf\\.js', '/quants\\.js', '/features\\.js', '/loader\\.js'] });
+const e = sum([...visBundle.files, wasmVariants['vision.wasm'] ?? { raw: 0, gzip: 0, brotli: 0 }]);
 
-const report = { aName, a, a35Name, a35, all, js, b, c, d, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
+const report = { aName, a, a35Name, a35, all, js, b, c, d, e, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
 const margin = (n) => Math.ceil(n * 1.1 / 256) * 256;
 if (args.includes('--update-budget')) {
   const prev = existsSync(budgetFile) ? JSON.parse(readFileSync(budgetFile, 'utf8')) : {};
   const budget = { note: prev.note ?? 'bytes; update with: npm run size -- --update-budget', justification: prev.justification,
-    wasmRaw: margin(a.raw), wasm35Raw: margin(a35.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli) };
+    wasmRaw: margin(a.raw), wasm35Raw: margin(a35.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli), visionBrotli: margin(e.brotli) };
   writeFileSync(budgetFile, JSON.stringify(budget, null, 2) + '\n');
 }
 const budget = JSON.parse(readFileSync(budgetFile, 'utf8'));
@@ -91,10 +94,11 @@ if (args.includes('--json')) {
   row('(a)+(b) total for CLI-equivalent inference', b);
   row('(c) full chat demo page', c);
   row('(d) WebGPU backend JS (lazy, when used)', d);
+  row('(e) vision input JS + vision.wasm (lazy)', e);
   console.log('\nwasm build variants:');
   for (const [n, s] of Object.entries(wasmVariants)) row(`    ${n}`, s);
   console.log(`\nbaseline: llm.asm inference binary ~14.7 KB (reported upstream; to be measured under WSL2)`);
-  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B (Qwen3.5 <= ${budget.wasm35Raw} B), llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B`);
+  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B (Qwen3.5 <= ${budget.wasm35Raw} B), llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B, vision brotli <= ${budget.visionBrotli} B`);
 }
 
 const fails = [];
@@ -104,5 +108,6 @@ if (all.raw > budget.wasmAllRaw) fails.push(`llm.wasm ${all.raw} B > budget ${bu
 if (js.brotli > budget.jsBrotli) fails.push(`(b) runtime JS ${js.brotli} B brotli > budget ${budget.jsBrotli} B`);
 if (b.brotli > budget.totalBrotli) fails.push(`total ${b.brotli} B brotli > budget ${budget.totalBrotli} B`);
 if (d.brotli > budget.webgpuBrotli) fails.push(`(d) WebGPU backend ${d.brotli} B brotli > budget ${budget.webgpuBrotli} B`);
+if (e.brotli > (budget.visionBrotli ?? Infinity)) fails.push(`(e) vision ${e.brotli} B brotli > budget ${budget.visionBrotli} B`);
 if (forbidden.length) fails.push(`(b) runtime bundle pulls in non-core modules: ${forbidden.join(', ')}`);
 if (fails.length) { console.error('\nSIZE BUDGET EXCEEDED:\n  ' + fails.join('\n  ')); process.exit(1); }
