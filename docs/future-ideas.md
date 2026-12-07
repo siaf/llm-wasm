@@ -20,6 +20,13 @@ Decode is memory-bandwidth bound, so fewer bytes per token ≈ proportionally fa
 - **Qwen3-1.7B Q8_0** (~1.8 GB, downloaded) — second model once the engine reads dims from GGUF metadata.
 - **Qwen3.5 small series (0.8B / 2B / 4B / 9B)** — native image+text, tool calling, Apache 2.0. Reported BFCL-V4: 25.3 / 43.6 / 50.3 / 66.1. Needs Gated DeltaNet hybrid layers + vision encoder (mmproj) kernels. Order: 0.8B text → vision → 2B → 4B → 9B. Planned as M5 after good M3 numbers.
 - Alternatives: see the ranking below.
+- **Qwen4 (watch list):** first open-weight Qwen4 (Dec 4 2026) is a ~56B-total MoE (~3.8B active, 1M ctx, multimodal, built-in MTP drafter) — too big for browser memory even at 4-bit (~30 GB). Qwen3.6/3.8 open releases are 27B+ or large MoE. Revisit when small Qwen4 dense sizes ship; ideas to borrow now: MTP drafter for speculative decoding, MoE expert streaming from disk in the Rust host.
+- **M6 (user-approved, after the current plan): large MoE models via unsloth quants** — target `unsloth/Qwen4-35B-A3B-GGUF` (arch `qwen4exp`, UD dynamic quants ~20–30 GB), plus a few other strong unsloth picks.
+  - Why it's attractive: only ~3.8B params active per token → per-token weight reads ≈ 2 GB at 4-bit → bandwidth-wise similar to a 4B dense model, if all experts are resident.
+  - Memory: 20–30 GB won't fit wasm32 (4 GB per memory). Options: many 32-bit memories (multi-memory, ~8 × 4 GB), Memory64 (browser caps ~16 GB — too small), WebGPU buffers (M4 128 GB unified memory = best fit; 4090 laptop 16 GB VRAM = partial offload), or the Rust host via wasmtime + mmap (no browser caps).
+  - Expert offload: keep hot experts in memory, stream cold ones from OPFS/disk; measure hit rate.
+  - Kernels needed: MoE router + top-k expert matvecs, Gated DeltaNet + Qwen Sparse Attention (builds on M5 Qwen3.5 work), n-gram embedding tables, K-quants/IQ quants used by unsloth UD files, MTP drafter for speculative decoding.
+  - Test machines: this box (56 GB RAM, CPU), M4 128 GB (WebGPU/unified), Intel + 4090 laptop.
 
 ## Small-model ranking (vendor-reported scores, Oct 2026)
 

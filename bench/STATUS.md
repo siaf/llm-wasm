@@ -32,3 +32,8 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
 3. WebGPU backend (high priority for the RTX 4090 laptop and the M4 Mac).
 4. M5 Qwen3.5: 0.8B text → vision → 2B → 4B Q4.
 5. wasm multi-memory only for models > 4 GB.
+6. M6 large MoE models: primarily unsloth/Qwen4-35B-A3B-GGUF (arch qwen4exp: MoE ~3.8B active, Gated
+   DeltaNet + Qwen Sparse Attention, n-gram embeddings, MTP) plus a few strong unsloth picks. Needs MoE
+   routing/expert kernels, the K-quant/IQ formats of unsloth UD files, > 4 GB memory (multi-memory / WebGPU /
+   wasmtime host) and possibly expert streaming. Design steps 2–5 (quant dispatch, DeltaNet kernels,
+   multi-memory, per-model wasm variants) so they carry forward. Ask before any download > 5 GB.
