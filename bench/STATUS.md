@@ -1,6 +1,6 @@
 # M3 benchmark status (resume notes)
 
-Last updated: 2026-12-06 ~22:20 local, before the WSL reboot.
+Last updated: 2026-12-06 ~22:45 local, before the WSL reboot.
 
 ## Done (committed)
 - `bench/prompts/prompt-128.txt`: the fixed raw prompt (= `DEFAULT_PROMPT`), exactly 128 tokens with our
@@ -20,39 +20,27 @@ Last updated: 2026-12-06 ~22:20 local, before the WSL reboot.
   to `results/compare-<UTC date>.json|.md` (these two patterns are un-ignored in .gitignore).
 - npm test: 78/78 pass.
 
-## Remaining
-0. (post-reboot) Part B validated once (0.6B, ctx 512, 1 run) — see numbers below. Still to do: validate
-   once on Qwen3-1.7B small ctx (`node scripts/lifecycle.mjs --models models/Qwen3-1.7B-Q8_0.gguf --ctx 512 --runs 1 --out results/scratch-lifecycle-17.json`),
-   README M3 drafts ("Results (M3): comparison", "Model lifecycle", "Size (vs llm.asm)" table with
-   `npm run size` rows: wasm 11.2/4.3/3.8 KB, minimal runtime 49.2/19.6/17.8 KB, chat page 152.6/57.1/50.9 KB,
-   llm.asm "~14.7 KB upstream", wllama/llama.cpp from the harness), then the long runs:
-   `npm run bench:compare -- --runs 5` and `npm run bench:lifecycle -- --runs 3`.
-   Also: measure llm.asm binary size + contents (tokenizer? sampling? chat loop?) under WSL2.
-   Lifecycle 0.6B ctx 512 single run: llm.wasm File 2038 ms / first visit 4497 / OPFS after restart 2161 /
-   reload 2835 ms (autotune ~0.55 s of each), TTFT 30 ms, renderer peak 1523 MiB, steady 1023, after dispose 259;
-   wllama File 1889 / first 3627 / OPFS 798 / reload 616 ms, TTFT 90 ms, peak 1129, steady 977, after exit 975 (memory not returned);
-   llama.cpp load 272 ms, TTFT 29 ms, peak WS 743 / private 490 MiB. OPFS = 610 MiB for both browser engines.
-1. Full compare run (was interrupted after 2 configs): 
+## Also done (2026-12-06 ~22:45)
+- `scripts/lifecycle.mjs` (`npm run bench:lifecycle`): validated with 1 run at ctx 512 on Qwen3-0.6B
+  AND Qwen3-1.7B (model-agnostic). Results in README "Model lifecycle" (labelled preliminary).
+- README drafts: "Results (M3): comparison" (method + preliminary single runs, llm.asm "pending
+  WSL2"), "Size (vs llm.asm)" (npm run size rows + wllama / llama.cpp), "Model lifecycle".
+
+## Remaining (after the reboot, machine idle — these are the LONG runs)
+1. Full comparison (~20 min):
    `$env:PATH="$PWD\tools\node;$env:PATH"; npm run bench:compare -- --runs 5`
-   (~20 min; machine must be idle; partial old data in results/partial-compare-*.json, ignore it).
-   Optional idea: add a post-run CPU check to flag runs disturbed by other apps.
-2. llm.asm in WSL2: clone + build github.com/alesha-pro/llm.asm inside WSL, implement
-   `scripts/lib/engines/llmasm.mjs` `probe()`/`bench()` (model via /mnt/c/..., peak RSS via
-   `/usr/bin/time -v`), then `--engines llmwasm,wllama,llamacpp,llmasm`.
-3. Part B: write `scripts/lifecycle.mjs` (`npm run bench:lifecycle`, script entry already in
-   package.json; flags --models --ctx 4096,512 --runs 3 --engines). Plan per engine x ctx x run:
-   a) fresh browser, load from File (`page.setInputFiles('#file', model)`, `benchLoad({source:'file'})`),
-      engine.info.timings breakdown, short-prompt TTFT (`benchGenerate` with prompt-short.txt),
-      steady RSS (renderer + total, `browserMonitor()`), JS heap + `benchMemory({ua:true})`
-      (launch with `extraArgs: ['--enable-blink-features=ForceEagerMeasureMemory']`), dispose -> RSS after GC;
-   b) persistent profile (`launchBrowser({userDataDir: 'results/.profiles/<engine>'})`): `benchClearStorage`,
-      `benchStorage` before/after `benchLoad({source: '/models/<file>'})` (download into OPFS) -> OPFS bytes,
-      close; relaunch -> load from OPFS (time + breakdown), TTFT, then `benchUnload` + `benchLoad` again in
-      the same page (reload time, RSS after dispose);
-   c) native: `createLlamaCpp().load({model, ctx, promptFile: prompt-short})` (load ms, TTFT, peak WS/priv, buffer sizes).
-   Cold page cache: not feasible (no admin rights: standby-list purge needs SeProfileSingleProcessPrivilege) — say so.
-4. README: "Results (M3): comparison" + "Model lifecycle" sections (versions, commands, method, caveats,
-   3–6 interpretation bullets), commit results/compare-*.json|md and lifecycle-*.json|md.
+   (old partial data in results/partial-compare-*.json and results/scratch-* can be deleted).
+   Optional: add a post-run CPU check to flag runs disturbed by other apps.
+2. Full lifecycle (~10 min for 0.6B): `npm run bench:lifecycle -- --runs 3` (ctx 4096,512 by default).
+   Optionally the 1.7B too: `--models models/Qwen3-0.6B-Q8_0.gguf,models/Qwen3-1.7B-Q8_0.gguf`.
+3. llm.asm under WSL2: clone + build github.com/alesha-pro/llm.asm, measure its binary size + what it
+   includes (tokenizer? sampling? chat loop?), implement `scripts/lib/engines/llmasm.mjs`
+   `probe()`/`bench()` (model via /mnt/c/..., peak RSS via `/usr/bin/time -v`), then add
+   `--engines llmwasm,wllama,llamacpp,llmasm` to the compare run.
+4. Replace the PRELIMINARY tables in README (comparison, lifecycle, llm.asm size row) with the medians,
+   commit results/compare-*.json|md and results/lifecycle-*.json|md, finish the interpretation bullets
+   and the top-3 gaps (prefill: 128-bit wasm SIMD vs AVX-512 VNNI; load: autotune on every load + Blob
+   reads vs wllama's sync access handle; load-time peak memory).
 
 ## Numbers so far (indicative only, single runs, not final)
 Qwen3-0.6B-Q8_0, 128-token raw prompt, greedy, Chromium 159, ctx 4096:
