@@ -6,20 +6,55 @@ WAT for Q8_0 LLM inference (Qwen3-0.6B) in the browser. No C, no Rust, no Emscri
 **11 KB** of wasm.
 
 - Milestone 1: the go/no-go gate — Q8_0 matvec kernels, threading primitives, honest numbers.
-- Milestone 2 (this): full Qwen3-0.6B Q8_0 inference: WAT forward pass (decode + batched prefill)
+- Milestone 2: full Qwen3-0.6B Q8_0 inference: WAT forward pass (decode + batched prefill)
   running on all workers in lockstep over one shared memory, streaming model loader with OPFS
-  cache, a generation engine (`src/js/engine.js`) for the chat UI, end-to-end benchmarks.
+  cache, a generation engine (`src/js/engine.js`), a streaming chat UI, end-to-end benchmarks.
+
+Parked ideas for later (not implemented): [docs/future-ideas.md](docs/future-ideas.md).
 
 ## Quick start
 
+Needs Node 18+ (no npm dependencies are required to *run*; devDependencies are for build/test).
+
 ```
-npm run build                      # dist/*.wasm
-npm run serve                      # http://localhost:8080/web/smoke.html  (greedy answer, OPFS cache)
+curl -L -C - -o models/Qwen3-0.6B-Q8_0.gguf https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf
+npm install && npm run build       # dist/*.wasm
+npm run serve                      # http://localhost:8080/  -> chat UI (web/index.html)
 npm run bench:e2e                  # Chromium + Node: prefill/decode tok/s, TTFT, greedy ids/text
-npm test                           # kernels, threads, forward pass vs reference, engine, browser smoke
+npm run bench                      # matvec kernel bench (web/bench.html)
+npm test                           # kernels, threads, forward vs reference, engine, OPFS cache, UI, browser smoke
+npm run pack                       # results/llm-wasm-*.zip: self-contained copy for another machine
 ```
 The model is expected at `models/Qwen3-0.6B-Q8_0.gguf` (gitignored; served as
-`/models/Qwen3-0.6B-Q8_0.gguf`).
+`/models/Qwen3-0.6B-Q8_0.gguf`). The chat page can also load a `.gguf` from a URL (e.g. the
+Hugging Face link above — it sends CORS headers) or a local file (picker / drag and drop). The
+download is cached in the browser (OPFS) so it happens once.
+
+Cross-origin isolation (COOP/COEP headers, sent by `scripts/serve.mjs`) is required for threads;
+without it the engine falls back to a single thread (`-st` builds), and the UI says so.
+
+## Testing on Apple Silicon (e.g. MacBook M4)
+
+One `.wasm` runs everywhere; the differences are detected at load and shown in the chat UI's
+**System** panel and on `/web/bench.html`:
+- **Relaxed SIMD dot semantics.** x86 lowers `i32x4.relaxed_dot_i8x16_i7x16_add_s` to
+  `pmaddubsw` (unsigned × signed), ARM to `SDOT` (signed × signed). The portable sign-trick kernel
+  is correct on both. A probe classifies the engine (`relaxedDot`: `unsigned-b` on x86, expected
+  `signed` on ARM); only then is the faster no-sign-trick `relaxed_signed` kernel considered, and
+  only if it validates and benches faster at startup.
+- **P/E cores.** `hardwareConcurrency` counts both kinds; rows are handed out in dynamic chunks
+  (atomic work counter) so performance cores don't wait for efficiency cores at each barrier, and
+  the thread count is auto-tuned at load (override in Settings).
+- **Fallbacks.** relaxed SIMD → SIMD128 → scalar builds; no cross-origin isolation → single thread.
+
+Steps:
+1. On this machine: `npm run pack` → copy `results/llm-wasm-<version>-<sha>.zip` to the Mac.
+2. On the Mac (Node 18+ installed): unzip, put the model in `models/` (see `models/README.txt`),
+   run `./start.sh`, open <http://localhost:8080/>.
+3. Try Chrome, Safari and Firefox (recent versions; Safari 26+ has relaxed SIMD + WebGPU).
+4. Send back, per browser: the **System** panel contents (features, `relaxedDot`, kernel variant,
+   threads), the chat stats for "What is the capital of France?" (thinking off; prefill and decode
+   tok/s), and the table from `/web/bench-e2e.html` and `/web/bench.html` (Run button).
 
 ## Engine API (`src/js/engine.js`)
 
@@ -333,8 +368,11 @@ src/js/runtime.js    one-call setup: build choice (+ compile fallback), memory, 
 src/js/pool.js       worker pool + thread auto-tune;  src/js/worker.js  worker side
 src/js/alloc.js      bump allocator / memory;  src/js/q8.js  repack, JS reference + baseline
 src/js/bench.js, bench-e2e.js   matvec bench, end-to-end bench (browser + Node)
+web/index.html, app.js, markdown.js, style.css   streaming chat UI (?mock=1 uses web/mock-engine.js)
 web/smoke.html       minimal browser check (fetchModel + OPFS + greedy answer);  web/bench*.html  bench pages
-scripts/bench.mjs, bench-node.mjs, bench-e2e.mjs   Playwright / Node drivers
+scripts/bench.mjs, bench-node.mjs, bench-e2e.mjs   Playwright / Node drivers;  scripts/pack.mjs  portable zip
 test/forward.test.js   WAT vs reference logits, thread/batch bit-identity, engine (chat, multi-turn, ctx, abort, seeds), -st / scalar builds
 test/smoke-browser.test.js   web/smoke.html in Chromium: download -> OPFS -> answer, reload from OPFS
+test/model-cache.test.js, ui.test.js, ui-markdown.test.js   OPFS resume/verify; chat UI flows (mock engine) + markdown safety
+docs/future-ideas.md   parked ideas
 ```

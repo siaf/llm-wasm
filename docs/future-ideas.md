@@ -19,7 +19,75 @@ Decode is memory-bandwidth bound, so fewer bytes per token ≈ proportionally fa
 
 - **Qwen3-1.7B Q8_0** (~1.8 GB, downloaded) — second model once the engine reads dims from GGUF metadata.
 - **Qwen3.5 small series (0.8B / 2B / 4B / 9B)** — native image+text, tool calling, Apache 2.0. Reported BFCL-V4: 25.3 / 43.6 / 50.3 / 66.1. Needs Gated DeltaNet hybrid layers + vision encoder (mmproj) kernels. Order: 0.8B text → vision → 2B → 4B → 9B. Planned as M5 after good M3 numbers.
-- Alternatives: Gemma 4 E4B, Ministral 3 8B (vision); Phi-4-mini (text reasoning).
+- Alternatives: see the ranking below.
+
+## Small-model ranking (vendor-reported scores, Oct 2026)
+
+Vendors use different harnesses — compare within a family more than across. Sources: [vdf.ai](https://vdf.ai/blog/best-small-language-models/), [awesomeagents](https://awesomeagents.ai/leaderboards/small-language-model-leaderboard/).
+Note: Gemini Nano is not open-weights (Chrome built-in API only) — can't be loaded in our engine. Gemma is its open sibling.
+
+### Under 2B (phone/CPU)
+| Rank | Model | License | Best for |
+|---|---|---|---|
+| 1 | Qwen3.5-0.8B | Apache 2.0 | Image+text at tiny size; tool calling weak (BFCL 25) |
+| 2 | Gemma 3 1B | Gemma terms | Math (GSM8K 63), short Q&A; text only |
+| 3 | Llama 3.2 1B / LFM2.5-1.2B | Llama / LFM Open | Summaries, extraction; LFM cheap long context |
+| 4 | Qwen3-0.6B (current) | Apache 2.0 | Classification, short summaries |
+
+### 2–4B (laptop — sweet spot)
+| Rank | Model | License | Best for |
+|---|---|---|---|
+| 1 | Qwen3.5-4B | Apache 2.0 | All-rounder: MMLU-Pro 79, TAU2 ~80, vision, 262K ctx |
+| 2 | Phi-4-mini 3.8B | MIT | Reasoning/math: ARC-C 84, GSM8K 89; text only |
+| 3 | Gemma 3 4B / Gemma 4 E4B | Gemma terms / Apache 2.0 | Coding (HumanEval 71); E4B adds audio+image in ~3 GB |
+| 4 | Granite 4.2 3B | Apache 2.0 | Tool calling (BFCL 52), text only |
+| 5 | Qwen3.5-2B | Apache 2.0 | Cheap multimodal, decent tools (TAU2 49) |
+| 6 | Llama 3.2 3B, SmolLM3-3B | Llama / Apache 2.0 | Simple chat; SmolLM3 fully open data |
+
+### 7–9B (needs multi-memory or WebGPU)
+| Rank | Model | License | Best for |
+|---|---|---|---|
+| 1 | Qwen3.5-9B | Apache 2.0 | Best overall: MMLU-Pro 82.5, GPQA 81.7, BFCL 66 |
+| 2 | Ministral 3 8B | Apache 2.0 | Images + function calling |
+| 3 | Granite 4.2 8B | Apache 2.0 | Text-only agents |
+
+### Engine effort per architecture
+- Llama-style dense (Llama 3.2, SmolLM3, Granite dense, Phi-4-mini): nearly free once Qwen3 works.
+- Gemma 3/4: medium (sliding-window attention, softcapping, per-layer embeddings in E-models).
+- Qwen3.5 / LFM2.5: medium–high (Gated DeltaNet / conv hybrid layers + vision encoder).
+
+### Pick for the custom browser
+Qwen3.5-4B as the main model (vision + tools); Phi-4-mini for text reasoning; Gemma 4 E4B if audio matters; Qwen3.5-0.8B for always-on micro tasks.
+
+## Features each tier could enable in the browser
+
+| Tier / model | Features |
+|---|---|
+| **Tiny, always-on** (Qwen3-0.6B, Qwen3.5-0.8B, Gemma 3 270M/1B) | Tab titles/grouping, page classification, smart omnibox suggestions, form-field type detection, scam/phishing hints, clickbait flags, 2–3 sentence page gists, cookie-banner/overlay detection from G-buffer layout text, history-search query rewriting |
+| **Small** (Qwen3.5-2B, Llama 3.2 3B, Granite 4.2 3B) | Reliable summaries, reader-mode cleanup, structured extraction (prices/dates/contacts → JSON), single-step tool calls (open tab, bookmark, search), rewrite/polish drafts, semantic history & bookmark search |
+| **Mid** (Qwen3.5-4B, Phi-4-mini, Gemma 4 E4B) | Page Q&A and multi-tab comparison, screenshot/chart/image understanding, G-buffer Set-of-Marks clicking for simple multi-step tasks (fill form, add to cart), accessibility (describe images/layouts), MCP with a few tools, explain/fix code on dev pages, voice notes (E4B) |
+| **Large-small** (Qwen3.5-9B, Ministral 3 8B) | Real browser agent across sites, multi-tab research reports, long-document reasoning (262K ctx), richer MCP workflows; needs multi-memory or WebGPU |
+| **Combos** | Speculative decoding (0.8B drafts for 4B/9B); router — tiny model triages, bigger only when needed; constrained decoding on every tool call |
+
+## Router + on-demand models: footprint & load-time estimates (to be measured)
+
+Approach: user can pick a model manually; default = tiny always-on router that triages and hands off to a bigger model on demand.
+
+| Model | File Q8_0 | File Q4_K_M | RAM (Q4 + 4K ctx) | Est. load from local storage |
+|---|---|---|---|---|
+| Qwen3-0.6B | 0.64 GB (measured) | ~0.4 GB | ~0.6 GB | ~0.3–0.6 s |
+| Qwen3.5-0.8B (router) | ~0.95 GB | ~0.55 GB | ~0.6 GB | ~0.4–0.8 s |
+| Qwen3.5-2B | ~2.4 GB | ~1.4 GB | ~1.5 GB | ~1–1.5 s |
+| Qwen3.5-4B | ~5.0 GB | ~2.9 GB | ~3.1 GB | ~2–3 s |
+| Phi-4-mini | ~4.1 GB | ~2.3 GB | ~2.8 GB | ~1.5–2.5 s |
+| Qwen3.5-9B | ~10.3 GB | ~5.9 GB | ~6.2 GB | ~4–6 s |
+
+Assumes ~1–2 GB/s storage→memory + repack. First download ≈ 80 s/GB at 100 Mbps. Qwen3.5 hybrid layers keep the KV cache small; dense models (Phi, Llama) need much more for long context.
+
+- Bundle example: router 0.8B + 4B (Q4) ≈ 3.5 GB disk; + 9B ≈ 9.4 GB. Shipped with the browser in an app data dir → zero per-site OPFS duplication.
+- Policy: router always resident (~0.6 GB); preload the predicted model while the user types; keep the mid model warm while memory allows; large models strictly on demand.
+- Rust host: mmap GGUF → near-instant reloads from the OS page cache; unloading just drops pages.
+- Measure for each model and quant: file size, OPFS bytes, cold load, warm load, repack vs read, compile/instantiate, worker spin-up, time to first token, peak/steady memory (weights/KV/scratch), unload→reload.
 
 ## Quantization comparison harness
 
