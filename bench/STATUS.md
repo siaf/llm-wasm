@@ -19,14 +19,12 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
   `scripts/serve.mjs`), `scripts/native-bench.mjs` (downloads prebuilt llama.cpp b13041 for the platform),
   `scripts/kit-report.mjs` (merges machines), `npm run pack:bench` (written, being validated).
 
-## Remaining for M3
-1. Lifecycle full run (`npm run bench:lifecycle -- --runs 3`) — running / done → commit results/lifecycle-*.
-2. Build llama.cpp `test-backend-ops` from source in WSL2 for the native kernel micro-bench (optional).
-3. Validate + run `npm run bench:regimes -- --runs 3` (prefill sweep, depth 2K/8K/16K, kernel, batched).
-4. Validate the kit locally (`npm run pack:bench`, unzip, start-bench, open bench-kit.html in Chrome;
-   `node scripts/native-bench.mjs --quick`), README "Benchmarking on other machines".
-5. `npm run report:charts` → docs/img/*.svg; README tables (replace PRELIMINARY); docs/benchmark-report-v1.md.
-
+## M3 complete (2026-12-07)
+- Full runs committed: `results/compare-2026-12-07.*` (5 runs), `results/lifecycle-2026-12-07.*` (3 runs),
+  `results/regimes-2026-12-07.*` + `results/regimes-llmasm-ctx32k-2026-12-07.*` (3 runs), `results/size-2026-12-07.json`.
+- Report: `docs/benchmark-report-v1.md` + `docs/img/*.svg` (`npm run report:charts`). README sections updated.
+- Benchmark kit validated end to end on this machine (pack:bench → bench-kit page → native-bench → kit-report).
+- Open: run the kit on the Intel + RTX 4090 laptop and the M4 Mac → report v2 (multi-machine).
 ## Roadmap after M3 (user-approved)
 1. Finish M3.5 tools/MCP: real-model validation, tool eval with/without constraints, polish.
 2. 4-bit weights: Q4_K_M first, then Q4_0 / Q6_K if cheap — WAT kernels, tests, quant-comparison

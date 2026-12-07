@@ -84,8 +84,8 @@ chat server.
 
 **Fairness notes.**
 - *llm.asm runs in a Hyper-V VM (WSL2)*, the others on Windows. To size the VM effect the same
-  llama.cpp release was also run inside WSL2: its decode equals the Windows build at every thread
-  count (63.9 vs 63.9 tok/s at 4 threads), and its prefill is within −22 %…+10 % (different compiler,
+  llama.cpp release was also run inside WSL2: its decode is within 3 % of the Windows build at every
+  thread count (63.9 vs 63.9 tok/s at 4 threads), and its prefill is within −22 %…+10 % (different compiler,
   GCC 11 vs Clang 22). So for these CPU-bound/bandwidth-bound workloads the VM overhead is small,
   but it is not zero-cost in every respect (see llm.asm's thread scaling below).
 - *Warm OS cache everywhere.* Windows keeps the .gguf in its file cache between runs; WSL2 reclaims
