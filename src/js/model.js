@@ -111,8 +111,8 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   p.bx = f32(tmax * m.dim); p.bxq = alloc(tmax * m.maxCols, 64); p.bxs = alloc(tmax * m.maxCols / 8, 64);
   p.bqkv = f32(tmax * m.qkvRows); p.batt = f32(tmax * m.qdim); p.bproj = f32(tmax * m.dim);
   p.bgu = f32(tmax * 2 * m.hidden); p.btok = alloc(tmax * 4, 64);
-  // KV cache [layer][pos][kv_dim] f32; doubles as the load staging area when big enough
-  p.kvBytes = m.nLayers * ctx * m.kvdim * 4;
+  // KV cache [layer][kv_head][pos][head_dim] bf16; doubles as the load staging area when big enough
+  p.kvBytes = m.nLayers * ctx * m.kvdim * 2;
   p.kc = alloc(p.kvBytes, 4096);
   p.vc = alloc(p.kvBytes, 4096);
   p.staging = p.kvBytes >= 2 * STAGE ? p.kc : alloc(2 * STAGE, 4096);

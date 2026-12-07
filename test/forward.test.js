@@ -148,3 +148,18 @@ test('single-thread fallback build (llm-st, no workers, no atomics) gives the sa
     await st.dispose();
   }
 });
+
+test('scalar build (no SIMD: scalar kernels, attention, bf16 KV) gives the same greedy tokens', { skip }, async () => {
+  const sc = await createEngine({ model: MODEL, build: 'llm-scalar', threads: THREADS, ctx: 128, batch: 16 });
+  try {
+    assert.equal(sc.info.variant, 'scalar');
+    // 5 tokens: the 6th is a near-tie (' France' vs ' Italy', < 0.3 logits) that different float
+    // accumulation orders (FMA vs mul+add kernels) may resolve either way.
+    const prompt = 'The capital of France is';
+    const a = await collect(sc.generate(prompt, { raw: true, temperature: 0, maxTokens: 5 }));
+    const b = await collect(engine.generate(prompt, { raw: true, temperature: 0, maxTokens: 5 }));
+    assert.deepEqual(a.ids, b.ids);
+  } finally {
+    await sc.dispose();
+  }
+});
