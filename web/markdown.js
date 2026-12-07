@@ -299,7 +299,9 @@ function renderBlock(b) {
       const t = el('table');
       const tr = el('tr');
       b.header.forEach((h, k) => { const th = renderInline(parseInline(h), el('th')); th.style.textAlign = b.align[k] || 'left'; tr.append(th); });
-      t.append(el('thead')).append(tr);
+      const thead = el('thead');
+      thead.append(tr);
+      t.append(thead);
       const body = el('tbody');
       for (const r of b.rows) {
         const row = el('tr');

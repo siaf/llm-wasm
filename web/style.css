@@ -54,6 +54,7 @@ body {
   margin: 0;
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   height: 100dvh;
   background: var(--bg);
   color: var(--fg);
@@ -101,12 +102,13 @@ a { color: var(--accent); text-underline-offset: 2px; }
 .brand { display: flex; align-items: center; gap: .5rem; font-weight: 650; letter-spacing: -.01em; font-size: 1.05rem; }
 .brand .dot { color: var(--accent); }
 .chip {
-  display: inline-flex; align-items: center; gap: .4rem; min-width: 0;
+  display: inline-flex; align-items: center; gap: .4rem; min-width: 0; flex: 0 1 auto;
   border: 1px solid var(--border); background: var(--bg-soft); color: var(--fg-muted);
   border-radius: 999px; padding: .15rem .65rem; font-size: .8rem; cursor: pointer;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .chip:hover { color: var(--fg); border-color: var(--border-strong); }
+.chip > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .chip .led { width: 7px; height: 7px; border-radius: 50%; background: #2fb35a; flex: none; }
 .chip.busy .led { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 .actions { margin-left: auto; display: flex; gap: .25rem; }

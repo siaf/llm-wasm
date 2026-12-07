@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — end-to-end bench</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
+  pre { background: #f6f6f6; padding: .75rem; white-space: pre-wrap; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>llm.wasm — end-to-end bench</h1>
+<p>Qwen3-0.6B Q8_0, fixed ~128-token prompt, greedy. Driven by <code>npm run bench:e2e</code>, or press Run
+(params: <code>?threads=1,2,4&amp;gen=128&amp;reps=3&amp;ctx=4096&amp;chunk=0&amp;build=llm</code>).</p>
+<button id="run">Run</button>
+<pre id="log"></pre>
+<script type="module">
+import { createEngine } from '../src/js/engine.js';
+import { benchE2E, formatE2E } from '../src/js/bench-e2e.js';
+
+const logEl = document.getElementById('log');
+const log = (s) => { logEl.textContent += s + '\n'; console.log('[e2e] ' + s); };
+
+// opts: { model, threads:[..], genTokens, reps, ctx, chunk, build, prompt, chat }
+window.runE2E = async (opts = {}) => {
+  const threads = opts.threads ?? [1, 2, 4, 8];
+  const t0 = performance.now();
+  let last = 0;
+  const engine = await createEngine({
+    model: opts.model ?? '/models/Qwen3-0.6B-Q8_0.gguf', threads: Math.max(...threads), ctx: opts.ctx, chunk: opts.chunk ?? 0, build: opts.build,
+    onProgress: (p) => { const t = performance.now(); if (t - last > 1000 || p.loaded === p.total) { last = t; log(`${p.phase} ${(p.loaded / 2 ** 20).toFixed(0)}/${(p.total / 2 ** 20).toFixed(0)} MiB${p.cached ? ' (OPFS cache)' : ''}`); } },
+  });
+  const loadMs = performance.now() - t0;
+  log(`engine ready in ${loadMs.toFixed(0)} ms: ${engine.info.build}/${engine.info.variant}, ctx ${engine.info.ctx}, memory ${(engine.info.memoryBytes / 2 ** 20).toFixed(0)} MiB`);
+  try {
+    const res = await benchE2E(engine, { ...opts, threads, onLog: log });
+    res.loadMs = loadMs;
+    res.userAgent = navigator.userAgent;
+    log(formatE2E(res, 'browser'));
+    log(`text: ${JSON.stringify(res.text)}`);
+    return res;
+  } finally {
+    await engine.dispose();
+  }
+};
+window.e2eReady = true;
+
+const q = new URLSearchParams(location.search);
+const fromQuery = () => ({
+  threads: q.get('threads')?.split(',').map(Number), genTokens: q.has('gen') ? +q.get('gen') : undefined,
+  reps: q.has('reps') ? +q.get('reps') : undefined, ctx: q.has('ctx') ? +q.get('ctx') : undefined,
+  chunk: q.has('chunk') ? +q.get('chunk') : undefined, build: q.get('build') ?? undefined,
+});
+document.getElementById('run').onclick = () => window.runE2E(fromQuery()).catch((e) => log('ERROR ' + (e.stack || e)));
+</script>
+</body>
+</html>

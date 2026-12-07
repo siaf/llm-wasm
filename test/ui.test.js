@@ -240,7 +240,7 @@ test('screenshots: dark desktop and 375 px mobile', { timeout: 90000 }, async (t
     await sendAndWait(page, 'What is the capital of France?');
     await page.click('#thinking');
     await sendAndWait(page, 'Tell me about markdown rendering');
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+    const overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth, document.querySelector('.top').scrollWidth) > innerWidth);
     assert.equal(overflow, false, 'no horizontal page overflow at 375 px');
     await page.screenshot({ path: join(shots, `ui-mobile-${scheme}.png`) });
     if (scheme === 'light') {
@@ -253,7 +253,7 @@ test('screenshots: dark desktop and 375 px mobile', { timeout: 90000 }, async (t
     const { ctx, page } = await open({ viewport: { width: 360, height: 700 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     await loadMock(page);
     await sendAndWait(page, 'Show me a code example');
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.equal(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth, document.querySelector('.top').scrollWidth) > innerWidth), false);
     await page.screenshot({ path: join(shots, 'ui-mobile-360.png') });
     await ctx.close();
   }

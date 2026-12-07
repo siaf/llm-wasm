@@ -312,7 +312,7 @@ async function loadModel(src = source) {
     prompt.focus();
     stickToBottom(true);
   } catch (e) {
-    console.error(e);
+    console.warn('Model load failed:', e);
     loading = false;
     engine = null;
     $('error-text').textContent = describeLoadError(e, src);
@@ -407,10 +407,11 @@ function scheduleRender(entry) {
 }
 
 function finishEntry(entry, stats, error) {
-  cancelAnimationFrame(entry.raf);
-  renderEntry(entry, true);
   entry.node.removeAttribute('aria-busy');
   entry.stats = stats;
+  document.querySelectorAll('.msg .regen').forEach((b) => b.remove());
+  cancelAnimationFrame(entry.raf);
+  renderEntry(entry, true);
   const meta = entry.meta;
   meta.hidden = false;
   const isLast = chat.at(-1) === entry;
@@ -492,12 +493,15 @@ async function runGeneration(entry) {
     ctxUsed = stats.ctxUsed ?? stats.nPast ?? ((stats.promptTokens || 0) + (stats.genTokens || 0));
   }
   gen = null;
-  finishEntry(entry, stats, error);
-  updateComposer();
-  updateChip();
-  updateStats();
-  announce(error ? 'Generation failed.' : stats?.stopReason === 'abort' ? 'Generation stopped.' : 'Response complete.');
-  resolveDone();
+  try {
+    finishEntry(entry, stats, error);
+  } finally {
+    updateComposer();
+    updateChip();
+    updateStats();
+    announce(error ? 'Generation failed.' : stats?.stopReason === 'abort' ? 'Generation stopped.' : 'Response complete.');
+    resolveDone();
+  }
 }
 
 function localStats(entry, stopReason) {
