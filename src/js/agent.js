@@ -1,16 +1,19 @@
 // Tool-calling agent loop on top of engine.generate():
-//   prompt (Qwen3 tools template) -> generate (optionally schema-constrained) -> parse <tool_call>s
+//   prompt (tools template of the model: Qwen3 JSON calls / Qwen3.5 XML calls) -> generate (optionally schema-constrained) -> parse <tool_call>s
 //   -> run the tools -> append <tool_response>s -> generate again ... until the model answers
 //   without calling a tool, or maxSteps generations have run.
 //
 // KV reuse: within a run the prompt of step k+1 is exactly [prompt of step k, the tokens the model
-// generated, the tool-response turn], so the engine's prefix cache prefills only the new turn.
-// (Re-rendering the chat template would differ slightly: it drops the empty <think></think> of
-// intermediate assistant turns. Pass `exactTemplate: true` to re-render each step instead.)
+// generated, the tool-response turn], so the engine's prefix cache prefills only the new turn
+// (Qwen3.5: the prompt extends everything cached, so the live recurrent state continues).
+// (Re-rendering the chat template would differ slightly: Qwen3 drops the empty <think></think> of
+// intermediate assistant turns, Qwen3.5 normalizes whitespace around content and calls. Pass
+// `exactTemplate: true` to re-render each step instead.)
 //
 // This module and its dependencies are separate from the core engine; load them lazily:
 //   const { runAgent } = await import('./agent.js');
 import { formatChat, toolSchema, toJson } from './tools-template.js';
+import { templateFor } from './chat-template.js';
 import { createToolCallParser } from './tool-parser.js';
 import { createToolCallConstraint } from './constrain/tool-constraint.js';
 import { validate } from './constrain/validate.js';
@@ -58,6 +61,7 @@ export const TOOL_SYSTEM_PROMPT = 'You are a helpful assistant with access to to
  * @param {number} [opts.maxTokens=512]  per generation
  * @param {number} [opts.toolTimeoutMs=30000]
  * @param {boolean} [opts.exactTemplate=false]
+ * @param {'qwen3'|'qwen35'} [opts.template]  chat / tool-call format; default from engine.info.config.arch (qwen35: XML calls)
  * @param {string} [opts.systemPrompt]  prepended as a system message if there is none (e.g. TOOL_SYSTEM_PROMPT)
  * @param {number} [opts.maxResultChars=8000]  longer tool results are truncated (with a note) before they go into the context; 0 = never
  * @param {AbortSignal} [opts.signal]
@@ -66,9 +70,11 @@ export const TOOL_SYSTEM_PROMPT = 'You are a helpful assistant with access to to
  */
 export async function* runAgent(engine, messages, {
   tools = [], maxSteps = 4, constrained = true, toolChoice = 'auto', enableThinking = false, maxTokens = 512,
-  toolTimeoutMs = 30000, exactTemplate = false, systemPrompt, maxResultChars = 8000, signal, onEvent, ...sampling
+  toolTimeoutMs = 30000, exactTemplate = false, systemPrompt, maxResultChars = 8000, signal, onEvent, template, ...sampling
 } = {}) {
   const tok = engine.tokenizer;
+  template ??= templateFor(engine.info?.config);
+  const q35 = template === 'qwen35', format = q35 ? 'xml' : 'json';
   const THINK = tok.tokenToId('<think>'), UNTHINK = tok.tokenToId('</think>');
   const byName = new Map();
   for (const t of tools) {
@@ -79,7 +85,7 @@ export async function* runAgent(engine, messages, {
   const transcript = typeof messages === 'string' ? [{ role: 'user', content: messages }] : [...messages];
   if (systemPrompt && tools.length && transcript[0]?.role !== 'system') transcript.unshift({ role: 'system', content: systemPrompt });
   const emit = (ev) => { onEvent?.(ev); return ev; };
-  const render = () => tok.encode(formatChat(transcript, { tools: schemas, enableThinking }));
+  const render = () => tok.encode(formatChat(transcript, { tools: schemas, enableThinking, template }));
 
   let prompt = render();
   const steps = [];
@@ -87,10 +93,11 @@ export async function* runAgent(engine, messages, {
   for (let step = 1; step <= maxSteps; step++) {
     yield emit({ type: 'step_start', step, promptTokens: prompt.length });
     const choice = step === 1 ? toolChoice : toolChoice === 'none' ? 'none' : 'auto';
-    const constraint = tools.length && (constrained || choice !== 'auto') ? createToolCallConstraint({ tokenizer: tok, tools, toolChoice: choice }) : null;
-    const parser = createToolCallParser();
+    const constraint = tools.length && (constrained || choice !== 'auto') ? createToolCallConstraint({ tokenizer: tok, tools, toolChoice: choice, format }) : null;
+    const parser = createToolCallParser({ tools });
     const generated = [];
-    let thinking = false, reasoning = '', content = '', stats, atContentStart = true;
+    // Qwen3.5's generation prompt already opens the think block when thinking is on
+    let thinking = q35 && enableThinking, reasoning = '', content = '', stats, atContentStart = true;
     const calls = [];
     const route = (pevs) => pevs.map((e) => {
       if (e.type === 'text') {
@@ -170,9 +177,10 @@ export async function* runAgent(engine, messages, {
     if (exactTemplate) prompt = render();
     else {
       let suffix = '<|im_end|>\n<|im_start|>user';
-      for (const r of results) suffix += '\n<tool_response>\n' + r + '\n</tool_response>';
+      for (const r of results) suffix += '\n<tool_response>\n' + (q35 ? r.trim() : r) + '\n</tool_response>';
       suffix += '<|im_end|>\n<|im_start|>assistant\n';
-      if (!enableThinking) suffix += '<think>\n\n</think>\n\n';
+      if (q35) suffix += enableThinking ? '<think>\n' : '<think>\n\n</think>\n\n';
+      else if (!enableThinking) suffix += '<think>\n\n</think>\n\n';
       prompt = [...prompt, ...generated, ...tok.encode(suffix)];
     }
   }

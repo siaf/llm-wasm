@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createToolCallParser, parseToolCall } from '../src/js/tool-parser.js';
+import { createToolCallParser, parseToolCall, parseXmlToolCall } from '../src/js/tool-parser.js';
+import { renderToolCall35 } from '../src/js/tools-template.js';
 
-function run(chunks) {
-  const p = createToolCallParser();
+function run(chunks, opts) {
+  const p = createToolCallParser(opts);
   const evs = [];
   for (const c of chunks) evs.push(...p.push(c));
   evs.push(...p.end());
@@ -51,4 +52,54 @@ test('tolerant JSON parsing', () => {
   assert.match(parseToolCall('not json at all').error, /invalid JSON/);
   assert.match(parseToolCall('{"arguments": {}}').error, /name/);
   assert.match(parseToolCall('{"name": "f", "arguments": [1]}').error, /object/);
+});
+
+// ---- Qwen3.5 XML calls ----
+const XTOOLS = [
+  { name: 'get_weather', parameters: { type: 'object', properties: { city: { type: 'string' }, unit: { type: 'string', enum: ['celsius', 'fahrenheit'] } }, required: ['city'] } },
+  {
+    name: 'order',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' }, n: { type: 'integer' }, x: { type: 'number' }, ok: { type: 'boolean' }, tags: { type: 'array', items: { type: 'string' } },
+        where: { type: 'object', properties: { lat: { type: 'number' } } }, note: { type: ['string', 'null'] }, any: {},
+      },
+    },
+  },
+];
+
+test('XML calls stream like JSON ones and parse to the same event shape', () => {
+  const full = 'Let me check.\n\n<tool_call>\n<function=get_weather>\n<parameter=city>\nSão Paulo\n</parameter>\n<parameter=unit>\ncelsius\n</parameter>\n</function>\n</tool_call>';
+  for (const size of [1, 3, 1000]) {
+    const chunks = [];
+    for (let i = 0; i < full.length; i += size) chunks.push(full.slice(i, i + size));
+    const evs = run(chunks, { tools: XTOOLS });
+    assert.equal(text(evs), 'Let me check.\n\n');
+    const [c] = calls(evs);
+    assert.deepEqual([c.name, c.arguments, c.error], ['get_weather', { city: 'São Paulo', unit: 'celsius' }, undefined]);
+    assert.equal(c.raw, '\n<function=get_weather>\n<parameter=city>\nSão Paulo\n</parameter>\n<parameter=unit>\ncelsius\n</parameter>\n</function>\n');
+  }
+});
+
+test('XML parameter values are typed by the schema; the template rendering round-trips', () => {
+  const args = { id: '007', n: 3, x: -1.5, ok: false, tags: ['a', 'b c'], where: { lat: 48.5 }, note: 'multi\nline\n', any: [1, { k: true }] };
+  const xml = renderToolCall35({ name: 'order', arguments: args });
+  assert.deepEqual(parseXmlToolCall(xml.slice('<tool_call>'.length, -'</tool_call>'.length), XTOOLS), { name: 'order', arguments: args });
+  // strings stay strings ('007', 'true'), numbers / booleans / JSON per schema, Python literals repaired
+  assert.deepEqual(parseXmlToolCall('<function=order>\n<parameter=id>\ntrue\n</parameter>\n<parameter=ok>\nTrue\n</parameter>\n<parameter=note>\nnull\n</parameter>\n</function>', XTOOLS),
+    { name: 'order', arguments: { id: 'true', ok: true, note: null }, repaired: true });
+  // a value of the wrong type stays text (the agent's schema check reports it)
+  assert.deepEqual(parseXmlToolCall('<function=order>\n<parameter=n>\nthree\n</parameter>\n</function>', XTOOLS).arguments, { n: 'three' });
+  // unknown tool: JSON-looking values are parsed, the rest is text
+  assert.deepEqual(parseXmlToolCall('<function=f>\n<parameter=a>\n12\n</parameter>\n<parameter=b>\nhi\n</parameter>\n</function>').arguments, { a: 12, b: 'hi' });
+  // tolerant: missing newlines, a bare </parameter> inside text, missing </function>, unterminated value
+  assert.deepEqual(parseXmlToolCall('<function=get_weather><parameter=city>Paris</parameter></function>', XTOOLS).arguments, { city: 'Paris' });
+  assert.deepEqual(parseXmlToolCall('<function=get_weather>\n<parameter=city>\na</parameter>b\n</parameter>\n', XTOOLS).arguments, { city: 'a</parameter>b' });
+  assert.deepEqual(parseXmlToolCall('\n<function=get_weather>\n<parameter=city>\nRome', XTOOLS).arguments, { city: 'Rome' });
+  assert.deepEqual(parseXmlToolCall('\n<function=get_weather>\n</function>\n', XTOOLS), { name: 'get_weather', arguments: {} });
+  assert.match(parseXmlToolCall('<parameter=city>\nx\n</parameter>').error, /function/);
+  // JSON bodies still parse in XML mode
+  const evs = run(['<tool_call>\n{"name": "get_weather", "arguments": {"city": "Oslo"}}\n</tool_call>'], { tools: XTOOLS });
+  assert.deepEqual(calls(evs)[0].arguments, { city: 'Oslo' });
 });

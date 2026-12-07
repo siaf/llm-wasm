@@ -317,6 +317,15 @@ export function createToolsUi(ui) {
       el: details,
       delta(text) {
         raw += text;
+        const fn = /<function=([^>\n]*)>/.exec(raw);
+        if (fn) {
+          // Qwen3.5 XML: `<function=NAME>\n<parameter=K>\nV\n</parameter>\n…`; show `K: V` lines while it streams
+          nameEl.textContent = fn[1];
+          args.textContent = raw.slice(fn.index + fn[0].length).replace(/<\/function>[\s\S]*$/, '')
+            .replace(/<parameter=([^>\n]*)>\n?/g, '$1: ').replace(/\n?<\/parameter>\n?/g, '\n').replace(/<\/?[\w=]*$/, '').trim();
+          return;
+        }
+        if (/^\s*</.test(raw)) { args.textContent = ''; return; } // an XML call before its <function=…> tag is complete
         // the stream is `{"name": "...", "arguments": {...}}`; show the name as soon as it's known
         const m = /"name"\s*:\s*"([^"]*)"/.exec(raw);
         if (m) nameEl.textContent = m[1];

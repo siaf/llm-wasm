@@ -1,13 +1,15 @@
 // Schema-constrained tool calls as an engine logitsProcessor.
 //
-// Outside a call the model generates freely. When it emits the `<tool_call>` token, the JSON
-// grammar for `{"name": <tool name>, "arguments": <that tool's schema>}` takes over: every step
+// Outside a call the model generates freely. When it emits the `<tool_call>` token, the call grammar
+// takes over — JSON `{"name": <tool name>, "arguments": <that tool's schema>}` (Qwen3) or the XML
+// `<function=…><parameter=…>` form (Qwen3.5, `format: 'xml'`, xml-tool-grammar.js): every step
 // only tokens whose bytes keep the grammar valid are allowed (special tokens never), and once the
 // JSON is complete only `</tool_call>` is. Afterwards the model is free again (another call or
 // `<|im_end|>`). `toolChoice` can forbid calls ('none') or force one at the first generated token
 // ('required' / a tool name; meant for thinking-off prompts).
 import { compileToolCallGrammar, advBytes, K } from './json-grammar.js';
 import { createMasker, applyMask } from './token-mask.js';
+import { compileXmlToolCallGrammar } from './xml-tool-grammar.js';
 
 const now = () => performance.now();
 const cache = new WeakMap(); // tokenizer -> masker (trie + per-state masks shared across calls)
@@ -24,14 +26,15 @@ export function prepareConstraint(tokenizer) {
  * @param {import('../tokenizer.js').Tokenizer} o.tokenizer
  * @param {{name: string, parameters?: object}[]} o.tools
  * @param {'auto'|'required'|'none'|{name: string}} [o.toolChoice='auto']
+ * @param {'json'|'xml'} [o.format='json']  call body: Qwen3 JSON or Qwen3.5 XML
  * @returns {{process(logits: Float32Array, generated: number[]): void, stats: object, readonly inCall: boolean}}
  */
-export function createToolCallConstraint({ tokenizer, tools, toolChoice = 'auto' }) {
+export function createToolCallConstraint({ tokenizer, tools, toolChoice = 'auto', format = 'json' }) {
   const OPEN = tokenizer.tokenToId('<tool_call>'), CLOSE = tokenizer.tokenToId('</tool_call>');
   if (OPEN == null || CLOSE == null) throw new Error('tokenizer has no <tool_call> / </tool_call> tokens');
   prepareConstraint(tokenizer);
   const masker = cache.get(tokenizer);
-  const grammar = tools.length ? compileToolCallGrammar(tools) : null;
+  const grammar = !tools.length ? null : format === 'xml' ? compileXmlToolCallGrammar(tools) : compileToolCallGrammar(tools);
   const only = toolChoice && typeof toolChoice === 'object' ? toolChoice.name : null;
   const forceFirst = toolChoice === 'required' || only != null;
   const stats = { steps: 0, constrainedSteps: 0, ms: 0, maxMs: 0, calls: 0, errors: 0, textTags: 0, masksBuilt: 0, cacheHits: 0, trieMs: masker.trie.buildMs };

@@ -14,13 +14,15 @@
 import { toJson } from '../tools-template.js';
 
 const enc = new TextEncoder();
-export const K = { DONE: 0, LIT: 1, STR: 2, NUM: 3, OBJ: 4, AOBJ: 5, ARR: 6, VAL: 7, CALL: 8 };
+export const K = { DONE: 0, LIT: 1, STR: 2, NUM: 3, OBJ: 4, AOBJ: 5, ARR: 6, VAL: 7, CALL: 8, TEXT: 9, EXT: 10 };
 const Q = 0x22, BS = 0x5c, COMMA = 0x2c, COLON = 0x3a, SP = 0x20, LB = 0x7b, RB = 0x7d, LS = 0x5b, RS = 0x5d;
 const isDigit = (b) => b >= 0x30 && b <= 0x39;
 const isHex = (b) => isDigit(b) || (b >= 0x61 && b <= 0x66) || (b >= 0x41 && b <= 0x46);
 
 let nextId = 1;
 const mk = (kind, extra) => ({ id: nextId++, kind, ...extra });
+/** A fresh node id (for grammar extensions whose nodes share state keys with these). */
+export const nodeId = () => nextId++;
 /** A literal node: one of the given byte strings. */
 export const literalBytes = (list) => mk('literal', { cands: list, all: list.map((_, i) => i) });
 const literal = (values) => literalBytes(values.map((v) => enc.encode(toJson(v))));
@@ -127,7 +129,36 @@ function start(n, up, b) {
 }
 
 const keyLit = (n, at, up) => frame(K.LIT, n.keyNodes[at], up, 0, { c: n.keyNodes[at].all, i: 0, map: n.keyMaps[at] });
-const finishLit = (f, ci) => (f.map ? { ...f.up, i: f.map[ci] } : f.up);
+// a finished literal continues with its parent (with the chosen candidate in `i` when mapped); an
+// extension frame (K.EXT) may normalize that state (e.g. into DONE, or into the next value)
+const finishLit = (f, ci) => {
+  const up = f.map ? { ...f.up, i: f.map[ci] } : f.up;
+  return up.k === K.EXT && up.n.settle ? up.n.settle(up) : up;
+};
+
+/**
+ * Free text ended by a terminator (`term`, bytes; its first byte must be a control byte such as
+ * `\n`, so other bytes never start a match): any bytes, then the terminator, then `up` continues.
+ * The first occurrence of the terminator ends the text.
+ */
+export const textNode = (term) => mk('text', { term, free: term[0] < 0x20 });
+export const textState = (n, up) => frame(K.TEXT, n, up, 0, { m: 0 });
+
+function advText(f, b) {
+  const t = f.n.term;
+  if (b === t[f.m]) {
+    if (f.m + 1 < t.length) return { ...f, m: f.m + 1 };
+    const up = f.up;
+    return up.k === K.EXT && up.n.settle ? up.n.settle(up) : up;
+  }
+  // mismatch: longest suffix of (matched prefix + b) that is a prefix of the terminator
+  for (let k = f.m; k > 0; k--) {
+    let ok = t[k - 1] === b;
+    for (let j = 0; ok && j < k - 1; j++) ok = t[j] === t[f.m - k + 1 + j];
+    if (ok) return k === f.m ? f : { ...f, m: k };
+  }
+  return f.m ? { ...f, m: 0 } : f;
+}
 
 /** Advance state f by one byte; null if the byte is not allowed. */
 export function adv(f, b) {
@@ -225,6 +256,8 @@ export function adv(f, b) {
       return null;
     }
     case K.CALL: return advCall(f, b);
+    case K.TEXT: return advText(f, b);
+    case K.EXT: return f.n.adv(f, b);
   }
   return null;
 }
@@ -246,8 +279,11 @@ export function isComplete(f) {
   return false;
 }
 
-/** True inside a free (non-enum) string, where any byte but `"`, `\` and controls continues it unchanged. */
-export const inFreeString = (f) => f.k === K.STR && f.p === 1;
+/**
+ * True inside free text where any byte but `"`, `\` and control bytes continues it unchanged: a
+ * non-enum JSON string, or terminator-ended text (TEXT) with no partial terminator match.
+ */
+export const inFreeString = (f) => (f.k === K.STR && f.p === 1) || (f.k === K.TEXT && f.m === 0 && f.n.free);
 
 /** Cache key of a state: equal keys accept exactly the same continuations. */
 export function stateKey(f) {
@@ -259,6 +295,9 @@ export function stateKey(f) {
     if (f.i !== undefined) s += '.' + f.i;
     if (f.d !== undefined) s += 'd' + f.d;
     if (f.only !== undefined) s += 'o' + f.only;
+    if (f.m !== undefined) s += 'm' + f.m;
+    if (f.t !== undefined) s += 't' + f.t;
+    if (f.x !== undefined) s += 'x' + f.x;
     if (f.k === K.ARR) s += 'c' + (f.c >= f.n.min && f.n.max === Infinity ? 'x' : f.c);
     if (f.k === K.LIT) s += ':' + f.c.join(',');
     s += '|';

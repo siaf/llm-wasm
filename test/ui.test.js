@@ -852,3 +852,44 @@ test('tools: mobile layout', { timeout: 60000 }, async (t) => {
   await page.screenshot({ path: join(shots, 'ui-tools-panel-mobile.png') });
   await ctx.close();
 });
+
+test('Qwen3.5 (mockarch=qwen35): XML tool-call card; Continue uses the Qwen3.5 template', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4&mocktps=30&mockarch=qwen35');
+  await loadMock(page);
+  assert.equal(await page.evaluate(() => window.llmUI.engine.info.config.arch), 'qwen35');
+  // a tool call streamed in the XML format: the card shows the name and `key: value` arguments while it streams
+  await page.click('#tools-toggle');
+  await page.waitForFunction(() => document.querySelector('#tools-count').textContent === '2');
+  await page.fill('#prompt', 'What is 17 * 23 + 4?');
+  await page.press('#prompt', 'Enter');
+  await page.waitForFunction(() => /^expression: 17 \* 23/.test(document.querySelector('.msg.assistant:last-child .tool-card.running .tc-args')?.textContent || ''));
+  assert.equal(await page.textContent('.msg.assistant:last-child .tc-name'), 'calculator');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  assert.equal(await page.textContent('.msg.assistant:last-child .tc-result'), '395');
+  await page.click('#tools-toggle');
+
+  // Continue (thinking on): the raw prompt is the Qwen3.5 template (its generation prompt opens <think>) + the partial answer
+  await page.evaluate(() => {
+    const e = window.llmUI.engine, gen = e.generate;
+    window.__inputs = [];
+    e.generate = (input, opts) => { window.__inputs.push({ input, raw: !!opts?.raw }); return gen(input, opts); };
+  });
+  await page.click('#thinking');
+  await page.fill('#prompt', 'Tell me about markdown');
+  await page.press('#prompt', 'Enter');
+  await page.waitForFunction(() => document.querySelector('.msg.assistant:last-child .body')?.textContent.length > 20);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])');
+  const partial = await page.evaluate(() => window.llmUI.chat.at(-1).raw);
+  await page.click('.msg.assistant:last-child .continue');
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])');
+  const last = await page.evaluate(() => window.__inputs.at(-1));
+  assert.equal(last.raw, true);
+  assert.ok(last.input.endsWith(partial), 'the partial answer follows the prompt');
+  const prompt = last.input.slice(0, last.input.length - partial.length);
+  assert.ok(prompt.endsWith('<|im_start|>user\nTell me about markdown<|im_end|>\n<|im_start|>assistant\n<think>\n'), JSON.stringify(prompt.slice(-120)));
+  await page.click('#thinking');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

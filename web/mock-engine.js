@@ -83,7 +83,7 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
     ctx: nCtx,
     requestedCtx: requested,
     ctxClamped: est.clamped,
-    config: { arch: 'qwen3', n_layer: 28, n_embd: 1024, n_head: 16, n_head_kv: 8, n_ff: 3072, n_vocab: 151936 },
+    config: { arch: params.get('mockarch') || 'qwen3', n_layer: 28, n_embd: 1024, n_head: 16, n_head_kv: 8, n_ff: 3072, n_vocab: 151936 },
     memoryBytes: 812 * 2 ** 20,
     weightBytes: 604 * 2 ** 20,
     kvBytes: 112 * 2 ** 20,
@@ -222,13 +222,17 @@ export async function* runAgent(engine, messages, { tools = [], maxSteps = 4, en
       pending = null;
       yield { type: 'tool_call_start', step, index: 0 };
       const json = JSON.stringify({ name: call.tool.name, arguments: call.args }).replace(/":/g, '": ').replace(/,"/g, ', "');
-      for (const piece of json.match(/.{1,6}/g)) {
+      // Qwen3.5 models (mockarch=qwen35) write XML-style calls
+      const body = engine?.info?.config?.arch === 'qwen35'
+        ? `\n<function=${call.tool.name}>\n` + Object.entries(call.args).map(([k, v]) => `<parameter=${k}>\n${typeof v === 'object' ? JSON.stringify(v) : v}\n</parameter>\n`).join('') + '</function>\n'
+        : json;
+      for (const piece of body.match(/[\s\S]{1,6}/g)) {
         if (aborted()) break;
         await wait(1000 / TPS); gen++;
         yield { type: 'tool_call_delta', step, index: 0, text: piece };
       }
       if (!aborted()) {
-        const ev = { type: 'tool_call', step, index: 0, id: `call_${++seq}`, name: call.tool.name, arguments: call.args, raw: json };
+        const ev = { type: 'tool_call', step, index: 0, id: `call_${++seq}`, name: call.tool.name, arguments: call.args, raw: body };
         calls.push(ev);
         yield ev;
       }

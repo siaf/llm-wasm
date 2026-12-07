@@ -673,8 +673,9 @@ async function runGeneration(entry, { cont = false } = {}) {
     let input = history, opts = genOptions(controller.signal, entry.enableThinking);
     if (cont) {
       // continue the cut-off answer: the chat prompt plus the partial answer, as a raw prompt
-      const { formatChat } = await import('../src/js/chat-template.js');
-      input = formatChat(history, { enableThinking: entry.enableThinking }) + entry.raw;
+      // (the model's own template: Qwen3.5 trims contents and opens <think> in the generation prompt)
+      const { formatChat, templateFor } = await import('../src/js/chat-template.js');
+      input = formatChat(history, { enableThinking: entry.enableThinking, template: templateFor(engine.info?.config) }) + entry.raw;
       opts = { ...opts, raw: true };
     }
     for await (const ev of engine.generate(input, opts)) {

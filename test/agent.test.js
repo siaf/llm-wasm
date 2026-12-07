@@ -11,6 +11,7 @@ import { calculator } from '../src/js/tools/builtin.js';
 const MODEL = new URL('../models/Qwen3-0.6B-Q8_0.gguf', import.meta.url);
 const skip = existsSync(MODEL) ? false : 'model not downloaded';
 let tok;
+const globalTok = () => tok;
 before(() => {
   if (skip) return;
   const buf = new Uint8Array(8 << 20);
@@ -26,13 +27,14 @@ before(() => {
  * mask them, and takes the argmax — so a constraint can override what the "model" wants.
  * Keeps a KV-token list to report cachedTokens like the real engine.
  */
-function mockEngine(script) {
+function mockEngine(script, tok = globalTok(), info) {
   const IM_END = tok.tokenToId('<|im_end|>');
   const V = tok.vocabSize, bytes = Array.from({ length: V }, (_, i) => tok.tokenBytes(i));
   let kv = [], k = 0;
   const prompts = [];
   return {
     tokenizer: tok,
+    info,
     prompts,
     async *generate(prompt, { logitsProcessor, maxTokens = 512, signal } = {}) {
       prompt = Array.from(prompt);
@@ -182,4 +184,67 @@ test('thinking text is tagged and kept out of the answer; abort stops the run', 
     if (e.type === 'text') ac.abort();
   }
   assert.equal(evs.at(-1).stopReason, 'abort');
+});
+
+// ---- Qwen3.5: XML calls, the Qwen3.5 template, recurrent-model prompt extension ----
+const MODEL35 = new URL('../models/Qwen3.5-0.8B-Q8_0.gguf', import.meta.url);
+const skip35 = existsSync(MODEL35) ? false : 'model not downloaded';
+let tok35;
+const eng35 = (script) => {
+  if (!tok35) {
+    const buf = new Uint8Array(32 << 20);
+    const fd = openSync(MODEL35, 'r');
+    readSync(fd, buf, 0, buf.length, 0);
+    closeSync(fd);
+    tok35 = Tokenizer.fromGGUF(parseGGUFHeader(buf).metadata);
+  }
+  return mockEngine(script, tok35, { config: { arch: 'qwen35' } });
+};
+const xcall = (name, args) => `<tool_call>\n<function=${name}>\n` + Object.entries(args).map(([k, v]) => `<parameter=${k}>\n${v}\n</parameter>\n`).join('') + '</function>\n</tool_call>';
+
+test('Qwen3.5: XML calls with typed arguments; step prompts extend the previous ones and equal the template', { skip: skip35 }, async () => {
+  const eng = eng35([xcall('calculator', { expression: '2+2' }) + '\n' + xcall('add', { a: 3, b: 4 }), '2+2 = 4 and 3+4 = 7.']);
+  const r = await runAgentToEnd(eng, user, { tools: TOOLS });
+  assert.equal(r.stopReason, 'answer');
+  const calls = r.events.filter((e) => e.type === 'tool_call');
+  assert.deepEqual(calls.map((c) => [c.name, c.arguments, c.error]), [['calculator', { expression: '2+2' }, undefined], ['add', { a: 3, b: 4 }, undefined]]);
+  assert.deepEqual(r.events.filter((e) => e.type === 'tool_result').map((x) => x.output), ['4', '{"sum": 7}']);
+  const [p1, p2] = eng.prompts;
+  const t35 = (msgs, o = {}) => formatChat(msgs, { tools: TOOLS.map(toolSchema), enableThinking: false, template: 'qwen35', ...o });
+  assert.equal(tok35.decode(p1), t35(user));
+  assert.ok(tok35.decode(p1).includes('<parameter=example_parameter_1>'));
+  assert.deepEqual(p2.slice(0, p1.length), p1);
+  assert.equal(r.steps[1].cachedTokens, p1.length + r.steps[0].genTokens);
+  assert.equal(tok35.decode(p2.slice(p1.length + r.steps[0].genTokens)),
+    '<|im_end|>\n<|im_start|>user\n<tool_response>\n4\n</tool_response>\n<tool_response>\n{"sum": 7}\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n');
+  // the Qwen3.5 template renders the transcript exactly as the model saw it
+  assert.equal(tok35.decode(p2), t35(r.messages.slice(0, -1)));
+});
+
+test('Qwen3.5: constrained decoding fixes a malformed XML call; unconstrained parses it tolerantly', { skip: skip35 }, async () => {
+  // an unknown parameter name: under the constraint the 'model' must take the missing required one (b)
+  const bad = '<tool_call>\n<function=add>\n<parameter=a>\n2\n</parameter>\n<parameter=c>\n10\n</parameter>\n</function>\n</tool_call>';
+  const c = await runAgentToEnd(eng35([bad, 'Done.']), user, { tools: TOOLS, constrained: true, maxTokens: 60 });
+  const cc = c.events.find((e) => e.type === 'tool_call');
+  assert.equal(cc.name, 'add');
+  assert.equal(cc.error, undefined, JSON.stringify(cc));
+  assert.deepEqual(cc.arguments, { a: 2, b: 10 });
+  assert.ok(c.steps[0].constraint.constrainedSteps > 5);
+  const u = await runAgentToEnd(eng35([bad, 'Done.']), user, { tools: TOOLS, constrained: false });
+  const uc = u.events.find((e) => e.type === 'tool_call');
+  assert.deepEqual(uc.arguments, { a: 2, c: 10 });
+  assert.match(uc.error, /\bb\b|c/);
+});
+
+test('Qwen3.5: thinking on (the prompt opens <think>), forced tool choice', { skip: skip35 }, async () => {
+  const eng = eng35(['Easy.\n</think>\n\nIt is 4.']);
+  const r = await runAgentToEnd(eng, user, { tools: TOOLS, enableThinking: true });
+  assert.ok(tok35.decode(eng.prompts[0]).endsWith('<|im_start|>assistant\n<think>\n'));
+  const texts = r.events.filter((e) => e.type === 'text');
+  assert.equal(texts.filter((e) => e.thinking).map((e) => e.text).join(''), 'Easy.\n');
+  assert.equal(r.text, 'It is 4.');
+  const q = await runAgentToEnd(eng35(['\n<function=add>\n<parameter=a>\n2\n</parameter>\n<parameter=b>\n2\n</parameter>\n</function>\n</tool_call>', 'It is 4.']), user,
+    { tools: TOOLS, toolChoice: { name: 'add' }, maxTokens: 40 });
+  const qc = q.events.find((e) => e.type === 'tool_call');
+  assert.deepEqual([qc?.name, qc?.arguments, qc?.error], ['add', { a: 2, b: 2 }, undefined]);
 });
