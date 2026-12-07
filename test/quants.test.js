@@ -13,7 +13,7 @@ import { KINDS, kindOfType, matBytes, quantSetFor, headerKinds, buildFileName, p
 import { dequantRow, ggufRowBytes, repackRows, randomRows } from '../src/js/quants-ref.js';
 import { quantizeQ8Ref } from '../src/js/q8.js';
 
-const TYPES = { Q4_0: 2, Q4_1: 3, Q4_K: 12, Q6_K: 14, Q5_K: 13 };
+const TYPES = { Q4_0: 2, Q4_1: 3, Q4_K: 12, Q6_K: 14, Q5_K: 13, IQ4_XS: 23 };
 
 async function instantiate(build) {
   const module = await loadWasm(build);
@@ -68,7 +68,7 @@ function quantize(ex, arena, x) {
 
 const SHAPES = { Q4_0: [[1, 32], [5, 96], [8, 160], [37, 1024], [13, 3072]], Q4_1: [[3, 64], [9, 256], [37, 1024]],
   Q4_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], Q6_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]],
-  Q5_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]] };
+  Q5_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], IQ4_XS: [[1, 256], [7, 512], [16, 1024], [37, 2048]] };
 
 test('quantize_q8 writes the block sums of xq (i16 per 16-half, f32 xs * sum; all tiers)', async () => {
   for (const build of ['llm', 'llm-simd', 'llm-scalar']) {
@@ -180,7 +180,7 @@ test('per-model module choice: quant sets, names, kinds() of every build', async
   assert.equal(buildFileName({ set: 'all', tier: 'relaxed' }), 'llm');
   assert.deepEqual(parseBuildName('llm-qwen3-q40-scalar'), { set: 'q40', arch: 'qwen3', tier: 'scalar', st: false, prof: false });
   assert.deepEqual(parseBuildName('llm-simd-st'), { set: 'all', arch: null, tier: 'simd', st: true, prof: false });
-  const masks = { all: 63, q8: 1, q4km: 24, q40: 22, q6k: 16, 'qwen35:q8': 1, 'qwen35:q4km5': 57 };
+  const masks = { all: 127, q8: 1, q4km: 24, q40: 22, q6k: 16, 'qwen35:q8': 1, 'qwen35:q4km5': 57, 'qwen4exp:q4x': 121 };
   for (const [key, mask] of Object.entries(masks)) {
     const [arch, set] = key.includes(':') ? key.split(':') : ['qwen3', key];
     for (const tier of ['relaxed', 'simd', 'scalar']) {

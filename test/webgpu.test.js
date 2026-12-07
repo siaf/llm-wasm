@@ -16,6 +16,7 @@ import { createServer } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { acquireHeavyLock } from './heavy-lock.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const model = (name) => join(root, 'models', name);
@@ -363,15 +364,16 @@ describe('vision (Qwen3.5-0.8B + mmproj) in the browser vs llama.cpp', { skip: e
 // Qwen4 MoE (qwen4exp, unsloth Qwen4-35B-A3B UD-Q4_K_M, 2-part split GGUF, ~23 GB of GPU buffers)
 const Q4_PARTS = [1, 2].map((i) => model(`Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-0000${i}-of-00002.gguf`));
 describe('WebGPU Qwen4-35B-A3B (MoE)', { skip: Q4_PARTS.every((p) => existsSync(p)) ? false : 'models/Qwen4-35B-A3B not downloaded' }, () => {
-  let page, info;
+  let page, info, release;
   const fx = JSON.parse(readFileSync(join(root, 'test', 'fixtures', 'reference-logits-qwen4.json'), 'utf8'));
   before(async () => {
     if (skip) return;
+    release = await acquireHeavyLock(); // not at the same time as the wasm Qwen4 test (qwen4.test.js)
     page = await openPage(Q4_PARTS);
     info = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 1024 }));
     console.log(`Qwen4: loaded in ${(info.loadMs / 1000).toFixed(1)} s, ${(info.weightBytes / 2 ** 30).toFixed(1)} GiB of weights in ${info.gpu.chunks} buffers`);
   });
-  after(async () => { await page?.evaluate(() => window.unload('gpu')); await page?.close(); });
+  after(async () => { try { await page?.evaluate(() => window.unload('gpu')); await page?.close(); } finally { release?.(); } });
 
   test('logits match the JS reference forward; greedy = llama.cpp', { timeout: 300e3 }, async (t) => {
     if (skip) return t.skip(skip);

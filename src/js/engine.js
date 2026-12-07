@@ -9,8 +9,8 @@
 //   engine.reset(); await engine.dispose();
 import { detectFeatures, isNode, wasmBuildName } from './features.js';
 import { createRuntime } from './runtime.js';
-import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError, defaultStateSlots } from './model.js';
-import { qwen3Config } from './gguf.js';
+import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError, defaultStateSlots, httpSource } from './model.js';
+import { qwen3Config, splitName } from './gguf.js';
 import { quantSetFor, headerKinds } from './quants.js';
 import { Tokenizer } from './tokenizer.js';
 import { formatChat, templateFor } from './chat-template.js';
@@ -65,7 +65,18 @@ export async function createEngine({
   let t = now();
   if ((typeof model === 'string' || model instanceof URL) && !(isNode && !/^https?:/i.test(String(model)))) {
     const { fetchModel } = await import('./model-cache.js');
-    input = await fetchModel(String(model), { signal, onProgress: (p) => onProgress({ phase: 'download', ...p }) });
+    const url = String(model), last = url.split(/[?#]/)[0].split('/').pop(), sp = splitName(decodeURIComponent(last));
+    if (sp && sp.count > 1) {
+      // split GGUF: every part; on the page's own server (the dev server's models/) read in place with HTTP ranges,
+      // elsewhere downloaded to OPFS part by part (each cached on its own) - then read as one virtual file
+      input = [];
+      const same = globalThis.location && new URL(url, location.href).origin === location.origin;
+      for (let i = 0; i < sp.count; i++) {
+        const u = url.replace(last, encodeURIComponent(sp.name(i)));
+        if (same) { input.push(await httpSource(u)); continue; }
+        input.push(await fetchModel(u, { signal, onProgress: (p) => onProgress({ phase: 'download', part: i + 1, parts: sp.count, ...p }) }));
+      }
+    } else input = await fetchModel(url, { signal, onProgress: (p) => onProgress({ phase: 'download', ...p }) });
   }
   timings.downloadMs = now() - t; // OPFS lookup / download (0 for Node paths and Blobs)
   const src = await openSource(input);
@@ -107,7 +118,8 @@ export async function createEngine({
     if (memOpt !== 1 && !multi) throw Object.assign(new Error(`memories: ${memories} needs WebAssembly multi-memory, which this engine lacks`), { code: 'multi-memory' });
     let ctxLen;
     try {
-      ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize, strict: ctxStrict, slots, memories: memOpt });
+      // Qwen4: dense attention = its QSA sparse attention while a token sees <= indexer.top_k keys -> default ctx 2048
+      ctxLen = chooseCtx(cfg, { ctx: ctx ?? cfg.indexer?.topK, tmax, threads: poolSize, strict: ctxStrict, slots, memories: memOpt });
     } catch (e) {
       if (!multi && e.code === 'memory') e.message = e.message.replace('need WebAssembly multi-memory', 'need WebAssembly multi-memory, which this engine lacks');
       throw e;
@@ -141,8 +153,10 @@ export async function createEngine({
     const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, slots, assign: memPlan.assign, onProgress, signal });
     timings.loadMs = now() - t; // all tensors + RoPE table + descriptor
     Object.assign(timings, m.timings); // readMs, repackMs (overlapping sums), tensorsMs, ropeMs
-    await src.close();
-    const engine = await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode, warmupTokens, stateSlots: slots });
+    // Qwen4 PLE rows are read from the model file while generating (src/js/ple.js): the engine keeps the source open
+    const ple = cfg.ple && cfg.arch === 'qwen4exp' ? (await import('./ple.js')).createPleReader(src, header, cfg, ctxLen) : null;
+    if (!ple) await src.close();
+    const engine = await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode, warmupTokens, stateSlots: slots, ple, src: ple ? src : null });
     timings.tuneMs = engine.info.tuning?.ms ?? 0;
     timings.totalMs = now() - tStart;
     engine.info.timings = timings;
@@ -158,13 +172,19 @@ export async function createEngine({
   }
 }
 
-async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode = 'cache', warmupTokens = 16, stateSlots = 4 }) {
+async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode = 'cache', warmupTokens = 16, stateSlots = 4, ple = null, src = null }) {
   const V = cfg.vocabSize, poolSize = rt.pool?.size ?? 1;
   const thr = { decode: 1, prefill: 1 };
 
   const logits = () => new Float32Array(rt.memory.buffer, m.logits, V);
-  const forward = (token, pos) => rt.run('forward', [m.desc, token, pos, '$tid', '$n', rt.ctl, chunk], thr.decode);
-  const forwardBatch = (tokens, pos0, want) => {
+  // Qwen4: the PLE n-gram embedding rows of the tokens go to plan.pe before the forward
+  const pleWrite = async (tokens, pos0) => { if (ple) new Float32Array(rt.memory.buffer, m.plan.pe, tokens.length * ple.width).set(await ple.embed(tokens, pos0)); };
+  const forward = async (token, pos) => {
+    await pleWrite([token], pos);
+    return rt.run('forward', [m.desc, token, pos, '$tid', '$n', rt.ctl, chunk], thr.decode);
+  };
+  const forwardBatch = async (tokens, pos0, want) => {
+    await pleWrite(tokens, pos0);
     new Int32Array(rt.memory.buffer, m.btok, tokens.length).set(tokens);
     return rt.run('forward_batch', [m.desc, tokens.length, pos0, '$tid', '$n', rt.ctl, prefillChunk, want ? 1 : 0], thr.prefill);
   };
@@ -268,7 +288,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     memories: m.memorySizes.length, memorySizes: m.memorySizes,
     kvBytes: m.kvBytes, stateBytes: m.stateBytes, stateSlots: m.stateSlots, checkpointBytes: m.checkpointBytes, wasmBytes: rt.wasmBytes, tuning,
   };
-  const be = { forward, prefill, logits, close: () => rt.close() };
+  const be = { forward, prefill, logits, close: async () => { await rt.close(); await src?.close(); } };
   // M-RoPE rows of slots [from, from + rows.length / rd) (images; see finishEngine)
   be.writeRope = (from, rows) => new Float32Array(rt.memory.buffer, m.plan.rope + from * m.plan.m.ropeDims * 4, rows.length).set(rows);
   be.loadVision = async (src, header, opts) => {
@@ -322,7 +342,8 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
     const mod = await import('./webgpu.js');
     const r = await mod.requestAdapter({ allowFallback: strict });
     if (!r.adapter || r.reason) return fail(r.reason);
-    const ctxLen = Math.min(ctx ?? 4096, cfg.ctxLen || Infinity);
+    // Qwen4 (QSA sparse attention): dense attention is exact while a token sees <= indexer.top_k keys -> default ctx 2048
+    const ctxLen = Math.min(ctx ?? (cfg.indexer?.topK ? Math.min(4096, cfg.indexer.topK) : 4096), cfg.ctxLen || Infinity);
     const be = await mod.createWebGPUBackend({
       src, header, cfg, ctx: ctxLen, batch: gpu.batch ?? 256, onProgress, signal, adapter: r.adapter,
       selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache', stateSlots,
@@ -337,7 +358,7 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
     const engine = finishEngine({ be, tokenizer, ctxLen: g.ctx, info, template: templateFor(cfg), stateSlots });
     engine.ownsSource = !!be.ownsSource;
     Object.assign(engine.raw, {
-      rt: null,
+      rt: null, be, // the backend object (scripts/lib/remote-gpu-engine.mjs drives it from Node)
       forwardBatch: (tokens, pos0, want = true) => { engine.raw.invalidate(); return be.prefill(tokens, pos0, null, want ? 'logits' : 'none'); },
       setThreads() {}, setChunk() {},
       /** Per-kernel GPU ms (timestamp queries) of the forwards run inside fn(); null without 'timestamp-query'. */
@@ -371,7 +392,7 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
  * its system turn and the start of the first assistant turn after its last user query — so after a
  * multi-step agent run, the next user turn and a new conversation with the same tools still resume.
  */
-function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSlots = 4 }) {
+export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSlots = 4 }) {
   let kvTokens = []; // tokens whose K/V are in the cache at positions 0..length-1
   let busy = null, disposed = false;
   const stopIds = new Set([tokenizer.tokenToId('<|im_end|>'), tokenizer.tokenToId('<|endoftext|>'), tokenizer.eosId].filter((x) => x != null));

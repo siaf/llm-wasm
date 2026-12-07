@@ -45,24 +45,25 @@ export const pad8 = (n) => (n + 7) & ~7;
 // ---------------------------------------------------------------- per-model wasm modules
 /** Build flags per quant set (scripts/build.mjs emits one module per arch x set x SIMD tier x threads). */
 export const QUANT_SETS = {
-  all: ['q8', 'q40', 'q4k', 'q5k', 'q6k'],
+  all: ['q8', 'q40', 'q4k', 'q5k', 'q6k', 'iq4'],
   q8: ['q8'],
   q4km: ['q4k', 'q6k'],
   q40: ['q40', 'q6k'],
   q6k: ['q6k'],
   q4km5: ['q8', 'q4k', 'q5k', 'q6k'], // Qwen3.5 Q4_K_M: Q5_K qkv / ssm_out, Q8_0 ssm_alpha / ssm_beta
+  q4x: ['q8', 'q4k', 'q5k', 'q6k', 'iq4'], // Qwen4 MoE UD-Q4_K_M: + IQ4_XS experts
 };
 /** Per-model module sets per architecture (llm.wasm, the 'all' set, has every arch and kind). */
-export const ARCH_SETS = { qwen3: ['q8', 'q4km', 'q40', 'q6k'], qwen35: ['q8', 'q4km5'] };
+export const ARCH_SETS = { qwen3: ['q8', 'q4km', 'q40', 'q6k'], qwen35: ['q8', 'q4km5'], qwen4exp: ['q4x'] };
 /** Extra build flags per architecture: qwen35 adds the Gated DeltaNet layer program (;;#if qwen35). */
-export const ARCH_FLAGS = { qwen3: [], qwen35: ['qwen35'] };
+export const ARCH_FLAGS = { qwen3: [], qwen35: ['qwen35'], qwen4exp: ['qwen35', 'qwen4exp'] };
 /** Module name (dist/<name>.wasm): llm[-simd|-scalar][-st] for the all-quants set, else llm-<arch>-<set>[...]. */
 export function buildFileName({ set = 'all', tier = 'relaxed', st = false, arch = 'qwen3' } = {}) {
   return (set === 'all' ? 'llm' : `llm-${arch ?? 'qwen3'}-${set}`) + (tier === 'relaxed' ? '' : '-' + tier) + (st ? '-st' : '');
 }
 /** Inverse of buildFileName (also accepts llm-prof): { set, arch, tier, st, prof }. */
 export function parseBuildName(name) {
-  const m = /^llm(?:-(qwen35|qwen3)-(\w+?))?(-simd|-scalar)?(-st|-prof)?$/.exec(name);
+  const m = /^llm(?:-(qwen4exp|qwen35|qwen3)-(\w+?))?(-simd|-scalar)?(-st|-prof)?$/.exec(name);
   if (!m) throw new Error(`unknown wasm build ${name}`);
   return { set: m[2] ?? 'all', arch: m[1] ?? null, tier: m[3]?.slice(1) ?? 'relaxed', st: m[4] === '-st', prof: m[4] === '-prof' };
 }

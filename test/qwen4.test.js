@@ -1,12 +1,14 @@
 // Qwen4 MoE (GGUF arch qwen4exp, unsloth/Qwen4-35B-A3B UD-Q4_K_M): IQ4_XS / IQ4_NL dequantization vs llama.cpp,
-// split-GGUF sources, the model config. The model-file tests skip when models/Qwen4-35B-A3B/ is absent.
+// split-GGUF sources, the model config, the wasm (multi-memory) forward. The model-file tests skip when models/Qwen4-35B-A3B/ is absent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
+import { totalmem } from 'node:os';
 import { dequantRow } from '../src/js/quants-ref.js';
 import { modelConfig, splitName } from '../src/js/gguf.js';
 import { openSource, readHeader } from '../src/js/model.js';
 import { pleRows } from '../src/js/reference-qwen4.js';
+import { acquireHeavyLock } from './heavy-lock.mjs';
 
 const DIR = 'models/Qwen4-35B-A3B/';
 const PART1 = DIR + 'Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf';
@@ -80,4 +82,34 @@ test('Qwen4 chat template (formatChat4) = the GGUF jinja template (HF @huggingfa
     [{ messages: [{ role: 'user', content: 'Weather in Paris?' }, { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_weather', arguments: { city: 'Paris', n: 3, o: { a: [1, 2] } } } }] }, { role: 'tool', tool_call_id: 'c1', content: 'sunny' }], tools, enable_thinking: false }, { enableThinking: false, tools }],
   ];
   for (const [ctx, opts] of cases) assert.equal(formatChat4(ctx.messages, opts), t.render({ ...ctx, add_generation_prompt: true, bos_token: '' }));
+});
+
+test('wasm (multi-memory) Qwen4-35B-A3B: logits match the JS reference forward; greedy = llama.cpp', {
+  skip: !haveModel ? 'no Qwen4-35B-A3B model' : totalmem() < 40 * 2 ** 30 && 'needs 40 GB+ of RAM (~23 GB of wasm memories)', timeout: 600e3,
+}, async () => {
+  const release = await acquireHeavyLock(); // not at the same time as the WebGPU Qwen4 test
+  const { createEngine } = await import('../src/js/engine.js');
+  let e;
+  try {
+    e = await createEngine({ model: PART1, backend: 'wasm', ctx: 512 });
+    assert.equal(e.info.build.replace(/-st$/, ''), 'llm-qwen4exp-q4x');
+    assert.ok(e.info.memories >= 6, `weights over ${e.info.memories} memories`);
+    const fx = JSON.parse(readFileSync('test/fixtures/reference-logits-qwen4.json', 'utf8'));
+    let worst = 0;
+    for (let i = 0; i < fx.tokens.length; i++) {
+      await e.raw.forward(fx.tokens[i], i);
+      const l = e.raw.logits(), ref = fx.positions[i].top5;
+      for (const x of ref) worst = Math.max(worst, Math.abs(l[x.id] - x.logit));
+      // int8 activations: near-ties (top-2 gap < 0.5) may swap
+      if (ref[0].logit - ref[1].logit > 0.5) assert.ok(ref.slice(1).every((x) => l[ref[0].id] > l[x.id]), `argmax at position ${i}`);
+    }
+    assert.ok(worst < 1.2, `max |delta| top-5 logits ${worst}`);
+    let text = '';
+    for await (const ev of e.generate('def fibonacci(n):', { raw: true, temperature: 0, maxTokens: 24 })) if (ev.type === 'token') text += ev.text;
+    assert.equal(text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)'); // llama.cpp b13041, --temp 0
+    console.log(`Qwen4 wasm: ${e.info.memories} memories, max |delta| top-5 logits vs reference ${worst.toFixed(3)}`);
+  } finally {
+    await e?.dispose();
+    release();
+  }
 });

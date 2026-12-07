@@ -10,7 +10,7 @@
 // No wasm memory is allocated on this path. A matrix (or a fused [Wq; Wk; Wv]) is a list of chunks
 // (one GPUBuffer each): consecutive parts of one quant type share a chunk, and chunks are split by
 // rows to stay under maxStorageBufferBindingSize / maxBufferSize (e.g. a 128 MiB binding limit).
-import { GGML_TYPE, GGML_TYPES, inprojParts, f16ToF32, pleRows } from './gguf.js';
+import { GGML_TYPE, GGML_TYPES, inprojParts, f16ToF32 } from './gguf.js';
 import { KIND, kindOfType, ggufRowBytes, SUPPORTED_TYPES } from './quants.js';
 import * as WG from './webgpu-kernels.js';
 
@@ -672,30 +672,11 @@ export async function createWebGPUBackend({
       counters.waitMs += now() - tw;
     }
     // PLE (Qwen4): the per-layer n-gram embedding rows of each token (16 hashed rows of 128 values) are read from the
-    // model file (the 11 GB IQ4_NL table is not uploaded) and written to PE before the forward; tokAt[pos] keeps the
-    // tokens by position for the n-gram predecessors (prefix reuse rewinds positions, the earlier entries stay valid).
-    const tokAt = PLE ? new Int32Array(ctx).fill(-1) : null;
-    const pleT = PLE ? tensor('per_layer_token_embd.weight') : null;
-    const pleRb = PLE ? ggufRowBytes(pleT.type, PLE.headDim) : 0, pleCache = new Map(), QR = PLE ? await import('./quants-ref.js') : null;
-    const pleRow = async (r) => {
-      let v = pleCache.get(r);
-      if (v) { pleCache.delete(r); pleCache.set(r, v); return v; }
-      const raw = new Uint8Array(pleRb);
-      await src.readInto(pleT.offset + r * pleRb, raw);
-      v = QR.dequantRow(pleT.type, raw, 0, PLE.headDim);
-      pleCache.set(r, v);
-      if (pleCache.size > 65536) pleCache.delete(pleCache.keys().next().value);
-      return v;
-    };
+    // model file (the 11 GB IQ4_NL table is not uploaded) and written to PE before the forward (src/js/ple.js)
+    const pleReader = PLE ? (await import('./ple.js')).createPleReader(src, header, cfg, ctx) : null;
     async function pleWrite(tokens, pos0) {
-      const tp = now(), E = new Float32Array(tokens.length * PLE.heads * PLE.headDim), jobs = [];
-      tokens.forEach((id, t) => { tokAt[pos0 + t] = id < 0 ? PLE.image : id; });
-      for (let t = 0; t < tokens.length; t++) {
-        const p = pos0 + t, prev = Array.from({ length: PLE.nGram - 1 }, (_, s) => (p - s - 1 >= 0 ? tokAt[p - s - 1] : -1));
-        pleRows(PLE, tokAt[p], prev).forEach((r, h) => jobs.push(pleRow(r).then((v) => E.set(v, (t * PLE.heads + h) * PLE.headDim))));
-      }
-      await Promise.all(jobs);
-      queue.writeBuffer(q4b.PE, 0, E);
+      const tp = now();
+      queue.writeBuffer(q4b.PE, 0, await pleReader.embed(tokens, pos0));
       counters.pleMs = (counters.pleMs ?? 0) + now() - tp;
     }
 

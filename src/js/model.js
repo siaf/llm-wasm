@@ -4,7 +4,7 @@
 // tensor data is read in ~32 MB slabs (Blob.slice in browsers, fs reads in Node), SLOTS of them in
 // flight, into a staging area inside wasm memory (the not-yet-used KV cache), and repacked there by
 // the workers (repack_q8_0 / repack_q4_k / ...) while the next slabs are being read.
-import { parseGGUFHeader, NeedMoreDataError, modelConfig, inprojParts, ARCHS, GGML_TYPE, GGML_TYPES, splitName, mergeSplitHeaders } from './gguf.js';
+import { parseGGUFHeader, NeedMoreDataError, modelConfig, inprojParts, ARCHS, GGML_TYPE, GGML_TYPES, splitName, mergeSplitHeaders, f16ToF32 } from './gguf.js';
 import { isNode, VARIANTS } from './features.js';
 import { KIND, KINDS, kindOfType, matBytes, rowOffsets, ggufRowBytes, SUPPORTED_TYPES, guessTypes } from './quants.js';
 
@@ -63,6 +63,7 @@ function multiSource(parts) {
 }
 
 async function openOne(model) {
+  if (model && typeof model.readInto === 'function' && Number.isFinite(model.size)) return model; // already a source
   if (typeof model === 'string' || model instanceof URL) {
     if (!isNode) throw new Error('model URLs must be fetched first (see model-cache.js fetchModel)');
     const { open } = await import('node:fs/promises');
@@ -99,6 +100,27 @@ async function openOne(model) {
   throw new TypeError('model must be a file path (Node), Blob/File or ArrayBuffer');
 }
 
+/**
+ * A model file read in place over HTTP Range requests (no OPFS copy): for files on the page's own server (the dev
+ * server's models/ folder), e.g. split models of tens of GB, whose OPFS copy would double the disk use.
+ */
+export async function httpSource(url, { fetch = globalThis.fetch } = {}) {
+  const head = await fetch(url, { method: 'HEAD' });
+  const size = Number(head.headers.get('Content-Length') || 0);
+  if (!head.ok || !size || head.headers.get('Accept-Ranges') !== 'bytes') throw new Error(`${url}: the server does not serve byte ranges (HTTP ${head.status})`);
+  return {
+    size, name: decodeURIComponent(String(url).split(/[?#]/)[0].split('/').pop()),
+    async readInto(offset, dst) {
+      const r = await fetch(url, { headers: { Range: `bytes=${offset}-${offset + dst.length - 1}` } });
+      if (r.status !== 206) throw new Error(`${url}: range read failed (HTTP ${r.status})`);
+      const b = new Uint8Array(await r.arrayBuffer());
+      if (b.length !== dst.length) throw new Error(`${url}: short range read at ${offset}: ${b.length}/${dst.length}`);
+      dst.set(b);
+    },
+    close() {},
+  };
+}
+
 /** Parse the GGUF header from a prefix of the source (8 MB, more if needed); split sources: every part's header, merged. */
 export async function readHeader(src) {
   if (src.parts) {
@@ -132,10 +154,11 @@ export function modelDims(cfg) {
   const types = cfg.layerTypes ?? Array(nLayers).fill('attn');
   const S = cfg.ssm;
   const inner = S ? S.nV * S.headV : 0, inprojRows = S ? S.convDim + inner + 2 * S.nV : 0;
+  const hcDim = cfg.hc ? cfg.hc.n * dim : 0;
   return {
     nLayers, dim, nHeads, nKvHeads, headDim, hidden: hiddenDim, vocab: vocabSize, qdim, kvdim, qstride, qkvRows,
     ropeDims: cfg.ropeDims ?? headDim, types, nAttn: types.filter((t) => t === 'attn').length, ssm: S, inner, inprojRows,
-    maxCols: Math.max(dim, qdim, hiddenDim, inner),
+    maxCols: Math.max(dim, qdim, hiddenDim, inner, hcDim), hcDim,
   };
 }
 
@@ -149,7 +172,8 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   // (qkv, gate|up) whose parts differ (e.g. Q4_K_M's Q6_K attn_v) get one segment per run. Each
   // segment is a repacked array pair (kind: 0 Q8_0x8, 1 Q4_0x8, 2 Q4_1x8, 3 Q4_Kx8, 4 Q6_Kx8).
   const types = cfg.types ?? guessTypes(cfg);
-  const kindOf = (name) => kindOfType(types[name] ?? GGML_TYPE.Q8_0);
+  // F32 / F16 / BF16 matrices (Qwen4 router, PLE key / value) are re-quantized to Q8_0 at load (loadModel)
+  const kindOf = (name) => { const t = types[name] ?? GGML_TYPE.Q8_0; return t === GGML_TYPE.F32 || t === GGML_TYPE.F16 || t === GGML_TYPE.BF16 ? KIND.Q8_0 : kindOfType(t); };
   const mat = (cols, parts) => {
     const segs = [], at = {};
     let end = 0;
@@ -173,18 +197,30 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   let wOther = 0; // matrix bytes outside memory 0
   const f32 = (n, align = 64) => alloc(n * 4, align);
   const p = { m, ctx, tmax, threads };
+  const Q4X = cfg.arch === 'qwen4exp', HC = Q4X ? cfg.hc.n : 0, HR = Q4X ? cfg.hc.rank : 0, MOE = cfg.moe, PLE = cfg.ple;
   p.desc = alloc(256, 64);
-  p.layerRecs = alloc(m.nLayers * 256, 64);
+  p.layerRecs = alloc(m.nLayers * 512, 64);
   p.prof = alloc(16 * 8, 64); // f64 per-phase timers (llm-prof build)
   p.tok = mat(m.dim, [['token_embd.weight', m.vocab]]);
   p.out = cfg.tiedEmbeddings === false ? mat(m.dim, [['output.weight', m.vocab]]) : p.tok; // lm_head
-  p.outNorm = f32(m.dim);
+  p.outNorm = Q4X ? 0 : f32(m.dim);
   p.layers = [];
   const S = m.ssm;
   let kvl = 0;
   for (let l = 0; l < m.nLayers; l++) {
     const b = `blk.${l}.`, ffnNorm = cfg.arch === 'qwen35' ? 'post_attention_norm.weight' : 'ffn_norm.weight';
-    const common = {
+    const common = Q4X ? {
+      // Qwen4: shared expert as the dense FFN slots (gate|up, down), hyper-connection mixers, router, stacked experts
+      attnNorm: 0, ffnNorm: 0,
+      gu: mat(m.dim, [[b + 'ffn_gate_shexp.weight', m.hidden], [b + 'ffn_up_shexp.weight', m.hidden]]), down: mat(m.hidden, [[b + 'ffn_down_shexp.weight', m.dim]]),
+      hcAd: mat(m.hcDim, [[b + 'hc_attn_down_inject.weight', HR + HC]]), hcAu: mat(HR, [[b + 'hc_attn_up.weight', m.hcDim]]),
+      hcFd: mat(m.hcDim, [[b + 'hc_ffn_down_inject.weight', HR + HC]]), hcFu: mat(HR, [[b + 'hc_ffn_up.weight', m.hcDim]]),
+      router: mat(m.dim, [[b + 'ffn_gate_inp.weight', MOE.nExpert]]),
+      ge: mat(m.dim, [[b + 'ffn_gate_exps.weight', MOE.nExpert * MOE.ffExp]]), ue: mat(m.dim, [[b + 'ffn_up_exps.weight', MOE.nExpert * MOE.ffExp]]),
+      de: mat(MOE.ffExp, [[b + 'ffn_down_exps.weight', MOE.nExpert * m.dim]]),
+      hcAn: f32(m.hcDim), hcFn: f32(m.hcDim), shg: f32(m.dim),
+      ...(PLE && l === PLE.layer ? { pk: mat(m.dim, [[b + 'ple_key.weight', m.hcDim]]), pv: mat(m.dim, [[b + 'ple_value.weight', m.dim]]) } : {}),
+    } : {
       attnNorm: f32(m.dim), ffnNorm: f32(m.dim), ffnNormName: b + ffnNorm,
       gu: mat(m.dim, [[b + 'ffn_gate.weight', m.hidden], [b + 'ffn_up.weight', m.hidden]]), down: mat(m.hidden, [[b + 'ffn_down.weight', m.dim]]),
     };
@@ -204,11 +240,16 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
       });
     }
   }
+  if (Q4X) {
+    p.hcHd = mat(m.hcDim, [['output_hc_down.weight', HR]]); p.hcHu = mat(HR, [['output_hc_up.weight', m.hcDim]]); p.hcHn = f32(m.hcDim);
+    if (PLE) { p.pleNk = f32(m.hcDim); p.pleNq = f32(m.hcDim); p.pleNc = f32(m.hcDim); p.pleCw = f32(m.hcDim * PLE.conv); }
+  }
   p.weightsEnd = alloc(0, 64);
   p.weightBytes = p.weightsEnd - p.desc + wOther; // incl. descriptor, records and norms (memory 0)
   // Gated DeltaNet recurrent states (fixed size, independent of ctx), contiguous so a checkpoint is one copy
   p.stateBase = alloc(0, 64);
   for (const L of p.layers) if (L.type === 1) { L.convState = f32(3 * S.convDim); L.ssmState = f32(S.nV * S.headV * S.headK); }
+  if (Q4X && PLE) p.pleHist = f32((PLE.conv - 1) * PLE.nGram * m.hcDim); // PLE conv history: part of the state
   p.stateBytes = alloc(0, 64) - p.stateBase;
   // recurrent-state checkpoint slots (same layout as the state region) + the forward_batch snapshot table
   p.slots = S ? slots : 0;
@@ -224,6 +265,16 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   p.t.xs = p.t.xq + a64(4 * m.maxCols); // xq + kernel prep copy + sums (see llm.wat)
   p.t.sc = p.t.xs + a64(m.maxCols / 8);
   p.tstride = Math.ceil((p.t.sc + 8 * (ctx + 8) * 4) / 256) * 256; // 8 score rows (batched attention: 4 tokens x 2 heads)
+  if (Q4X) {
+    // Qwen4 per-thread: hc residual | mixer norm (also the MoE output) | expert hiddens | expert records | lo | misc
+    p.t.res = p.tstride; p.t.xn = p.t.res + a64(m.hcDim * 4); p.t.h8 = p.t.xn + a64(m.hcDim * 4);
+    p.t.recs = p.t.h8 + a64(Math.max(MOE.nUsed * MOE.ffExp, 2 * m.dim, MOE.nExpert) * 4); p.t.los = p.t.recs + 1024; p.t.misc = p.t.los + a64(HR * 4);
+    p.tstride = Math.ceil((p.t.misc + 256) / 256) * 256;
+    p.q4 = alloc(256, 64);
+    p.loi = f32(pad8(HR + HC)); p.hgate = f32(m.hcDim); p.rl = f32(pad8(MOE.nExpert)); p.gu8 = f32(MOE.nUsed * 2 * MOE.ffExp); p.y8 = f32(MOE.nUsed * m.dim);
+    p.proj2 = f32(pad8(m.dim));
+    if (PLE) { p.pk = f32(m.hcDim); p.pv = f32(m.dim); p.pe = f32(tmax * PLE.heads * PLE.headDim); }
+  }
   p.tbase = alloc(threads * p.tstride, 256);
   // batched prefill buffers
   p.bx = f32(tmax * m.dim); p.bxq = alloc(tmax * 4 * m.maxCols, 64); p.bxs = alloc(tmax * m.maxCols / 8, 64);
@@ -239,12 +290,13 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   return p;
 }
 
-/** Bytes of one Gated DeltaNet state (conv + ssm states of all recurrent layers); 0 for Qwen3. */
+/** Bytes of one Gated DeltaNet state (conv + ssm states of all recurrent layers, + the Qwen4 PLE conv history); 0 for Qwen3. */
 export function stateBytesOf(cfg) {
   const S = cfg.ssm;
   if (!S) return 0;
   const n = (cfg.layerTypes ?? []).filter((t) => t === 'deltanet').length;
-  return n * (3 * S.convDim + S.nV * S.headV * S.headK) * 4;
+  const ple = cfg.ple && cfg.hc ? (cfg.ple.conv - 1) * cfg.ple.nGram * cfg.hc.n * cfg.dim : 0;
+  return (n * (3 * S.convDim + S.nV * S.headV * S.headK) + ple) * 4;
 }
 /** Default number of recurrent-state checkpoints: 4 (3 per prompt + 1 of the previous turn), 3 for big states (> 32 MiB). */
 export const defaultStateSlots = (cfg) => (stateBytesOf(cfg) > 32 * MiB ? 3 : 4);
@@ -368,6 +420,43 @@ export function memoryError(cfg, ctx, tmax, threads, limit, slots, memories = 1)
 }
 
 // ---------------------------------------------------------------- loading
+/** f32 -> f16 bits, round to nearest even (as ggml's GGML_FP32_TO_FP16). */
+function f32ToF16(v) {
+  const f = new Float32Array(1), u = new Uint32Array(f.buffer);
+  f[0] = v;
+  const x = u[0], sign = (x >>> 16) & 0x8000, e = (x >>> 23) & 0xff, mant = x & 0x7fffff;
+  if (e === 0xff) return sign | 0x7c00 | (mant ? 0x200 : 0);
+  let ex = e - 127 + 15;
+  if (ex >= 0x1f) return sign | 0x7c00;
+  if (ex <= 0) {
+    if (ex < -10) return sign;
+    const m = mant | 0x800000, sh = 14 - ex, half = 1 << (sh - 1), r = m & ((1 << sh) - 1);
+    let h = m >>> sh;
+    if (r > half || (r === half && (h & 1))) h++;
+    return sign | h;
+  }
+  let h = (ex << 10) | (mant >>> 13);
+  const r = mant & 0x1fff;
+  if (r > 0x1000 || (r === 0x1000 && (h & 1))) h++;
+  return sign | h;
+}
+/**
+ * F32 / F16 / BF16 rows (bytes `u8`, rows of `cols` values) -> GGUF Q8_0 blocks, in place (a Q8_0 block is never longer
+ * than its source): llama.cpp's quantize_row_q8_0_ref (d = amax / 127 as f16, q = round(x / d), halves away from 0).
+ */
+export function requantQ8(u8, type, cols) {
+  const bpv = type === GGML_TYPE.F32 ? 4 : 2, n = u8.length / bpv, dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const x = new Float32Array(32), w = new Uint32Array(1), wf = new Float32Array(w.buffer);
+  const get = (i) => (type === GGML_TYPE.F32 ? dv.getFloat32(4 * i, true) : type === GGML_TYPE.F16 ? f16ToF32(dv.getUint16(2 * i, true)) : (w[0] = dv.getUint16(2 * i, true) << 16, wf[0]));
+  for (let b = 0; b < n / 32; b++) {
+    let amax = 0;
+    for (let j = 0; j < 32; j++) { x[j] = get(b * 32 + j); amax = Math.max(amax, Math.abs(x[j])); }
+    const d = Math.fround(amax / 127), id = d ? Math.fround(1 / d) : 0, o = b * 34;
+    dv.setUint16(o, f32ToF16(d), true);
+    for (let j = 0; j < 32; j++) { const v = Math.fround(x[j] * id); dv.setInt8(o + 2 + j, Math.sign(v) * Math.round(Math.abs(v))); }
+  }
+  if (cols % 32) throw new Error(`Q8_0 re-quantization: ${cols} columns`);
+}
 /**
  * Allocate everything in rt.arena, stream the weights in and write the descriptor.
  * onProgress({phase:'load', loaded, total}) with byte counts of tensor data.
@@ -376,7 +465,8 @@ export function memoryError(cfg, ctx, tmax, threads, limit, slots, memories = 1)
  */
 export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assign = null, onProgress = () => {}, signal } = {}) {
   const cfg = modelConfig(header.metadata, header.tensors);
-  if (!ARCHS.includes(cfg.arch)) throw new Error(`unsupported architecture ${cfg.arch}`);
+  if (!ARCHS.includes(cfg.arch) && cfg.arch !== 'qwen4exp') throw new Error(`unsupported architecture ${cfg.arch}`);
+  if (cfg.arch === 'qwen4exp' && !rt.exports.qwen4exp) throw new Error(`wasm build ${rt.buildName} has no Qwen4 MoE (qwen4exp) program`);
   if (cfg.arch === 'qwen35' && !rt.exports.qwen35) throw new Error(`wasm build ${rt.buildName} has no Qwen3.5 (Gated DeltaNet) layers`);
   if (cfg.ssm && (cfg.ssm.convKernel !== 4 || cfg.ssm.headK % 16 || cfg.ssm.headV % 32)) throw new Error(`unsupported Gated DeltaNet shape ${JSON.stringify(cfg.ssm)}`);
   const threads = rt.pool?.size ?? 1;
@@ -418,29 +508,49 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
   // into their place in a (fused) matrix segment by repack_<type>), F32 tensors (copied).
   const pieces = [];
   const kinds = rt.exports.kinds?.() ?? 1;
+  const RQ = new Set([GGML_TYPE.F32, GGML_TYPE.F16, GGML_TYPE.BF16]); // re-quantized to Q8_0 (small matrices: Qwen4 router, PLE)
   function q8(name, rows, cols, mat) {
     const t = tensor(name), { seg, row0 } = mat.at[name], kind = seg.kind, fn = `repack_${KINDS[kind].name.toLowerCase()}`;
-    if (kindOfType(t.type) !== kind) throw new Error(`${name}: type ${t.typeName} does not match the memory plan`);
-    if (t.dims[0] !== cols || (t.dims[1] ?? 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
+    const requant = RQ.has(t.type) ? { type: t.type } : null;
+    if ((requant ? KIND.Q8_0 : kindOfType(t.type)) !== kind) throw new Error(`${name}: type ${t.typeName} does not match the memory plan`);
+    if (t.dims[0] !== cols || t.dims.slice(1).reduce((a, b) => a * b, 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
     if (!(kinds & (1 << kind)) || !rt.exports[fn]) throw new Error(`${name}: wasm build ${rt.buildName} has no ${KINDS[kind].name} kernels`);
     const rowBytes = ggufRowBytes(t.type, cols);
     const chunkRows = Math.max(8, Math.floor(p.stage / (rowBytes * 8)) * 8);
     for (let r0 = 0; r0 < rows; r0 += chunkRows) {
       const n = Math.min(chunkRows, rows - r0), o = rowOffsets(kind, row0 + r0, cols);
-      pieces.push({ off: t.offset + r0 * rowBytes, len: n * rowBytes, fn, mod: seg.mem ? `w${seg.mem}` : undefined, repack: [n, cols, seg.q + o.q, seg.s + o.s] });
+      pieces.push({ off: t.offset + r0 * rowBytes, len: n * rowBytes, fn, mod: seg.mem ? `w${seg.mem}` : undefined, repack: [n, cols, seg.q + o.q, seg.s + o.s], requant, cols });
     }
   }
   function f32(name, ptr, n) {
     const t = tensor(name);
-    if (t.type !== GGML_TYPE.F32 || t.nelements !== n) throw new Error(`${name}: expected F32[${n}], got ${t.typeName}[${t.nelements}]`);
-    pieces.push({ off: t.offset, len: n * 4, dst: ptr });
+    if ((t.type !== GGML_TYPE.F32 && t.type !== GGML_TYPE.F16) || t.nelements !== n) throw new Error(`${name}: expected F32[${n}], got ${t.typeName}[${t.nelements}]`);
+    pieces.push({ off: t.offset, len: n * (t.type === GGML_TYPE.F16 ? 2 : 4), dst: ptr, f16: t.type === GGML_TYPE.F16 }); // F16 vectors are widened
   }
+  const Q4X = cfg.arch === 'qwen4exp';
   q8('token_embd.weight', m.vocab, m.dim, p.tok);
   if (p.out !== p.tok) q8('output.weight', m.vocab, m.dim, p.out);
-  f32('output_norm.weight', p.outNorm, m.dim);
+  if (Q4X) {
+    const HR = cfg.hc.rank;
+    q8('output_hc_down.weight', HR, m.hcDim, p.hcHd); q8('output_hc_up.weight', m.hcDim, HR, p.hcHu); f32('output_hc_norm.weight', p.hcHn, m.hcDim);
+    if (cfg.ple) {
+      const b = `blk.${cfg.ple.layer}.`;
+      f32(b + 'ple_norm_key.weight', p.pleNk, m.hcDim); f32(b + 'ple_norm_query.weight', p.pleNq, m.hcDim);
+      f32(b + 'ple_norm_conv.weight', p.pleNc, m.hcDim); f32(b + 'ple_conv1d.weight', p.pleCw, m.hcDim * cfg.ple.conv);
+    }
+  } else f32('output_norm.weight', p.outNorm, m.dim);
   for (let l = 0; l < m.nLayers; l++) {
     const L = p.layers[l], b = `blk.${l}.`;
-    f32(b + 'attn_norm.weight', L.attnNorm, m.dim);
+    if (Q4X) {
+      const HR = cfg.hc.rank, HC = cfg.hc.n, M = cfg.moe;
+      q8(b + 'hc_attn_down_inject.weight', HR + HC, m.hcDim, L.hcAd); q8(b + 'hc_attn_up.weight', m.hcDim, HR, L.hcAu);
+      q8(b + 'hc_ffn_down_inject.weight', HR + HC, m.hcDim, L.hcFd); q8(b + 'hc_ffn_up.weight', m.hcDim, HR, L.hcFu);
+      f32(b + 'hc_attn_norm.weight', L.hcAn, m.hcDim); f32(b + 'hc_ffn_norm.weight', L.hcFn, m.hcDim); f32(b + 'ffn_gate_inp_shexp.weight', L.shg, m.dim);
+      q8(b + 'ffn_gate_inp.weight', M.nExpert, m.dim, L.router);
+      q8(b + 'ffn_gate_exps.weight', M.nExpert * M.ffExp, m.dim, L.ge); q8(b + 'ffn_up_exps.weight', M.nExpert * M.ffExp, m.dim, L.ue);
+      q8(b + 'ffn_down_exps.weight', M.nExpert * m.dim, M.ffExp, L.de);
+      if (L.pk) { q8(b + 'ple_key.weight', m.hcDim, m.dim, L.pk); q8(b + 'ple_value.weight', m.dim, m.dim, L.pv); }
+    } else f32(b + 'attn_norm.weight', L.attnNorm, m.dim);
     if (L.type === 1) {
       const S = m.ssm;
       for (const [name, rows] of inprojParts(cfg, l)) q8(name, rows, m.dim, L.inproj);
@@ -456,6 +566,11 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
       f32(b + 'attn_q_norm.weight', L.qNorm, m.headDim);
       f32(b + 'attn_k_norm.weight', L.kNorm, m.headDim);
       q8(b + 'attn_output.weight', m.dim, m.qdim, L.o);
+    }
+    if (Q4X) {
+      q8(b + 'ffn_gate_shexp.weight', m.hidden, m.dim, L.gu); q8(b + 'ffn_up_shexp.weight', m.hidden, m.dim, L.gu);
+      q8(b + 'ffn_down_shexp.weight', m.dim, m.hidden, L.down);
+      continue;
     }
     f32(L.ffnNormName, L.ffnNorm, m.dim);
     q8(b + 'ffn_gate.weight', m.hidden, m.dim, L.gu);
@@ -486,7 +601,9 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
       const reps = [];
       for (const pc of s.pieces) {
         const at = slot + (pc.off - s.off);
+        if (pc.requant) requantQ8(u8(at, pc.len), pc.requant.type, pc.cols);
         if (pc.repack) reps.push(timed('repackMs', run(pc.fn, [at, ...pc.repack, '$tid', '$n'], pc.mod)));
+        else if (pc.f16) { const h = new Uint16Array(u8(at, pc.len).slice().buffer); new Float32Array(mem(), pc.dst, h.length).set(Array.from(h, f16ToF32)); }
         else u8(pc.dst, pc.len).set(u8(at, pc.len));
       }
       await Promise.all(reps);
@@ -543,9 +660,9 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
   };
   di.set(rec(p.tok), 44); // 176: token_embd
   di.set(rec(p.out), 48); // 192: lm_head
-  const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 64);
+  const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 128);
   p.layers.forEach((L, l) => {
-    const o = l * 64;
+    const o = l * 128;
     lr.set([L.attnNorm, L.qNorm ?? 0, L.kNorm ?? 0, L.ffnNorm], o);
     if (L.qkv) lr.set(rec(L.qkv, 3), o + 4);
     lr.set([...rec(L.o), ...rec(L.gu, 2), ...rec(L.down)], o + 16);
@@ -554,7 +671,22 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
       lr.set([L.conv, L.a, L.dtb, L.ssmNorm, L.convState, L.ssmState], o + 34);
       lr.set(rec(L.inproj, 4), o + 40);
     }
+    if (Q4X) {
+      // Qwen4 fields (see the qwen4exp block of llm.wat): hc mixers, router, stacked experts (+ bytes per expert), PLE
+      const M = cfg.moe, per = (X, rows) => { const k = X.segs[0].kind, r = rowOffsets(k, rows, X.cols); return [r.q, r.s]; };
+      for (const X of [L.ge, L.ue, L.de]) if (X.segs.length !== 1) throw new Error('stacked experts must be one segment');
+      lr.set([...rec(L.hcAd), ...rec(L.hcAu), ...rec(L.hcFd), ...rec(L.hcFu), ...rec(L.router), ...rec(L.ge), ...rec(L.ue), ...rec(L.de),
+        L.hcAn, L.hcFn, L.shg, ...per(L.ge, M.ffExp), ...per(L.ue, M.ffExp), ...per(L.de, m.dim)], o + 64);
+      if (L.pk) lr.set([...rec(L.pk), ...rec(L.pv)], o + 105);
+    }
   });
+  if (Q4X) {
+    const q = new Int32Array(mem(), p.q4, 64), P = cfg.ple, M = cfg.moe;
+    q.set([cfg.hc.n, cfg.hc.rank, M.nExpert, M.nUsed, M.ffExp, P ? P.layer : -1, P ? P.heads * P.headDim : 0, m.hcDim], 0);
+    q.set([...rec(p.hcHd), ...rec(p.hcHu), p.hcHn, p.loi, p.hgate, p.rl, p.gu8, p.y8, p.pk ?? 0, p.pv ?? 0, p.pe ?? 0, p.pleHist ?? 0,
+      p.pleNk ?? 0, p.pleNq ?? 0, p.pleNc ?? 0, p.pleCw ?? 0, p.t.res, p.t.xn, p.t.h8, p.t.recs, p.t.los, p.t.misc, p.proj2, P?.conv ?? 0, P?.nGram ?? 0], 8);
+    di[63] = p.q4; // 252
+  }
 
   const memorySizes = mems.map((x) => x.buffer.byteLength), memoryBytes = memorySizes.reduce((a, b) => a + b, 0);
   const weightBytes = p.weightBytes, kvBytes = 2 * p.kvBytes;

@@ -296,7 +296,16 @@ const QK = [
   { kind: 4, id: 'q6_k', flag: 'q6k', qb: 192, sb: 18, sup: 16, bs: 210, name: 'Q6_K' },
   // Q5_K = Q4_K + a fifth bit per weight (1-bit planes after the nibbles); same scales / epilogue
   { kind: 5, id: 'q5_k', flag: 'q5k', qb: 160, sb: 20, sup: 32, bs: 176, name: 'Q5_K' },
+  // IQ4_XS: 4-bit codes mapped through the non-linear table kvalues_iq4nl (i8x16.swizzle) to SIGNED int8 values,
+  // so the relaxed dot needs the sign trick of the Q8_0 path (sign(x)*w against |x|); per (row, 32-block) an int8
+  // scale ls - 32, per (row, 256 columns) f16 d: w = d*(ls-32)*kvalues[q]. sbs: scale bytes per block (8 rows)
+  { kind: 6, id: 'iq4_xs', flag: 'iq4', qb: 128, sb: 10, sup: 16, sbs: 8, bs: 136, name: 'IQ4_XS' },
 ];
+const IQ4NL = [-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113];
+const isIQ = (K) => K.kind === 6;
+const sbs = (K) => K.sbs ?? 16;
+// scalar kvalues_iq4nl[n] (no SIMD in the scalar builds): the 16 int8 values as two i64 constants
+const iq4Scalar = (n) => `(i32.extend8_s (i32.wrap_i64 (i64.shr_u (select (i64.const 0x${Buffer.from(Int8Array.from(IQ4NL.slice(8)).buffer).reverse().toString('hex')}) (i64.const 0x${Buffer.from(Int8Array.from(IQ4NL.slice(0, 8)).buffer).reverse().toString('hex')}) (i32.ge_u ${n} (i32.const 8))) (i64.extend_i32_u (i32.shl (i32.and ${n} (i32.const 7)) (i32.const 3))))))`;
 const isK45 = (K) => K.kind === 3 || K.kind === 5; // d*sc*q - dmin*m kinds
 const splat8 = (v) => `(v128.const i8x16 ${Array(16).fill(v).join(' ')})`;
 const L = (n) => `(local.get ${n})`;
@@ -304,7 +313,7 @@ const L = (n) => `(local.get ${n})`;
 const C0F = L('$k0f'), C30 = L('$k30'), MSGN = L('$kms'), CQ112 = L('$k112'), C10 = L('$k10');
 const kInitAll = `(local.set $k0f ${splat8(15)}) (local.set $k30 ${splat8(48)})
     (local.set $kms (v128.const i32x4 0x8fffffff 0x8fffffff 0x8fffffff 0x8fffffff)) (local.set $k112 ${C112})`;
-const kInitOf = (K) => kInitAll + (K.kind === 5 ? ` (local.set $k10 ${splat8(16)})` : '');
+const kInitOf = (K) => kInitAll + (K.kind === 5 ? ` (local.set $k10 ${splat8(16)})` : '') + (isIQ(K) ? ` (local.set $klut (v128.const i8x16 ${IQ4NL.join(' ')})) (local.set $cols2 (i32.shl (local.get $cols) (i32.const 1)))` : '');
 // f16 x4 (any sign) -> f32 bits of h * 2^-112 (exact; denormal f32 if h is an f16 subnormal)
 const h2f = (v, half) => `(v128.and (i32x4.shl (i32x4.extend_${half}_i16x8_s ${v}) (i32.const 13)) ${MSGN})`;
 // f16 x4 -> f32, exact incl. f16 subnormals, never an f32 denormal: Q4_K / Q6_K super-scales are
@@ -336,6 +345,8 @@ function unpack(K, k) {
           ${set('$v0', `(v128.or ${lo} (v128.and ${mv(2 * (k & 3))} ${C10}))`)}
           ${set('$v1', `(v128.or ${hi} (v128.and ${mv(2 * (k & 3) + 1)} ${C10}))`)}`;
   }
+  if (isIQ(K)) return s + `
+          ${set('$v0', `(i8x16.swizzle ${L('$klut')} ${lo})`)} ${set('$v1', `(i8x16.swizzle ${L('$klut')} ${hi})`)}`;
   if (K.kind !== 4) return s + `
           ${set('$v0', lo)} ${set('$v1', hi)}`;
   if (k % 2 === 0) s += ` ${set('$hk', `(v128.load offset=${128 + 8 * k} ${L('$w')})`)}`;
@@ -349,6 +360,15 @@ function unpack(K, k) {
 const dsets = (K, k, t = '') => (K.kind === 4 && k >= 4 ? [`$d2${t}`, `$d3${t}`] : [`$d0${t}`, `$d1${t}`]);
 function relaxedDot(K, k, px, t = '') {
   const [a, b] = dsets(K, k, t);
+  if (isIQ(K)) {
+    // sign trick: relaxed_dot(sign(x)*w, |x|) (|x| at xq + cols, sign masks at xq + 2*cols, see quantize_q8)
+    const sg = (v) => `(i8x16.sub (v128.xor ${L(v)} ${L('$m')}) ${L('$m')})`;
+    return `
+          ${set('$a', `(v128.load32_splat offset=${4 * k} (i32.add ${L(px)} ${L('$cols')}))`)}
+          ${set('$m', `(v128.load32_splat offset=${4 * k} (i32.add ${L(px)} ${L('$cols2')}))`)}
+          ${set(a, `(i32x4.relaxed_dot_i8x16_i7x16_add_s ${sg('$v0')} ${L('$a')} ${L(a)})`)}
+          ${set(b, `(i32x4.relaxed_dot_i8x16_i7x16_add_s ${sg('$v1')} ${L('$a')} ${L(b)})`)}`;
+  }
   return `
           ${set('$a', `(v128.load32_splat offset=${4 * k} ${L(px)})`)}
           ${set(a, `(i32x4.relaxed_dot_i8x16_i7x16_add_s ${L('$a')} ${L('$v0')} ${L(a)})`)}
@@ -358,7 +378,7 @@ function relaxedDot(K, k, px, t = '') {
 // sums [r c01, r c23, r' c01, r' c23] folded once per block
 function simdDot(K, k) {
   const p = K.kind === 4 && k >= 4 ? 4 : 0, P = (i) => `$p${p + i}`;
-  const dot = (acc, v, half) => set(acc, `(i32x4.add ${L(acc)} (i32x4.dot_i16x8_s (i16x8.extend_${half}_i8x16_u ${L(v)}) ${L('$xv')}))`);
+  const dot = (acc, v, half) => set(acc, `(i32x4.add ${L(acc)} (i32x4.dot_i16x8_s (i16x8.extend_${half}_i8x16_${isIQ(K) ? 's' : 'u'} ${L(v)}) ${L('$xv')}))`);
   return `
           ${set('$xv', `(i16x8.extend_low_i8x16_s (v128.load32_splat offset=${4 * k} ${L('$pa')}))`)}
           ${dot(P(0), '$v0', 'low')} ${dot(P(1), '$v0', 'high')}
@@ -394,6 +414,9 @@ function prep(K) {
           ${set('$s0', `(i32x4.extend_low_i16x8_s ${L('$e')})`)} ${set('$s1', `(i32x4.extend_high_i16x8_s ${L('$e')})`)}
           ${set('$e', `(i16x8.extend_high_i8x16_s ${L('$sv')})`)}
           ${set('$m0', `(i32x4.extend_low_i16x8_s ${L('$e')})`)} ${set('$m1', `(i32x4.extend_high_i16x8_s ${L('$e')})`)}`;
+    case 6: return `
+          ${set('$sv', `(v128.load64_zero ${L('$scp')})`)} ${set('$e', `(i16x8.extend_low_i8x16_s ${L('$sv')})`)}
+          ${set('$s0', `(i32x4.extend_low_i16x8_s ${L('$e')})`)} ${set('$s1', `(i32x4.extend_high_i16x8_s ${L('$e')})`)}`;
   }
 }
 // one token's block epilogue: XS / PS = i32 exprs of its xs[b] / sums[b] addresses
@@ -423,13 +446,15 @@ function epi(K, XS, PS, t = '') {
       return s + ` ${set('$c', `(i32x4.splat (i32.shl (i32.load16_s ${PS}) (i32.const 5)))`)} ${set('$c1', `(i32x4.splat (i32.shl (i32.load16_s offset=2 ${PS}) (i32.const 5)))`)}`
         + acc(0, `(i32x4.add (i32x4.mul (i32x4.sub ${D(0)} ${L('$c')}) ${L('$s0')}) (i32x4.mul (i32x4.sub ${D(2)} ${L('$c1')}) ${L('$m0')}))`, L('$dl0'))
         + acc(1, `(i32x4.add (i32x4.mul (i32x4.sub ${D(1)} ${L('$c')}) ${L('$s1')}) (i32x4.mul (i32x4.sub ${D(3)} ${L('$c1')}) ${L('$m1')}))`, L('$dl1'));
+    case 6:
+      return s + acc(0, `(i32x4.mul ${D(0)} ${L('$s0')})`, L('$dl0')) + acc(1, `(i32x4.mul ${D(1)} ${L('$s1')})`, L('$dl1'));
   }
 }
 const qLocals = (K) => `(local $w i32) (local $sc i32) (local $scp i32) (local $pa i32) (local $ps i32) (local $xsp i32) (local $xend i32) (local $bend i32)
     (local $pk v128) (local $hk v128) (local $v0 v128) (local $v1 v128) (local $a v128) (local $xv v128)
     (local $sv v128) (local $e v128) (local $s0 v128) (local $s1 v128) (local $m0 v128) (local $m1 v128)
     (local $dl0 v128) (local $dl1 v128) (local $ml0 v128) (local $ml1 v128) (local $x4 v128) (local $xm v128) (local $c v128) (local $c1 v128)
-    (local $k0f v128) (local $k30 v128) (local $kms v128) (local $k112 v128)${K.kind === 5 ? ' (local $k10 v128)' : ''}`;
+    (local $k0f v128) (local $k30 v128) (local $kms v128) (local $k112 v128)${K.kind === 5 ? ' (local $k10 v128)' : ''}${isIQ(K) ? ' (local $klut v128) (local $m v128) (local $cols2 i32)' : ''}`;
 const nd = (K) => (K.kind === 4 ? 4 : 2);
 // Block loops. body: per-block code (dots + epilogue). Non-K kinds: scales at $sc (+sb per block);
 // K kinds: a header per 256 columns, per-block scales at $scp (+16).
@@ -443,7 +468,7 @@ function blocks(K, body, adv) {
           ${set('$scp', `(i32.add ${L('$sc')} (i32.const ${K.sup}))`)}
           ${set('$bend', `(i32.add ${L('$pa')} (i32.const 256))`)}
           (loop $blk${body}
-            ${set('$w', `(i32.add ${L('$w')} (i32.const ${K.qb}))`)} ${set('$scp', `(i32.add ${L('$scp')} (i32.const 16))`)}${adv}
+            ${set('$w', `(i32.add ${L('$w')} (i32.const ${K.qb}))`)} ${set('$scp', `(i32.add ${L('$scp')} (i32.const ${sbs(K)}))`)}${adv}
             (br_if $blk (i32.lt_u ${L('$pa')} ${L('$bend')})))
           ${set('$sc', L('$scp'))}
           (br_if $sblk (i32.lt_u ${L('$pa')} ${L('$xend')})))`;
@@ -549,6 +574,7 @@ function mvScalarQ(K) {
     code = `(i32.or ${code} (i32.shl (i32.and (i32.shr_u ${ld(ch)} ${shh}) (i32.const 3)) (i32.const 4)))`;
   }
   if (K.kind === 5) code = `(i32.or ${code} ${q5bit(ld)})`;
+  if (isIQ(K)) code = iq4Scalar(code);
   const prod = `(i32.mul ${code} (i32.load8_s (i32.add ${L('$xq')} (i32.add (i32.shl ${L('$b')} (i32.const 5)) ${L('$c')}))))`;
   const accum = K.kind === 4
     ? `${set('$v', prod)}
@@ -566,7 +592,7 @@ function mvScalarQ(K) {
               ${set('$hp', `(i32.add ${L('$sg')} (i32.mul (i32.shr_u ${L('$b')} (i32.const 3)) (i32.const ${K.sb * 8})))`)}
               ${set('$dd', `(call $f16 (i32.load16_u (i32.add ${L('$hp')} ${r82})))`)}${isK45(K) ? `
               ${set('$dm', `(call $f16 (i32.load16_u (i32.add ${L('$hp')} (i32.add (i32.const 16) ${r82}))))`)}` : ''}))
-          ${set('$scp', `(i32.add (i32.add ${L('$hp')} (i32.const ${K.sup})) (i32.add (i32.shl (i32.and ${L('$b')} (i32.const 7)) (i32.const 4)) ${L('$r8')}))`)}`;
+          ${set('$scp', `(i32.add (i32.add ${L('$hp')} (i32.const ${K.sup})) (i32.add (i32.shl (i32.and ${L('$b')} (i32.const 7)) (i32.const ${Math.log2(sbs(K))})) ${L('$r8')}))`)}`;
   }
   const sbase = `(i32.add ${L('$sg')} (i32.add (i32.mul ${L('$b')} (i32.const ${K.sb})) ${r82}))`;
   switch (K.kind) {
@@ -579,6 +605,7 @@ function mvScalarQ(K) {
             (i32.mul (i32.load8_s ${L('$scp')}) (i32.sub ${L('$i0')} (i32.shl (i32.load16_s ${sp}) (i32.const 5))))
             (i32.mul (i32.load8_s offset=8 ${L('$scp')}) (i32.sub ${L('$i1')} (i32.shl (i32.load16_s offset=2 ${sp}) (i32.const 5))))))
             (f32.mul ${L('$dd')} ${L('$x4')}))`); break;
+    case 6: ep = add(`(f32.mul (f32.convert_i32_s (i32.mul ${L('$i0')} (i32.load8_s ${L('$scp')}))) (f32.mul ${L('$dd')} ${L('$x4')}))`); break;
   }
   return `
   (func $mv_${K.id}_scalar (type $mv)
@@ -631,12 +658,16 @@ function embedQ(K) {
   switch (K.kind) {
     case 1: pre = set('$d', f16(sbase)); val = `(f32.mul (f32.convert_i32_s (i32.sub ${L('$v')} (i32.const 8))) ${L('$d')})`; break;
     case 2: pre = `${set('$d', f16(sbase))} ${set('$m', f16(`(i32.add ${sbase} (i32.const 16))`))}`; val = `(f32.add (f32.mul ${v} ${L('$d')}) ${L('$m')})`; break;
-    case 3: case 4: case 5: {
+    case 3: case 4: case 5: case 6: {
       const hp = `(i32.add ${L('$sg')} (i32.mul (i32.shr_u ${L('$b')} (i32.const 3)) (i32.const ${K.sb * 8})))`;
-      const scp = `(i32.add (i32.add ${L('$hp')} (i32.const ${K.sup})) (i32.add (i32.shl (i32.and ${L('$b')} (i32.const 7)) (i32.const 4)) ${L('$r8')}))`;
+      const scp = `(i32.add (i32.add ${L('$hp')} (i32.const ${K.sup})) (i32.add (i32.shl (i32.and ${L('$b')} (i32.const 7)) (i32.const ${Math.log2(sbs(K))})) ${L('$r8')}))`;
       pre = `${set('$hp', hp)} ${set('$scp', scp)}
         ${set('$d', f16(`(i32.add ${L('$hp')} ${r82})`))}`;
-      if (isK45(K)) {
+      if (isIQ(K)) {
+        pre += `
+        ${set('$d1', `(f32.mul ${L('$d')} (f32.convert_i32_s (i32.load8_s ${L('$scp')})))`)}`;
+        val = `(f32.mul ${L('$d1')} (f32.convert_i32_s ${iq4Scalar(L('$v'))}))`;
+      } else if (isK45(K)) {
         pre += `
         ${set('$d1', `(f32.mul ${L('$d')} (f32.convert_i32_s (i32.load8_u ${L('$scp')})))`)}
         ${set('$m1', `(f32.mul ${f16(`(i32.add ${L('$hp')} (i32.add (i32.const 16) ${r82}))`)} (f32.convert_i32_s (i32.load8_u offset=8 ${L('$scp')})))`)}`;
@@ -697,6 +728,24 @@ function repackQ(K) {
                 ${put(nib(L('$qd'), `(i32.add ${L('$j')} (i32.const 16))`), shl(`(i32.shr_u ${L('$x')} (i32.const 4))`, L('$h')))}
                 ${set('$j', `(i32.add ${L('$j')} (i32.const 1))`)}
                 (br_if $jl (i32.lt_u ${L('$j')} (i32.const 16))))`;
+  } else if (isIQ(K)) {
+    // IQ4_XS super-block: d (f16), scales_h (u16), scales_l[4], qs[128]: block j's 16 bytes = columns 0-15 (low
+    // nibbles) and 16-31 (high nibbles); its scale ls = 4 bits of scales_l[j/2] | 2 bits of scales_h, stored as ls - 32
+    const ls = (j) => `(i32.sub (i32.or (i32.and (i32.shr_u (i32.load8_u offset=${4 + (j >> 1)} ${L('$sp')}) (i32.const ${4 * (j & 1)})) (i32.const 15))
+                (i32.shl (i32.and (i32.shr_u (i32.load16_u offset=2 ${L('$sp')}) (i32.const ${2 * j})) (i32.const 3)) (i32.const 4))) (i32.const 32))`;
+    rowBody = `
+              (i32.store16 (i32.add ${L('$hp')} (i32.shl ${L('$r8')} (i32.const 1))) (i32.load16_u ${L('$sp')}))${[...Array(8).keys()].map((j) => `
+              (i32.store8 offset=${16 + 8 * j} (i32.add ${L('$hp')} ${L('$r8')}) ${ls(j)})`).join('')}
+              ${set('$qd', qd)}
+              ${set('$j', '(i32.const 0)')}
+              (loop $jl
+                ${set('$x', `(i32.load8_u offset=8 (i32.add ${L('$sp')} ${L('$j')}))`)}
+                ${set('$c', `(i32.and ${L('$j')} (i32.const 15))`)}
+                ${set('$a', `(i32.add ${L('$qd')} (i32.mul (i32.shr_u ${L('$j')} (i32.const 4)) (i32.const ${K.qb})))`)}
+                ${put(nib(L('$a'), L('$c')), shl(`(i32.and ${L('$x')} (i32.const 15))`, L('$h')))}
+                ${put(nib(L('$a'), `(i32.add ${L('$c')} (i32.const 16))`), shl(`(i32.shr_u ${L('$x')} (i32.const 4))`, L('$h')))}
+                ${set('$j', `(i32.add ${L('$j')} (i32.const 1))`)}
+                (br_if $jl (i32.lt_u ${L('$j')} (i32.const 128))))`;
   } else if (isK45(K)) {
     const q5 = K.kind === 5;
     // Q5_K: fifth bit of column c (0..31) of the block at B: plane byte B + 128 + (c>>4)*16 + (c&3), bit 2*((c>>2)&3) + h
@@ -799,7 +848,7 @@ const tableFns = [
   'matvec_q8_scalar matvec_q8_simd matvec_q8_relaxed matvec_q8_relaxed_signed mm4_none mm4_none mm4_q8_relaxed mm4_q8_relaxed_signed',
   ...QK.map((K) => `mv_${K.id}_scalar mv_${K.id}_simd mv_${K.id}_relaxed mv_${K.id}_relaxed mm4_none mm4_none mm4_${K.id}_relaxed mm4_${K.id}_relaxed`),
 ];
-const flagsOf = [['q8', 1], ['q40', 6], ['q4k', 8], ['q6k', 16], ['q5k', 32]];
+const flagsOf = [['q8', 1], ['q40', 6], ['q4k', 8], ['q6k', 16], ['q5k', 32], ['iq4', 64]];
 const tail = `
   ;; exported and growable: weight memories beyond memory 0 append a copy per memory (runtime.js addWeightMemories)
   (table (export "kt") ${8 * tableFns.length} funcref)

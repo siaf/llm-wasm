@@ -177,6 +177,22 @@ function decodeRow(type, u8, o, cols) {
     }
     return { q, d, sc };
   }
+  if (type === 23) { // IQ4_XS: codes 0..15 (the LUT index), int8 scales ls - 32 per 32-block
+    const ns = cols / 256, d = new Uint16Array(ns), sc = new Int8Array(ns * 8);
+    for (let i = 0; i < ns; i++) {
+      const p = o + i * 136, sh = dv(p + 2);
+      d[i] = dv(p);
+      for (let j = 0; j < 8; j++) {
+        sc[i * 8 + j] = (((u8[p + 4 + (j >> 1)] >> (4 * (j & 1))) & 15) | (((sh >> (2 * j)) & 3) << 4)) - 32;
+        for (let l = 0; l < 16; l++) {
+          const x = u8[p + 8 + 16 * j + l];
+          q[i * 256 + 32 * j + l] = x & 0xf;
+          q[i * 256 + 32 * j + 16 + l] = x >> 4;
+        }
+      }
+    }
+    return { q, d, sc };
+  }
   throw new Error(`decodeRow: unsupported type ${type}`);
 }
 
@@ -211,6 +227,8 @@ export function repackRows(type, src, rows, cols) {
         if (kind === KIND.Q4_K || kind === KIND.Q5_K) {
           s16(p + 16 + r8 * 2, R.dm[i]);
           for (let jb = 0; jb < 8; jb++) { s[p + 32 + jb * 16 + r8] = R.sc[i * 8 + jb]; s[p + 40 + jb * 16 + r8] = R.m[i * 8 + jb]; }
+        } else if (kind === KIND.IQ4_XS) {
+          for (let jb = 0; jb < 8; jb++) s[p + 16 + jb * 8 + r8] = R.sc[i * 8 + jb] & 0xff;
         } else {
           for (let jb = 0; jb < 8; jb++) { s[p + 16 + jb * 16 + r8] = R.sc[i * 16 + 2 * jb] & 0xff; s[p + 24 + jb * 16 + r8] = R.sc[i * 16 + 2 * jb + 1] & 0xff; }
         }
