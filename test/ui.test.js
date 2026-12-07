@@ -441,7 +441,7 @@ test('bad images: refused on attach; one that fails later is left out, with "Rem
   await page.press('#prompt', 'Enter');
   await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
   assert.match(await page.textContent('.msg.assistant:last-child .notice.err'), /An image in this chat couldn't be read.*left out from now on/);
-  assert.equal(await page.locator('.msg.user img.broken').count(), 1);
+  assert.match(await page.textContent('.msg.user .img-bad'), /^broken\.png couldn't be read; it is left out$/);
   await page.screenshot({ path: join(shots, 'ui-image-broken.png') });
   await page.click('.msg.assistant:last-child button:has-text("Remove image & retry")');
   await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
@@ -548,7 +548,6 @@ test('tools: step limit message (plural, Open Tools settings), Reasoning header,
   await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
   assert.match(await page.textContent('.msg.assistant:last-child .notice'), /^Stopped after 1 tool round \(the limit\)\. Raise “Max tool rounds” in the Tools settings/);
   assert.equal(await page.textContent('.msg.assistant:last-child .reasoning summary'), 'Reasoning');
-  // the announcement has no markdown
   await page.click('.msg.assistant:last-child button:has-text("Open Tools settings")');
   await page.waitForSelector('#tools-dialog[open]');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'tools-max-steps');
@@ -559,6 +558,7 @@ test('tools: step limit message (plural, Open Tools settings), Reasoning header,
   await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
   await page.click('#thinking');
   await sendAndWait(page, 'What is 17 * 23 + 4?');
+  // the announcement has no markdown
   await page.waitForFunction(() => /^Qwen3-0\.6B: Here is what calculator returned: 395$/.test(document.querySelector('#live').textContent));
   assert.deepEqual(errors.filter((e) => !/Failed to load resource/.test(e)), []);
   await ctx.close();

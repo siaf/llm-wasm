@@ -31,6 +31,7 @@ try {
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[${m.type()}]`, m.text()); });
   await page.addInitScript((thinkingOn) => {
     localStorage.setItem('llmwasm.settings.v1', JSON.stringify({
+      modelUrl: '/models/Qwen3-0.6B-Q8_0.gguf', // the page's default is Qwen3.5-0.8B
       thinking: thinkingOn,
       sampling: { normal: { temperature: 0 }, thinking: { temperature: 0 } },
       maxTokens: thinkingOn ? 1024 : 128,

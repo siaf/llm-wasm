@@ -531,8 +531,8 @@ details.near > summary .hint { display: inline; }
 .msg.user .bubble .images:last-child { margin-bottom: 0; }
 .msg.user .bubble .images .img-btn { padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 10px; display: block; }
 .msg.user .bubble .images img { max-width: min(180px, 100%); max-height: 120px; border-radius: 10px; display: block; object-fit: contain; background: var(--bg); }
-.msg.user .bubble .images img.broken { min-width: 64px; min-height: 48px; }
-.msg.user .bubble .img-removed { font-size: .8rem; color: var(--fg-dim); font-style: italic; }
+.msg.user .bubble .img-removed { font-size: .8rem; color: var(--fg-dim); font-style: italic; align-self: center; max-width: 180px; }
+.msg.user .bubble .img-bad { color: var(--danger); font-style: normal; border: 1px dashed currentColor; border-radius: 10px; padding: .5rem .6rem; }
 .lightbox { padding: 0; border: 0; background: transparent; max-width: 96vw; max-height: 96dvh; overflow: visible; }
 .lightbox::backdrop { background: rgb(10 10 20 / .75); }
 .lightbox img { display: block; max-width: 96vw; max-height: 92dvh; object-fit: contain; border-radius: 8px; background: var(--bg); }

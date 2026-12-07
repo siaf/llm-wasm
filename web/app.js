@@ -703,7 +703,7 @@ function finishEntry(entry, stats, error) {
     if (entry.badImages?.length) {
       const n = entry.badImages.length;
       notice = el('p', { class: 'notice err', role: 'alert' },
-        `${n === 1 ? 'An image' : `${n} images`} in this chat couldn't be read (${error.message || error}). ${n === 1 ? 'It is' : 'They are'} left out from now on.`,
+        `${n === 1 ? 'An image' : `${n} images`} in this chat couldn't be read (${String(error.message || error).replace(/\.$/, '')}). ${n === 1 ? 'It is' : 'They are'} left out from now on.`,
         isLast ? el('button', { type: 'button', class: 'btn', text: n === 1 ? 'Remove image & retry' : 'Remove images & retry', onclick: () => removeBadImagesAndRetry(entry) }) : null);
     }
   } else if (stats?.stopReason === 'length') {
@@ -1233,9 +1233,8 @@ async function findBadImages(blobs) {
   for (const blob of blobs) if (!(await decodable(blob))) { brokenImages.add(blob); bad.push(blob); }
   for (const m of chat) {
     for (const a of m.images || []) {
-      if (!brokenImages.has(a.blob) || !a.img) continue;
-      a.img.classList.add('broken');
-      a.img.closest('.img-btn').title = 'This image couldn\'t be read; it is left out';
+      if (!brokenImages.has(a.blob) || !a.img?.isConnected) continue;
+      a.img.closest('.img-btn').replaceWith(el('span', { class: 'img-removed img-bad', text: `${a.name || 'An image'} couldn't be read; it is left out` }));
     }
   }
   updateToolsToggle();
@@ -1245,7 +1244,7 @@ function removeBadImagesAndRetry(entry) {
   if (chat.at(-1) !== entry || gen) return;
   for (const m of chat) {
     if (!m.images?.some((a) => brokenImages.has(a.blob))) continue;
-    for (const a of m.images) if (brokenImages.has(a.blob)) a.img?.closest('.img-btn')?.replaceWith(el('span', { class: 'img-removed', text: `(${a.name || 'image'} removed: it couldn't be read)` }));
+    m.node.querySelectorAll('.img-bad').forEach((s) => { s.textContent = s.textContent.replace(/ couldn't be read; it is left out$/, ' removed: it couldn\'t be read'); s.classList.remove('img-bad'); });
     m.images = m.images.filter((a) => !brokenImages.has(a.blob));
     m.content = withoutBroken(m.content);
   }
