@@ -11,7 +11,7 @@
 // (one GPUBuffer each): consecutive parts of one quant type share a chunk, and chunks are split by
 // rows to stay under maxStorageBufferBindingSize / maxBufferSize (e.g. a 128 MiB binding limit).
 import { GGML_TYPE, GGML_TYPES, inprojParts, f16ToF32 } from './gguf.js';
-import { KIND, kindOfType, ggufRowBytes, SUPPORTED_TYPES } from './quants.js';
+import { KIND, KINDS, kindOfType, ggufRowBytes, SUPPORTED_TYPES } from './quants.js';
 import * as WG from './webgpu-kernels.js';
 
 const MiB = 1 << 20;
@@ -33,12 +33,14 @@ export function gpuLayout(kind, rows, cols) {
   const nb = cols / 32, ns = cols / 256;
   switch (kind) {
     case KIND.Q8_0: return { q: rows * cols, s: rows * nb * 2 };
-    case KIND.Q4_0: return { q: (rows * cols) / 2, s: rows * nb * 2 };
+    case KIND.Q4_0: case KIND.IQ4_NL: return { q: (rows * cols) / 2, s: rows * nb * 2 };
     case KIND.Q4_1: return { q: (rows * cols) / 2, s: rows * nb * 4 };
     case KIND.Q4_K: return { q: rows * ns * 144, s: 0 };
     case KIND.Q6_K: return { q: rows * ns * 208, s: rows * ns * 2 };
     case KIND.Q5_K: return { q: rows * ns * 176, s: 0 };
     case KIND.IQ4_XS: return { q: rows * ns * 144, s: 0 }; // super-blocks padded 136 -> 144 B
+    case KIND.Q2_K: return { q: rows * ns * 80, s: rows * ns * 4 };
+    case KIND.Q3_K: return { q: rows * ns * 112, s: rows * ns * 2 };
     case WG.KIND_F32: return { q: rows * cols * 4, s: 0 };
   }
   throw new Error(`WebGPU: no layout for kind ${kind}`);
@@ -152,7 +154,7 @@ export async function createWebGPUBackend({
         const t = tensor(name), kind = gpuKind(t.type);
         if (kind < 0) throw new Error(`${name}: ${GGML_TYPES[t.type]?.name ?? t.type} weights are not supported (supported: ${SUPPORTED_TYPES.join(', ')})`);
         if (t.dims[0] !== cols || t.dims.slice(1).reduce((a, b) => a * b, 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
-        if (cols % 256 && (kind === KIND.Q4_K || kind === KIND.Q6_K || kind === KIND.Q5_K || kind === KIND.IQ4_XS)) throw new Error(`${name}: ${cols} columns`);
+        if (cols % 256 && KINDS[kind]?.block === 256) throw new Error(`${name}: ${cols} columns`);
         if (cols % 64 || rows % 2) throw new Error(`${name}: WebGPU kernels need columns % 64 == 0 and an even row count`);
         kindsUsed.add(kind);
         const last = segs.at(-1);
@@ -867,9 +869,11 @@ export async function createWebGPUBackend({
             if (kind === WG.KIND_F32 && pc.type === GGML_TYPE.F32) { enc.copyBufferToBuffer(up, at, c.buf, pc.crow * pc.cols * 4, pc.len); continue; }
             if (!staged) { enc.copyBufferToBuffer(up, 0, staging[slot], 0, len4); staged = true; }
             const [blocks, dq, ds] = kind === KIND.Q8_0 ? [pc.rows * nb, (pc.crow * pc.cols) / 4, c.soff + (pc.crow * nb) / 2]
-              : kind === KIND.Q4_0 ? [pc.rows * nb, (pc.crow * pc.cols) / 8, c.soff + (pc.crow * nb) / 2]
+              : kind === KIND.Q4_0 || kind === KIND.IQ4_NL ? [pc.rows * nb, (pc.crow * pc.cols) / 8, c.soff + (pc.crow * nb) / 2]
                 : kind === KIND.Q4_1 ? [pc.rows * nb, (pc.crow * pc.cols) / 8, c.soff + pc.crow * nb]
                   : kind === KIND.IQ4_XS ? [pc.rows * ns, pc.crow * ns * 36, c.soff]
+                    : kind === KIND.Q2_K ? [pc.rows * ns, pc.crow * ns * 20, c.soff + pc.crow * ns]
+                      : kind === KIND.Q3_K ? [pc.rows * ns, pc.crow * ns * 28, c.soff + (pc.crow * ns) / 2]
                     : kind === WG.KIND_F32 ? [pc.rows * pc.cols, pc.crow * pc.cols, c.soff]
                       : [pc.rows * ns, pc.crow * ns * 52, c.soff + (pc.crow * ns) / 2];
             const w = WG.repackWords(kind, blocks), o = SLOT * (ring++ % 1024);
@@ -1060,7 +1064,7 @@ export async function createWebGPUBackend({
     // matmul pipelines; results must match a JS dot product over llama.cpp's dequantization.
     async function kernelSelfTest(kinds) {
       const { randomRows, dequantRow } = await import('./quants-ref.js');
-      const KT = [GGML_TYPE.Q8_0, GGML_TYPE.Q4_0, 3, GGML_TYPE.Q4_K, GGML_TYPE.Q6_K, 13, 23];
+      const KT = KINDS.map((k) => k.ggml);
       const rows = 24, cols = 512, T = 3;
       let seed = 0x9e3779b9;
       const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 2 ** 32; };
@@ -1086,7 +1090,7 @@ export async function createWebGPUBackend({
             const pad = new Uint8Array(alignUp(raw.length, 4));
             pad.set(raw);
             queue.writeBuffer(SB, 0, pad);
-            const w = WG.repackWords(kind, kind === KIND.Q6_K || kind === KIND.IQ4_XS ? rows * ns : rows * nb);
+            const w = WG.repackWords(kind, kind !== KIND.Q8_0 && KINDS[kind].block === 256 ? rows * ns : rows * nb);
             pass.setPipeline(pipes[`repack_${n}`]);
             pass.setBindGroup(0, bg(pipes[`repack_${n}`], { 0: LP.slot([w.nq, w.ns, 0, 0, qb / 4, 0, 0, 0]), 1: SB, 2: W }));
             pass.dispatchWorkgroups(Math.ceil((w.nq + w.ns) / 256));

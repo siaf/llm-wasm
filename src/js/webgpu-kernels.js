@@ -9,17 +9,22 @@
 //   Q4_K  the GGUF super-blocks as they are (144 B = 9 vec4: d|dmin, 12 scale bytes, 128 code bytes)
 //   Q6_K  q: per super-block 208 B = 13 vec4: ql[128] qh[64] scales[16] (GGUF order) | s: f16 d per super-block
 //   Q5_K  the GGUF super-blocks as they are (176 B = 11 vec4: d|dmin, 12 scale bytes, qh[32], 128 code bytes)
-// Q8_0 / Q4_0 / Q4_1 / Q6_K are repacked from the raw GGUF bytes by the repack_* kernels at load
-// (GGUF blocks of 34 / 18 / 20 / 210 B are not word aligned); Q4_K and Q5_K are uploaded unchanged.
+//   IQ4_XS super-blocks padded 136 -> 144 B (9 vec4: d | scales_h << 16, scales_l, 0, 0, then the 128 code bytes)
+//   Q2_K  q: per super-block 80 B = 5 vec4: qs[64] scales[16] (GGUF order) | s: one word d | dmin << 16 per super-block
+//   Q3_K  q: per super-block 112 B = 7 vec4: hmask[32] qs[64] scales[12] + 4 B padding | s: f16 d per super-block
+//   IQ4_NL as Q4_0 (codes through the kvalues_iq4nl table)
+// Q8_0 / Q4_0 / Q4_1 / Q6_K / IQ4_XS / Q2_K / Q3_K / IQ4_NL are repacked from the raw GGUF bytes by the repack_*
+// kernels at load (GGUF blocks of 34 / 18 / 20 / 210 / 136 / 84 / 110 B are not 16-byte aligned); Q4_K and Q5_K are
+// uploaded unchanged.
 //
 // The weight-access primitive of every kind is deq16(row, c16) -> mat4x4<f32>: the 16 weights of
 // columns 16*c16 .. 16*c16+15 (column j of the matrix = 4 consecutive weights), and dot16(row, c16, x)
 // = the same 16 weights dotted with x (scale factored out). Decode matvecs, prefill matmuls and the
 // embedding lookup are all built on them.
 
-export const KIND_NAMES = ['q8_0', 'q4_0', 'q4_1', 'q4_k', 'q6_k', 'q5_k', 'iq4_xs', 'f32'];
+export const KIND_NAMES = ['q8_0', 'q4_0', 'q4_1', 'q4_k', 'q6_k', 'q5_k', 'iq4_xs', 'q2_k', 'q3_k', 'iq4_nl', 'f32'];
 /** GPU-only weight kind: f32 rows (F32 tensors copied, F16 / BF16 converted at load; small matrices such as MoE routers). */
-export const KIND_F32 = 7;
+export const KIND_F32 = 10;
 
 const PM = 'struct PM { rows: u32, cols: u32, soff: u32, yoff: u32, ldy: u32, row0: u32, p6: u32, p7: u32 }';
 // step uniform; nsnap / sn* / ss*: recurrent-state checkpoints to take after sn tokens of the step into slot ss (Qwen3.5)
@@ -53,6 +58,14 @@ fn q6v(l: u32, h: u32, ls: u32, hs: u32) -> vec4<f32> {
 fn hb4(w: u32, b: u32) -> vec4<f32> { return vec4<f32>(((vec4<u32>(w) >> vec4<u32>(0u, 8u, 16u, 24u)) >> vec4<u32>(b)) & vec4<u32>(1u)) * 16.0; }
 var<private> IQ4: array<f32, 16> = array<f32, 16>(-127.0, -104.0, -83.0, -65.0, -49.0, -35.0, -22.0, -10.0, 1.0, 13.0, 25.0, 38.0, 53.0, 69.0, 89.0, 113.0);
 fn iq4v(w: u32) -> vec4<f32> { return vec4<f32>(IQ4[w & 15u], IQ4[(w >> 8u) & 15u], IQ4[(w >> 16u) & 15u], IQ4[(w >> 24u) & 15u]); }
+fn bytev(v: vec4<u32>, i: u32) -> u32 { return (v[i >> 2u] >> ((i & 3u) << 3u)) & 255u; }
+fn q2v(w: u32, s: u32) -> vec4<f32> { return vec4<f32>((vec4<u32>(w) >> (vec4<u32>(0u, 8u, 16u, 24u) + vec4<u32>(s))) & vec4<u32>(3u)); }
+fn q3v(w: u32, h: u32, s: u32, b: u32) -> vec4<f32> {
+  let sh = vec4<u32>(0u, 8u, 16u, 24u);
+  return vec4<f32>(((vec4<u32>(w) >> (sh + vec4<u32>(s))) & vec4<u32>(3u)) | (((vec4<u32>(h) >> (sh + vec4<u32>(b))) & vec4<u32>(1u)) << vec4<u32>(2u))) - vec4<f32>(4.0);
+}
+// Q3_K 6-bit scale g (+32 bias) from the 12 packed scale bytes (llama.cpp's kmask1 / kmask2 unpacking)
+fn q3s(v: vec4<u32>, g: u32) -> u32 { return ((bytev(v, g & 7u) >> ((g >> 3u) << 2u)) & 15u) | (((bytev(v, 8u + (g & 3u)) >> ((g >> 2u) << 1u)) & 3u) << 4u); }
 `;
 
 /** deq16 / dot16 of one kind over weight buffer `B` (array<vec4<u32>>), function suffix `S`. Reads p.cols, p.soff. */
@@ -141,7 +154,37 @@ fn dot16${S}(r: u32, c: u32, x: mat4x4<f32>) -> f32 {${load}
   let a = unpack2x16float(h.x).x * f32(i32(ls) - 32);`,
     `${cols4((k) => `iq4v(q.${k})`)} * a`,
     `a * (${sum4((k, i) => `dot(iq4v(q.${k}), x[${i}])`)})`);
+    // Q2_K: per super-block 80 B = 5 vec4: qs[64], scales[16] (GGUF order) | s: one word d | dmin << 16 per super-block
     case 7: return fns(`
+  let s = r * (p.cols >> 8u) + (c >> 4u);
+  let g = c & 15u;
+  let q = ${B}[s * 5u + ((g >> 3u) << 1u) + (g & 1u)];
+  let sc = bytev(${B}[s * 5u + 4u], g);
+  let dm = unpack2x16float(wd${S}(p.soff + s));
+  let a = dm.x * f32(sc & 15u);
+  let m = dm.y * f32(sc >> 4u);
+  let sh = ((g >> 1u) & 3u) << 1u;`,
+    `${cols4((k) => `q2v(q.${k}, sh) * a - vec4<f32>(m)`)}`,
+    `a * (${sum4((k, i) => `dot(q2v(q.${k}, sh), x[${i}])`)}) - m * (${sum4((k, i) => `hsum(x[${i}])`)})`);
+    // Q3_K: per super-block 112 B = 7 vec4: hmask[32], qs[64], scales[12] + 4 B padding | s: f16 d per super-block
+    case 8: return fns(`
+  let s = r * (p.cols >> 8u) + (c >> 4u);
+  let g = c & 15u;
+  let q = ${B}[s * 7u + 2u + ((g >> 3u) << 1u) + (g & 1u)];
+  let hm = ${B}[s * 7u + (g & 1u)];
+  let a = h2f(wd${S}(p.soff + (s >> 1u)), s) * f32(i32(q3s(${B}[s * 7u + 6u], g)) - 32);
+  let sh = ((g >> 1u) & 3u) << 1u;
+  let hb = g >> 1u;`,
+    `${cols4((k) => `q3v(q.${k}, hm.${k}, sh, hb)`)} * a`,
+    `a * (${sum4((k, i) => `dot(q3v(q.${k}, hm.${k}, sh, hb), x[${i}])`)})`);
+    // IQ4_NL: Q4_0's layout, codes through the IQ4 table
+    case 9: return fns(`
+  let b = r * (p.cols >> 5u) + (c >> 1u);
+  let q = ${B}[b] >> vec4<u32>((c & 1u) << 2u);
+  let d = h2f(wd${S}(p.soff + (b >> 1u)), b);`,
+    `${cols4((k) => `iq4v(q.${k})`)} * d`,
+    `d * (${sum4((k, i) => `dot(iq4v(q.${k}), x[${i}])`)})`);
+    case 10: return fns(`
   let b = r * (p.cols >> 2u) + (c << 2u);`,
     `${cols4((k, i) => `bitcast<vec4<f32>>(${B}[b + ${'xyzw'.indexOf(k)}u])`)}`,
     `${sum4((k, i) => `dot(bitcast<vec4<f32>>(${B}[b + ${i}u]), x[${i}])`)}`);
@@ -351,13 +394,18 @@ export function kindI8(kind) {
   let q1 = ((W[sb + 4u + 2u * ch] >> sh) & ${M}) | (((W[sb + 2u] >> hb) & vec4<u32>(0x01010101u)) << vec4<u32>(4u));
   return WI8(q0, q1, vec4<f32>(a, a, m, m));
 }`;
-    case 6: return `fn lut4(w: u32) -> u32 {
+    case 6: case 9: return `fn lut4(w: u32) -> u32 {
   var o = 0u;
   for (var k = 0u; k < 32u; k += 8u) { o |= (bitcast<u32>(i32(IQ4[(w >> k) & 15u])) & 255u) << k; }
   return o;
 }
 fn lut44(v: vec4<u32>) -> vec4<u32> { return vec4<u32>(lut4(v.x), lut4(v.y), lut4(v.z), lut4(v.w)); }
-fn deqi8(r: u32, b: u32) -> WI8 {
+${kind === 9 ? `fn deqi8(r: u32, b: u32) -> WI8 {
+  let blk = r * (p.cols >> 5u) + b;
+  let q = W[blk];
+  let d = h2f(wd(p.soff + (blk >> 1u)), blk);
+  return WI8(lut44(q), lut44(q >> vec4<u32>(4u)), vec4<f32>(d, d, 0.0, 0.0));
+}` : `fn deqi8(r: u32, b: u32) -> WI8 {
   let sb = (r * (p.cols >> 8u) + (b >> 3u)) * 9u;
   let ib = b & 7u;
   let h = W[sb];
@@ -365,6 +413,34 @@ fn deqi8(r: u32, b: u32) -> WI8 {
   let ls = ((h.y >> (ib << 2u)) & 15u) | (((h.x >> (16u + 2u * ib)) & 3u) << 4u);
   let a = unpack2x16float(h.x).x * f32(i32(ls) - 32);
   return WI8(lut44(q), lut44(q >> vec4<u32>(4u)), vec4<f32>(a, a, 0.0, 0.0));
+}`}`;
+    // Q2_K block b: sub-blocks 2(b&7), +1 = qs vec4 2((b&7)>>2), +1 at shift 2(b&3); weights a*q - m per half
+    case 7: return `fn deqi8(r: u32, b: u32) -> WI8 {
+  let s = r * (p.cols >> 8u) + (b >> 3u);
+  let bb = b & 7u;
+  let qi = s * 5u + ((bb >> 2u) << 1u);
+  let sh = vec4<u32>((bb & 3u) << 1u);
+  let scv = W[s * 5u + 4u];
+  let dm = unpack2x16float(wd(p.soff + s));
+  let s0 = bytev(scv, 2u * bb);
+  let s1 = bytev(scv, 2u * bb + 1u);
+  return WI8((W[qi] >> sh) & vec4<u32>(0x03030303u), (W[qi + 1u] >> sh) & vec4<u32>(0x03030303u),
+    vec4<f32>(dm.x * f32(s0 & 15u), dm.x * f32(s1 & 15u), dm.y * f32(s0 >> 4u), dm.y * f32(s1 >> 4u)));
+}`;
+    // Q3_K block b: codes 0..7 (2 bits + the hmask bit b&7 of 4*((b&7)>>2) + (b&3)), weights c*(q - 4) per half
+    case 8: return `fn deqi8(r: u32, b: u32) -> WI8 {
+  let s = r * (p.cols >> 8u) + (b >> 3u);
+  let bb = b & 7u;
+  let qi = s * 7u + 2u + ((bb >> 2u) << 1u);
+  let sh = vec4<u32>((bb & 3u) << 1u);
+  let hb = vec4<u32>(bb);
+  let scv = W[s * 7u + 6u];
+  let d = h2f(wd(p.soff + (s >> 1u)), s);
+  let c0 = d * f32(i32(q3s(scv, 2u * bb)) - 32);
+  let c1 = d * f32(i32(q3s(scv, 2u * bb + 1u)) - 32);
+  let q0 = ((W[qi] >> sh) & vec4<u32>(0x03030303u)) | (((W[s * 7u] >> hb) & vec4<u32>(0x01010101u)) << vec4<u32>(2u));
+  let q1 = ((W[qi + 1u] >> sh) & vec4<u32>(0x03030303u)) | (((W[s * 7u + 1u] >> hb) & vec4<u32>(0x01010101u)) << vec4<u32>(2u));
+  return WI8(q0, q1, vec4<f32>(c0, c1, 4.0 * c0, 4.0 * c1));
 }`;
   }
   throw new Error(`no int8 kernels for kind ${kind}`);
@@ -531,11 +607,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
 export function repack(kind) {
   switch (kind) {
     case 0: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 34u * (w >> 3u) + 2u + 4u * (w & 7u))', 'sh16(p.src + 68u * j) | (sh16(p.src + 68u * j + 34u) << 16u)');
-    case 1: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 18u * (w >> 2u) + 2u + 4u * (w & 3u))', 'sh16(p.src + 36u * j) | (sh16(p.src + 36u * j + 18u) << 16u)');
+    case 1: case 9: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 18u * (w >> 2u) + 2u + 4u * (w & 3u))', 'sh16(p.src + 36u * j) | (sh16(p.src + 36u * j + 18u) << 16u)');
     case 2: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 20u * (w >> 2u) + 4u + 4u * (w & 3u))', 'sw(p.src + 20u * j)');
     case 4: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 210u * (w / 52u) + 4u * (w % 52u))', 'sh16(p.src + 420u * j + 208u) | (sh16(p.src + 420u * j + 418u) << 16u)');
     // IQ4_XS: 136-byte super-blocks -> 144 (9 vec4: d | scales_h, scales_l, 0, 0, codes)
     case 6: return REPACK_HEAD + REPACK_MAIN('select(select(0u, sw(p.src + 136u * (w / 36u) + 4u * max(w % 36u, 2u) - 8u), (w % 36u) >= 4u), sw(p.src + 136u * (w / 36u) + 4u * (w % 36u)), (w % 36u) < 2u)', '0u');
+    // Q2_K: 84-byte super-blocks -> 20 words (qs[64], scales[16]) + d | dmin words
+    case 7: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 84u * (w / 20u) + select(16u + 4u * (w % 20u), 4u * (w % 20u) - 64u, (w % 20u) >= 16u))', 'sw(p.src + 84u * j + 80u)');
+    // Q3_K: 110-byte super-blocks -> 28 words (hmask, qs, scales: the first 108 bytes, + a zero word) + f16 d pairs
+    case 8: return REPACK_HEAD + REPACK_MAIN('select(0u, sw(p.src + 110u * (w / 28u) + 4u * (w % 28u)), (w % 28u) < 27u)', 'sh16(p.src + 220u * j + 108u) | (sh16(p.src + 220u * j + 218u) << 16u)');
     // f32 rows from F16 / BF16 (p.p5: 1 = F16, 2 = BF16)
     case 7: return REPACK_HEAD + REPACK_MAIN('select(bitcast<u32>(unpack2x16float(sh16(p.src + 2u * w)).x), sh16(p.src + 2u * w) << 16u, p.p5 == 2u)', '0u');
   }
@@ -545,10 +625,12 @@ export function repack(kind) {
 export function repackWords(kind, blocks) {
   switch (kind) {
     case 0: return { nq: blocks * 8, ns: blocks / 2 };
-    case 1: return { nq: blocks * 4, ns: blocks / 2 };
+    case 1: case 9: return { nq: blocks * 4, ns: blocks / 2 };
     case 2: return { nq: blocks * 4, ns: blocks };
     case 4: return { nq: blocks * 52, ns: blocks / 2 };
     case 6: return { nq: blocks * 36, ns: 0 }; // blocks = super-blocks
+    case 7: return { nq: blocks * 20, ns: blocks }; // blocks = super-blocks
+    case 8: return { nq: blocks * 28, ns: blocks / 2 }; // blocks = super-blocks
     case 7: return { nq: blocks, ns: 0 }; // blocks = values
   }
   throw new Error(`no repack kernel for kind ${kind}`);

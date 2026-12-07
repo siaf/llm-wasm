@@ -81,9 +81,12 @@ const QUANTS = [
   { quant: 'Q4_K_M', file: 'Qwen3-0.6B-Q4_K_M.gguf', weights: ['q4_k', 'q6_k'] },
   { quant: 'Q4_0', file: 'Qwen3-0.6B-Q4_0.gguf', weights: ['q4_0', 'q4_1', 'q6_k'] },
   { quant: 'Q6_K', file: 'Qwen3-0.6B-Q6_K.gguf', weights: ['q6_k'] },
+  // greedy: llama.cpp b13041 Vulkan (f16 / f32 activations, as here), the raw prompt 'The capital of France is'
+  { quant: 'Q2_K', file: 'Qwen3-0.6B-Q2_K.gguf', weights: ['q2_k', 'q3_k', 'q6_k'], greedy: ' the city of Paris. The city of Paris is the city of Paris.' },
+  { quant: 'Q3_K_M', file: 'Qwen3-0.6B-Q3_K_M.gguf', weights: ['q3_k', 'q4_k', 'q5_k', 'q6_k'], greedy: ' located in the city of Paris. The capital of France is located' },
 ];
 
-for (const { quant, file, weights } of QUANTS) {
+for (const { quant, file, weights, greedy } of QUANTS) {
   const missing = existsSync(model(file)) ? false : `models/${file} not downloaded`;
   describe(`WebGPU Qwen3-0.6B-${quant}`, { skip: missing }, () => {
     let page, info;
@@ -119,10 +122,11 @@ for (const { quant, file, weights } of QUANTS) {
       console.log(`${quant}: max |delta| top-5 logits vs reference, pos 1..9: ${worst.toFixed(3)} (pos 0: ${d0.toFixed(3)}); prefill (${tile} tiles) vs sequential ${dp.toFixed(3)}, vs reference ${dr.toFixed(3)}`);
     });
 
-    test('greedy " Paris"', { timeout: 60e3 }, async (t) => {
+    test(greedy ? 'greedy text = llama.cpp' : 'greedy " Paris"', { timeout: 60e3 }, async (t) => {
       if (skip) return t.skip(skip);
-      const r = await page.evaluate(() => window.gen('gpu', 'The capital of France is', { raw: true, temperature: 0, maxTokens: 8 }));
-      assert.match(r.text, /^ Paris/);
+      const r = await page.evaluate((n) => window.gen('gpu', 'The capital of France is', { raw: true, temperature: 0, maxTokens: n, ignoreEos: true }), greedy ? 16 : 8);
+      if (greedy) assert.ok(r.text.startsWith(greedy), JSON.stringify(r.text));
+      else assert.match(r.text, /^ Paris/);
     });
   });
 }
@@ -225,6 +229,9 @@ const fixture35 = (quant) => JSON.parse(readFileSync(join(root, 'test', 'fixture
 const Q35 = [
   { quant: 'Q8_0', file: 'Qwen3.5-0.8B-Q8_0.gguf', weights: ['q8_0'], greedy: ' Paris.\nThe capital of France is Paris.' },
   { quant: 'Q4_K_M', file: 'Qwen3.5-0.8B-Q4_K_M.gguf', weights: ['q4_k', 'q5_k', 'q6_k', 'q8_0'], greedy: ' the capital of the country.\nThe capital' },
+  { quant: 'Q3_K_M', file: 'Qwen3.5-0.8B-Q3_K_M.gguf', weights: ['q3_k', 'q4_k', 'q5_k', 'q6_k', 'q8_0'], greedy: ' the capital of the United States.\nThe' },
+  { quant: 'IQ4_NL', file: 'Qwen3.5-0.8B-IQ4_NL.gguf', weights: ['iq4_nl', 'q5_k', 'q6_k', 'q8_0'], greedy: ' Paris.\nThe capital of France is Paris.' },
+  { quant: 'IQ4_XS', file: 'Qwen3.5-0.8B-IQ4_XS.gguf', weights: ['iq4_xs', 'q5_k', 'q6_k', 'q8_0'], greedy: ' Paris.\nThe capital of France is Paris.' },
 ];
 for (const { quant, file, weights, greedy } of Q35) {
   const missing = existsSync(model(file)) ? false : `models/${file} not downloaded`;
