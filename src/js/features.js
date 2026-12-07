@@ -88,13 +88,13 @@ export function qualifySignedKernel(f, rt) {
   const mark = arena.mark();
   try {
     const rows = 512, cols = 1024, nb = cols / 32;
-    const q = arena.alloc(rows * cols), s = arena.alloc(rows * nb * 4), x = arena.alloc(cols * 4);
-    const xq = arena.alloc(cols), xs = arena.alloc(nb * 4), y0 = arena.alloc(rows * 4), y1 = arena.alloc(rows * 4);
-    const qv = arena.i8(q, rows * cols), sv = arena.f32(s, rows * nb), xv = arena.f32(x, cols);
+    const q = arena.alloc(rows * cols), s = arena.alloc(rows * nb * 2), x = arena.alloc(cols * 4);
+    const xq = arena.alloc(3 * cols), xs = arena.alloc(nb * 4), y0 = arena.alloc(rows * 4), y1 = arena.alloc(rows * 4);
+    const qv = arena.i8(q, rows * cols), sv = new Uint16Array(arena.memory.buffer, s, rows * nb), xv = arena.f32(x, cols);
     let seed = 12345;
     const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296);
     for (let i = 0; i < qv.length; i++) qv[i] = Math.floor(rnd() * 255) - 127;
-    sv.fill(1); // unit scales: f32 sums of ints < 2^24 are exact, so results must match exactly
+    sv.fill(0x3c00); // unit (f16 1.0) scales: f32 sums of ints < 2^24 are exact, so results must match exactly
     for (let i = 0; i < cols; i++) xv[i] = rnd() * 2 - 1;
     ex.quantize_q8(x, xq, xs, cols);
     arena.f32(xs, nb).fill(1);
@@ -102,6 +102,21 @@ export function qualifySignedKernel(f, rt) {
     ex.matvec(VARIANTS.relaxed_signed, q, s, xq, xs, y1, cols, 0, rows);
     const a = arena.f32(y0, rows), b = arena.f32(y1, rows);
     for (let i = 0; i < rows; i++) if (a[i] !== b[i]) return { ok: false, reason: `mismatch at row ${i}: ${b[i]} != ${a[i]}` };
+    // the 4-token prefill kernel (matmul_mt), 5 tokens: one 4-token block + one tail token
+    if (rt.ctl != null && ex.matmul_mt) {
+      const n = 5, xq5 = arena.alloc(n * 3 * cols), xs5 = arena.alloc(n * nb * 4), y5 = arena.alloc(n * rows * 4);
+      for (let t = 0; t < n; t++) {
+        for (let i = 0; i < cols; i++) xv[i] = rnd() * 2 - 1;
+        ex.quantize_q8(x, xq5 + t * 3 * cols, xs5 + t * nb * 4, cols);
+      }
+      arena.f32(xs5, n * nb).fill(1);
+      ex.matmul_mt(VARIANTS.relaxed_signed, q, s, xq5, xs5, y5, rows, cols, rows * 4, n, 0, 1, rt.ctl, 0);
+      for (let t = 0; t < n; t++) {
+        ex.matvec(VARIANTS.scalar, q, s, xq5 + t * 3 * cols, xs5 + t * nb * 4, y0, cols, 0, rows);
+        const ref = arena.f32(y0, rows), got = arena.f32(y5 + t * rows * 4, rows);
+        for (let i = 0; i < rows; i++) if (ref[i] !== got[i]) return { ok: false, reason: `matmul mismatch at token ${t} row ${i}` };
+      }
+    }
     const time = (v) => {
       let best = Infinity;
       for (let r = 0; r < 5; r++) {

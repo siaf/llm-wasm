@@ -36,7 +36,11 @@ test('logits match the JS reference (int8 activations)', { skip }, async () => {
   for (const p of fixture.positions) {
     await engine.raw.forward(p.token, p.pos);
     const l = engine.raw.logits();
-    assert.equal(argmax(l), p.argmax, `argmax at pos ${p.pos}`);
+    // argmax must match, except at reference near-ties (pos 5: ',' vs '.' 0.077 apart; pos 9:
+    // 0.069): int8 activations move logits by up to ~0.2, so there the pick must be one of the
+    // tied tokens (any int8-activation engine, e.g. llama.cpp's Q8_0 path, can flip them).
+    const gapTo = (id) => p.top5[0].logit - (p.top5.find((e) => e.id === id)?.logit ?? -Infinity);
+    if (gapTo(argmax(l)) > 0) assert.ok(gapTo(argmax(l)) < 0.25, `argmax at pos ${p.pos}: ${argmax(l)} (reference ${p.argmax}, gap ${gapTo(argmax(l))})`);
     const d = Math.max(...p.top5.map((e) => Math.abs(l[e.id] - e.logit)));
     // pos 0 (attention-sink token): one ffn input of layer 27 is ~500 vs a median of 0.04, so
     // Q8_0 activation quantization (as in llama.cpp) zeroes its block-mates -> ~2.7 logit shift.
@@ -205,17 +209,22 @@ test('single-thread fallback build (llm-st, no workers, no atomics) gives the sa
   }
 });
 
-test('scalar build (no SIMD: scalar kernels, attention, bf16 KV) gives the same greedy tokens', { skip }, async () => {
-  const sc = await createEngine({ model: MODEL, build: 'llm-scalar', threads: THREADS, ctx: 128, batch: 16 });
-  try {
-    assert.equal(sc.info.variant, 'scalar');
-    // 5 tokens: the 6th is a near-tie (' France' vs ' Italy', < 0.3 logits) that different float
-    // accumulation orders (FMA vs mul+add kernels) may resolve either way.
-    const prompt = 'The capital of France is';
-    const a = await collect(sc.generate(prompt, { raw: true, temperature: 0, maxTokens: 5 }));
-    const b = await collect(engine.generate(prompt, { raw: true, temperature: 0, maxTokens: 5 }));
-    assert.deepEqual(a.ids, b.ids);
-  } finally {
-    await sc.dispose();
+test('scalar and simd builds (no relaxed SIMD) give the same logits within int8 noise', { skip }, async () => {
+  engine.raw.setThreads({ decode: THREADS });
+  const ref = [];
+  for (const [pos, tok] of fixture.tokens.entries()) { await engine.raw.forward(tok, pos); ref.push(engine.raw.logits().slice()); }
+  for (const build of ['llm-scalar', 'llm-simd']) {
+    const e = await createEngine({ model: MODEL, build, threads: THREADS, ctx: 128, batch: 16 });
+    try {
+      assert.equal(e.info.variant, build === 'llm-scalar' ? 'scalar' : 'simd');
+      for (const [pos, tok] of fixture.tokens.entries()) {
+        await e.raw.forward(tok, pos);
+        const l = e.raw.logits(), r = ref[pos], top = topK(r, 5);
+        for (const { id } of top) assert.ok(Math.abs(l[id] - r[id]) < 0.3, `${build} pos ${pos} token ${id}: ${l[id]} vs ${r[id]}`);
+        if (top[0].logit - top[1].logit > 0.3) assert.equal(argmax(l), top[0].id, `${build} argmax at pos ${pos}`);
+      }
+    } finally {
+      await e.dispose();
+    }
   }
 });

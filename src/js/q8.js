@@ -1,4 +1,4 @@
-// Q8_0 helpers in plain JS: GGUF repack into the kernels' Q8_0x4 layout, reference
+// Q8_0 helpers in plain JS: GGUF repack into the kernels' Q8_0x8 layout, reference
 // quantize/matvec on plain row-major arrays (correctness oracle), and a "reasonably fast"
 // row-major JS matvec used as the bench baseline.
 
@@ -10,46 +10,71 @@ export function f16ToF32(h) {
   return s * (1 + m / 1024) * 2 ** (e - 15);
 }
 
-// Q8_0x4 layout (see src/wat/llm.wat): rows padded to a multiple of 4 and interleaved in
-// groups of 4 per 32-column block. Index helpers for row r, block b (nb = cols/32):
-export const q8x4QOffset = (r, b, nb) => (((r >> 2) * nb + b) * 4 + (r & 3)) * 32;
-export const q8x4SIndex = (r, b, nb) => ((r >> 2) * nb + b) * 4 + (r & 3);
-export const paddedRows = (rows) => (rows + 3) & ~3;
+// float -> IEEE half bits, round to nearest even (incl. subnormals; |v| beyond f16 -> inf)
+export function f32ToF16(v) {
+  const f = new Float32Array([v]), u = new Uint32Array(f.buffer)[0];
+  const sign = (u >>> 16) & 0x8000, e = (u >>> 23) & 0xff, m = u & 0x7fffff;
+  if (e === 0xff) return sign | 0x7c00 | (m ? 0x200 : 0);
+  const a = Math.abs(f[0]);
+  if (a < 2 ** -24 * 0.5) return sign; // rounds to zero (ties-to-even at exactly half -> 0)
+  if (a < 2 ** -14) { // subnormal half: value = m * 2^-24
+    return sign | roundEven(a * 2 ** 24);
+  }
+  let he = e - 127 + 15, hm = m >>> 13;
+  const rest = m & 0x1fff;
+  if (rest > 0x1000 || (rest === 0x1000 && (hm & 1))) { hm++; if (hm === 0x400) { hm = 0; he++; } }
+  if (he >= 31) return sign | 0x7c00;
+  return sign | (he << 10) | hm;
+}
+/** Nearest f16-representable float (what the kernels see for a given f32 scale). */
+export const f16Round = (v) => f16ToF32(f32ToF16(v));
 
-// GGUF Q8_0 (34-byte blocks: f16 scale + 32 int8) -> Q8_0x4:
-//   q: Int8Array paddedRows*cols, s: Float32Array paddedRows*cols/32 (padding rows zeroed).
-// -128 (never produced by llama.cpp's quantizer) is clamped to -127 so |w| fits the sign trick.
+// Q8_0x8 layout (see the header of src/wat/llm.wat): rows padded to a multiple of 8 and
+// interleaved in groups of 8; inside a group's 256-byte block of 32 columns, 4-byte column quads
+// of 4 rows: W[8g + 4h + r][32b + 4k + j] at g*8*cols + b*256 + h*128 + k*16 + r*4 + j.
+// Scales: f16 bits (Uint16Array), 8 per group-block in row order.
+export const q8x8QOffset = (r, c, cols) => (r >> 3) * 8 * cols + (c >> 5) * 256 + ((r >> 2) & 1) * 128 + ((c >> 2) & 7) * 16 + (r & 3) * 4 + (c & 3);
+export const q8x8SIndex = (r, b, nb) => ((r >> 3) * nb + b) * 8 + (r & 7);
+export const paddedRows = (rows) => (rows + 7) & ~7;
+
+// Store one 32-value block (scale bits h, int8 values v[0..32)) of row r. Blocks with a negative
+// scale are stored negated (scale and values) so every stored scale is >= 0; -128 -> -127 so
+// |w| fits the sign trick.
+function putBlock(q, s, r, b, cols, h, v) {
+  const neg = h & 0x8000;
+  s[q8x8SIndex(r, b, cols / 32)] = h & 0x7fff;
+  for (let k = 0; k < 32; k++) {
+    const x = v(k) === -128 ? -127 : v(k);
+    q[q8x8QOffset(r, b * 32 + k, cols)] = neg ? -x : x;
+  }
+}
+
+// GGUF Q8_0 (34-byte blocks: f16 scale + 32 int8) -> Q8_0x8:
+//   q: Int8Array paddedRows*cols, s: Uint16Array paddedRows*cols/32 (padding rows zeroed).
 export function repackQ8_0(src, rows, cols, q, s) {
   if (cols % 32) throw new Error('cols must be a multiple of 32');
   const nb = cols / 32;
   const dv = new DataView(src.buffer, src.byteOffset, src.byteLength);
-  for (let r = 0; r < paddedRows(rows); r++) {
+  q.fill(0, 0, paddedRows(rows) * cols);
+  s.fill(0, 0, paddedRows(rows) * nb);
+  for (let r = 0; r < rows; r++) {
     for (let b = 0; b < nb; b++) {
-      const qo = q8x4QOffset(r, b, nb), si = q8x4SIndex(r, b, nb);
-      if (r >= rows) { q.fill(0, qo, qo + 32); s[si] = 0; continue; }
       const o = (r * nb + b) * 34;
-      s[si] = f16ToF32(dv.getUint16(o, true));
-      for (let k = 0; k < 32; k++) {
-        const v = (src[o + 2 + k] << 24) >> 24;
-        q[qo + k] = v === -128 ? -127 : v;
-      }
+      putBlock(q, s, r, b, cols, dv.getUint16(o, true), (k) => (src[o + 2 + k] << 24) >> 24);
     }
   }
 }
 
-// Row-major q[rows*cols] / s[rows*cols/32] -> Q8_0x4 (qDst/sDst sized for paddedRows).
-export function packQ8x4(q, s, rows, cols, qDst, sDst) {
+// Row-major q[rows*cols] / f32 s[rows*cols/32] -> Q8_0x8 (qDst Int8Array, sDst Uint16Array sized
+// for paddedRows). Scales are rounded to f16: use f16Round on s for reference computations.
+export function packQ8x8(q, s, rows, cols, qDst, sDst) {
   const nb = cols / 32;
-  for (let r = 0; r < paddedRows(rows); r++) {
-    for (let b = 0; b < nb; b++) {
-      const qo = q8x4QOffset(r, b, nb), si = q8x4SIndex(r, b, nb);
-      if (r >= rows) { qDst.fill(0, qo, qo + 32); sDst[si] = 0; continue; }
-      qDst.set(q.subarray(r * cols + b * 32, r * cols + b * 32 + 32), qo);
-      sDst[si] = s[r * nb + b];
-    }
+  qDst.fill(0, 0, paddedRows(rows) * cols);
+  sDst.fill(0, 0, paddedRows(rows) * nb);
+  for (let r = 0; r < rows; r++) {
+    for (let b = 0; b < nb; b++) putBlock(qDst, sDst, r, b, cols, f32ToF16(s[r * nb + b]), (k) => q[r * cols + b * 32 + k]);
   }
 }
-
 // Round half to even (matches f32x4.nearest / f32.nearest).
 export function roundEven(v) {
   const r = Math.round(v);

@@ -9,9 +9,9 @@ import { isNode, VARIANTS } from './features.js';
 const MiB = 1 << 20;
 export const HEADER_PREFIX = 8 * MiB;
 const STAGE = 16 * MiB; // per staging buffer (two of them)
-const pad4 = (n) => (n + 3) & ~3;
+const pad8 = (n) => (n + 7) & ~7;
 /** Matrix kinds understood by the WAT matrix records (src/wat/llm.wat, $mv / $mm). */
-export const KIND = { Q8_0x4: 0 };
+export const KIND = { Q8_0x8: 0 };
 
 // ---------------------------------------------------------------- model sources
 /** Wrap a model (Node file path, Blob/File, ArrayBuffer/Uint8Array) as { size, readInto(offset, u8), close }. */
@@ -78,8 +78,8 @@ export function modelDims(cfg) {
 // with a counting allocator (planMemory) and once with the real Arena (allocModel).
 function layout(cfg, { ctx, tmax, threads }, alloc) {
   const m = modelDims(cfg);
-  // kind: matrix layout / kernel family in the WAT matrix record (0 = Q8_0x4)
-  const mat = (rows, cols) => ({ kind: KIND.Q8_0x4, rows, cols, q: alloc(pad4(rows) * cols, 64), s: alloc(pad4(rows) * (cols / 32) * 4, 64) });
+  // kind: matrix layout / kernel family in the WAT matrix record (0 = Q8_0x8: int8 + f16 scales)
+  const mat = (rows, cols) => ({ kind: KIND.Q8_0x8, rows, cols, q: alloc(pad8(rows) * cols, 64), s: alloc(pad8(rows) * (cols / 32) * 2, 64) });
   const f32 = (n, align = 64) => alloc(n * 4, align);
   const p = { m, ctx, tmax, threads };
   p.desc = alloc(256, 64);
@@ -97,18 +97,18 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   }
   p.weightsEnd = alloc(0, 64);
   p.rope = f32(ctx * m.headDim);
-  p.qkv = f32(pad4(m.qkvRows)); p.att = f32(m.qdim); p.proj = f32(pad4(m.dim)); p.gu = f32(2 * m.hidden);
-  p.logits = f32(pad4(m.vocab));
+  p.qkv = f32(pad8(m.qkvRows)); p.att = f32(m.qdim); p.proj = f32(pad8(m.dim)); p.gu = f32(pad8(2 * m.hidden));
+  p.logits = f32(pad8(m.vocab));
   // per-thread region: x | xb | xq | xs | scores
   const a64 = (n) => Math.ceil(n / 64) * 64;
   p.t = { xb: a64(m.dim * 4) };
   p.t.xq = p.t.xb + a64(m.maxCols * 4);
-  p.t.xs = p.t.xq + a64(m.maxCols);
+  p.t.xs = p.t.xq + a64(3 * m.maxCols); // xq + kernel prep copy (see llm.wat)
   p.t.sc = p.t.xs + a64(m.maxCols / 8);
   p.tstride = Math.ceil((p.t.sc + 2 * (ctx + 8) * 4) / 256) * 256; // 2 score rows (fused GQA pair)
   p.tbase = alloc(threads * p.tstride, 256);
   // batched prefill buffers
-  p.bx = f32(tmax * m.dim); p.bxq = alloc(tmax * m.maxCols, 64); p.bxs = alloc(tmax * m.maxCols / 8, 64);
+  p.bx = f32(tmax * m.dim); p.bxq = alloc(tmax * 3 * m.maxCols, 64); p.bxs = alloc(tmax * m.maxCols / 8, 64);
   p.bqkv = f32(tmax * m.qkvRows); p.batt = f32(tmax * m.qdim); p.bproj = f32(tmax * m.dim);
   p.bgu = f32(tmax * 2 * m.hidden); p.btok = alloc(tmax * 4, 64);
   // KV cache [layer][kv_head][pos][head_dim] bf16; doubles as the load staging area when big enough
@@ -200,14 +200,14 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
     if (t.type !== GGML_TYPE.Q8_0) throw new Error(`${name}: expected Q8_0, got ${t.typeName}`);
     if (t.dims[0] !== cols || (t.dims[1] ?? 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
     const rowBytes = (cols / 32) * 34;
-    const chunkRows = Math.max(4, Math.floor(STAGE / (rowBytes * 4)) * 4);
+    const chunkRows = Math.max(8, Math.floor(STAGE / (rowBytes * 8)) * 8);
     for (let r0 = 0; r0 < rows; r0 += chunkRows) {
       signal?.throwIfAborted();
       const n = Math.min(chunkRows, rows - r0), st = p.staging + buf * STAGE;
       const read = timed('readMs', src.readInto(t.offset + r0 * rowBytes, u8(st, n * rowBytes)));
       await Promise.all([read, pending]);
       const r = rowOffset + r0;
-      pending = timed('repackMs', run('repack_q8_0', [st, n, cols, mat.q + r * cols, mat.s + r * (cols / 8), '$tid', '$n']));
+      pending = timed('repackMs', run('repack_q8_0', [st, n, cols, mat.q + r * cols, mat.s + r * (cols / 16), '$tid', '$n']));
       pending.catch(() => {}); // awaited later; avoid an unhandled rejection if loading fails in between
       buf ^= 1;
       progress(n * rowBytes);

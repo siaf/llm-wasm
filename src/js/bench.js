@@ -19,14 +19,14 @@ const MAX_ROWS = 151936, MAX_COLS = 3072;
 // biggest matrix, ~10x the L3), so weights stream from DRAM as in real decoding.
 const Q_REGION = 160 << 20, S_REGION = Q_REGION / 8;
 
-export const weightBytes = (rows, cols) => rows * cols + (rows * cols) / 8;
+export const weightBytes = (rows, cols) => rows * cols + (rows * cols) / 16; // int8 + f16 scales
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 
 export function setupBench(rt) {
   const a = rt.arena;
   const buf = {
     q: a.alloc(Q_REGION), s: a.alloc(S_REGION), x: a.alloc(MAX_COLS * 4),
-    xq: a.alloc(MAX_COLS), xs: a.alloc(MAX_COLS / 8), y: a.alloc(MAX_ROWS * 4),
+    xq: a.alloc(3 * MAX_COLS), xs: a.alloc(MAX_COLS / 8), y: a.alloc(MAX_ROWS * 4),
   };
   let seed = 0x9e3779b9;
   const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; };
@@ -35,8 +35,8 @@ export function setupBench(rt) {
     const v = a.i8(buf.q + off, step);
     for (let i = 0; i < step; i++) v[i] = (rnd() % 255) - 127;
   }
-  const s = a.f32(buf.s, S_REGION / 4);
-  for (let i = 0; i < s.length; i++) s[i] = 0.001 + (rnd() / 2 ** 32) * 0.01;
+  const s = new Uint16Array(a.memory.buffer, buf.s, S_REGION / 2); // f16 scales in [2^-10, 2^-6)
+  for (let i = 0; i < s.length; i++) s[i] = 0x1400 + (rnd() % 0x1000);
   const x = a.f32(buf.x, MAX_COLS);
   for (let i = 0; i < x.length; i++) x[i] = (rnd() / 2 ** 32) * 2 - 1;
   return buf;

@@ -12,11 +12,11 @@ function rng(seed) {
 }
 
 function setup(rows, cols, seed) {
-  const a = rt.arena, r = rng(seed), nb = cols / 32, R4 = (rows + 3) & ~3;
-  const p = { q: a.alloc(R4 * cols), s: a.alloc(R4 * nb * 4), x: a.alloc(cols * 4), xq: a.alloc(cols), xs: a.alloc(nb * 4), y: a.alloc(R4 * 4), y1: a.alloc(R4 * 4) };
+  const a = rt.arena, r = rng(seed), nb = cols / 32, R4 = (rows + 7) & ~7;
+  const p = { q: a.alloc(R4 * cols), s: a.alloc(R4 * nb * 2), x: a.alloc(cols * 4), xq: a.alloc(3 * cols), xs: a.alloc(nb * 4), y: a.alloc(R4 * 4), y1: a.alloc(R4 * 4) };
   // random data straight into the Q8_0x4 buffers (layout is irrelevant for these tests)
   a.i8(p.q, R4 * cols).forEach((_, i, v) => { v[i] = Math.floor(r() * 255) - 127; });
-  a.f32(p.s, R4 * nb).forEach((_, i, v) => { v[i] = r() * 0.01; });
+  new Uint16Array(a.memory.buffer, p.s, R4 * nb).forEach((_, i, v) => { v[i] = 0x1800 + Math.floor(r() * 0x800); }); // f16 scales ~ 2^-9..2^-8
   a.f32(p.x, cols).forEach((_, i, v) => { v[i] = r() * 2 - 1; });
   // single-thread reference on the main thread
   rt.exports.quantize_q8(p.x, p.xq, p.xs, cols);
@@ -84,10 +84,10 @@ test('single-thread fallback build (non-shared memory, no workers) runs the same
   try {
     assert.equal(st.pool, null);
     assert.equal(st.memory.buffer instanceof SharedArrayBuffer, false);
-    const a = st.arena, rows = 37, cols = 256, nb = cols / 32, R4 = 40, r = rng(11);
-    const p = { q: a.alloc(R4 * cols), s: a.alloc(R4 * nb * 4), x: a.alloc(cols * 4), xq: a.alloc(cols), xs: a.alloc(nb * 4), y: a.alloc(R4 * 4), y1: a.alloc(R4 * 4) };
+    const a = st.arena, rows = 37, cols = 256, nb = cols / 32, R4 = 40, r = rng(11); // R4: rows padded to 8
+    const p = { q: a.alloc(R4 * cols), s: a.alloc(R4 * nb * 2), x: a.alloc(cols * 4), xq: a.alloc(3 * cols), xs: a.alloc(nb * 4), y: a.alloc(R4 * 4), y1: a.alloc(R4 * 4) };
     a.i8(p.q, R4 * cols).forEach((_, i, v) => { v[i] = Math.floor(r() * 255) - 127; });
-    a.f32(p.s, R4 * nb).fill(0.01);
+    new Uint16Array(a.memory.buffer, p.s, R4 * nb).fill(0x211f); // f16 ~0.01
     a.f32(p.x, cols).forEach((_, i, v) => { v[i] = r() - 0.5; });
     st.exports.quantize_q8(p.x, p.xq, p.xs, cols);
     st.exports.matvec(VARIANTS[st.variant], p.q, p.s, p.xq, p.xs, p.y, cols, 0, rows);

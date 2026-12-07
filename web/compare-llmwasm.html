@@ -75,15 +75,15 @@ installHarness({
       const a = rt.arena, v = VARIANTS[rt.variant];
       const shapes = [{ name: 'gate 3072x1024', rows: 3072, cols: 1024 }, { name: 'down 1024x3072', rows: 1024, cols: 3072 }];
       const maxW = 3072 * 1024;
-      const q = a.alloc(maxW), s = a.alloc(maxW / 8), x = a.alloc(n * 3072 * 4), xq = a.alloc(n * 3072), xs = a.alloc(n * 3072 / 8), y = a.alloc(n * 3072 * 4);
+      const q = a.alloc(maxW), s = a.alloc(maxW / 8), x = a.alloc(n * 3072 * 4), xq = a.alloc(n * 3072 * 3), xs = a.alloc(n * 3072 / 8), y = a.alloc(n * 3072 * 4);
       let seed = 0x1234567;
       const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 2 ** 32; };
       a.i8(q, maxW).forEach((_, i, arr) => { arr[i] = Math.floor(rnd() * 255) - 127; });
-      a.f32(s, maxW / 32).forEach((_, i, arr) => { arr[i] = 0.001 + rnd() * 0.01; });
+      new Uint16Array(a.memory.buffer, s, maxW / 32).forEach((_, i, arr) => { arr[i] = 0x1400 + Math.floor(rnd() * 0x1000); }); // f16 scales
       a.f32(x, n * 3072).forEach((_, i, arr) => { arr[i] = rnd() * 2 - 1; });
       const out = [];
       for (const sh of shapes) {
-        for (let t = 0; t < n; t++) rt.exports.quantize_q8(x + t * sh.cols * 4, xq + t * sh.cols, xs + t * (sh.cols >> 3), sh.cols);
+        for (let t = 0; t < n; t++) rt.exports.quantize_q8(x + t * sh.cols * 4, xq + t * sh.cols * 3, xs + t * (sh.cols >> 3), sh.cols);
         for (const nt of threads.filter((k) => k <= rt.maxThreads)) {
           const mm = () => rt.run('matmul_mt', [v, q, s, xq, xs, y, sh.rows, sh.cols, sh.rows * 4, n, '$tid', '$n', rt.ctl, 1], nt);
           await mm(); await mm();
@@ -96,7 +96,7 @@ installHarness({
           const est = (await mv(20)) / 20;
           const iters = Math.max(20, Math.ceil(minMs / Math.max(est, 1e-3)));
           const gemv = (sh.rows * sh.cols * iters) / ((await mv(iters)) * 1e6);
-          out.push({ shape: sh.name, threads: nt, n, gemmGmacs: gemm, gemvGmacs: gemv, gemvGBs: (gemv * 1.125) });
+          out.push({ shape: sh.name, threads: nt, n, gemmGmacs: gemm, gemvGmacs: gemv, gemvGBs: (gemv * 1.0625) });
         }
       }
       return { kernel: rt.variant, build: rt.buildName, results: out };
