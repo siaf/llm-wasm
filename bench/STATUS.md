@@ -1,59 +1,36 @@
 # M3 benchmark status (resume notes)
 
-Last updated: 2026-12-06 ~22:45 local, before the WSL reboot.
+Last updated: 2026-12-07 (after the WSL2 reboot).
 
 ## Done (committed)
-- `bench/prompts/prompt-128.txt`: the fixed raw prompt (= `DEFAULT_PROMPT`), exactly 128 tokens with our
-  tokenizer AND with `llama-tokenize` (no BOS for Qwen3). `bench/prompts/prompt-short.txt`: short prompt
-  for lifecycle TTFT.
-- `@wllama/wllama` 4.0.0 devDependency (bundles llama.cpp b12637-0b51bb2; native llama.cpp is b13041).
-- `scripts/lib/procmon.mjs`: process memory monitor (PowerShell loop: WorkingSet / private / exact
-  PeakWorkingSet per process; tree mode for Chromium, name mode for native).
-- `scripts/lib/common.mjs`: args, stats (median/min/max), server on a random port (never 8080),
-  sizes/gzip, machine info, `waitForIdle` (waits for < 10% system CPU before each measurement).
-- Engine adapters `scripts/lib/engines/`: `browser.mjs` (llmwasm + wllama, fresh Chromium per run,
-  channel `chromium` = new headless, has measureUserAgentSpecificMemory), `llamacpp.mjs` (llama-bench
-  -r 3 + monitored llama-completion run), `llmasm.mjs` (stub: "pending WSL2"; fill in `bench()`).
-- Pages: `web/compare-common.js` (shared page API: benchLoad/benchRun/benchGenerate/benchMemory/
-  benchStorage/benchUnload), `web/compare-llmwasm.html`, `web/compare-wllama.html`.
-- `scripts/compare.mjs` (`npm run bench:compare`): interleaved runs, rotating engine order, JSON + .md
-  to `results/compare-<UTC date>.json|.md` (these two patterns are un-ignored in .gitignore).
-- npm test: 78/78 pass.
+- Harness: `scripts/compare.mjs` (`bench:compare`), `scripts/lifecycle.mjs` (`bench:lifecycle`), engine
+  adapters in `scripts/lib/engines/` (llm.wasm + wllama in Chromium, llama.cpp native Windows, llama.cpp
+  native in WSL2 = VM-overhead reference, llm.asm in WSL2), `scripts/lib/procmon.mjs` (process memory).
+- llm.asm: commit 4329d9d built in WSL2 (`make inference test-math FAST_Q8=1`; test_math + test_model_check
+  pass). `scripts/gguf-to-asmbin.py` converts our GGUF to .asmbin v2 bit for bit (643,469,504 B = the
+  upstream exporter's size; tokenizer blob identical to the one built from HF tokenizer.json; 0 int8 -128
+  values). llm.asm's tokenizer gives the same ids as ours for both bench prompts. Model lives in
+  /root/models (from /mnt/c the first-touch page faults cost ~3 s per process).
+- **Full comparison run** (5 interleaved runs, 5 engines, threads 1/4/8/auto): `results/compare-2026-12-07.json|md`.
+  All engines produce identical greedy text for the 64 compared tokens.
+- Regime benchmarks `scripts/regimes.mjs` (`bench:regimes`): in-cache kernels, prefill sweep, decode at
+  depth, batched decode (written, being validated).
+- Benchmark kit for other machines: `web/bench-kit.html` (+ `/api/machine`, `POST /api/bench-results` in
+  `scripts/serve.mjs`), `scripts/native-bench.mjs` (downloads prebuilt llama.cpp b13041 for the platform),
+  `scripts/kit-report.mjs` (merges machines), `npm run pack:bench` (written, being validated).
 
-## Also done (2026-12-06 ~22:45)
-- `scripts/lifecycle.mjs` (`npm run bench:lifecycle`): validated with 1 run at ctx 512 on Qwen3-0.6B
-  AND Qwen3-1.7B (model-agnostic). Results in README "Model lifecycle" (labelled preliminary).
-- README drafts: "Results (M3): comparison" (method + preliminary single runs, llm.asm "pending
-  WSL2"), "Size (vs llm.asm)" (npm run size rows + wllama / llama.cpp), "Model lifecycle".
+## Remaining for M3
+1. Lifecycle full run (`npm run bench:lifecycle -- --runs 3`) — running / done → commit results/lifecycle-*.
+2. Build llama.cpp `test-backend-ops` from source in WSL2 for the native kernel micro-bench (optional).
+3. Validate + run `npm run bench:regimes -- --runs 3` (prefill sweep, depth 2K/8K/16K, kernel, batched).
+4. Validate the kit locally (`npm run pack:bench`, unzip, start-bench, open bench-kit.html in Chrome;
+   `node scripts/native-bench.mjs --quick`), README "Benchmarking on other machines".
+5. `npm run report:charts` → docs/img/*.svg; README tables (replace PRELIMINARY); docs/benchmark-report-v1.md.
 
-## Remaining (after the reboot, machine idle — these are the LONG runs)
-1. Full comparison (~20 min):
-   `$env:PATH="$PWD\tools\node;$env:PATH"; npm run bench:compare -- --runs 5`
-   (old partial data in results/partial-compare-*.json and results/scratch-* can be deleted).
-   Optional: add a post-run CPU check to flag runs disturbed by other apps.
-2. Full lifecycle (~10 min for 0.6B): `npm run bench:lifecycle -- --runs 3` (ctx 4096,512 by default).
-   Optionally the 1.7B too: `--models models/Qwen3-0.6B-Q8_0.gguf,models/Qwen3-1.7B-Q8_0.gguf`.
-3. llm.asm under WSL2: clone + build github.com/alesha-pro/llm.asm, measure its binary size + what it
-   includes (tokenizer? sampling? chat loop?), implement `scripts/lib/engines/llmasm.mjs`
-   `probe()`/`bench()` (model via /mnt/c/..., peak RSS via `/usr/bin/time -v`), then add
-   `--engines llmwasm,wllama,llamacpp,llmasm` to the compare run.
-4. Replace the PRELIMINARY tables in README (comparison, lifecycle, llm.asm size row) with the medians,
-   commit results/compare-*.json|md and results/lifecycle-*.json|md, finish the interpretation bullets
-   and the top-3 gaps (prefill: 128-bit wasm SIMD vs AVX-512 VNNI; load: autotune on every load + Blob
-   reads vs wllama's sync access handle; load-time peak memory).
-
-## Numbers so far (indicative only, single runs, not final)
-Qwen3-0.6B-Q8_0, 128-token raw prompt, greedy, Chromium 159, ctx 4096:
-
-| engine | threads | prefill tok/s | decode tok/s | TTFT ms | load ms (from File / disk) | peak RSS MiB |
-|---|---|---:|---:|---:|---:|---:|
-| llm.wasm | 1 | 104 | 53 | 1236 | 1353 | 1508 (renderer) |
-| wllama 4.0.0 | 1 | 64 | 31 | 2043 | 1932 | 1347 (renderer) |
-| llm.wasm | 4 | 343 | 67 | 373 | 1386 | 1511 |
-| wllama 4.0.0 | 4 | 219 | 55 | 605 | 1952 | 1379 |
-| llama.cpp b13041 (zen4 backend, AVX-512 VNNI) | 4 | 590 (llama-bench) | 77 | 310 | 291 (mmap, warm) | 1142 WS / 887 private |
-| llama.cpp | 8 | 620 | 68 | 226 | 311 | 1143 |
-
-Greedy text: llm.wasm and wllama identical for the first 32 tokens; llama.cpp identical too
-(" the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:...").
-Sizes: llm.wasm 90 KiB (34 KiB gz) wasm+JS; wllama 10.7 MiB (3.0 MiB gz); llama.cpp minimal 16.1 MiB.
+## Roadmap after M3 (user-approved)
+1. Finish M3.5 tools/MCP: real-model validation, tool eval with/without constraints, polish.
+2. 4-bit weights: Q4_K_M first, then Q4_0 / Q6_K if cheap — WAT kernels, tests, quant-comparison
+   harness; expect ~1.7× decode (fewer bytes per token). Per-model wasm variants start here.
+3. WebGPU backend (high priority for the RTX 4090 laptop and the M4 Mac).
+4. M5 Qwen3.5: 0.8B text → vision → 2B → 4B Q4.
+5. wasm multi-memory only for models > 4 GB.
