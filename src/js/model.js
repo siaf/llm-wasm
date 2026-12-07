@@ -284,7 +284,9 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   p.kvBytes = m.nAttn * ctx * m.kvdim * 2;
   p.kc = alloc(p.kvBytes, 4096);
   p.vc = alloc(p.kvBytes, 4096);
-  p.stage = stageBytes(2 * p.kvBytes);
+  // models over 4 GiB (multi-memory): 128 MB slabs (Qwen4-35B-A3B in Chromium: 27 s instead of 60 s for 22 GB, the
+  // Blob reads + repacks have per-slab costs) for 512 MB of staging
+  p.stage = p.weightBytes > 4 * 1024 * MiB ? 128 * MiB : stageBytes(2 * p.kvBytes);
   p.staging = 2 * p.kvBytes >= SLOTS * p.stage ? p.kc : alloc(SLOTS * p.stage, 4096); // kc and vc are contiguous
   p.end = alloc(0, 64);
   return p;
