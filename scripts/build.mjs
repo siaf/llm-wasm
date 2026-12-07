@@ -12,7 +12,8 @@
 //     llm-qwen3-<set>[-tier][-st]  q8 (Q8_0), q4km (Q4_K + Q6_K), q40 (Q4_0/Q4_1 + Q6_K), q6k (Q6_K)
 //   llm-prof.wasm       llm + per-phase profiling timers (engine.raw.profile())
 // The loader (features.js wasmBuildName) picks the smallest set that covers a file's tensor types.
-// --br also writes dist/*.wasm.br (brotli, quality 11) for servers that send Content-Encoding: br.
+// Every module is also written as dist/*.wasm.br (brotli, quality 11; scripts/serve.mjs sends it with
+// Content-Encoding: br to clients that accept it). --no-br skips that.
 import { execFile } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
@@ -29,7 +30,7 @@ const outDir = join(root, 'dist');
 const genDir = join(outDir, 'wat');
 const wat2wasm = join(dirname(createRequire(import.meta.url).resolve('wabt')), 'bin', 'wat2wasm');
 const flags = ['--enable-threads', '--enable-relaxed-simd', '--enable-multi-memory'];
-const brotli = process.argv.includes('--br');
+const brotli = !process.argv.includes('--no-br');
 
 const TIERS = [
   { tier: 'relaxed', defs: ['simd', 'relaxed'] },

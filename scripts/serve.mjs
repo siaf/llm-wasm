@@ -72,6 +72,18 @@ createServer((req, res) => {
   try { st = statSync(file); } catch { res.writeHead(404, headers).end('not found'); return; }
   if (st.isDirectory()) { res.writeHead(404, headers).end('not found'); return; }
   headers['Content-Type'] = types[extname(file)] || 'application/octet-stream';
+  // pre-compressed wasm (scripts/build.mjs writes dist/*.wasm.br): brotli when the client accepts it
+  if (file.endsWith('.wasm') && !req.headers.range && /\bbr\b/.test(req.headers['accept-encoding'] || '')) {
+    let br;
+    try { br = statSync(file + '.br'); } catch { /* no compressed copy */ }
+    if (br && br.mtimeMs >= st.mtimeMs) {
+      res.writeHead(200, { ...headers, 'Content-Encoding': 'br', Vary: 'Accept-Encoding', 'Content-Length': br.size,
+        ETag: `"br-${br.size.toString(16)}-${Math.floor(br.mtimeMs).toString(16)}"` });
+      if (req.method === 'HEAD') { res.end(); return; }
+      createReadStream(file + '.br').pipe(res);
+      return;
+    }
+  }
   headers['Accept-Ranges'] = 'bytes';
   headers['ETag'] = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
   headers['Last-Modified'] = st.mtime.toUTCString();
