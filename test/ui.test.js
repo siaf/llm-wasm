@@ -459,8 +459,8 @@ test('model picker: catalog, local models, HF search with header checks, cached 
   assert.equal(await page.locator('#pk-catalog .model-row').count(), 6); // Qwen3 0.6B / 1.7B, Qwen3.5 0.8B in Q8_0 and Q4_K_M
   assert.match(await page.textContent('#pk-catalog'), /Qwen3-0\.6B.*639 MB · ~[\d.]+ GB RAM at [\d,]+ ctx · On this machine/);
   // local files are header-checked
-  // (a vision projector file, e.g. Qwen3.5's mmproj, is listed as coming soon)
-  await page.waitForFunction(() => document.querySelectorAll('#pk-local-list .badge.ok, #pk-local-list .badge.soon').length === document.querySelectorAll('#pk-local-list .model-row').length);
+  // (a vision projector file, e.g. Qwen3.5's mmproj, is listed as such: it loads with its model when an image is attached)
+  await page.waitForFunction(() => document.querySelectorAll('#pk-local-list .badge.ok, #pk-local-list .badge.vision').length === document.querySelectorAll('#pk-local-list .model-row').length);
   assert.match(await page.textContent('#pk-local-list'), /Qwen3-0\.6B-Q8_0.*Runs here.*models\/Qwen3-0\.6B-Q8_0\.gguf/);
   await page.screenshot({ path: join(shots, 'ui-picker-desktop-light.png') });
 
@@ -587,7 +587,7 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   assert.equal(await page.isVisible('#pk-hf-near'), false, 'one list when the filter is off');
   await page.click('.repo-btn:has-text("random/Qwen3-0.6B-GGUF")');
   const files = await page.textContent('.repo:has-text("random/Qwen3-0.6B-GGUF") .files');
-  for (const re of [/Q3_K_M isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector.*coming soon/, /Importance-matrix/, /Split GGUF/]) assert.match(files, re);
+  for (const re of [/Q3_K_M isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector \(image input\)/, /Importance-matrix/, /Split GGUF/]) assert.match(files, re);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(shots, 'ui-picker-search-all.png') });
   // fits-in-memory filter
@@ -890,6 +890,52 @@ test('Qwen3.5 (mockarch=qwen35): XML tool-call card; Continue uses the Qwen3.5 t
   const prompt = last.input.slice(0, last.input.length - partial.length);
   assert.ok(prompt.endsWith('<|im_start|>user\nTell me about markdown<|im_end|>\n<|im_start|>assistant\n<think>\n'), JSON.stringify(prompt.slice(-120)));
   await page.click('#thinking');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('images (Qwen3.5 mock): attach, paste, remove, projector prompt, thumbnails, encode status, stats', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { encodePNG, shapes } = await import('./fixtures/images.js');
+  const png = encodePNG(shapes(160, 100));
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4&mockarch=qwen35');
+  await loadMock(page);
+  assert.ok(await page.isVisible('#attach'), 'Image button visible for a Qwen3.5 model');
+  // attach two images (file input), remove one
+  await page.setInputFiles('#image-input', [{ name: 'shapes.png', mimeType: 'image/png', buffer: png }, { name: 'second.png', mimeType: 'image/png', buffer: png }]);
+  await page.waitForSelector('#attachments:not([hidden]) .thumb >> nth=1');
+  await page.click('.thumb >> nth=1 >> .thumb-x');
+  assert.equal(await page.locator('#attachments .thumb').count(), 1);
+  // paste an image from the clipboard (DataTransfer with a File)
+  await page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], 'pasted.png', { type: 'image/png' }));
+    document.getElementById('prompt').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, png.toString('base64'));
+  await page.waitForSelector('#attachments .thumb >> nth=1');
+  await page.fill('#prompt', 'What is in these images?');
+  await page.press('#prompt', 'Enter');
+  // the default (non-catalog) model has no known projector: the user is asked for the mmproj file
+  await page.waitForSelector('#notice:not([hidden]) >> text=Choose projector file');
+  await page.setInputFiles('#mmproj-input', { name: 'mmproj-Qwen3.5-0.8B-Q8_0.gguf', mimeType: 'application/octet-stream', buffer: Buffer.alloc(4096) });
+  await page.waitForSelector('#stats >> text=/Reading image|Loading the vision projector/', { timeout: 10000 });
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  assert.equal(await page.locator('.msg.user').last().locator('.images img').count(), 2);
+  assert.match(await lastAssistant(page).locator('.body').innerText(), /2 images/);
+  assert.match(await lastAssistant(page).locator('.msg-stats').innerText(), /2 images/);
+  assert.match(await lastAssistant(page).locator('.msg-stats').getAttribute('title'), /Images: 2 \(512 tokens\), encoded in/);
+  assert.ok(await page.isHidden('#attachments'));
+  await page.screenshot({ path: join(shots, 'ui-images.png') });
+  // a follow-up text message reuses the loaded projector (no prompt) and the images (no new encode)
+  await sendAndWait(page, 'And what colors are there?');
+  assert.match(await lastAssistant(page).locator('.msg-stats').getAttribute('title'), /Images: 2.*from cache/);
+  // a dropped image while a non-Qwen3.5 model is loaded is refused with a notice
+  const page2 = (await open({}, 'mock=1&mockspeed=4')).page;
+  await loadMock(page2);
+  assert.ok(await page2.isHidden('#attach'));
+  await page2.setInputFiles('#image-input', { name: 'x.png', mimeType: 'image/png', buffer: png });
+  await page2.waitForSelector('#notice:not([hidden]) >> text=doesn\'t take images');
   assert.deepEqual(errors, []);
   await ctx.close();
 });

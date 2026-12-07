@@ -4,7 +4,7 @@ import { existsSync, openAsBlob } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ggufBytes } from './fixtures/gguf-writer.js';
-import { quantFromName, quickVerdict, checkModel, readGGUFHeader, blobRangeReader, estimateMemory, CATALOG, sourceLabel, hfFileUrl } from '../web/models.js';
+import { quantFromName, quickVerdict, checkModel, readGGUFHeader, blobRangeReader, estimateMemory, CATALOG, sourceLabel, hfFileUrl, baseName, pickProjector, projectorFor } from '../web/models.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -23,7 +23,29 @@ test('quantization tag and quick verdicts from file names', () => {
   assert.match(quickVerdict('Qwen3-0.6B-UD-Q4_K_XL.gguf').reason, /Q4_K_XL isn't supported yet/);
   assert.equal(quickVerdict('x-Q8_0-00001-of-00002.gguf').ok, false);
   assert.equal(quickVerdict('mmproj-model-f16.gguf').ok, false);
-  assert.match(quickVerdict('Qwen3.5-0.8B-mmproj-F16.gguf').reason, /Vision projector.*coming soon/);
+  assert.match(quickVerdict('Qwen3.5-0.8B-mmproj-F16.gguf').reason, /Vision projector.*when you attach an image/);
+});
+
+test('vision projector pairing: models/ folder by base name, repo-style mmproj files, catalog', () => {
+  assert.equal(baseName('Qwen3.5-0.8B-Q8_0.gguf'), 'qwen3.5-0.8b');
+  assert.equal(baseName('mmproj-Qwen3.5-0.8B-Q8_0.gguf'), 'qwen3.5-0.8b');
+  assert.equal(baseName('Qwen3.5-0.8B-mmproj-F16.gguf'), 'qwen3.5-0.8b');
+  assert.equal(baseName('mmproj-F16.gguf'), '');
+  assert.equal(pickProjector([{ name: 'mmproj-F32.gguf', size: 4 }, { name: 'mmproj-BF16.gguf', size: 2 }, { name: 'mmproj-F16.gguf', size: 2 }]).name, 'mmproj-F16.gguf');
+  const local = [
+    { name: 'Qwen3.5-0.8B-Q8_0.gguf', url: '/models/Qwen3.5-0.8B-Q8_0.gguf', size: 1 },
+    { name: 'Qwen3.5-0.8B-mmproj-F16.gguf', url: '/models/Qwen3.5-0.8B-mmproj-F16.gguf', size: 205 },
+    { name: 'mmproj-Qwen3.5-0.8B-Q8_0.gguf', url: '/models/mmproj-Qwen3.5-0.8B-Q8_0.gguf', size: 116 },
+    { name: 'Qwen3-0.6B-Q8_0.gguf', url: '/models/Qwen3-0.6B-Q8_0.gguf', size: 1 },
+  ];
+  assert.equal(projectorFor({ kind: 'url', url: '/models/Qwen3.5-0.8B-Q4_K_M.gguf' }, local).name, 'mmproj-Qwen3.5-0.8B-Q8_0.gguf'); // same base, smallest
+  assert.equal(projectorFor({ kind: 'url', url: '/models/Qwen3-0.6B-Q8_0.gguf' }, local), null);
+  const repo = ['Qwen3.5-2B-Q8_0.gguf', 'Qwen3.5-2B-Q4_K_M.gguf', 'mmproj-F16.gguf', 'mmproj-F32.gguf'].map((n) => ({ name: n, url: hfFileUrl('unsloth/Qwen3.5-2B-GGUF', n), size: 1 }));
+  assert.equal(projectorFor({ kind: 'url', url: repo[1].url }, repo).name, 'mmproj-F16.gguf');
+  const cat = CATALOG.find((e) => e.mmproj);
+  assert.equal(projectorFor({ kind: 'url', url: hfFileUrl(cat.repo, cat.file) }).url, hfFileUrl(cat.mmproj.repo, cat.mmproj.file));
+  assert.equal(projectorFor({ kind: 'file', file: {} }), null);
+  assert.deepEqual(projectorFor({ kind: 'url', url: 'x', mmproj: { url: 'm' } }), { url: 'm' });
 });
 
 test('header check: wrong architecture, unsupported weight types, not GGUF', async () => {

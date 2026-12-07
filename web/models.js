@@ -17,6 +17,10 @@ const QWEN35_08B = {
   ssm: { convKernel: 4, headK: 128, headV: 128, nK: 16, nV: 16, inner: 2048, convDim: 6144 },
 };
 
+// vision projector of the Qwen3.5-0.8B entries (downloaded when the first image is attached; Q8_0: the encoders
+// quantize F16 projectors to Q8_0 anyway, so this is the smallest download with the same result)
+const QWEN35_08B_MMPROJ = { repo: 'ggml-org/Qwen3.5-0.8B-GGUF', file: 'mmproj-Qwen3.5-0.8B-Q8_0.gguf', size: 115923616 };
+
 /** Weight files this engine runs (file-name tags; the header check is authoritative). */
 export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q5_K_S', 'Q4_K_M', 'Q4_K_S', 'Q4_0', 'Q4_1'];
 const RUNS = 'this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0 files';
@@ -45,13 +49,13 @@ export const CATALOG = [
   },
   {
     id: 'qwen3.5-0.8b-q8_0', name: 'Qwen3.5-0.8B', quant: 'Q8_0', repo: 'unsloth/Qwen3.5-0.8B-GGUF', file: 'Qwen3.5-0.8B-Q8_0.gguf',
-    size: 811843840, supported: true, blurb: 'Newer hybrid model (Gated DeltaNet): long chats need little memory. Text only for now.',
-    cfg: { ...QWEN35_08B, fileType: 'Q8_0' },
+    size: 811843840, supported: true, blurb: 'Newer hybrid model (Gated DeltaNet): long chats need little memory. Understands images.',
+    cfg: { ...QWEN35_08B, fileType: 'Q8_0' }, mmproj: QWEN35_08B_MMPROJ,
   },
   {
     id: 'qwen3.5-0.8b-q4_k_m', name: 'Qwen3.5-0.8B', quant: 'Q4_K_M', repo: 'unsloth/Qwen3.5-0.8B-GGUF', file: 'Qwen3.5-0.8B-Q4_K_M.gguf',
-    size: 532517120, supported: true, blurb: 'Qwen3.5 at 4-bit: smaller download, faster replies. Text only for now.',
-    cfg: { ...QWEN35_08B, fileType: 'Q4_K_M' },
+    size: 532517120, supported: true, blurb: 'Qwen3.5 at 4-bit: smaller download, faster replies. Understands images.',
+    cfg: { ...QWEN35_08B, fileType: 'Q4_K_M' }, mmproj: QWEN35_08B_MMPROJ,
   },
 ];
 
@@ -81,12 +85,41 @@ export function quantFromName(name) {
  * certainly unusable, or { ok: null } when the header has to be checked.
  */
 export function quickVerdict(name) {
-  if (/mmproj/i.test(name)) return { ok: false, vision: true, reason: 'Vision projector (image input) — coming soon; pick the language model file.' };
+  if (/mmproj/i.test(name)) return { ok: false, vision: true, reason: 'Vision projector (image input): load its Qwen3.5 model; the projector loads when you attach an image.' };
   if (/imatrix/i.test(name)) return { ok: false, reason: 'Importance-matrix data, not a model.' };
   if (/-\d{5}-of-\d{5}\.gguf$/i.test(name)) return { ok: false, reason: 'Split GGUF files aren\'t supported.' };
   const q = quantFromName(name);
   if (q && !SUPPORTED_QUANTS.includes(q)) return { ok: false, reason: `${q} isn't supported yet (${RUNS}).`, quant: q };
   return { ok: null, quant: q };
+}
+
+// ---------------------------------------------------------------- vision projectors (mmproj)
+/** Lower-case model name without quant tag / mmproj marker: "Qwen3.5-0.8B-Q8_0.gguf", "mmproj-Qwen3.5-0.8B-Q8_0.gguf"
+ *  and "Qwen3.5-0.8B-mmproj-F16.gguf" all give "qwen3.5-0.8b"; repo-style "mmproj-F16.gguf" gives "". */
+export function baseName(name) {
+  return fileName(name).replace(/\.gguf$/i, '').replace(/mmproj/i, '')
+    .replace(/(?:^|[-_.])(?:I?Q\d+(?:_[A-Z0-9]+)*|BF16|F16|F32)(?=$|[-_.])/gi, '').replace(/^[-_.]+|[-_.]+$/g, '').replace(/[-_.]{2,}/g, '-').toLowerCase();
+}
+/** The preferred projector among files [{name, url, size}] (smallest: Q8_0, then F16, BF16, F32). */
+export function pickProjector(files) {
+  const rank = (n) => (/q8_0/i.test(n) ? 0 : /bf16/i.test(n) ? 2 : /f16/i.test(n) ? 1 : /f32/i.test(n) ? 3 : 4);
+  return files.filter((f) => /mmproj/i.test(f.name)).sort((a, b) => rank(a.name) - rank(b.name) || a.size - b.size)[0] ?? null;
+}
+/**
+ * Vision projector for a model source: src.mmproj, the catalog's, or an mmproj next to it in `files` (the dev
+ * server's models/ folder or a Hugging Face repo listing) with the same base name (or a repo-style "mmproj-F16.gguf"
+ * when it is the only model there). -> {url, name, size} | null
+ */
+export function projectorFor(src, files = []) {
+  if (src?.mmproj) return src.mmproj;
+  if (src?.kind !== 'url') return null;
+  const name = fileName(src.url), base = baseName(name), projs = (files || []).filter((x) => /mmproj/i.test(x.name));
+  const same = projs.filter((x) => baseName(x.name) === base);
+  const models = (files || []).filter((x) => !/mmproj/i.test(x.name) && /\.gguf$/i.test(x.name));
+  const p = pickProjector(same.length ? same : models.length && models.every((x) => baseName(x.name) === base) ? projs.filter((x) => !baseName(x.name)) : []);
+  if (p) return { url: p.url, name: p.name, size: p.size };
+  const cat = CATALOG.find((e) => e.mmproj && e.file === name);
+  return cat ? { url: hfFileUrl(cat.mmproj.repo, cat.mmproj.file), name: cat.mmproj.file, size: cat.mmproj.size } : null;
 }
 
 const NORM = /(^|\.)(attn_norm|ffn_norm|post_attention_norm|attn_q_norm|attn_k_norm|output_norm|ssm_norm|ssm_conv1d)\.weight$|\.(ssm_a|ssm_dt\.bias)$/;

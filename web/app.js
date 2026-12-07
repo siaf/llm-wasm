@@ -162,6 +162,8 @@ let isCached = false;
 let gen = null; // {controller, entry, done: Promise}
 const chat = []; // {role, content, node} | {role:'assistant', raw, node, ...}
 let ctxUsed = 0;
+let attachments = []; // images for the next message: {blob, url, name}
+let visionLoad = null; // {phase, loaded, total, name} while the vision projector downloads / loads
 
 const scroller = $('scroller');
 const prompt = $('prompt');
@@ -295,7 +297,7 @@ function chooseModel(src, { download }) {
   source = src;
   if (src.kind === 'url') {
     settings.modelUrl = src.url;
-    settings.modelInfo = { name: src.name, size: src.size, cfg: models?.slimCfg(src.cfg) };
+    settings.modelInfo = { name: src.name, size: src.size, cfg: models?.slimCfg(src.cfg), ...(src.mmproj && { mmproj: src.mmproj }) };
     saveSettings();
   }
   if (!download) { loadModel(src); return; }
@@ -492,10 +494,16 @@ function updateChip() {
 }
 
 // ---------- chat rendering ----------
-function addUserMessage(text) {
-  const node = el('li', { class: 'msg user' }, el('span', { class: 'sr-only', text: 'You said: ' }), el('div', { class: 'bubble', text }));
+function addUserMessage(text, images = []) {
+  const bubble = el('div', { class: 'bubble' });
+  if (images.length) bubble.append(el('div', { class: 'images' }, ...images.map((a, i) => el('img', { src: a.url, alt: a.name || `Image ${i + 1}` }))));
+  if (text) bubble.append(text);
+  const said = images.length ? `You sent ${images.length} image${images.length > 1 ? 's' : ''}${text ? ' and said' : ''}: ` : 'You said: ';
+  const node = el('li', { class: 'msg user' }, el('span', { class: 'sr-only', text: said }), bubble);
   $('messages').append(node);
-  const entry = { role: 'user', content: text, node };
+  // with images the message is a content list: the images, then the text (the Qwen3.5 template renders each image as vision tokens)
+  const content = images.length ? [...images.map((a) => ({ type: 'image', image: a.blob })), ...(text ? [{ type: 'text', text }] : [])] : text;
+  const entry = { role: 'user', content, node };
   chat.push(entry);
   return entry;
 }
@@ -561,6 +569,7 @@ function statsTitle(s) {
     const fresh = s.promptTokens - (s.cachedTokens || 0);
     lines.push(`Prompt: ${nf(s.promptTokens)} tokens${s.cachedTokens ? `, ${nf(s.cachedTokens)} reused from cache` : ''}; processed ${nf(fresh)} at ${fmtRate(s.prefillTokS)} tok/s (${nf(s.prefillMs / 1000, 2)} s)`);
   }
+  if (s.images) lines.push(`Images: ${s.images}${s.imageTokens ? ` (${nf(s.imageTokens)} tokens)` : ''}${s.imageEncodeMs ? `, encoded in ${fmtMs(s.imageEncodeMs)}` : ', from cache'}`);
   if (s.steps) lines.push(`Agent: ${s.steps} step${s.steps === 1 ? '' : 's'}, ${s.toolCalls} tool call${s.toolCalls === 1 ? '' : 's'} taking ${fmtMs(s.toolMs)}${s.constraintMs ? `, constrained decoding ${fmtMs(s.constraintMs)}` : ''}`);
   if (STOP_TEXT[s.stopReason]) lines.push(`Stop: ${STOP_TEXT[s.stopReason]}`);
   return lines.join('\n');
@@ -584,7 +593,8 @@ function finishEntry(entry, stats, error) {
   }
   if (stats && stats.genTokens > 0) {
     const tools = stats.toolCalls ? ` · ${stats.toolCalls} tool call${stats.toolCalls === 1 ? '' : 's'} (${fmtMs(stats.toolMs)})` : '';
-    const text = `${nf(stats.genTokens)} tokens · ${fmtRate(stats.decodeTokS)} tok/s${stats.steps > 1 ? ` · ${stats.steps} steps` : ''}${tools}` + (stats.stopReason === 'abort' ? ' · stopped' : '');
+    const imgs = stats.images ? ` · ${stats.images} image${stats.images > 1 ? 's' : ''}${stats.imageEncodeMs ? ` (${fmtMs(stats.imageEncodeMs)})` : ''}` : '';
+    const text = `${nf(stats.genTokens)} tokens · ${fmtRate(stats.decodeTokS)} tok/s${stats.steps > 1 ? ` · ${stats.steps} steps` : ''}${tools}${imgs}` + (stats.stopReason === 'abort' ? ' · stopped' : '');
     items.push(el('span', { class: 'msg-stats', title: statsTitle(stats), text }));
   }
   meta.replaceChildren(...items);
@@ -647,7 +657,9 @@ async function runGeneration(entry, { cont = false } = {}) {
   entry.t0 = performance.now();
   entry.tFirst = 0;
   let stats = null, error = null;
-  if (settings.tools.enabled && !cont) {
+  const images = history.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((x) => x.type === 'image').map((x) => x.image) : []));
+  if (settings.tools.enabled && !cont && images.length) showNotice('Tools are not used in chats with images yet; this reply is a plain answer.');
+  if (settings.tools.enabled && !cont && !images.length) {
     entry.agent = true;
     const tu = await getToolsUi();
     const r = await tu.run(entry, history, genOptions(controller.signal, entry.enableThinking), {
@@ -676,8 +688,9 @@ async function runGeneration(entry, { cont = false } = {}) {
       // (the model's own template: Qwen3.5 trims contents and opens <think> in the generation prompt)
       const { formatChat, templateFor } = await import('../src/js/chat-template.js');
       input = formatChat(history, { enableThinking: entry.enableThinking, template: templateFor(engine.info?.config) }) + entry.raw;
-      opts = { ...opts, raw: true };
+      opts = { ...opts, raw: true, images };
     }
+    opts.onImage = (p) => { entry.imageProgress = p; updateStats(); };
     for await (const ev of engine.generate(input, opts)) {
       if (ev.type === 'token') {
         if (!entry.tFirst) entry.tFirst = performance.now();
@@ -690,6 +703,10 @@ async function runGeneration(entry, { cont = false } = {}) {
         scheduleRender(entry);
       } else if (ev.type === 'done') {
         stats = ev.stats || null;
+      } else if (ev.type === 'image') {
+        entry.imageStatus = ev;
+        if (ev.status === 'encoding') announce(`Reading image ${ev.index} of ${ev.count}…`);
+        updateStats();
       }
     }
   } catch (e) {
@@ -771,10 +788,15 @@ async function stopGeneration() {
   await g.done;
 }
 
-function send(text) {
+async function send(text) {
   text = text.trim();
-  if (!text || !engine || gen || loading) return;
-  addUserMessage(text);
+  const images = attachments.slice();
+  if ((!text && !images.length) || !engine || gen || loading || visionLoad) return;
+  if (images.length && !(await ensureVision())) return;
+  if (gen || !engine) return;
+  attachments = [];
+  renderAttachments();
+  addUserMessage(text, images);
   const entry = addAssistantMessage();
   prompt.value = '';
   autoGrow();
@@ -820,13 +842,19 @@ function updateStats() {
   const g = gen?.entry;
   if (g) {
     const now = performance.now();
-    if (!g.tFirst) parts.push(el('span', { text: `Reading prompt… ${nf((now - g.t0) / 1000, 1)} s` }));
+    const im = g.imageStatus?.status === 'encoding' ? g.imageStatus : null, ip = g.imageProgress;
+    if (!g.tFirst && im) parts.push(el('span', { text: `Reading image${im.count > 1 ? ` ${im.index} of ${im.count}` : ''}… ${ip?.total ? Math.round((100 * ip.done) / ip.total) + '%' : ''}` }));
+    else if (!g.tFirst) parts.push(el('span', { text: `Reading prompt… ${nf((now - g.t0) / 1000, 1)} s` }));
     else {
       const dt = (now - g.tFirst) / 1000;
       parts.push(el('span', {}, el('b', { text: fmtRate(g.tokens > 1 && dt > 0 ? (g.tokens - 1) / dt : 0) }), ' tok/s'));
       parts.push(el('span', { text: `${nf(g.tokens)} tokens` }));
       parts.push(el('span', { class: 'opt', text: `first token after ${nf((g.tFirst - g.t0) / 1000, 2)} s` }));
     }
+  }
+  if (visionLoad) {
+    const v = visionLoad, pct = v.total > 0 ? ` ${Math.floor((100 * v.loaded) / v.total)}%` : '…';
+    parts.push(el('span', { text: v.phase === 'download' && !v.cached ? `Downloading the vision projector${pct}${v.total ? ` of ${fmtBytes(v.total)}` : ''}` : `Loading the vision projector${pct}` }));
   }
   if (engine && ctx) {
     const used = ctxUsed + (g ? keptTokens(g) : 0);
@@ -872,7 +900,9 @@ function updateComposer() {
   sendBtn.replaceChildren(icon(generating ? 'stop' : 'send'));
   sendBtn.setAttribute('aria-label', generating ? 'Stop generating' : 'Send message');
   sendBtn.title = generating ? 'Stop (Esc)' : 'Send (Enter)';
-  sendBtn.disabled = !generating && (!engine || loading || !prompt.value.trim());
+  sendBtn.disabled = !generating && (!engine || loading || !!visionLoad || (!prompt.value.trim() && !attachments.length));
+  $('attach').hidden = !visionCapable();
+  $('attach').disabled = generating || !!visionLoad;
   prompt.placeholder = engine && !loading ? 'Message Qwen3…' : loading ? 'Model loading… you can type ahead' : 'Load the model to start chatting';
   $('composer').classList.toggle('inactive', !engine || loading);
   $('new-chat').disabled = !engine || loading;
@@ -966,8 +996,88 @@ addEventListener('drop', (e) => {
   const f = e.dataTransfer.files?.[0];
   if (!f) return;
   if (loading) return;
+  if (addAttachments(e.dataTransfer.files)) return;
+  if (/mmproj/i.test(f.name) && visionCapable()) { loadProjector(f); return; }
   if (picker) picker.useFile(f); // checks the GGUF header first
   else loadModel({ kind: 'file', file: f, name: f.name.replace(/\.gguf$/i, ''), size: f.size });
+});
+
+// ---------- images (Qwen3.5 + its vision projector) ----------
+const visionCapable = () => !!engine?.loadVision && engine?.info?.config?.arch === 'qwen35';
+function renderAttachments() {
+  const box = $('attachments');
+  box.hidden = !attachments.length;
+  box.replaceChildren(...attachments.map((a, i) => el('span', { class: 'thumb' },
+    el('img', { src: a.url, alt: a.name }),
+    el('button', { type: 'button', class: 'thumb-x', title: 'Remove image', 'aria-label': `Remove ${a.name}`, onclick: () => removeAttachment(i) }, icon('x')))));
+  updateComposer();
+}
+/** Attach the image files among `files`; true if there were any (even if this model can't take them). */
+function addAttachments(files) {
+  const imgs = [...(files || [])].filter((x) => x.type?.startsWith('image/'));
+  if (!imgs.length) return false;
+  if (!visionCapable()) {
+    showNotice(engine ? `${shortName(source)} doesn't take images (image input needs a Qwen3.5 model).` : 'Load a Qwen3.5 model to attach images.');
+    return true;
+  }
+  for (const x of imgs) attachments.push({ blob: x, url: URL.createObjectURL(x), name: x.name || 'pasted image' });
+  renderAttachments();
+  announce(`${imgs.length} image${imgs.length > 1 ? 's' : ''} attached.`);
+  prompt.focus();
+  return true;
+}
+function removeAttachment(i) {
+  URL.revokeObjectURL(attachments[i].url);
+  attachments.splice(i, 1);
+  renderAttachments();
+  prompt.focus();
+}
+// The model's vision projector: paired with the model (catalog, models/ folder, Hugging Face repo), else the
+// user picks the mmproj file. Loaded (downloaded and cached like models) once per engine.
+async function ensureVision() {
+  if (engine.info?.vision) return true;
+  const proj = models?.projectorFor(source, localModels || []) ?? null;
+  if (proj) return loadProjector(proj.url, proj);
+  const file = await askProjector();
+  return file ? loadProjector(file) : false;
+}
+async function loadProjector(input, meta = { name: input.name, size: input.size }) {
+  visionLoad = { phase: typeof input === 'string' ? 'download' : 'load', loaded: 0, total: meta.size || 0, name: meta.name };
+  updateStats();
+  updateComposer();
+  announce('Loading the vision projector…');
+  try {
+    await engine.loadVision(input, { onProgress: (p) => { visionLoad = { ...visionLoad, ...p }; updateStats(); } });
+    announce('Vision projector loaded.');
+    return true;
+  } catch (e) {
+    console.warn('vision projector:', e);
+    showNotice(`Could not load the vision projector (${meta.name || 'mmproj'}): ${e.message || e}`);
+    return false;
+  } finally {
+    visionLoad = null;
+    updateStats();
+    updateComposer();
+  }
+}
+function askProjector() {
+  return new Promise((resolve) => {
+    const input = $('mmproj-input');
+    const done = (x) => { input.onchange = null; hideNotice(); resolve(x); };
+    input.onchange = () => { const x = input.files?.[0]; input.value = ''; done(x || null); };
+    const n = $('notice');
+    n.replaceChildren(icon('warn'), el('p', { text: `To read images, ${shortName(source)} needs its vision projector: an mmproj .gguf file from the model's repository (e.g. mmproj-…-Q8_0.gguf).` }),
+      el('button', { type: 'button', class: 'btn', text: 'Choose projector file…', onclick: () => input.click() }),
+      el('button', { type: 'button', class: 'btn ghost', text: 'Cancel', onclick: () => done(null) }));
+    n.hidden = false;
+    clearTimeout(noticeTimer);
+  });
+}
+$('attach').addEventListener('click', () => $('image-input').click());
+$('image-input').addEventListener('change', (e) => { addAttachments(e.target.files); e.target.value = ''; });
+prompt.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.some((x) => x.type?.startsWith('image/'))) { e.preventDefault(); addAttachments(files); }
 });
 
 // ---------- settings dialog ----------

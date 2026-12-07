@@ -397,7 +397,7 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
 
   async function* run(input, {
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
-    seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor, onImage,
+    seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor, onImage, images,
   } = {}) {
     while (busy) await busy;
     if (disposed) throw new Error('engine disposed');
@@ -406,7 +406,7 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
     try {
       const isIds = ArrayBuffer.isView(input) || (Array.isArray(input) && typeof input[0] === 'number');
       const chat = (msgs) => formatChat(msgs, { enableThinking, template });
-      const imgs = isIds ? [] : imageItems(input);
+      const imgs = isIds ? [] : images ?? imageItems(input); // opts.images: the images of a raw prompt, in order
       if (imgs.length && !vis) throw new Error('image input needs a vision projector: engine.loadVision(mmproj) (or createEngine({ mmproj }))');
       let tokens = isIds ? Array.from(input) : tokenizer.encode(typeof input !== 'string' ? chat(input)
         : raw ? input : chat([{ role: 'user', content: input }]));
@@ -544,6 +544,8 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
      * Async iterator of {type:'token', text, id} ... {type:'done', stats}. `input`: chat messages, a
      * user string (or exact prompt with raw), or an array of prompt token ids (used as-is).
      * opts.logitsProcessor(logits, generatedIds) runs before each sample and may edit the logits in place.
+     * Images: {type: 'image', image} content items (or opts.images for a raw prompt with <|image_pad|> tokens); events
+     * {type: 'image', status: 'encoding' | 'encoded', ...} while new ones are encoded, opts.onImage({done, total}) progress.
      */
     generate: (input, opts) => run(input, opts),
     /** Forget the KV cache and the recurrent-state checkpoints (next generate re-prefills everything). */

@@ -3,7 +3,7 @@
 // Every file is checked for compatibility (GGUF header) before it can be started.
 import {
   CATALOG, hfFileUrl, fileName, sourceLabel, quickVerdict, checkModel, estimateMemory, slimCfg,
-  fetchLocalModels, searchHFPage, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, trustScore, fmtParams,
+  fetchLocalModels, searchHFPage, projectorFor, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, trustScore, fmtParams,
 } from './models.js';
 
 const COMPAT_KEY = 'llmwasm.compat.v1';
@@ -55,7 +55,7 @@ export function createPicker(ui) {
   const statusBadge = (st) => {
     if (!st) return el('span', { class: 'badge muted', text: 'Not checked' });
     if (st.checking) return el('span', { class: 'badge muted checking', text: 'Checking…' });
-    if (st.vision) return el('span', { class: 'badge muted soon', text: 'Vision — coming soon' });
+    if (st.vision) return el('span', { class: 'badge muted vision', text: 'Vision projector' });
     return st.ok ? el('span', { class: 'badge ok', text: 'Runs here' }) : el('span', { class: 'badge bad', text: st.error ? 'Couldn\'t check' : 'Not supported' });
   };
 
@@ -404,7 +404,7 @@ export function createPicker(ui) {
       // near-miss repos show their files with reasons; otherwise the filters apply
       const hide = (x) => state.kind === 'ok' && ((supported && x.s.kind === 'bad') || (fits && x.s.kind === 'large'));
       const visible = sorted.filter((x) => !hide(x));
-      const rows = visible.map((x) => fileRow(x));
+      const rows = visible.map((x) => fileRow(x, it.files.map((y) => y.f)));
       const nHidden = sorted.length - visible.length;
       if (nHidden) rows.push(el('li', { class: 'hint', text: `${nHidden} other file${nHidden === 1 ? '' : 's'} hidden (${[supported && 'unsupported', fits && 'too large'].filter(Boolean).join(' or ')}).` }));
       files.replaceChildren(...rows);
@@ -414,11 +414,13 @@ export function createPicker(ui) {
     return li;
   }
 
-  function fileRow({ f, v }) {
+  function fileRow({ f, v }, siblings = []) {
     const key = compatKey(f.url, f.size);
     let st = v.ok === false ? v : compatCache.get(key) || { checking: true };
     const title = f.name.replace(/\.gguf$/i, '');
-    const btn = actionButton('Select', () => choose({ kind: 'url', url: f.url, name: title, size: f.size, cfg: st.cfg }, true), { describedBy: title });
+    // a vision projector in the same repo goes with the model (downloaded when an image is attached)
+    const mmproj = projectorFor({ kind: 'url', url: f.url }, siblings);
+    const btn = actionButton('Select', () => choose({ kind: 'url', url: f.url, name: title, size: f.size, cfg: st.cfg, ...(mmproj && { mmproj }) }, true), { describedBy: title });
     const meta = (cfg) => [fmtSize(f.size), ramText(cfg, f.url)].filter(Boolean).join(' · ');
     const li = row({ title, tag: v.quant, meta: [meta(st.cfg)], status: st, actions: [btn] });
     const settle = (r) => {

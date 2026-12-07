@@ -26,7 +26,8 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
   <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18v.01"/></symbol>
-  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5z"/><path d="M14 3v5h5"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 15.5l-5-5L6 19"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5z"/><path d="M14 3v5h5"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
   <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
@@ -120,6 +121,7 @@
 
 <footer class="composer-wrap">
   <form id="composer" class="composer" autocomplete="off">
+    <div id="attachments" class="attachments" role="group" aria-label="Attached images" hidden></div>
     <label for="prompt" class="sr-only">Message</label>
     <textarea id="prompt" rows="1" placeholder="Message Qwen3…" enterkeyhint="send" aria-describedby="composer-hint"></textarea>
     <div class="composer-bar">
@@ -134,12 +136,17 @@
           <svg class="ico" aria-hidden="true"><use href="#i-gear"/></svg>
         </button>
       </span>
+      <button type="button" id="attach" class="toggle" title="Attach an image (you can also paste or drop one)" aria-label="Attach image" hidden>
+        <svg class="ico" aria-hidden="true"><use href="#i-image"/></svg><span>Image</span>
+      </button>
       <span id="composer-hint" class="composer-hint">Enter to send · Shift+Enter for a new line</span>
       <button type="submit" id="send" class="send" aria-label="Send message" disabled>
         <svg class="ico" aria-hidden="true"><use href="#i-send"/></svg>
       </button>
     </div>
   </form>
+  <input type="file" id="image-input" accept="image/*" multiple hidden>
+  <input type="file" id="mmproj-input" accept=".gguf" hidden>
   <div class="statusline">
     <p id="stats" class="stats" aria-label="Generation statistics"></p>
     <p class="foot">Runs locally · <a href="/web/bench.html">Kernel benchmark</a></p>
@@ -147,7 +154,7 @@
   <div id="live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 </footer>
 
-<div id="drop" class="drop" hidden aria-hidden="true"><div>Drop a .gguf file to load it</div></div>
+<div id="drop" class="drop" hidden aria-hidden="true"><div>Drop a .gguf file to load it, or an image to attach it</div></div>
 
 <dialog id="settings" class="sheet" aria-labelledby="settings-title">
   <form method="dialog" class="sheet-head">

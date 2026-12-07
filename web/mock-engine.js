@@ -107,18 +107,36 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
     while ((m = re.exec(text))) yield m[0];
   }
 
+  const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => x.text ?? '').join('') : '');
+  const encoded = new WeakSet(); // images "encoded" before (the real engine caches their embeddings)
+
   async function* generate(messages, opts = {}) {
     if (disposed) throw new Error('engine disposed');
     const { maxTokens = 512, enableThinking = false, signal, raw = false } = opts;
     const conv = typeof messages === 'string' ? [{ role: 'user', content: messages }] : messages;
-    const last = [...conv].reverse().find((m) => m.role === 'user')?.content || '';
-    const promptTokens = Math.max(8, Math.round(conv.reduce((n, m) => n + m.content.length, 0) / 3.6) + 6 * conv.length);
+    const lastMsg = [...conv].reverse().find((m) => m.role === 'user');
+    const last = textOf(lastMsg?.content || '');
+    const images = opts.images ?? conv.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((x) => x.type === 'image').map((x) => x.image) : []));
+    if (images.length && !info.vision) throw new Error('image input needs a vision projector: engine.loadVision(mmproj) (or createEngine({ mmproj }))');
+    const promptTokens = Math.max(8, Math.round(conv.reduce((n, m) => n + textOf(m.content).length, 0) / 3.6) + 6 * conv.length) + 256 * images.length;
     const t0 = performance.now();
+    let imageEncodeMs = 0;
+    for (const [i, img] of images.entries()) {
+      if (encoded.has(img)) continue;
+      yield { type: 'image', status: 'encoding', index: i + 1, count: images.length, tokens: 256 };
+      const te = performance.now();
+      for (let k = 1; k <= 13; k++) { await sleep(25, signal); opts.onImage?.({ index: i + 1, count: images.length, phase: 'encode', done: k, total: 13 }); }
+      encoded.add(img);
+      imageEncodeMs += performance.now() - te;
+      yield { type: 'image', status: 'encoded', index: i + 1, count: images.length, tokens: 256, ms: performance.now() - te };
+    }
     await sleep(Math.min(600, 60 + promptTokens * 2), signal);
     const tPrefill = performance.now();
+    const seen = Array.isArray(lastMsg?.content) ? lastMsg.content.filter((x) => x.type === 'image').length : 0;
     // raw prompts are continuations (chat template + partial answer): just finish the thought
     const text = raw ? ' — and that completes the continued answer.'
-      : (enableThinking ? `<think>\n${thinkingFor(last)}\n</think>\n\n` : '') + answerFor(last);
+      : (enableThinking ? `<think>\n${thinkingFor(last)}\n</think>\n\n` : '')
+        + (seen ? `I can see **${seen} image${seen > 1 ? 's' : ''}** here. (Mock engine: image input is simulated; load the real Qwen3.5 model to have the picture described.)` : answerFor(last));
     let gen = 0;
     let stopReason = 'eos';
     for (const piece of tokenize(text)) {
@@ -137,15 +155,23 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
     yield {
       type: 'done',
       stats: {
-        promptTokens, cachedTokens, genTokens: gen, prefillMs, decodeMs,
+        promptTokens, cachedTokens, genTokens: gen, prefillMs, decodeMs, ...(images.length && { images: images.length, imageTokens: 256 * images.length, imageEncodeMs }),
         prefillTokS: (promptTokens - cachedTokens) / (prefillMs / 1000), decodeTokS: gen ? gen / (decodeMs / 1000) : 0, stopReason,
       },
     };
   }
 
+  // Qwen3.5 mock (mockarch=qwen35): a simulated vision projector (engine.loadVision)
+  const loadVision = async (mmproj, { onProgress = () => {} } = {}) => {
+    const remote = typeof mmproj === 'string', total = remote ? 115923616 : mmproj?.size || 1;
+    for (let k = 1; k <= 12; k++) { await sleep(30); onProgress({ phase: remote && k <= 8 ? 'download' : 'vision-load', loaded: Math.round((total * k) / 12), total }); }
+    info.vision = { backend: info.backend, mock: true, projector: remote ? mmproj.split('/').pop() : mmproj?.name };
+    return info.vision;
+  };
   return {
     info,
     generate,
+    ...(info.config.arch === 'qwen35' && { loadVision }),
     reset() { past = 0; },
     async dispose() { disposed = true; },
   };
