@@ -1163,7 +1163,7 @@
   ;; and meet at barriers. Small serial ops (residual add, RMSNorm, activation quantization,
   ;; SwiGLU) run REDUNDANTLY in every thread on a per-thread copy of the residual stream
   ;; (bit-identical, same code + same inputs), which saves a barrier per op.
-  ;; Decode = 5 barriers per layer (after qkv, attention, o, gate|up, down) + 1 (lm_head).
+  ;; Decode = 4 barriers per layer (after qkv+attention, o, gate|up, down) + 1 (lm_head).
   ;;
   ;; Model descriptor `d` (written by src/js/model.js; byte offsets, i32 unless noted):
   ;;   0 n_layers  4 dim  8 n_heads  12 n_kv_heads  16 head_dim  20 hidden  24 vocab  28 ctx

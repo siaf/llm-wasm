@@ -26,7 +26,8 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
 - Benchmark kit validated end to end on this machine (pack:bench → bench-kit page → native-bench → kit-report).
 - Open: run the kit on the Intel + RTX 4090 laptop and the M4 Mac → report v2 (multi-machine).
 ## Roadmap after M3 (user-approved)
-1. Finish M3.5 tools/MCP: real-model validation, tool eval with/without constraints, polish.
+1. ~~Finish M3.5 tools/MCP~~ — done (b815660, 89c5607): real-model e2e in `npm test`, 24-prompt eval
+   (constrained decoding → 100% valid JSON; 1.7B + tool system prompt 92% selection / 90% args), MCP e2e + browser check.
 2. 4-bit weights: Q4_K_M first, then Q4_0 / Q6_K if cheap — WAT kernels, tests, quant-comparison
    harness; expect ~1.7× decode (fewer bytes per token). Per-model wasm variants start here.
 3. WebGPU backend (high priority for the RTX 4090 laptop and the M4 Mac).
