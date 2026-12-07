@@ -6,6 +6,7 @@
 // workers), `totalPeakWs` the sampled max of the summed working sets of all Chromium processes.
 import { chromium } from 'playwright';
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { root, CHROMIUM_ARGS, fileInfo, sumFiles, jsGraph } from '../common.mjs';
@@ -48,8 +49,9 @@ const ENGINES = {
   llmwasm: {
     page: 'compare-llmwasm', label: 'llm.wasm',
     version: () => {
-      const sha = (() => { try { return readFileSync(join(root, '.git', 'HEAD'), 'utf8').trim(); } catch { return ''; } })();
-      return `llm.wasm ${JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version} (${sha.startsWith('ref:') ? sha.slice(5) : sha.slice(0, 9)})`;
+      let sha = '';
+      try { sha = execFileSync('git', ['-C', root, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a git checkout */ }
+      return `llm.wasm ${JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version}${sha ? ` (${sha})` : ''}`;
     },
     sizes: () => {
       const js = jsGraph([join(root, 'src', 'js', 'engine.js'), join(root, 'src', 'js', 'worker.js'), join(root, 'src', 'js', 'model-cache.js')]);

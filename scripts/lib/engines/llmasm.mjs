@@ -87,7 +87,9 @@ export function createLlmAsm() {
   };
   async function runOnce({ asmbin, promptIds, gen, threads, ctx }) {
     const t = threads === 'auto' ? '' : `-t ${threads | 0}`;
-    const r = await wslShAsync(timed(`'${BIN}' -m '${asmbin}' --tokens ${idsArg(promptIds)} -n ${gen | 0} ${t} --temp 0 -c ${ctx | 0} --print-tokens`));
+    // WSL2 reclaims its page cache when idle (autoMemoryReclaim): read the file once, untimed, so llm.asm
+    // starts from a warm cache like the Windows engines do (the Windows file cache keeps the .gguf)
+    const r = await wslShAsync(`cat '${asmbin}' > /dev/null; ${timed(`'${BIN}' -m '${asmbin}' --tokens ${idsArg(promptIds)} -n ${gen | 0} ${t} --temp 0 -c ${ctx | 0} --print-tokens`)}`);
     const p = parseLlmAsm(r.stdout, r.stderr);
     if (r.code !== 0 || p.exit !== 0 || p.prefillMs == null) p.error = `asm-llm failed (code ${r.code}): ${r.stderr.slice(-1200)}`;
     return p;
@@ -169,7 +171,7 @@ export function createLlamaCppWsl({ dir = process.env.LLAMACPP_WSL_DIR || '/root
     async bench({ model, threads, gen, benchReps = 3, nPrompt = 128 }) {
       const gguf = await ensureGguf(model);
       const t = threads === 'auto' ? '' : `-t ${threads | 0}`;
-      const r = await wslShAsync(`cd '${dir}' && ./llama-bench -m '${gguf}' -p ${nPrompt | 0} -n ${gen | 0} ${t} -r ${benchReps | 0} -o json`);
+      const r = await wslShAsync(`cat '${gguf}' > /dev/null; cd '${dir}' && ./llama-bench -m '${gguf}' -p ${nPrompt | 0} -n ${gen | 0} ${t} -r ${benchReps | 0} -o json`);
       try {
         const rows = JSON.parse(r.stdout.slice(r.stdout.indexOf('[')));
         const pp = rows.find((x) => x.n_prompt > 0 && x.n_gen === 0), tg = rows.find((x) => x.n_gen > 0 && x.n_prompt === 0);
