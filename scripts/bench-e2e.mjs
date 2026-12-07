@@ -4,7 +4,7 @@
 // (for comparing outputs with wllama / llama.cpp / llm.asm on the same GGUF).
 //
 // Usage: node scripts/bench-e2e.mjs [--target chromium|node|both] [--threads 1,2,4,8] [--gen 128]
-//          [--reps 3] [--prompt "text" | --prompt-file f] [--chat] [--ctx 4096] [--chunk 0]
+//          [--reps 3] [--prompt "text" | --prompt-file f] [--chat] [--ctx 4096] [--chunk 0] [--prefill-chunk 1]
 //          [--build llm] [--model models/Qwen3-0.6B-Q8_0.gguf] [--headed] [--json out.json]
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -27,6 +27,7 @@ const opts = {
   chat: flag('--chat'),
   ctx: arg('--ctx') ? Number(arg('--ctx')) : undefined,
   chunk: Number(arg('--chunk', 0)),
+  prefillChunk: Number(arg('--prefill-chunk', 1)),
   build: arg('--build'),
 };
 const results = {};
@@ -42,7 +43,7 @@ if (target === 'node' || target === 'both') {
   const { createEngine } = await import('../src/js/engine.js');
   const { benchE2E } = await import('../src/js/bench-e2e.js');
   const t0 = performance.now();
-  const engine = await createEngine({ model, threads: Math.max(...opts.threads), ctx: opts.ctx, chunk: opts.chunk, build: opts.build });
+  const engine = await createEngine({ model, threads: Math.max(...opts.threads), ctx: opts.ctx, chunk: opts.chunk, prefillChunk: opts.prefillChunk, build: opts.build });
   const loadMs = performance.now() - t0;
   try {
     const res = await benchE2E(engine, { ...opts, onLog: (s) => console.log('  [node]', s) });

@@ -28,7 +28,7 @@ window.runE2E = async (opts = {}) => {
   const t0 = performance.now();
   let last = 0;
   const engine = await createEngine({
-    model: opts.model ?? '/models/Qwen3-0.6B-Q8_0.gguf', threads: Math.max(...threads), ctx: opts.ctx, chunk: opts.chunk ?? 0, build: opts.build,
+    model: opts.model ?? '/models/Qwen3-0.6B-Q8_0.gguf', threads: Math.max(...threads), ctx: opts.ctx, chunk: opts.chunk ?? 0, prefillChunk: opts.prefillChunk ?? 1, build: opts.build,
     onProgress: (p) => { const t = performance.now(); if (t - last > 1000 || p.loaded === p.total) { last = t; log(`${p.phase} ${(p.loaded / 2 ** 20).toFixed(0)}/${(p.total / 2 ** 20).toFixed(0)} MiB${p.cached ? ' (OPFS cache)' : ''}`); } },
   });
   const loadMs = performance.now() - t0;

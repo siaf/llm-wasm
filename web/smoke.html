@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — smoke test</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 46rem; padding: 0 1rem; }
+  #out { white-space: pre-wrap; background: #f6f6f6; padding: .75rem; min-height: 3em; }
+  #status { color: #666; font-size: 13px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>llm.wasm smoke test</h1>
+<p>Loads <code>/models/Qwen3-0.6B-Q8_0.gguf</code> (cached in OPFS after the first load) and streams a greedy answer.</p>
+<div id="status"></div>
+<div id="out"></div>
+<script type="module">
+import { createEngine } from '../src/js/engine.js';
+
+const q = new URLSearchParams(location.search);
+const statusEl = document.getElementById('status'), out = document.getElementById('out');
+const status = (s) => { statusEl.textContent += s + '\n'; };
+const result = { cached: false, phases: [] };
+window.smokeResult = null;
+try {
+  const t0 = performance.now();
+  let lastPhase = '';
+  const engine = await createEngine({
+    model: q.get('model') ?? '/models/Qwen3-0.6B-Q8_0.gguf',
+    threads: q.has('threads') ? Number(q.get('threads')) : 'auto',
+    ctx: q.has('ctx') ? Number(q.get('ctx')) : 1024,
+    onProgress: (p) => {
+      if (p.phase === 'download' && p.cached) result.cached = true;
+      if (p.phase !== lastPhase) { lastPhase = p.phase; result.phases.push(p.phase); status(`${p.phase}…`); }
+    },
+  });
+  result.loadMs = performance.now() - t0;
+  result.info = { build: engine.info.build, variant: engine.info.variant, threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, memoryBytes: engine.info.memoryBytes };
+  status(`ready in ${result.loadMs.toFixed(0)} ms (${result.cached ? 'OPFS cache' : 'downloaded'}): ${JSON.stringify(result.info)}`);
+  const prompt = q.get('prompt') ?? 'What is the capital of France?';
+  out.textContent = '';
+  for await (const ev of engine.generate([{ role: 'user', content: prompt }], { temperature: 0, maxTokens: 64 })) {
+    if (ev.type === 'token') out.textContent += ev.text;
+    else { result.stats = ev.stats; status(JSON.stringify(ev.stats)); }
+  }
+  result.text = out.textContent;
+  await engine.dispose();
+} catch (e) {
+  result.error = String(e?.stack || e);
+  status('ERROR ' + result.error);
+}
+window.smokeResult = result;
+</script>
+</body>
+</html>

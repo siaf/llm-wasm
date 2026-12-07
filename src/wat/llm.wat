@@ -680,15 +680,16 @@
   ;;
   ;; Model descriptor `d` (written by src/js/model.js; byte offsets, i32 unless noted):
   ;;   0 n_layers  4 dim  8 n_heads  12 n_kv_heads  16 head_dim  20 hidden  24 vocab  28 ctx
-  ;;   32 rms eps (f32)  36 kernel variant  40 token_embd q  44 token_embd s  48 output_norm
-  ;;   52 rope table [ctx][cos hd/2 | sin hd/2] f32   56 K cache  60 V cache ([layer][pos][kv_dim] f32)
+  ;;   32 rms eps (f32)  36 kernel variant  48 output_norm
+  ;;   52 rope table [ctx][cos hd/2 | sin hd/2] f32   56 K cache  60 V cache ([layer][kv_head][pos][head_dim] f32)
   ;;   64 qkv  68 att  72 proj  76 gu  80 logits   (shared decode buffers, f32)
   ;;   84 per-thread base  88 per-thread stride  92 layer records  96 attn scale (f32)
   ;;   100 bx  104 bxq  108 bxs  112 bqkv  116 batt  120 bproj  124 bgu  128 tmax  (batch buffers)
   ;;   132 t_xb  136 t_xq  140 t_xs  144 t_sc  (offsets inside a thread's region; x is at +0)
-  ;;   148 btok (i32 token ids for forward_batch)  152 lm_head q  156 lm_head s (= token_embd if tied)
-  ;; Layer record (64 B): 0 attn_norm  4 qkv q  8 qkv s  12 q_norm  16 k_norm  20 o q  24 o s
-  ;;   28 ffn_norm  32 gate|up q  36 gate|up s  40 down q  44 down s
+  ;;   148 btok (i32 token ids for forward_batch)  160 profile timers (llm-prof)
+  ;;   176 token_embd matrix record  192 lm_head matrix record (same as token_embd when tied)
+  ;; Layer record (128 B): 0 attn_norm  4 q_norm  8 k_norm  12 ffn_norm (f32 vectors)
+  ;;   16 qkv  32 o  48 gate|up  64 down (matrix records, see $mv)
   ;; Fused matrices (load time): qkv = [Wq; Wk; Wv] (q_dim + 2 kv_dim rows), gu = [Wgate; Wup].
 
   ;; ---- load time: GGUF Q8_0 -> Q8_0x4 ----
@@ -1041,15 +1042,29 @@
       (br_if $nl (i32.lt_u (local.get $i) (local.get $hb)))))
   ;;#endif
 
+  ;; ---- matrix records ----
+  ;; A weight matrix is a 16-byte record: 0 kind (0 = Q8_0x4; future quant types get their own
+  ;; kinds and kernels)  4 q  8 s  12 reserved. Kernel = table[kind*4 + variant].
+  (func $mv (param $d i32) (param $m i32) (param $xq i32) (param $xs i32) (param $y i32) (param $rows i32) (param $cols i32)
+    (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32)
+    (call $matvec_mt (i32.add (i32.shl (i32.load (local.get $m)) (i32.const 2)) (i32.load offset=36 (local.get $d)))
+      (i32.load offset=4 (local.get $m)) (i32.load offset=8 (local.get $m)) (local.get $xq) (local.get $xs) (local.get $y)
+      (local.get $rows) (local.get $cols) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk)))
+
+  (func $mm (param $d i32) (param $m i32) (param $xq i32) (param $xs i32) (param $y i32) (param $rows i32) (param $cols i32)
+    (param $ys i32) (param $n i32) (param $tid i32) (param $nt i32) (param $ctl i32) (param $chunk i32)
+    (call $matmul_mt (i32.add (i32.shl (i32.load (local.get $m)) (i32.const 2)) (i32.load offset=36 (local.get $d)))
+      (i32.load offset=4 (local.get $m)) (i32.load offset=8 (local.get $m)) (local.get $xq) (local.get $xs) (local.get $y)
+      (local.get $rows) (local.get $cols) (local.get $ys) (local.get $n) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk)))
   ;; ---- model pieces ----
   ;; out[dim] = row `tok` of the Q8_0x4 token embedding, dequantized
   (func $embed (param $d i32) (param $tok i32) (param $out i32)
     (local $nb i32) (local $b i32) (local $qp i32) (local $sp i32) (local $k i32) (local $sc f32)
     (local.set $nb (i32.shr_u (i32.load offset=4 (local.get $d)) (i32.const 5)))
-    (local.set $qp (i32.add (i32.load offset=40 (local.get $d))
+    (local.set $qp (i32.add (i32.load offset=180 (local.get $d))
       (i32.add (i32.shl (i32.mul (i32.shr_u (local.get $tok) (i32.const 2)) (local.get $nb)) (i32.const 7))
                (i32.shl (i32.and (local.get $tok) (i32.const 3)) (i32.const 5)))))
-    (local.set $sp (i32.add (i32.load offset=44 (local.get $d))
+    (local.set $sp (i32.add (i32.load offset=184 (local.get $d))
       (i32.add (i32.shl (i32.mul (i32.shr_u (local.get $tok) (i32.const 2)) (local.get $nb)) (i32.const 4))
                (i32.shl (i32.and (local.get $tok) (i32.const 3)) (i32.const 2)))))
     (loop $bl
@@ -1071,7 +1086,7 @@
     (local $hd i32) (local $p i32)
     (local.set $hd (i32.load offset=16 (local.get $d)))
     (local.set $p (i32.add (local.get $row) (i32.shl (i32.mul (local.get $h) (local.get $hd)) (i32.const 2))))
-    (call $norm_rope (local.get $p) (local.get $p) (i32.load offset=12 (local.get $L))
+    (call $norm_rope (local.get $p) (local.get $p) (i32.load offset=4 (local.get $L))
       (i32.add (i32.load offset=52 (local.get $d)) (i32.shl (i32.mul (local.get $pos) (local.get $hd)) (i32.const 2)))
       (local.get $hd) (f32.load offset=32 (local.get $d))))
 
@@ -1080,13 +1095,14 @@
     (local $hd i32) (local $kvdim i32) (local $off i32) (local $src i32)
     (local.set $hd (i32.load offset=16 (local.get $d)))
     (local.set $kvdim (i32.mul (i32.load offset=12 (local.get $d)) (local.get $hd)))
-    (local.set $off (i32.shl (i32.add
-      (i32.mul (i32.add (i32.mul (local.get $l) (i32.load offset=28 (local.get $d))) (local.get $pos)) (local.get $kvdim))
-      (i32.mul (local.get $g) (local.get $hd))) (i32.const 2)))
+    ;; cache layout [layer][kv head][pos][head_dim]: one head's rows are contiguous
+    (local.set $off (i32.shl (i32.mul (i32.add
+      (i32.mul (i32.add (i32.mul (local.get $l) (i32.load offset=12 (local.get $d))) (local.get $g)) (i32.load offset=28 (local.get $d)))
+      (local.get $pos)) (local.get $hd)) (i32.const 2)))
     (local.set $src (i32.add (local.get $row) (i32.shl (i32.add
       (i32.mul (i32.load offset=8 (local.get $d)) (local.get $hd)) (i32.mul (local.get $g) (local.get $hd))) (i32.const 2))))
     (call $norm_rope (i32.add (i32.load offset=56 (local.get $d)) (local.get $off)) (local.get $src)
-      (i32.load offset=16 (local.get $L))
+      (i32.load offset=8 (local.get $L))
       (i32.add (i32.load offset=52 (local.get $d)) (i32.shl (i32.mul (local.get $pos) (local.get $hd)) (i32.const 2)))
       (local.get $hd) (f32.load offset=32 (local.get $d)))
     (memory.copy (i32.add (i32.load offset=60 (local.get $d)) (local.get $off))
@@ -1098,14 +1114,14 @@
     (local $hd i32) (local $kvdim i32) (local $base i32)
     (local.set $hd (i32.load offset=16 (local.get $d)))
     (local.set $kvdim (i32.mul (i32.load offset=12 (local.get $d)) (local.get $hd)))
-    (local.set $base (i32.shl (i32.add
-      (i32.mul (i32.mul (local.get $l) (i32.load offset=28 (local.get $d))) (local.get $kvdim))
-      (i32.mul (i32.div_u (local.get $h) (i32.div_u (i32.load offset=8 (local.get $d)) (i32.load offset=12 (local.get $d))))
-               (local.get $hd))) (i32.const 2)))
+    (local.set $base (i32.shl (i32.mul (i32.mul
+      (i32.add (i32.mul (local.get $l) (i32.load offset=12 (local.get $d)))
+               (i32.div_u (local.get $h) (i32.div_u (i32.load offset=8 (local.get $d)) (i32.load offset=12 (local.get $d)))))
+      (i32.load offset=28 (local.get $d))) (local.get $hd)) (i32.const 2)))
     (call $attend (local.get $q)
       (i32.add (i32.load offset=56 (local.get $d)) (local.get $base))
       (i32.add (i32.load offset=60 (local.get $d)) (local.get $base))
-      (i32.shl (local.get $kvdim) (i32.const 2)) (local.get $npos) (local.get $hd)
+      (i32.shl (local.get $hd) (i32.const 2)) (local.get $npos) (local.get $hd)
       (f32.load offset=96 (local.get $d)) (local.get $sc) (local.get $out)))
 
   ;; decode attention unit = one kv head g: K/V of g -> cache (single writer: norm_rope works in
@@ -1157,7 +1173,7 @@
     (local.set $dim (i32.load offset=4 (local.get $d)))
     (call $rmsnorm (local.get $xb) (local.get $x) (i32.load offset=48 (local.get $d)) (local.get $dim) (f32.load offset=32 (local.get $d)))
     (call $quantize_q8 (local.get $xb) (local.get $xq) (local.get $xs) (local.get $dim))
-    (call $matvec_mt (i32.load offset=36 (local.get $d)) (i32.load offset=152 (local.get $d)) (i32.load offset=156 (local.get $d))
+    (call $mv (local.get $d) (i32.add (local.get $d) (i32.const 192))
       (local.get $xq) (local.get $xs) (i32.load offset=80 (local.get $d)) (i32.load offset=24 (local.get $d)) (local.get $dim)
       (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk)))
 
@@ -1189,12 +1205,12 @@
     (block $done
       (loop $layer
         (br_if $done (i32.ge_u (local.get $l) (local.get $nl)))
-        (local.set $L (i32.add (i32.load offset=92 (local.get $d)) (i32.shl (local.get $l) (i32.const 6))))
+        (local.set $L (i32.add (i32.load offset=92 (local.get $d)) (i32.shl (local.get $l) (i32.const 7))))
         ;; attention
         (call $rmsnorm (local.get $xb) (local.get $x) (i32.load (local.get $L)) (local.get $dim) (local.get $eps))
         (call $quantize_q8 (local.get $xb) (local.get $xq) (local.get $xs) (local.get $dim))
         (call $pphase (i32.const 1))
-        (call $matvec_mt (local.get $var) (i32.load offset=4 (local.get $L)) (i32.load offset=8 (local.get $L))
+        (call $mv (local.get $d) (i32.add (local.get $L) (i32.const 16))
           (local.get $xq) (local.get $xs) (local.get $qkv) (i32.add (local.get $qdim) (i32.shl (local.get $kvdim) (i32.const 1)))
           (local.get $dim) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
         (call $pphase (i32.const 2))
@@ -1203,23 +1219,23 @@
         (call $pphase (i32.const 0))
         (call $quantize_q8 (local.get $att) (local.get $xq) (local.get $xs) (local.get $qdim))
         (call $pphase (i32.const 3))
-        (call $matvec_mt (local.get $var) (i32.load offset=20 (local.get $L)) (i32.load offset=24 (local.get $L))
+        (call $mv (local.get $d) (i32.add (local.get $L) (i32.const 32))
           (local.get $xq) (local.get $xs) (local.get $proj) (local.get $dim) (local.get $qdim)
           (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
         (call $pphase (i32.const 0))
         (call $vadd (local.get $x) (local.get $proj) (local.get $dim))
         ;; feed-forward
-        (call $rmsnorm (local.get $xb) (local.get $x) (i32.load offset=28 (local.get $L)) (local.get $dim) (local.get $eps))
+        (call $rmsnorm (local.get $xb) (local.get $x) (i32.load offset=12 (local.get $L)) (local.get $dim) (local.get $eps))
         (call $quantize_q8 (local.get $xb) (local.get $xq) (local.get $xs) (local.get $dim))
         (call $pphase (i32.const 5))
-        (call $matvec_mt (local.get $var) (i32.load offset=32 (local.get $L)) (i32.load offset=36 (local.get $L))
+        (call $mv (local.get $d) (i32.add (local.get $L) (i32.const 48))
           (local.get $xq) (local.get $xs) (local.get $gu) (i32.shl (local.get $hidden) (i32.const 1)) (local.get $dim)
           (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
         (call $pphase (i32.const 4))
         (call $silu_mul (local.get $xb) (local.get $gu) (i32.add (local.get $gu) (i32.shl (local.get $hidden) (i32.const 2))) (local.get $hidden))
         (call $quantize_q8 (local.get $xb) (local.get $xq) (local.get $xs) (local.get $hidden))
         (call $pphase (i32.const 6))
-        (call $matvec_mt (local.get $var) (i32.load offset=40 (local.get $L)) (i32.load offset=44 (local.get $L))
+        (call $mv (local.get $d) (i32.add (local.get $L) (i32.const 64))
           (local.get $xq) (local.get $xs) (local.get $proj) (local.get $dim) (local.get $hidden)
           (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
         (call $pphase (i32.const 0))
@@ -1347,7 +1363,7 @@
     (block $done
       (loop $layer
         (br_if $done (i32.ge_u (local.get $l) (local.get $nl)))
-        (local.set $L (i32.add (i32.load offset=92 (local.get $d)) (i32.shl (local.get $l) (i32.const 6))))
+        (local.set $L (i32.add (i32.load offset=92 (local.get $d)) (i32.shl (local.get $l) (i32.const 7))))
         (call $pphase (i32.const 8))
         ;; 1. residual (down output of the previous layer) + attn_norm + quantize
         (local.set $t (local.get $t0))
@@ -1368,7 +1384,7 @@
         (call $barrier (local.get $ctl) (local.get $nt))
         (call $pphase (i32.const 1))
         ;; 2. qkv
-        (call $matmul_mt (local.get $var) (i32.load offset=4 (local.get $L)) (i32.load offset=8 (local.get $L))
+        (call $mm (local.get $d) (i32.add (local.get $L) (i32.const 16))
           (local.get $bxq) (local.get $bxs) (local.get $bqkv) (local.get $qkvr) (local.get $dim)
           (i32.shl (local.get $qkvr) (i32.const 2)) (local.get $n) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
         (call $pphase (i32.const 8))
@@ -1412,7 +1428,7 @@
         (call $barrier (local.get $ctl) (local.get $nt))
         (call $pphase (i32.const 3))
         ;; 5. o projection
-        (call $matmul_mt (local.get $var) (i32.load offset=20 (local.get $L)) (i32.load offset=24 (local.get $L))
+        (call $mm (local.get $d) (i32.add (local.get $L) (i32.const 32))
           (local.get $bxq) (local.get $bxs) (local.get $bproj) (local.get $dim) (local.get $qdim)
           (i32.shl (local.get $dim) (i32.const 2)) (local.get $n) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
         (call $pphase (i32.const 8))
@@ -1424,7 +1440,7 @@
             (local.set $xr (i32.add (local.get $bx) (i32.shl (i32.mul (local.get $t) (local.get $dim)) (i32.const 2))))
             (call $vadd (local.get $xr)
               (i32.add (local.get $bproj) (i32.shl (i32.mul (local.get $t) (local.get $dim)) (i32.const 2))) (local.get $dim))
-            (call $rmsnorm (local.get $xb) (local.get $xr) (i32.load offset=28 (local.get $L)) (local.get $dim) (local.get $eps))
+            (call $rmsnorm (local.get $xb) (local.get $xr) (i32.load offset=12 (local.get $L)) (local.get $dim) (local.get $eps))
             (call $quantize_q8 (local.get $xb)
               (i32.add (local.get $bxq) (i32.mul (local.get $t) (local.get $dim)))
               (i32.add (local.get $bxs) (i32.mul (local.get $t) (i32.shr_u (local.get $dim) (i32.const 3))))
@@ -1434,7 +1450,7 @@
         (call $barrier (local.get $ctl) (local.get $nt))
         (call $pphase (i32.const 5))
         ;; 7. gate|up
-        (call $matmul_mt (local.get $var) (i32.load offset=32 (local.get $L)) (i32.load offset=36 (local.get $L))
+        (call $mm (local.get $d) (i32.add (local.get $L) (i32.const 48))
           (local.get $bxq) (local.get $bxs) (local.get $bgu) (i32.shl (local.get $hidden) (i32.const 1)) (local.get $dim)
           (i32.shl (local.get $hidden) (i32.const 3)) (local.get $n) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
         (call $pphase (i32.const 8))
@@ -1454,7 +1470,7 @@
         (call $barrier (local.get $ctl) (local.get $nt))
         (call $pphase (i32.const 6))
         ;; 9. down
-        (call $matmul_mt (local.get $var) (i32.load offset=40 (local.get $L)) (i32.load offset=44 (local.get $L))
+        (call $mm (local.get $d) (i32.add (local.get $L) (i32.const 64))
           (local.get $bxq) (local.get $bxs) (local.get $bproj) (local.get $dim) (local.get $hidden)
           (i32.shl (local.get $dim) (i32.const 2)) (local.get $n) (local.get $tid) (local.get $nt) (local.get $ctl) (local.get $chunk))
         (local.set $l (i32.add (local.get $l) (i32.const 1)))

@@ -10,6 +10,8 @@ const MiB = 1 << 20;
 export const HEADER_PREFIX = 8 * MiB;
 const STAGE = 16 * MiB; // per staging buffer (two of them)
 const pad4 = (n) => (n + 3) & ~3;
+/** Matrix kinds understood by the WAT matrix records (src/wat/llm.wat, $mv / $mm). */
+export const KIND = { Q8_0x4: 0 };
 
 // ---------------------------------------------------------------- model sources
 /** Wrap a model (Node file path, Blob/File, ArrayBuffer/Uint8Array) as { size, readInto(offset, u8), close }. */
@@ -76,11 +78,12 @@ export function modelDims(cfg) {
 // with a counting allocator (planMemory) and once with the real Arena (allocModel).
 function layout(cfg, { ctx, tmax, threads }, alloc) {
   const m = modelDims(cfg);
-  const mat = (rows, cols) => ({ rows, cols, q: alloc(pad4(rows) * cols, 64), s: alloc(pad4(rows) * (cols / 32) * 4, 64) });
+  // kind: matrix layout / kernel family in the WAT matrix record (0 = Q8_0x4)
+  const mat = (rows, cols) => ({ kind: KIND.Q8_0x4, rows, cols, q: alloc(pad4(rows) * cols, 64), s: alloc(pad4(rows) * (cols / 32) * 4, 64) });
   const f32 = (n, align = 64) => alloc(n * 4, align);
   const p = { m, ctx, tmax, threads };
   p.desc = alloc(256, 64);
-  p.layerRecs = alloc(m.nLayers * 64, 64);
+  p.layerRecs = alloc(m.nLayers * 128, 64);
   p.prof = alloc(16 * 8, 64); // f64 per-phase timers (llm-prof build)
   p.tok = mat(m.vocab, m.dim);
   p.out = cfg.tiedEmbeddings === false ? mat(m.vocab, m.dim) : p.tok; // lm_head
@@ -244,12 +247,16 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   di.set([m.nLayers, m.dim, m.nHeads, m.nKvHeads, m.headDim, m.hidden, m.vocab, ctx], 0);
   df[8] = cfg.rmsEps;
   di[9] = VARIANTS[rt.variant];
-  di[10] = p.tok.q; di[11] = p.tok.s; di[12] = p.outNorm; di[13] = p.rope; di[14] = p.kc; di[15] = p.vc;
+  di[12] = p.outNorm; di[13] = p.rope; di[14] = p.kc; di[15] = p.vc;
   di[16] = p.qkv; di[17] = p.att; di[18] = p.proj; di[19] = p.gu; di[20] = p.logits;
   di[21] = p.tbase; di[22] = p.tstride; di[23] = p.layerRecs; df[24] = 1 / Math.sqrt(m.headDim);
-  di.set([p.bx, p.bxq, p.bxs, p.bqkv, p.batt, p.bproj, p.bgu, tmax, p.t.xb, p.t.xq, p.t.xs, p.t.sc, p.btok, p.out.q, p.out.s, p.prof], 25);
-  const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 16);
-  p.layers.forEach((L, l) => lr.set([L.attnNorm, L.qkv.q, L.qkv.s, L.qNorm, L.kNorm, L.o.q, L.o.s, L.ffnNorm, L.gu.q, L.gu.s, L.down.q, L.down.s], l * 16));
+  di.set([p.bx, p.bxq, p.bxs, p.bqkv, p.batt, p.bproj, p.bgu, tmax, p.t.xb, p.t.xq, p.t.xs, p.t.sc, p.btok], 25);
+  di[40] = p.prof;
+  const rec = (M) => [M.kind, M.q, M.s, 0];
+  di.set(rec(p.tok), 44); // 176: token_embd
+  di.set(rec(p.out), 48); // 192: lm_head
+  const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 32);
+  p.layers.forEach((L, l) => lr.set([L.attnNorm, L.qNorm, L.kNorm, L.ffnNorm, ...rec(L.qkv), ...rec(L.o), ...rec(L.gu), ...rec(L.down)], l * 32));
 
   return { cfg, plan: p, desc: p.desc, logits: p.logits, btok: p.btok, memoryBytes: mem().byteLength, weightBytes: p.weightsEnd - p.desc, kvBytes: 2 * p.kvBytes };
 }

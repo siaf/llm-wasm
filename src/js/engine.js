@@ -25,12 +25,13 @@ const now = () => performance.now();
  * @param {number} [o.ctx]  context length (default 4096, or less if memory would exceed ~2 GiB)
  * @param {(p:{phase:'download'|'load'|'compile'|'tune', loaded:number, total:number, cached?:boolean}) => void} [o.onProgress]
  * @param {number} [o.batch=128]  max tokens per prefill batch (forward_batch)
- * @param {number} [o.chunk=0]  row split: 0 = static, >0 = dynamic chunks of this many rows
+ * @param {number} [o.chunk=0]  decode row split: 0 = static (best for bandwidth-bound decode), >0 = dynamic chunks of this many rows
+ * @param {number} [o.prefillChunk=1]  prefill split: >0 = dynamic (L1-sized row tiles from a shared counter; evens out P/E cores), 0 = static
  * @param {string} [o.build]  force a wasm build (llm, llm-simd, llm-scalar, *-st)
  * @param {AbortSignal} [o.signal]  aborts download/load
  */
 export async function createEngine({
-  model, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, build,
+  model, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
   decodeThreads, prefillThreads, spin, signal,
 } = {}) {
   const features = detectFeatures();
@@ -72,7 +73,7 @@ export async function createEngine({
     onProgress({ phase: 'compile', loaded: 1, total: 1 });
     const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, onProgress, signal });
     await src.close();
-    return await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, threads, decodeThreads, prefillThreads, onProgress });
+    return await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress });
   } catch (e) {
     rt?.close();
     await src.close();
@@ -80,7 +81,7 @@ export async function createEngine({
   }
 }
 
-async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, threads, decodeThreads, prefillThreads, onProgress }) {
+async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress }) {
   const V = cfg.vocabSize, poolSize = rt.pool?.size ?? 1;
   const thr = { decode: 1, prefill: 1 };
   let kvTokens = []; // tokens whose K/V are in the cache at positions 0..length-1
@@ -90,7 +91,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   const forward = (token, pos) => rt.run('forward', [m.desc, token, pos, '$tid', '$n', rt.ctl, chunk], thr.decode);
   const forwardBatch = (tokens, pos0, want) => {
     new Int32Array(rt.memory.buffer, m.btok, tokens.length).set(tokens);
-    return rt.run('forward_batch', [m.desc, tokens.length, pos0, '$tid', '$n', rt.ctl, chunk, want ? 1 : 0], thr.prefill);
+    return rt.run('forward_batch', [m.desc, tokens.length, pos0, '$tid', '$n', rt.ctl, prefillChunk, want ? 1 : 0], thr.prefill);
   };
   // K/V for tokens at pos0.. ; logits of the last one end up in logits()
   async function prefill(tokens, pos0) {
@@ -211,7 +212,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   const engine = {
     info: {
       features, build: rt.buildName, variant: rt.variant, threads: thr.decode, prefillThreads: thr.prefill, poolSize,
-      ctx: ctxLen, batch: tmax, chunk, config: cfg, memoryBytes: m.memoryBytes, weightBytes: m.weightBytes,
+      ctx: ctxLen, batch: tmax, chunk, prefillChunk, config: cfg, memoryBytes: m.memoryBytes, weightBytes: m.weightBytes,
       kvBytes: m.kvBytes, wasmBytes: rt.wasmBytes, tuning,
     },
     tokenizer,
@@ -231,7 +232,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
         if (decode) engine.info.threads = thr.decode = Math.min(decode, poolSize);
         if (pf) engine.info.prefillThreads = thr.prefill = Math.min(pf, poolSize);
       },
-      setChunk(c) { chunk = c; engine.info.chunk = c; },
+      setChunk(c, pc = prefillChunk) { chunk = c; prefillChunk = pc; engine.info.chunk = c; engine.info.prefillChunk = pc; },
       /** llm-prof build only: ms per phase accumulated by thread 0 since the last call (then reset). */
       profile() {
         const a = new Float64Array(rt.memory.buffer, m.plan.prof, 16);
