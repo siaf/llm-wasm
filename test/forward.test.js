@@ -136,6 +136,29 @@ test('abort signal stops generation', { skip }, async () => {
   assert.equal(stats.genTokens, 3);
 });
 
+test('abort before/during prefill stops without decoding; the engine stays usable', { skip }, async () => {
+  const ac = new AbortController();
+  ac.abort();
+  let stats;
+  for await (const ev of engine.generate('The capital of France is', { raw: true, temperature: 0, signal: ac.signal })) {
+    if (ev.type === 'done') stats = ev.stats;
+  }
+  assert.equal(stats.stopReason, 'abort');
+  assert.equal(stats.genTokens, 0);
+  let text = '';
+  for await (const ev of engine.generate('The capital of France is', { raw: true, temperature: 0, maxTokens: 1 })) {
+    if (ev.type === 'token') text += ev.text;
+  }
+  assert.equal(text, ' Paris');
+});
+
+test('explicit decodeThreads survives thread autotune', { skip: skip || THREADS < 2 }, async () => {
+  const e = await createEngine({ model: MODEL, threads: 'auto', decodeThreads: 1, ctx: 128, batch: 16 });
+  try {
+    assert.equal(e.info.threads, 1);
+  } finally { await e.dispose(); }
+});
+
 test('dispose() terminates the workers and releases the runtime; info exposes timings + memory split', { skip }, async () => {
   const e = await createEngine({ model: MODEL, threads: 2, ctx: 128, batch: 16 });
   const { timings: tm, memoryBytes, weightBytes, kvBytes, scratchBytes } = e.info;

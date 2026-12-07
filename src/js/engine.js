@@ -108,13 +108,16 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     new Int32Array(rt.memory.buffer, m.btok, tokens.length).set(tokens);
     return rt.run('forward_batch', [m.desc, tokens.length, pos0, '$tid', '$n', rt.ctl, prefillChunk, want ? 1 : 0], thr.prefill);
   };
-  // K/V for tokens at pos0.. ; logits of the last one end up in logits()
-  async function prefill(tokens, pos0) {
+  // K/V for tokens at pos0.. ; logits of the last one end up in logits().
+  // Returns how many tokens were processed (fewer than tokens.length if aborted between chunks).
+  async function prefill(tokens, pos0, signal) {
     for (let i = 0; i < tokens.length; i += tmax) {
+      if (signal?.aborted) return i;
       const part = tokens.slice(i, i + tmax), last = i + tmax >= tokens.length;
       if (part.length === 1) await forward(part[0], pos0 + i);
       else await forwardBatch(part, pos0 + i, last);
     }
+    return tokens.length;
   }
 
   // thread counts
@@ -126,6 +129,9 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     tuning = await autotune();
     kvTokens = [];
   }
+  // autotune's warm-up runs on the whole pool; restore explicitly requested counts
+  if (decodeThreads != null) thr.decode = Math.min(poolSize, decodeThreads);
+  if (prefillThreads != null) thr.prefill = Math.min(poolSize, prefillThreads);
 
   async function autotune() {
     const res = { decode: [], prefill: [] };
@@ -196,10 +202,15 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       kvTokens.length = p;
       stats.cachedTokens = p;
       let t0 = now();
-      await prefill(tokens.slice(p), p);
-      kvTokens.push(...tokens.slice(p));
+      const done = await prefill(tokens.slice(p), p, signal);
+      kvTokens.push(...tokens.slice(p, p + done));
       stats.prefillMs = now() - t0;
-      stats.prefillTokS = ((tokens.length - p) * 1000) / stats.prefillMs;
+      stats.prefillTokS = done ? (done * 1000) / stats.prefillMs : 0;
+      if (done < tokens.length - p) {
+        stats.stopReason = 'abort';
+        yield { type: 'done', stats };
+        return;
+      }
 
       const rng = createRng(seed);
       const stops = new Set([...(ignoreEos ? [] : stopIds), ...stopTokens]);

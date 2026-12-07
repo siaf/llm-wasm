@@ -204,6 +204,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
       await Promise.all([read, pending]);
       const r = rowOffset + r0;
       pending = timed('repackMs', run('repack_q8_0', [st, n, cols, mat.q + r * cols, mat.s + r * (cols / 8), '$tid', '$n']));
+      pending.catch(() => {}); // awaited later; avoid an unhandled rejection if loading fails in between
       buf ^= 1;
       progress(n * rowBytes);
     }
