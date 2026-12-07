@@ -260,7 +260,7 @@ export function createPicker(ui) {
     renderSearch();
   }
 
-  /** Repos without gguf metadata: header-check their smallest Q8_0 candidate in the background. */
+  /** Repos without gguf metadata: header-check their smallest candidate file in the background. */
   function verifyUnknown(items) {
     for (const it of items) {
       if (it.r.arch || it.v.ok === false || !it.files) continue;
@@ -295,15 +295,15 @@ export function createPicker(ui) {
       return { kind: 'bad', unverified: true, reason: 'No architecture metadata; checking a file header…' };
     }
     if (ok || (large && !fits)) return { kind: 'ok', ok, large };
-    if (large) return { kind: qwen3 ? 'near' : 'bad', large, reason: 'Its Q8_0 files need more than the ~2 GB memory budget.' };
+    if (large) return { kind: qwen3 ? 'near' : 'bad', large, reason: 'Its files need more than the ~2 GB memory budget.' };
     if (!it.files?.length) return { kind: 'bad', reason: 'No .gguf files.' };
-    const failed = st.find((x) => x.header); // a Q8_0 candidate whose header says otherwise
+    const failed = st.find((x) => x.header); // a candidate whose header says otherwise
     if (failed && !qwen3) return { kind: 'bad', reason: failed.reason };
     const quants = [...new Set(it.files.map((x) => x.v.quant).filter(Boolean))];
     const what = quants.length ? quants.slice(0, 4).join(', ') + (quants.length > 4 ? '…' : '') : 'other formats';
     return qwen3
-      ? { kind: 'near', reason: `Only ${what} files; usable once 4-bit kernels land (this engine runs Q8_0).` }
-      : { kind: 'bad', reason: `No Q8_0 Qwen3 files (${what}).` };
+      ? { kind: 'near', reason: `Only ${what} files (this engine runs Q8_0, Q6_K, Q4_K_M and Q4_0).` }
+      : { kind: 'bad', reason: `No supported Qwen3 files (${what}).` };
   }
 
   function renderSearch({ autoOpen = false } = {}) {
@@ -347,7 +347,7 @@ export function createPicker(ui) {
       const wasOpen = near.querySelector('details')?.open;
       const det = el('details', { class: 'near' }, el('summary', {},
         el('span', { text: `${n(groups.near.length, 'Qwen3 repository', 'Qwen3 repositories')} in formats not supported yet` }),
-        el('span', { class: 'hint', text: ' — 4-bit quantizations or too large; available once 4-bit kernels land.' })), list);
+        el('span', { class: 'hint', text: ' — other quantizations (IQ, Q5, Q3, F16, …) or too large for browser memory.' })), list);
       det.open = !!wasOpen;
       near.replaceChildren(det);
     }
@@ -365,7 +365,7 @@ export function createPicker(ui) {
     }));
     return el('li', { class: 'empty-search' },
       el('p', {}, el('strong', { text: 'No compatible models found. ' }),
-        `Most Qwen GGUFs on Hugging Face are newer architectures (Qwen3.5, Qwen3.8, Qwen4, vision / audio variants) that this engine doesn't support yet. It runs Qwen3 chat models with Q8_0 weights — try:`),
+        `Most Qwen GGUFs on Hugging Face are newer architectures (Qwen3.5, Qwen3.8, Qwen4, vision / audio variants) that this engine doesn't support yet. It runs Qwen3 chat models with Q8_0, Q6_K, Q4_K_M or Q4_0 weights — try:`),
       sugg);
   }
 

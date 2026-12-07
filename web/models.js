@@ -3,23 +3,38 @@
 // requests / Blob.slice). No DOM here (unit-tested in Node).
 import { parseGGUFHeader, NeedMoreDataError, qwen3Config } from '../src/js/gguf.js';
 import { planMemory, chooseCtx, HARD_LIMIT, SOFT_LIMIT } from '../src/js/model.js';
+import { SUPPORTED_TYPES } from '../src/js/quants.js';
 
 export const HF = 'https://huggingface.co';
 const MB = 1e6;
 
 const QWEN3_BASE = { arch: 'qwen3', nHeads: 16, nKvHeads: 8, headDim: 128, valueDim: 128, vocabSize: 151936, ctxLen: 40960, tiedEmbeddings: true };
 
+/** Weight files this engine runs (file-name tags; the header check is authoritative). */
+export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q4_K_M', 'Q4_0', 'Q4_1']; // Q4_K_S has Q5_K tensors
+const RUNS = 'this engine runs Q8_0, Q6_K, Q4_K_M and Q4_0 files';
+
 /** Curated models known to work with this engine (cfg = dims from the GGUF, for RAM estimates). */
 export const CATALOG = [
   {
     id: 'qwen3-0.6b-q8_0', name: 'Qwen3-0.6B', quant: 'Q8_0', repo: 'Qwen/Qwen3-0.6B-GGUF', file: 'Qwen3-0.6B-Q8_0.gguf',
     size: 639446688, supported: true, blurb: 'Fastest. Good for quick questions, rewriting and simple code.',
-    cfg: { ...QWEN3_BASE, nLayers: 28, dim: 1024, hiddenDim: 3072 },
+    cfg: { ...QWEN3_BASE, nLayers: 28, dim: 1024, hiddenDim: 3072, fileType: 'Q8_0' },
   },
   {
     id: 'qwen3-1.7b-q8_0', name: 'Qwen3-1.7B', quant: 'Q8_0', repo: 'Qwen/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q8_0.gguf',
     size: 1834426016, supported: true, blurb: 'Noticeably smarter, about 3× slower; needs more memory.',
-    cfg: { ...QWEN3_BASE, nLayers: 28, dim: 2048, hiddenDim: 6144 },
+    cfg: { ...QWEN3_BASE, nLayers: 28, dim: 2048, hiddenDim: 6144, fileType: 'Q8_0' },
+  },
+  {
+    id: 'qwen3-0.6b-q4_k_m', name: 'Qwen3-0.6B', quant: 'Q4_K_M', repo: 'unsloth/Qwen3-0.6B-GGUF', file: 'Qwen3-0.6B-Q4_K_M.gguf',
+    size: 396705472, supported: true, blurb: '4-bit: ~40% smaller download and ~1.4× faster replies, slightly less accurate.',
+    cfg: { ...QWEN3_BASE, nLayers: 28, dim: 1024, hiddenDim: 3072, fileType: 'Q4_K_M' },
+  },
+  {
+    id: 'qwen3-1.7b-q4_k_m', name: 'Qwen3-1.7B', quant: 'Q4_K_M', repo: 'unsloth/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q4_K_M.gguf',
+    size: 1107409472, supported: true, blurb: 'The smarter model at 4-bit: 1.1 GB instead of 1.8 GB, faster than its Q8_0.',
+    cfg: { ...QWEN3_BASE, nLayers: 28, dim: 2048, hiddenDim: 6144, fileType: 'Q4_K_M' },
   },
 ];
 
@@ -53,7 +68,7 @@ export function quickVerdict(name) {
   if (/imatrix/i.test(name)) return { ok: false, reason: 'Importance-matrix data, not a model.' };
   if (/-\d{5}-of-\d{5}\.gguf$/i.test(name)) return { ok: false, reason: 'Split GGUF files aren\'t supported.' };
   const q = quantFromName(name);
-  if (q && q !== 'Q8_0') return { ok: false, reason: `${q} isn't supported yet (this engine runs Q8_0 weights).`, quant: q };
+  if (q && !SUPPORTED_QUANTS.includes(q)) return { ok: false, reason: `${q} isn't supported yet (${RUNS}).`, quant: q };
   return { ok: null, quant: q };
 }
 
@@ -61,7 +76,8 @@ const NORM = /(^|\.)(attn_norm|ffn_norm|attn_q_norm|attn_k_norm|output_norm)\.we
 
 /**
  * Can this engine run the model? Mirrors the checks in src/js/model.js loadModel():
- * architecture qwen3, Q8_0 weight matrices, F32 norms, all tensors present, fits in wasm32 memory.
+ * architecture qwen3, Q8_0 / Q4_0 / Q4_1 / Q4_K / Q6_K weight matrices, F32 norms, all tensors
+ * present, fits in wasm32 memory.
  * Returns { ok, reason?, cfg?, name?, quant? }.
  */
 export function checkCompat(header) {
@@ -72,12 +88,12 @@ export function checkCompat(header) {
   const cfg = qwen3Config(md, header.tensors);
   const bad = new Map();
   for (const t of header.tensors) {
-    const want = NORM.test(t.name) ? 'F32' : t.dims.length >= 2 ? 'Q8_0' : null;
-    if (want && t.typeName !== want) bad.set(t.typeName, (bad.get(t.typeName) || 0) + 1);
+    const ok = NORM.test(t.name) ? t.typeName === 'F32' : t.dims.length >= 2 ? SUPPORTED_TYPES.includes(t.typeName) : true;
+    if (!ok) bad.set(t.typeName, (bad.get(t.typeName) || 0) + 1);
   }
   if (bad.size) {
     const types = [...bad.keys()].join(', ');
-    return { ok: false, name, cfg, reason: `${types} weights aren't supported yet (this engine runs Q8_0 matrices with F32 norms).` };
+    return { ok: false, name, cfg, reason: `${types} weights aren't supported yet (this engine runs ${SUPPORTED_TYPES.join(' / ')} matrices with F32 norms).` };
   }
   const need = ['token_embd.weight', 'output_norm.weight'];
   for (let l = 0; l < cfg.nLayers; l++) {
@@ -88,7 +104,7 @@ export function checkCompat(header) {
   if ([cfg.dim, cfg.hiddenDim, cfg.nHeads * cfg.headDim].some((d) => !d || d % 32)) return { ok: false, name, cfg, reason: 'Unsupported model dimensions.' };
   const min = planMemory(cfg, { ctx: 256, threads: 4 }).total;
   if (min > HARD_LIMIT) return { ok: false, name, cfg, reason: `Too large for the browser: needs ${(min / 2 ** 30).toFixed(1)} GiB of WebAssembly memory (limit 4 GiB).` };
-  return { ok: true, name, cfg, quant: 'Q8_0' };
+  return { ok: true, name, cfg, quant: cfg.fileType };
 }
 
 export { planMemory, SOFT_LIMIT, HARD_LIMIT };
@@ -114,7 +130,7 @@ export function ctxOptions(cfg, values = [1024, 2048, 4096, 8192, 16384, 32768],
 /** Compact, JSON-safe copy of a config (for caching compatibility results). */
 export const slimCfg = (c) => c && {
   arch: c.arch, nLayers: c.nLayers, dim: c.dim, nHeads: c.nHeads, nKvHeads: c.nKvHeads, headDim: c.headDim,
-  valueDim: c.valueDim, hiddenDim: c.hiddenDim, vocabSize: c.vocabSize, ctxLen: c.ctxLen, tiedEmbeddings: c.tiedEmbeddings,
+  valueDim: c.valueDim, hiddenDim: c.hiddenDim, vocabSize: c.vocabSize, ctxLen: c.ctxLen, tiedEmbeddings: c.tiedEmbeddings, fileType: c.fileType,
 };
 
 // ---------------------------------------------------------------- header readers
@@ -265,16 +281,16 @@ export const fitsBudget = (cfg) => estimateMemory(cfg).bytes <= MEMORY_BUDGET;
 /**
  * Repo-level verdict from search metadata (no downloads): { ok: false, reason } when the GGUF
  * architecture isn't qwen3 or it can't fit in wasm memory, else { ok: null, large } (large =
- * probably over the memory budget at Q8_0).
+ * probably over the memory budget even at 4-bit).
  */
 export function repoVerdict(r) {
   if (r.arch && !SUPPORTED_ARCHS.has(r.arch)) return { ok: false, kind: 'arch', reason: `${r.arch} architecture isn't supported (this engine runs qwen3).` };
   if (isNotChat(r)) return { ok: false, kind: 'notchat', reason: `${/tts|speech|voice|asr|audio/i.test([r.id, r.pipeline].join(' ')) ? 'Speech' : 'Embedding / reranker'} model — not a chat model.` };
-  const q8 = r.params ? r.params * 34 / 32 : 0; // Q8_0: 34 bytes per 32 weights
-  if (q8 > HARD_LIMIT) {
-    return { ok: false, kind: 'toolarge', near: !!r.arch, reason: `Too large: ${fmtParams(r.params)} parameters need ~${fmtSize(q8)} at Q8_0 (browser limit 4 GiB); usable once 4-bit kernels land.` };
+  const q4 = r.params ? r.params * 0.6 : 0; // Q4_K_M: ~4.8 bits per weight incl. its Q6_K embedding
+  if (q4 > HARD_LIMIT) {
+    return { ok: false, kind: 'toolarge', near: !!r.arch, reason: `Too large: ${fmtParams(r.params)} parameters need ~${fmtSize(q4)} even at 4-bit (browser limit 4 GiB).` };
   }
-  return { ok: null, large: q8 > MEMORY_BUDGET };
+  return { ok: null, large: q4 > MEMORY_BUDGET };
 }
 
 /** Qwen3 embedding / reranker / speech repos share the architecture but aren't chat models. */

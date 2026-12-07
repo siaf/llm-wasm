@@ -7,7 +7,7 @@ import { createServer } from 'node:net';
 import { mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { existsSync, openSync, readSync, closeSync } from 'node:fs';
+import { existsSync, openSync, readSync, closeSync, statSync } from 'node:fs';
 import { ggufBytes } from './fixtures/gguf-writer.js';
 import { startMcpTestServer } from '../scripts/mcp-test-server.mjs';
 
@@ -337,7 +337,7 @@ const HF_SEARCH = [ // most downloaded first, like the real API
 ];
 const HF_TREES = {
   'random/Qwen3-0.6B-GGUF': [
-    { type: 'file', path: 'Qwen3-0.6B-Q4_K_M.gguf', size: 396705472 },
+    { type: 'file', path: 'Qwen3-0.6B-Q4_K_S.gguf', size: 383200000 },
     { type: 'file', path: 'Qwen3-0.6B-UD-IQ4_XS.gguf', size: 367804096 },
     { type: 'file', path: 'mmproj-F16.gguf', size: 120000000 },
     { type: 'file', path: 'imatrix_unsloth.gguf', size: 3000000 },
@@ -387,9 +387,11 @@ async function stubHF(page, { offline = false, pages = [HF_SEARCH], trees = HF_T
       const [start, end] = [Number(m[1]), Number(m[2])];
       let body, total;
       if (/Llama|mystery/.test(url.pathname)) { total = LLAMA_HEADER.length; body = LLAMA_HEADER.subarray(start, end + 1); } else {
-        total = 639446688;
-        body = Buffer.alloc(end - start + 1);
-        const fd = openSync(QWEN, 'r');
+        // the real file when it is in models/ (e.g. the Q4_K_M ones), else the Q8_0 0.6B header
+        const local = join(root, 'models', url.pathname.split('/').pop()), file = existsSync(local) ? local : QWEN;
+        total = statSync(file).size;
+        body = Buffer.alloc(Math.min(end + 1, total) - start);
+        const fd = openSync(file, 'r');
         try { readSync(fd, body, 0, body.length, start); } finally { closeSync(fd); }
       }
       return route.fulfill({ status: 206, headers: { ...cors, 'Content-Range': `bytes ${start}-${start + body.length - 1}/${total}`, 'Content-Type': 'application/octet-stream' }, body });
@@ -421,7 +423,7 @@ test('model picker: catalog, local models, HF search with header checks, cached 
   const hits = await stubHF(page);
   await page.click('#choose-model');
   await page.waitForSelector('#picker[open]');
-  assert.equal(await page.locator('#pk-catalog .model-row').count(), 2);
+  assert.equal(await page.locator('#pk-catalog .model-row').count(), 4); // 0.6B / 1.7B in Q8_0 and Q4_K_M
   assert.match(await page.textContent('#pk-catalog'), /Qwen3-0\.6B.*639 MB · ~[\d.]+ GB RAM at [\d,]+ ctx · On this machine/);
   // local files are header-checked
   await page.waitForFunction(() => document.querySelectorAll('#pk-local-list .badge.ok').length === document.querySelectorAll('#pk-local-list .model-row').length);
@@ -527,32 +529,31 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   assert.match(await page.textContent('#pk-hf-status'), /2 compatible repositories, official and trusted publishers first\./);
   // near misses (qwen3, but only 4-bit files / too large) are grouped separately
   const near = await page.textContent('#pk-hf-near summary');
-  assert.match(near, /3 Qwen3 repositories in formats not supported yet.*4-bit kernels/);
+  assert.match(near, /3 Qwen3 repositories in formats not supported yet.*other quantizations/);
   await page.click('#pk-hf-near summary');
   const nearText = await page.textContent('#pk-hf-near');
-  assert.match(nearText, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q4_K_M files; usable once 4-bit kernels land/);
+  assert.match(nearText, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q4_K_S files \(this engine runs Q8_0, Q6_K, Q4_K_M and Q4_0\)/);
   assert.match(nearText, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
   assert.match(nearText, /mid\/Qwen3-4B-GGUF.*more than the ~2 GB memory budget/);
-  // the opened repo lists only its Q8_0 file; unsupported files are counted, not shown
+  // the opened repo lists its Q4_K_M and Q8_0 files, both header-checked
   const qwen = page.locator('#pk-hf-results .repo:has-text("Qwen/Qwen3-0.6B-GGUF")');
-  await qwen.locator('.model-row .badge.ok').waitFor();
-  assert.equal(await qwen.locator('.model-row').count(), 1);
-  assert.match(await qwen.textContent(), /Official.*1 compatible file · 639 MB.*1 other file hidden \(unsupported or too large\)/);
-  // only plausible Q8_0 candidates were Range-read
-  assert.deepEqual([...new Set(hits.ranges)].sort(), ['Qwen3-0.6B-Q8_0.gguf', 'model-Q8_0.gguf']);
+  await page.waitForFunction(() => document.querySelectorAll('.repo:has(.badge.current) .model-row .badge.ok').length >= 2);
+  assert.equal(await qwen.locator('.model-row').count(), 2);
+  assert.match(await qwen.textContent(), /Official.*2 compatible files · 397 MB – 639 MB/);
+  // only plausible candidates (supported quantizations) were Range-read
+  assert.deepEqual([...new Set(hits.ranges)].sort(), ['Qwen3-0.6B-Q4_K_M.gguf', 'Qwen3-0.6B-Q8_0.gguf', 'model-Q8_0.gguf']);
   // "Show N unsupported" reveals everything with reasons
   await page.click('#pk-hf-status button:has-text("unsupported")');
   assert.equal(await page.isChecked('#pk-f-supported'), false);
   const all = await page.textContent('#pk-hf-results');
   assert.match(all, /someone\/Qwen3\.8-27B-GGUF.*qwen35 architecture isn't supported/);
   assert.match(all, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
-  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q4_K_M files/);
+  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q4_K_S files/);
   assert.match(all, /mystery\/Some-GGUF.*llama architecture/);
   assert.equal(await page.isVisible('#pk-hf-near'), false, 'one list when the filter is off');
   await page.click('.repo-btn:has-text("random/Qwen3-0.6B-GGUF")');
   const files = await page.textContent('.repo:has-text("random/Qwen3-0.6B-GGUF") .files');
-  for (const re of [/Q4_K_M isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector/, /Importance-matrix/, /Split GGUF/]) assert.match(files, re);
-  assert.match(await qwen.textContent(), /Qwen3-0\.6B-Q4_K_M.*Q4_K_M isn't supported yet/);
+  for (const re of [/Q4_K_S isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector/, /Importance-matrix/, /Split GGUF/]) assert.match(files, re);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(shots, 'ui-picker-search-all.png') });
   // fits-in-memory filter
@@ -632,7 +633,7 @@ const PAGED = [
 const PAGED_TREES = {
   ...HF_TREES,
   'Qwen/Qwen3-Embedding-0.6B-GGUF': [{ type: 'file', path: 'Qwen3-Embedding-0.6B-Q8_0.gguf', size: 639150592 }],
-  'quant/Qwen3-1.7B-Q4-only-GGUF': [{ type: 'file', path: 'Qwen3-1.7B-Q4_K_M.gguf', size: 1107409472 }],
+  'quant/Qwen3-1.7B-Q4-only-GGUF': [{ type: 'file', path: 'Qwen3-1.7B-IQ4_XS.gguf', size: 1007409472 }],
 };
 
 test('HF search pages through results (Link cursor) to find compatible repos; embeddings excluded; near misses grouped', { timeout: 90000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {

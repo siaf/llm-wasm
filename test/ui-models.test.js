@@ -15,12 +15,17 @@ test('quantization tag and quick verdicts from file names', () => {
   assert.equal(quantFromName('qwen3-1.7b-f16.gguf'), 'F16');
   assert.equal(quantFromName('my-model.gguf'), null);
   assert.equal(quickVerdict('Qwen3-0.6B-Q8_0.gguf').ok, null);
-  assert.match(quickVerdict('Qwen3-0.6B-Q4_K_M.gguf').reason, /Q4_K_M isn't supported yet/);
+  assert.equal(quickVerdict('Qwen3-0.6B-Q4_K_M.gguf').ok, null);
+  assert.equal(quickVerdict('Qwen3-0.6B-Q4_0.gguf').ok, null);
+  assert.equal(quickVerdict('Qwen3-0.6B-Q6_K.gguf').ok, null);
+  assert.match(quickVerdict('Qwen3-0.6B-IQ4_XS.gguf').reason, /IQ4_XS isn't supported yet/);
+  assert.match(quickVerdict('Qwen3-0.6B-Q4_K_S.gguf').reason, /Q4_K_S isn't supported yet/); // has Q5_K tensors
+  assert.match(quickVerdict('Qwen3-0.6B-UD-Q4_K_XL.gguf').reason, /Q4_K_XL isn't supported yet/);
   assert.equal(quickVerdict('x-Q8_0-00001-of-00002.gguf').ok, false);
   assert.equal(quickVerdict('mmproj-model-f16.gguf').ok, false);
 });
 
-test('header check: wrong architecture, non-Q8_0 weights, not GGUF', async () => {
+test('header check: wrong architecture, unsupported weight types, not GGUF', async () => {
   const llama = new Blob([ggufBytes({ 'general.architecture': 'llama' })]);
   llama.name = 'Llama-Q8_0.gguf';
   const rl = await checkModel(llama);
@@ -30,13 +35,13 @@ test('header check: wrong architecture, non-Q8_0 weights, not GGUF', async () =>
   const rb = await checkModel(Object.assign(bigLlama, { name: 'big-Q8_0.gguf' }));
   assert.match(rb.reason, /llama architecture/);
   assert.equal(rb.bytesRead, 64 * 1024);
-  const q4 = new Blob([ggufBytes(
+  const q5 = new Blob([ggufBytes(
     { 'general.architecture': 'qwen3', 'qwen3.block_count': 1, 'qwen3.embedding_length': 64, 'qwen3.attention.head_count': 2, 'qwen3.feed_forward_length': 128 },
-    [{ name: 'token_embd.weight', dims: [64, 100], type: 12 }, { name: 'output_norm.weight', dims: [64], type: 0 }],
+    [{ name: 'token_embd.weight', dims: [256, 100], type: 13 }, { name: 'output_norm.weight', dims: [64], type: 0 }],
   )]);
-  const r = await checkModel(q4);
+  const r = await checkModel(q5);
   assert.equal(r.ok, false);
-  assert.match(r.reason, /Q4_K weights aren't supported yet/);
+  assert.match(r.reason, /Q5_K weights aren't supported yet/);
   assert.match((await checkModel(new Blob([new Uint8Array(64)]))).reason, /Not a GGUF file/);
 });
 
@@ -76,6 +81,10 @@ test('memory estimates and labels', () => {
   const small = estimateMemory(CATALOG[0].cfg, 4096), big = estimateMemory(CATALOG[1].cfg);
   assert.ok(small.bytes > 1.0e9 && small.bytes < 1.3e9, String(small.bytes));
   assert.ok(big.ctx <= 4096 && big.bytes > 1.9e9, JSON.stringify(big));
+  // 4-bit catalog entries: weights from the Q4_K_M type mix (Q4_K + Q6_K), 4096 ctx fits the 2 GiB target for 1.7B
+  const q4 = CATALOG.filter((e) => e.quant === 'Q4_K_M').map((e) => estimateMemory(e.cfg, 4096));
+  assert.ok(q4[0].bytes < small.bytes - 220e6, JSON.stringify(q4[0]));
+  assert.ok(q4[1].ctx === 4096 && q4[1].bytes < 1.75e9, JSON.stringify(q4[1]));
   assert.equal(sourceLabel(hfFileUrl('Qwen/Qwen3-0.6B-GGUF', 'a.gguf'), 'http://localhost:1'), 'Qwen/Qwen3-0.6B-GGUF');
   assert.equal(sourceLabel('/models/a.gguf', 'http://localhost:1'), 'this server');
 });

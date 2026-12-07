@@ -389,7 +389,7 @@ function drawProgress() {
     detail = '· allocating memory and starting worker threads';
   } else if (phase === 'load') {
     label = 'Loading weights' + pct;
-    detail = '· repacking Q8_0 blocks for the SIMD kernels';
+    detail = '· repacking the weights for the SIMD kernels';
   } else {
     label = 'Tuning' + pct;
     detail = '· measuring which thread count is fastest on this device';
@@ -474,7 +474,7 @@ function describeLoadError(msg, src) {
       ? 'The download failed. You may be offline, or the server may not allow cross-origin (CORS) requests.'
       : 'The download was interrupted. Check your connection and try again.';
   }
-  if (/gguf|magic|tensor|arch|unsupported/i.test(msg)) return 'This file doesn\'t look like a supported Qwen3 Q8_0 GGUF model.';
+  if (/gguf|magic|tensor|arch|unsupported/i.test(msg)) return 'This file doesn\'t look like a supported Qwen3 GGUF model (Q8_0, Q6_K, Q4_K_M or Q4_0).';
   return 'Something went wrong while loading the model.';
 }
 
