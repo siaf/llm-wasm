@@ -393,7 +393,7 @@ function drawProgress() {
     detail = '· repacking the weights for the SIMD kernels';
   } else {
     label = 'Tuning' + pct;
-    detail = '· measuring which thread count is fastest on this device';
+    detail = p.backend === 'webgpu' ? '· measuring which GPU kernel variants are fastest (once per device)' : '· measuring which thread count is fastest on this device';
   }
   $('progress-label').textContent = label;
   $('progress-detail').textContent = detail;

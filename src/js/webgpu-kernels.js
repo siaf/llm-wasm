@@ -243,6 +243,165 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
 }`;
 }
 
+/**
+ * int8 weight codes of one 32-column block b of row r (for the dot4I8Packed prefill matmul): q0 / q1 =
+ * the 32 codes as int8 x4 words (columns 0-15 / 16-31, in order), s = (s0, s1, m0, m1): the block's
+ * weights are s0 * q - m0 (columns 0-15) and s1 * q - m1 (16-31). Reads p.cols, p.soff.
+ */
+export function kindI8(kind) {
+  const M = 'vec4<u32>(0x0F0F0F0Fu)';
+  switch (kind) {
+    case 0: return `fn deqi8(r: u32, b: u32) -> WI8 {
+  let i = r * (p.cols >> 4u) + 2u * b;
+  let hi = r * (p.cols >> 5u) + b;
+  let d = h2f(wd(p.soff + (hi >> 1u)), hi);
+  return WI8(W[i], W[i + 1u], vec4<f32>(d, d, 0.0, 0.0));
+}`;
+    case 1: case 2: return `fn deqi8(r: u32, b: u32) -> WI8 {
+  let blk = r * (p.cols >> 5u) + b;
+  let q = W[blk];
+  ${kind === 1 ? 'let d = h2f(wd(p.soff + (blk >> 1u)), blk);\n  let s = vec4<f32>(d, d, 8.0 * d, 8.0 * d);' : 'let dm = unpack2x16float(wd(p.soff + blk));\n  let s = vec4<f32>(dm.x, dm.x, -dm.y, -dm.y);'}
+  return WI8(q & ${M}, (q >> vec4<u32>(4u)) & ${M}, s);
+}`;
+    case 3: return `fn deqi8(r: u32, b: u32) -> WI8 {
+  let sb = (r * (p.cols >> 8u) + (b >> 3u)) * 9u;
+  let bb = b & 7u;
+  let ch = bb >> 1u;
+  let sh = vec4<u32>((bb & 1u) << 2u);
+  let h = W[sb];
+  let dd = unpack2x16float(h.x);
+  let sm = kscm(h, bb);
+  let a = dd.x * sm.x;
+  let m = dd.y * sm.y;
+  return WI8((W[sb + 1u + 2u * ch] >> sh) & ${M}, (W[sb + 2u + 2u * ch] >> sh) & ${M}, vec4<f32>(a, a, m, m));
+}`;
+    case 4: return `fn deqi8(r: u32, b: u32) -> WI8 {
+  let s = r * (p.cols >> 8u) + (b >> 3u);
+  let bb = b & 7u;
+  let hh = bb >> 2u;
+  let k = bb & 3u;
+  let qi = s * 13u + (hh << 2u) + ((k & 1u) << 1u);
+  let hi = s * 13u + 8u + (hh << 1u);
+  let ls = vec4<u32>((k >> 1u) << 2u);
+  let hs = vec4<u32>(k << 1u);
+  let scw = W[s * 13u + 12u];
+  let s0 = (hh << 3u) + (k << 1u);
+  let d = h2f(wd(p.soff + (s >> 1u)), s);
+  let c0 = d * f32(bitcast<i32>(scw[s0 >> 2u] << (24u - ((s0 & 3u) << 3u))) >> 24u);
+  let c1 = d * f32(bitcast<i32>(scw[(s0 + 1u) >> 2u] << (24u - (((s0 + 1u) & 3u) << 3u))) >> 24u);
+  let q0 = ((W[qi] >> ls) & ${M}) | (((W[hi] >> hs) & vec4<u32>(0x03030303u)) << vec4<u32>(4u));
+  let q1 = ((W[qi + 1u] >> ls) & ${M}) | (((W[hi + 1u] >> hs) & vec4<u32>(0x03030303u)) << vec4<u32>(4u));
+  return WI8(q0, q1, vec4<f32>(c0, c1, 32.0 * c0, 32.0 * c1));
+}`;
+  }
+  throw new Error(`no int8 kernels for kind ${kind}`);
+}
+
+/**
+ * Activations -> int8 per 32 values (for the dot4I8Packed matmul): XQ[t] = round(x / d) as int8 x4
+ * words, XS[t][block] = (d, d * sum(q[0..15]), d * sum(q[16..31]), 0) with d = max|x| / 127.
+ */
+export const quantx = () => /* wgsl */ `
+${ST}
+struct PQ { cols: u32, p1: u32, p2: u32, p3: u32 }
+@group(0) @binding(0) var<uniform> p: PQ;
+@group(0) @binding(1) var<storage, read> X: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> XQ: array<u32>;
+@group(0) @binding(3) var<storage, read_write> XS: array<vec4<f32>>;
+@group(0) @binding(4) var<uniform> st: St;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let b = gid.x;
+  let t = gid.y;
+  let nb = p.cols >> 5u;
+  if (b >= nb || t >= st.ntok) { return; }
+  let base = t * (p.cols >> 2u) + 8u * b;
+  var amax = 0.0;
+  for (var w = 0u; w < 8u; w++) { let v = abs(X[base + w]); amax = max(amax, max(max(v.x, v.y), max(v.z, v.w))); }
+  let d = amax / 127.0;
+  let id = select(0.0, 1.0 / d, d > 0.0);
+  var s0 = 0;
+  var s1 = 0;
+  for (var w = 0u; w < 8u; w++) {
+    let q = clamp(vec4<i32>(round(X[base + w] * id)), vec4<i32>(-127), vec4<i32>(127));
+    XQ[base + w] = (bitcast<u32>(q.x) & 255u) | ((bitcast<u32>(q.y) & 255u) << 8u) | ((bitcast<u32>(q.z) & 255u) << 16u) | (bitcast<u32>(q.w) << 24u);
+    let s = q.x + q.y + q.z + q.w;
+    if (w < 4u) { s0 += s; } else { s1 += s; }
+  }
+  XS[t * nb + b] = vec4<f32>(d, d * f32(s0), d * f32(s1), 0.0);
+}`;
+
+/**
+ * Prefill matmul on int8 codes with dot4I8Packed (WGSL language feature packed_4x8_integer_dot_product):
+ * tiles of BM rows x BN tokens x one 32-column block, 256 threads, BM/16 x BN/16 outputs per thread;
+ * per (row, token, block): y += dx * (s0 * i0 + s1 * i1) - (m0 * dx*sum0 + m1 * dx*sum1) where i0 / i1 =
+ * the int8 dot products of columns 0-15 / 16-31 (exact in i32).
+ */
+export function matmulI8(kind, { mode = 'set', bm = 64, bn = 64 } = {}) {
+  const BM = bm, BN = bn, TM = BM / 16, TN = BN / 16;
+  const dot4 = (w, x) => ['x', 'y', 'z', 'w'].map((c) => `dot4I8Packed(${w}.${c}, ${x}.${c})`).join(' + ');
+  const body = [];
+  for (let i = 0; i < TM; i++) body.push(`let wa${i} = Wq[2u * (tr + ${16 * i}u)]; let wb${i} = Wq[2u * (tr + ${16 * i}u) + 1u]; let ws${i} = Wsc[tr + ${16 * i}u];`);
+  for (let j = 0; j < TN; j++) body.push(`let xa${j} = Xq[2u * (tc + ${16 * j}u)]; let xb${j} = Xq[2u * (tc + ${16 * j}u) + 1u]; let xs${j} = Xsc[tc + ${16 * j}u];`);
+  for (let i = 0; i < TM; i++) for (let j = 0; j < TN; j++) {
+    body.push(`a${i}_${j} += xs${j}.x * (ws${i}.x * f32(${dot4(`wa${i}`, `xa${j}`)}) + ws${i}.y * f32(${dot4(`wb${i}`, `xb${j}`)})) - (ws${i}.z * xs${j}.y + ws${i}.w * xs${j}.z);`);
+  }
+  const op = mode === 'add' ? '+=' : '=';
+  const wr = [];
+  for (let j = 0; j < TN; j++) for (let i = 0; i < TM; i++) {
+    wr.push(`if (r0 + tr + ${16 * i}u < p.rows && t0 + tc + ${16 * j}u < st.ntok) { Y[(t0 + tc + ${16 * j}u) * p.ldy + p.yoff + r0 + tr + ${16 * i}u] ${op} a${i}_${j}; }`);
+  }
+  return /* wgsl */ `requires packed_4x8_integer_dot_product;
+${PM}
+${ST}
+struct WI8 { q0: vec4<u32>, q1: vec4<u32>, s: vec4<f32> }
+@group(0) @binding(0) var<uniform> p: PM;
+@group(0) @binding(1) var<storage, read> W: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> XQv: array<vec4<u32>>;
+@group(0) @binding(3) var<storage, read_write> Y: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@group(0) @binding(5) var<storage, read> XS: array<vec4<f32>>;
+${COMMON}
+fn wd(i: u32) -> u32 { return W[i >> 2u][i & 3u]; }
+${kindI8(kind)}
+var<workgroup> Wq: array<vec4<u32>, ${2 * BM}>;
+var<workgroup> Wsc: array<vec4<f32>, ${BM}>;
+var<workgroup> Xq: array<vec4<u32>, ${2 * BN}>;
+var<workgroup> Xsc: array<vec4<f32>, ${BN}>;
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
+  let r0 = wid.x * ${BM}u;
+  let t0 = wid.y * ${BN}u;
+  let tr = li & 15u;
+  let tc = li >> 4u;
+  let nb = p.cols >> 5u;
+  ${Array.from({ length: TM * TN }, (_, k) => `var a${k % TM}_${Math.floor(k / TM)} = 0.0;`).join(' ')}
+  for (var b = 0u; b < nb; b++) {
+    for (var e = li; e < ${BM + BN}u; e += 256u) {
+      if (e < ${BM}u) {
+        var w = WI8(vec4<u32>(0u), vec4<u32>(0u), vec4<f32>(0.0));
+        if (r0 + e < p.rows) { w = deqi8(r0 + e, b); }
+        Wq[2u * e] = w.q0; Wq[2u * e + 1u] = w.q1; Wsc[e] = w.s;
+      } else {
+        let j = e - ${BM}u;
+        var qa = vec4<u32>(0u);
+        var qb = vec4<u32>(0u);
+        var xs = vec4<f32>(0.0);
+        if (t0 + j < st.ntok) {
+          let xi = (t0 + j) * (p.cols >> 4u) + 2u * b;
+          qa = XQv[xi]; qb = XQv[xi + 1u]; xs = XS[(t0 + j) * nb + b];
+        }
+        Xq[2u * j] = qa; Xq[2u * j + 1u] = qb; Xsc[j] = xs;
+      }
+    }
+    workgroupBarrier();
+    ${body.join('\n    ')}
+    workgroupBarrier();
+  }
+  ${wr.join('\n  ')}
+}`;
+}
+
 /** Embedding rows: X[t] = dequantized W[TOK[t] - row0] for the tokens inside this chunk's rows. */
 export function embed(kind) {
   return /* wgsl */ `${PM}

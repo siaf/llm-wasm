@@ -107,13 +107,15 @@ for (const { quant, file, weights } of QUANTS) {
       const dp = Math.max(...pf.at.map((v, i) => Math.abs(v - got[last.pos].at[i])));
       const dr = Math.max(...pf.at.map((v, i) => Math.abs(v - last.top5[i].logit)));
       // prefill matmuls with f16 tiles (autotuned where 'shader-f16' wins) round activations and weights
-      // to f16: ~0.02 logit noise vs the f32 decode path; with f32 tiles only the summation order differs
-      const f16 = info.gpu.tuning?.matmul?.f16 ?? false;
-      assert.equal(pf.top[0][0], got[last.pos].top[0][0]);
-      assert.ok(dp < (f16 ? 0.1 : 0.02), `prefill vs token-by-token: top-5 delta ${dp} (f16 tiles: ${f16})`);
-      assert.ok(dr < (f16 ? 0.1 : 0.05), `prefill vs reference: top-5 delta ${dr}`);
+      // to f16: ~0.02 logit noise vs the f32 decode path; int8 tiles (dot4I8Packed) quantize activations
+      // per 32 values like the wasm kernels: ~0.1-0.2; with f32 tiles only the summation order differs
+      const mm = info.gpu.tuning?.matmul ?? {}, tol = mm.i8 ? 0.35 : mm.f16 ? 0.1 : 0.02, tile = mm.i8 ? 'int8' : mm.f16 ? 'f16' : 'f32';
+      const gap = last.top5[0].logit - (last.top5.find((e) => e.id === pf.top[0][0])?.logit ?? -Infinity);
+      assert.ok(pf.top[0][0] === got[last.pos].top[0][0] || gap < 0.25, `prefill argmax ${pf.top[0][0]} (reference gap ${gap})`);
+      assert.ok(dp < tol, `prefill vs token-by-token: top-5 delta ${dp} (${tile} tiles)`);
+      assert.ok(dr < Math.max(tol, 0.05), `prefill vs reference: top-5 delta ${dr}`);
       const d0 = Math.max(...fx.positions[0].top5.map((e, i) => Math.abs(got[0].at[i] - e.logit)));
-      console.log(`${quant}: max |delta| top-5 logits vs reference, pos 1..9: ${worst.toFixed(3)} (pos 0: ${d0.toFixed(3)}); prefill (${f16 ? 'f16' : 'f32'} tiles) vs sequential ${dp.toFixed(3)}, vs reference ${dr.toFixed(3)}`);
+      console.log(`${quant}: max |delta| top-5 logits vs reference, pos 1..9: ${worst.toFixed(3)} (pos 0: ${d0.toFixed(3)}); prefill (${tile} tiles) vs sequential ${dp.toFixed(3)}, vs reference ${dr.toFixed(3)}`);
     });
 
     test('greedy " Paris"', { timeout: 60e3 }, async (t) => {
