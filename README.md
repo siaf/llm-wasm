@@ -764,7 +764,7 @@ the 2B / 4B models and 4-bit 4B come next; the design below is built to carry th
 ```js
 const engine = await createEngine({ model: 'models/Qwen3.5-0.8B-Q8_0.gguf' });  // same API; arch from the GGUF
 engine.generate([{ role: 'user', content: 'Hi' }]);  // Qwen3.5 chat template (thinking off unless enableThinking)
-createEngine({ model, stateCheckpoints: 4 });  // recurrent-state checkpoints kept for multi-turn reuse (default 4)
+createEngine({ model, stateCheckpoints: 4 });  // recurrent-state checkpoints kept for multi-turn reuse (default 4, 3 for big states)
 ```
 
 **The layer program** (verified against llama.cpp b13041 `src/models/qwen35.cpp`, `delta-net-base.cpp`
@@ -804,16 +804,17 @@ slot `pos0 & 1` and writes `(pos0 + T) & 1`, so the speculative greedy step (sub
 previous result is read) can be discarded without corrupting the state it started from.
 
 **Multi-turn with a recurrent state.** The KV-prefix trick alone cannot rewind a recurrent state, so
-the engine keeps up to `stateCheckpoints` (default 4, LRU) copies of the state, taken while
-prefilling a prompt at its last two `<|im_start|>` tokens and right before its last token (the prefill
-is split there). A new prompt continues from the live state when it extends everything cached
+the engine keeps up to `stateCheckpoints` (default 4, LRU; 3 when one state exceeds 32 MiB) copies of the
+state, taken while prefilling a prompt at its last two `<|im_start|>` tokens and right before its last
+token. The prompt stays one prefill: the DeltaNet units (wasm `$dn_snap`, WebGPU conv / delta-rule
+kernels) copy their part of the state into the claimed slot when they pass a checkpoint position. A new prompt continues from the live state when it extends everything cached
 (append-only chats, the agent loop's token transcript, raw continuations); otherwise from the latest
 checkpoint inside the shared prefix — regenerate (n − 1), an edited last message (its `<|im_start|>`),
 the next turn (the Qwen3.5 template re-renders the previous answer without its `<think>` block, so the
 shared prefix ends at that turn's assistant header) — else from scratch. The attention layers' KV cache
 is valid for every position of the shared prefix, so a checkpoint at or before it is all that is
-needed. wasm keeps checkpoints in JS memory (19.3 MiB each, copied between calls), WebGPU in GPU
-buffers. Tested: regenerate / next turn / edited message (and abort, wasm) produce exactly the fresh
+needed. The slots are planned memory (wasm memory, counted in the memory plan; WebGPU: one buffer laid
+out per layer, counted in `info.gpuBytes`): 19.3 MiB each for 0.8B. Tested: regenerate / next turn / edited message (and abort, wasm) produce exactly the fresh
 run's tokens on both backends.
 
 **Weights.** The unsloth Q4_K_M file mixes **Q5_K** (`attn_qkv`, `ssm_out`), Q4_K, Q6_K (embedding,
@@ -930,7 +931,7 @@ A 32K-token Qwen3.5 context costs less memory than a 4K-token Qwen3-0.6B one; 12
 
 **Known issues (Qwen3.5)**: tool calling uses the Qwen3 format (Qwen3.5's XML tool calls not wired up);
 no vision yet; prefill below llama.cpp CPU for Q4_K_M; MTP (multi-token prediction) heads are not used;
-checkpoints cost 19.3 MiB each (wasm: JS memory; WebGPU: GPU memory).
+checkpoints cost 19.3 MiB each (4 slots: 77 MiB of the memory plan).
 
 ## Build / test / bench
 

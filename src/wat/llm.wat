@@ -3985,6 +3985,8 @@
   ;;       dims of a head, NeoX pairs (i, i+rd/2); = head_dim unless partial)
   ;;   Gated DeltaNet (Qwen3.5): 220 n_k heads  224 n_v heads  228 dk  232 dv  236 conv channels (2*n_k*dk + n_v*dv)
   ;;       240 in-proj rows (conv channels + n_v*dv + 2*n_v)
+  ;;       244 snapshot table (i32 count, then {pos, byte delta} pairs; 0 = none): $dn_phase copies the state after
+  ;;           `pos` tokens to state address + delta (a checkpoint slot), so one prefill batch can take checkpoints
   ;; Layer record (256 B): 0 attn_norm  4 q_norm  8 k_norm  12 ffn_norm (f32 vectors)
   ;;   16 qkv (up to 3 segments)  64 o (DeltaNet: ssm_out)  80 gate|up (up to 2 segments)  112 down (matrix records, see $mv)
   ;;   128 type (0 attention, 1 Gated DeltaNet)  132 KV cache layer index (attention layers)
@@ -5151,9 +5153,53 @@
                 (local.set $h (i32.add (local.get $h) (local.get $nk)))
                 (br_if $ql (i32.lt_u (local.get $h) (local.get $nv))))))
           (local.set $t (i32.add (local.get $t) (i32.const 1)))
+          ;; state checkpoints due after this token (snapshot table at d+244: count, then {pos, byte delta} pairs)
+          (if (i32.load offset=244 (local.get $d))
+            (then (call $dn_snap (local.get $d) (local.get $L) (local.get $j) (i32.add (local.get $pos0) (local.get $t)))))
           (br_if $tl (i32.lt_u (local.get $t) (local.get $n))))
         (br $units)))
     (call $barrier (local.get $ctl) (local.get $nt)))
+  ;; Copy unit j's part of layer L's recurrent state (its conv-state channels in the 3 rows and its heads'
+  ;; ssm states) to every checkpoint of the snapshot table taken at position c (state after c tokens);
+  ;; checkpoint slots mirror the state region at a fixed byte delta.
+  (func $dn_snap (param $d i32) (param $L i32) (param $j i32) (param $c i32)
+    (local $tb i32) (local $i i32) (local $dl i32) (local $nk i32) (local $nv i32) (local $dk i32) (local $dv i32) (local $cd i32)
+    (local $r i32) (local $o i32) (local $h i32) (local $p i32)
+    (local.set $tb (i32.load offset=244 (local.get $d)))
+    (local.set $nk (i32.load offset=220 (local.get $d)))
+    (local.set $nv (i32.load offset=224 (local.get $d)))
+    (local.set $dk (i32.load offset=228 (local.get $d)))
+    (local.set $dv (i32.load offset=232 (local.get $d)))
+    (local.set $cd (i32.shl (i32.load offset=236 (local.get $d)) (i32.const 2)))
+    (block $done
+      (loop $entries
+        (br_if $done (i32.ge_u (local.get $i) (i32.load (local.get $tb))))
+        (local.set $p (i32.add (local.get $tb) (i32.shl (local.get $i) (i32.const 3))))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br_if $entries (i32.ne (i32.load offset=4 (local.get $p)) (local.get $c)))
+        (local.set $dl (i32.load offset=8 (local.get $p)))
+        (local.set $r (i32.const 0))
+        (loop $rows
+          (local.set $o (i32.add (i32.load offset=152 (local.get $L)) (i32.mul (local.get $r) (local.get $cd))))
+          (local.set $p (i32.add (local.get $o) (i32.shl (i32.mul (local.get $j) (local.get $dk)) (i32.const 2))))
+          (memory.copy (i32.add (local.get $p) (local.get $dl)) (local.get $p) (i32.shl (local.get $dk) (i32.const 2)))
+          (local.set $p (i32.add (local.get $o) (i32.shl (i32.mul (i32.add (local.get $nk) (local.get $j)) (local.get $dk)) (i32.const 2))))
+          (memory.copy (i32.add (local.get $p) (local.get $dl)) (local.get $p) (i32.shl (local.get $dk) (i32.const 2)))
+          (local.set $h (local.get $j))
+          (loop $vh
+            (local.set $p (i32.add (local.get $o) (i32.shl (i32.add (i32.mul (i32.shl (local.get $nk) (i32.const 1)) (local.get $dk)) (i32.mul (local.get $h) (local.get $dv))) (i32.const 2))))
+            (memory.copy (i32.add (local.get $p) (local.get $dl)) (local.get $p) (i32.shl (local.get $dv) (i32.const 2)))
+            (local.set $h (i32.add (local.get $h) (local.get $nk)))
+            (br_if $vh (i32.lt_u (local.get $h) (local.get $nv))))
+          (local.set $r (i32.add (local.get $r) (i32.const 1)))
+          (br_if $rows (i32.lt_u (local.get $r) (i32.const 3))))
+        (local.set $h (local.get $j))
+        (loop $sh
+          (local.set $p (i32.add (i32.load offset=156 (local.get $L)) (i32.shl (i32.mul (i32.mul (local.get $h) (local.get $dv)) (local.get $dk)) (i32.const 2))))
+          (memory.copy (i32.add (local.get $p) (local.get $dl)) (local.get $p) (i32.shl (i32.mul (local.get $dv) (local.get $dk)) (i32.const 2)))
+          (local.set $h (i32.add (local.get $h) (local.get $nk)))
+          (br_if $sh (i32.lt_u (local.get $h) (local.get $nv))))
+        (br $entries))))
   ;;#endif
 
   ;; q head h of the qkv row at `row` (heads qstride floats apart): QK-norm + RoPE in place
@@ -5542,7 +5588,7 @@
     (local $nh i32) (local $nkv i32) (local $qkvr i32) (local $var i32) (local $eps f32)
     (local $tb i32) (local $xb i32) (local $sc i32)
     (local $bx i32) (local $bxq i32) (local $bxs i32) (local $bqkv i32) (local $bproj i32) (local $bgu i32)
-    (local $t i32) (local $t0 i32) (local $t1 i32) (local $h i32) (local $row i32) (local $xr i32) (local $oc i32) (local $kl i32)
+    (local $t i32) (local $t0 i32) (local $t1 i32) (local $h i32) (local $row i32) (local $xr i32) (local $oc i32) (local $kl i32) (local $tk i32)
     (local.set $nl (i32.load (local.get $d)))
     (local.set $dim (i32.load offset=4 (local.get $d)))
     (local.set $nh (i32.load offset=8 (local.get $d)))
@@ -5569,9 +5615,11 @@
     (block $e
       (loop $el
         (br_if $e (i32.ge_u (local.get $t) (local.get $t1)))
-        (call $embed (local.get $d)
-          (i32.load (i32.add (i32.load offset=148 (local.get $d)) (i32.shl (local.get $t) (i32.const 2))))
-          (i32.add (local.get $bx) (i32.shl (i32.mul (local.get $t) (local.get $dim)) (i32.const 2))))
+        ;; negative ids: the residual row was written by the caller (image embeddings)
+        (local.set $tk (i32.load (i32.add (i32.load offset=148 (local.get $d)) (i32.shl (local.get $t) (i32.const 2)))))
+        (if (i32.ge_s (local.get $tk) (i32.const 0))
+          (then (call $embed (local.get $d) (local.get $tk)
+            (i32.add (local.get $bx) (i32.shl (i32.mul (local.get $t) (local.get $dim)) (i32.const 2))))))
         (local.set $t (i32.add (local.get $t) (i32.const 1)))
         (br $el)))
     (block $done

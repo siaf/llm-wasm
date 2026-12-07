@@ -80,7 +80,7 @@ export function adapterInfo(adapter) {
  *   want: 'logits' (read back all logits) | 'argmax' (read back the GPU argmax id) | 'none'
  */
 export async function createWebGPUBackend({
-  src, header, cfg, ctx = 4096, batch = 256, onProgress = () => {}, signal, adapter, selfTest = true,
+  src, header, cfg, ctx = 4096, batch = 256, onProgress = () => {}, signal, adapter, selfTest = true, stateSlots = 4,
   matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache',
 } = {}) {
   const t0 = now(), timings = {};
@@ -288,6 +288,14 @@ export async function createWebGPUBackend({
     const SP = SS ? buf(spWords * 4, B.STORAGE | B.COPY_DST, 'ssm-params') : null;
     const STATE = SS ? buf(2 * stateBytes, B.STORAGE | B.COPY_SRC | B.COPY_DST, 'ssm-state') : null;
     if (SS && 2 * stateBytes > maxChunk) throw new Error(`WebGPU: recurrent state ${2 * stateBytes} B exceeds the binding limit`);
+    // checkpoint slots (engine.js), per layer [slot][conv 3*cd | ssm] so a layer binds only its own region and the
+    // conv / delta-rule kernels can snapshot mid-batch; saveState / loadState copy layer by layer
+    const nSlots = SS ? Math.max(1, stateSlots) : 0;
+    let ckWords = 0;
+    const layerWords = SS ? a64(3 * SS.convDim) + a64(SS.nV * SS.headV * SS.headK) : 0;
+    for (const L of layers) if (L.type === 1) { L.ck = ckWords; ckWords += nSlots * layerWords; }
+    const CKB = SS ? buf(ckWords * 4, B.STORAGE | B.COPY_SRC | B.COPY_DST, 'state-checkpoints') : null;
+    const checkpointBytes = ckWords * 4;
     const maxSplit = Math.max(Math.ceil(ctx / ACH), Math.min(Math.ceil(ctx / 64), Math.floor((ATT_WG * AG) / nHeads)));
     const S = B.STORAGE, SD = B.STORAGE | B.COPY_DST;
     const qkvW = Math.max(qkvRows, inprojRows), attW = Math.max(qdim, inner);
@@ -298,7 +306,7 @@ export async function createWebGPUBackend({
     const H = buf(tmax * hid * 4, SD, 'h'), LOGITS = buf(V * 4, S | B.COPY_SRC, 'logits');
     const TOK = buf(tmax * 4, SD, 'tok'), RES = buf(16, S | B.COPY_SRC, 'res'), AM = buf(8 * Math.ceil(V / 1024), S, 'argmax');
     const PART = buf(nHeads * maxSplit * (HD + 2) * 4, S, 'part'), ROPE = buf(ctx * RD * 4, SD, 'rope');
-    const STEP = buf(16, B.UNIFORM | B.COPY_DST, 'step');
+    const STEP = buf(48, B.UNIFORM | B.COPY_DST, 'step');
     const LOGRB = buf(V * 4, B.MAP_READ | B.COPY_DST, 'logits-rb'), RESRB = buf(16, B.MAP_READ | B.COPY_DST, 'res-rb');
     const kvBytes = 2 * nAttn * kvLayer;
     const actBytes = (2 * tmax * dim + tmax * qkvW + tmax * qdim + tmax * attW + 3 * tmax * hid + 2 * V) * 4 + ctx * RD * 4 + 2 * stateBytes;
@@ -366,12 +374,13 @@ export async function createWebGPUBackend({
     // Gated DeltaNet layer: in-proj -> conv + SiLU -> L2 norm of q / k -> delta rule -> gated RMSNorm (-> ssm_out)
     const dnRecs = (L) => {
       const rb = 128 / (SS.headK / 32), cd = SS.convDim, sv = (k) => (k * slotWords + L.st.ssm) / 4;
+      const ck = { buffer: CKB, offset: L.ck * 4, size: nSlots * layerWords * 4 };
       return [
-        { name: 'deltanet', pipe: pipes.dnConv, bg: bg(pipes.dnConv, { 0: P.slot([cd, inprojRows, L.sp.cw, L.st.conv, slotWords + L.st.conv, 0, 0, 0]), 1: QKV, 2: SP, 3: STATE, 4: STEP }), size: () => [Math.ceil(cd / 256), 1, 1] },
+        { name: 'deltanet', pipe: pipes.dnConv, bg: bg(pipes.dnConv, { 0: P.slot([cd, inprojRows, L.sp.cw, L.st.conv, slotWords + L.st.conv, layerWords, 0, 0]), 1: QKV, 2: SP, 3: STATE, 4: STEP, 5: ck }), size: () => [Math.ceil(cd / 256), 1, 1] },
         { name: 'deltanet', pipe: pipes.dnNorm, bg: bg(pipes.dnNorm, { 0: P.slot([inprojRows, 0, f2u(cfg.rmsEps), 0]), 1: QKV }), size: (T) => [2 * SS.nK, T, 1] },
         {
           name: 'deltanet', pipe: pipes.dnRecur,
-          bg: bg(pipes.dnRecur, { 0: P.slot([SS.nK, SS.nV, SS.headV, inprojRows, cd, inner, L.sp.ao, L.sp.dto, sv(0), sv(1), f2u(1 / Math.sqrt(SS.headV)), 0]), 1: QKV, 2: SP, 3: STATE, 4: STEP, 5: ATT }),
+          bg: bg(pipes.dnRecur, { 0: P.slot([SS.nK, SS.nV, SS.headV, inprojRows, cd, inner, L.sp.ao, L.sp.dto, sv(0), sv(1), f2u(1 / Math.sqrt(SS.headV)), layerWords / 4, (L.st.ssm - L.st.conv) / 4, 0, 0, 0]), 1: QKV, 2: SP, 3: STATE, 4: STEP, 5: ATT, 6: ck }),
           size: () => [SS.nV, SS.headV / rb, 1],
         },
         { name: 'deltanet', pipe: pipes.dnGated, bg: bg(pipes.dnGated, { 0: P.slot([inprojRows, cd, inner, L.sp.no, f2u(cfg.rmsEps), 0, 0, 0]), 1: QKV, 2: SP, 5: ATT }), size: (T) => [SS.nV, T, 1] },
@@ -437,7 +446,7 @@ export async function createWebGPUBackend({
      * Encode + submit one forward of T tokens at pos0 (tokens: ids to upload, or null = TOK[0] as left
      * by the previous step's argmax kernel). Returns a promise of the read-back result.
      */
-    function submit(T, pos0, tokens, want) {
+    function submit(T, pos0, tokens, want, snaps = []) {
       if (lost) throw new Error(`WebGPU device lost: ${lost.message || lost.reason}`);
       if (T > tmax) throw new Error(`batch of ${T} > ${tmax}`);
       if (pos0 + T > ctx) throw new Error(`position ${pos0 + T} > ctx ${ctx}`);
@@ -448,7 +457,8 @@ export async function createWebGPUBackend({
       const nk = pos0 + 1, splits = Math.max(1, Math.min(maxSplit, Math.ceil(nk / 64)));
       const chunk = decode ? alignUp(Math.ceil(nk / splits), 64) : 0x40000000;
       const ns = decode ? Math.ceil(nk / chunk) : 1;
-      queue.writeBuffer(STEP, 0, Uint32Array.of(pos0, T, ns, chunk));
+      const sn = [0, 1, 2].map((k) => snaps[k] ?? { pos: 0, slot: 0 });
+      queue.writeBuffer(STEP, 0, Uint32Array.of(pos0, T, ns, chunk, snaps.length, ...sn.map((x) => x.pos - pos0), ...sn.map((x) => x.slot), 0));
       const enc = device.createCommandEncoder();
       const timed = !!prof;
       let pass = timed ? null : enc.beginComputePass();
@@ -507,16 +517,16 @@ export async function createWebGPUBackend({
       spec = null;
       await s.result.catch(() => {});
     }
-    async function step(tokens, pos0, want) {
+    async function step(tokens, pos0, want, snaps) {
       const tw = now();
       let r;
-      if (spec && want === 'argmax' && tokens.length === 1 && spec.pos === pos0 && tokens[0] === lastArgmax) {
+      if (spec && want === 'argmax' && tokens.length === 1 && spec.pos === pos0 && tokens[0] === lastArgmax && !snaps?.length) {
         r = spec.result;
         spec = null;
         counters.specHits++;
       } else {
         await drop();
-        r = submit(tokens.length, pos0, tokens, want);
+        r = submit(tokens.length, pos0, tokens, want, snaps);
       }
       // no speculation while profiling: two in-flight timed submits would share the query buffers
       if (want === 'argmax' && !prof) speculate(pos0 + tokens.length);
@@ -536,33 +546,42 @@ export async function createWebGPUBackend({
         kv: 'f16 (packed)', attention: `decode: ${AG} q heads per workgroup, split-K over up to ${maxSplit} chunks of <= ${ACH} keys; prefill: 16-query tiles, online softmax`,
         greedy: 'on-device argmax, speculative next step',
       },
-      ctx, batch: tmax, weightBytes, kvBytes, stateBytes, activationBytes: actBytes, maxBindingBytes: maxChunk,
+      ctx, batch: tmax, weightBytes, kvBytes, stateBytes, stateSlots: nSlots, checkpointBytes, activationBytes: actBytes, maxBindingBytes: maxChunk,
       chunks: mats.reduce((a, M) => a + M.chunks.length, 0), bytesRead: up.bytesRead, timings, tuning,
     };
     if (SS) info.kernels.deltanet = 'conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots';
     timings.totalMs = now() - t0;
     // Recurrent-state checkpoints (engine.js): copies of the state slot of position `pos` in GPU buffers.
     // A pending speculative step is dropped first (its result was computed from the state being replaced).
-    const CK = [];
-    const copyState = async (from, fromOff, to, toOff) => {
+    const copyState = async (slot, pos, save) => {
+      if (slot >= nSlots) throw new RangeError(`state slot ${slot} >= ${nSlots}`);
       await drop();
       const enc = device.createCommandEncoder();
-      enc.copyBufferToBuffer(from, fromOff, to, toOff, stateBytes);
+      for (const L of layers) {
+        if (L.type !== 1) continue;
+        const live = (pos & 1) * stateBytes + L.st.conv * 4, ck = (L.ck + slot * layerWords) * 4;
+        if (save) enc.copyBufferToBuffer(STATE, live, CKB, ck, layerWords * 4);
+        else enc.copyBufferToBuffer(CKB, ck, STATE, live, layerWords * 4);
+      }
       queue.submit([enc.finish()]);
     };
     const stateApi = SS ? {
-      saveState: (slot, pos) => copyState(STATE, (pos & 1) * stateBytes, CK[slot] ??= buf(stateBytes, B.STORAGE | B.COPY_SRC | B.COPY_DST, 'state-checkpoint'), 0),
-      loadState: (slot, pos) => copyState(CK[slot], 0, STATE, (pos & 1) * stateBytes),
+      saveState: (slot, pos) => copyState(slot, pos, true),
+      loadState: (slot, pos) => copyState(slot, pos, false),
+      snapshots: true,
     } : {};
     return {
       info,
       ...stateApi,
       forward: (token, pos, want = 'logits') => step([token], pos, want),
-      async prefill(tokens, pos0 = 0, sig, want = 'logits') {
+      // snaps: [{pos, slot}] recurrent-state checkpoints taken by the conv / delta-rule kernels when they pass pos
+      async prefill(tokens, pos0 = 0, sig, want = 'logits', snaps = []) {
+        for (const x of snaps) if (x.pos === pos0) await copyState(x.slot, pos0, true);
         for (let i = 0; i < tokens.length; i += tmax) {
           if (sig?.aborted) return i;
           const part = tokens.slice(i, i + tmax), last = i + tmax >= tokens.length;
-          await step(part, pos0 + i, last ? want : 'none');
+          const due = snaps.filter((x) => x.pos > pos0 + i && x.pos <= pos0 + i + part.length);
+          await step(part, pos0 + i, last ? want : 'none', due);
         }
         return tokens.length;
       },
@@ -850,7 +869,7 @@ export async function createWebGPUBackend({
       const x = Float32Array.from({ length: T * cols }, () => rnd() * 2 - 1);
       const XT = buf(x.byteLength, B.STORAGE | B.COPY_DST, 'test-x');
       queue.writeBuffer(XT, 0, x);
-      const LP = mkParams(16), STT = buf(16, B.UNIFORM | B.COPY_DST, 'test-step');
+      const LP = mkParams(16), STT = buf(48, B.UNIFORM | B.COPY_DST, 'test-step');
       queue.writeBuffer(STT, 0, Uint32Array.of(0, T, 1, 0));
       const made = [XT, LP.buf, STT];
       try {

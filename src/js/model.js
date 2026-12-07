@@ -88,7 +88,7 @@ export function modelDims(cfg) {
 
 // All allocations of the model, in order. `alloc(bytes, align)` returns a pointer; run once
 // with a counting allocator (planMemory) and once with the real Arena (allocModel).
-function layout(cfg, { ctx, tmax, threads }, alloc) {
+function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, alloc) {
   const m = modelDims(cfg);
   // A matrix = segments of consecutive parts (GGUF tensors) that share a quant type; fused matrices
   // (qkv, gate|up) whose parts differ (e.g. Q4_K_M's Q6_K attn_v) get one segment per run. Each
@@ -151,6 +151,10 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   p.stateBase = alloc(0, 64);
   for (const L of p.layers) if (L.type === 1) { L.convState = f32(3 * S.convDim); L.ssmState = f32(S.nV * S.headV * S.headK); }
   p.stateBytes = alloc(0, 64) - p.stateBase;
+  // recurrent-state checkpoint slots (same layout as the state region) + the forward_batch snapshot table
+  p.slots = S ? slots : 0;
+  p.ckBase = alloc(p.slots * p.stateBytes, 64);
+  p.snap = S ? alloc(64, 64) : 0;
   p.rope = f32(ctx * m.ropeDims);
   p.qkv = f32(pad8(Math.max(m.qkvRows, m.inprojRows))); p.att = f32(Math.max(m.qdim, m.inner)); p.proj = f32(pad8(m.dim)); p.gu = f32(pad8(2 * m.hidden));
   p.logits = f32(pad8(m.vocab));
@@ -176,12 +180,22 @@ function layout(cfg, { ctx, tmax, threads }, alloc) {
   return p;
 }
 
+/** Bytes of one Gated DeltaNet state (conv + ssm states of all recurrent layers); 0 for Qwen3. */
+export function stateBytesOf(cfg) {
+  const S = cfg.ssm;
+  if (!S) return 0;
+  const n = (cfg.layerTypes ?? []).filter((t) => t === 'deltanet').length;
+  return n * (3 * S.convDim + S.nV * S.headV * S.headK) * 4;
+}
+/** Default number of recurrent-state checkpoints: 4 (3 per prompt + 1 of the previous turn), 3 for big states (> 32 MiB). */
+export const defaultStateSlots = (cfg) => (stateBytesOf(cfg) > 32 * MiB ? 3 : 4);
+
 /** Bytes of wasm memory needed (from address 0) for a model with this context length. */
-export function planMemory(cfg, { ctx, tmax = 128, threads = 1, base = 8192 } = {}) {
+export function planMemory(cfg, { ctx, tmax = 128, threads = 1, base = 8192, slots } = {}) {
   let top = base;
   const alloc = (bytes, align = 64) => { const p = Math.ceil(top / align) * align; top = p + bytes; return p; };
-  const p = layout(cfg, { ctx, tmax, threads }, alloc);
-  return { total: p.end, weights: p.weightsEnd - p.desc, kv: 2 * p.kvBytes, state: p.stateBytes, ctx, tmax, threads };
+  const p = layout(cfg, { ctx, tmax, threads, slots }, alloc);
+  return { total: p.end, weights: p.weightsEnd - p.desc, kv: 2 * p.kvBytes, state: p.stateBytes, checkpoints: p.slots * p.stateBytes, slots: p.slots, ctx, tmax, threads };
 }
 
 export const SOFT_LIMIT = 2048 * MiB; // prefer staying under 2 GiB (Safari, small devices)
@@ -192,13 +206,13 @@ export const HARD_LIMIT = 4096 * MiB - 65536; // wasm32: 65536 pages
  * whose memory plan stays under SOFT_LIMIT, or - for models too big for that - under `limit`.
  * Throws a clear error if nothing fits.
  */
-export function chooseCtx(cfg, { ctx, tmax, threads, limit = HARD_LIMIT, strict = false } = {}) {
+export function chooseCtx(cfg, { ctx, tmax, threads, limit = HARD_LIMIT, strict = false, slots } = {}) {
   const maxCtx = cfg.ctxLen || 32768;
-  const fits = (c, lim) => planMemory(cfg, { ctx: c, tmax, threads }).total <= lim;
+  const fits = (c, lim) => planMemory(cfg, { ctx: c, tmax, threads, slots }).total <= lim;
   if (ctx) {
     ctx = Math.min(ctx, maxCtx);
     if (fits(ctx, limit)) return ctx;
-    if (strict || !fits(256, limit)) throw memoryError(cfg, ctx, tmax, threads, limit);
+    if (strict || !fits(256, limit)) throw memoryError(cfg, ctx, tmax, threads, limit, slots);
     // largest multiple of 256 below the request that fits
     let lo = 1, hi = Math.floor(ctx / 256);
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fits(mid * 256, limit)) lo = mid; else hi = mid - 1; }
@@ -209,14 +223,14 @@ export function chooseCtx(cfg, { ctx, tmax, threads, limit = HARD_LIMIT, strict 
     const c = cands.find((c) => fits(c, lim));
     if (c) return c;
   }
-  throw memoryError(cfg, 256, tmax, threads, limit);
+  throw memoryError(cfg, 256, tmax, threads, limit, slots);
 }
 
-export function memoryError(cfg, ctx, tmax, threads, limit) {
-  const p = planMemory(cfg, { ctx, tmax, threads });
+export function memoryError(cfg, ctx, tmax, threads, limit, slots) {
+  const p = planMemory(cfg, { ctx, tmax, threads, slots });
   const gb = (b) => (b / 2 ** 30).toFixed(2) + ' GiB';
   const e = new RangeError(`model needs ${gb(p.total)} of wasm memory at ctx ${ctx} (weights ${gb(p.weights)}, `
-    + `KV cache ${gb(p.kv)}), more than this engine can allocate (${gb(limit)})`);
+    + `KV cache ${gb(p.kv)}${p.state ? `, recurrent state ${gb(p.state)} + ${p.slots} checkpoints ${gb(p.checkpoints)}` : ''}), more than this engine can allocate (${gb(limit)})`);
   e.code = 'memory';
   return e;
 }
@@ -226,13 +240,13 @@ export function memoryError(cfg, ctx, tmax, threads, limit) {
  * Allocate everything in rt.arena, stream the weights in and write the descriptor.
  * onProgress({phase:'load', loaded, total}) with byte counts of tensor data.
  */
-export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress = () => {}, signal } = {}) {
+export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, onProgress = () => {}, signal } = {}) {
   const cfg = modelConfig(header.metadata, header.tensors);
   if (!ARCHS.includes(cfg.arch)) throw new Error(`unsupported architecture ${cfg.arch}`);
   if (cfg.arch === 'qwen35' && !rt.exports.qwen35) throw new Error(`wasm build ${rt.buildName} has no Qwen3.5 (Gated DeltaNet) layers`);
   if (cfg.ssm && (cfg.ssm.convKernel !== 4 || cfg.ssm.headK % 16 || cfg.ssm.headV % 32)) throw new Error(`unsupported Gated DeltaNet shape ${JSON.stringify(cfg.ssm)}`);
   const threads = rt.pool?.size ?? 1;
-  const p = layout(cfg, { ctx, tmax, threads }, (bytes, align) => rt.arena.alloc(bytes, align));
+  const p = layout(cfg, { ctx, tmax, threads, slots }, (bytes, align) => rt.arena.alloc(bytes, align));
   const { m } = p;
   const mem = () => rt.memory.buffer;
   const u8 = (ptr, n) => new Uint8Array(mem(), ptr, n);
@@ -367,7 +381,8 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   di.set([p.bx, p.bxq, p.bxs, p.bqkv, p.batt, p.bproj, p.bgu, tmax, p.t.xb, p.t.xq, p.t.xs, p.t.sc, p.btok], 25);
   di[40] = p.prof;
   di.set([m.qstride, m.qkvRows, m.ropeDims], 52); // 208..
-  if (m.ssm) di.set([m.ssm.nK, m.ssm.nV, m.ssm.headK, m.ssm.headV, m.ssm.convDim, m.inprojRows], 55); // 220..
+  if (m.ssm) di.set([m.ssm.nK, m.ssm.nV, m.ssm.headK, m.ssm.headV, m.ssm.convDim, m.inprojRows, p.snap], 55); // 220..
+  if (p.snap) new Int32Array(mem(), p.snap, 1)[0] = 0;
   // matrix records: one 16-byte {kind, q, s, end row} per segment, `slots` slots (see llm.wat)
   const rec = (M, slots = 1) => {
     if (M.segs.length > slots) throw new Error('too many segments');
@@ -391,6 +406,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, onProgress =
   const memoryBytes = mem().byteLength, weightBytes = p.weightsEnd - p.desc, kvBytes = 2 * p.kvBytes;
   return {
     cfg, plan: p, desc: p.desc, logits: p.logits, btok: p.btok, timings, bytesRead: loaded,
-    memoryBytes, weightBytes, kvBytes, stateBytes: p.stateBytes, scratchBytes: memoryBytes - weightBytes - kvBytes,
+    memoryBytes, weightBytes, kvBytes, stateBytes: p.stateBytes, checkpointBytes: p.slots * p.stateBytes, stateSlots: p.slots,
+    scratchBytes: memoryBytes - weightBytes - kvBytes,
   };
 }

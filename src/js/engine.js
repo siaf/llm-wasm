@@ -9,7 +9,7 @@
 //   engine.reset(); await engine.dispose();
 import { detectFeatures, isNode, wasmBuildName } from './features.js';
 import { createRuntime } from './runtime.js';
-import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError } from './model.js';
+import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError, defaultStateSlots } from './model.js';
 import { qwen3Config } from './gguf.js';
 import { quantSetFor, headerKinds } from './quants.js';
 import { Tokenizer } from './tokenizer.js';
@@ -46,7 +46,7 @@ const now = () => performance.now();
  */
 export async function createEngine({
   model, backend = 'auto', gpu = {}, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
-  decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16, stateCheckpoints = 4,
+  decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16, stateCheckpoints,
 } = {}) {
   const tStart = now(), timings = {};
   const userProgress = onProgress;
@@ -66,10 +66,11 @@ export async function createEngine({
     const header = await readHeader(src);
     const cfg = qwen3Config(header.metadata, header.tensors);
     const tokenizer = Tokenizer.fromGGUF(header.metadata);
+    const slots = stateCheckpoints ?? defaultStateSlots(cfg); // recurrent-state checkpoints (Qwen3.5)
     timings.headerMs = now() - t; // read + parse the GGUF header, build the tokenizer
     let gpuFallback = null;
     if (backend === 'webgpu' || backend === 'auto') {
-      const r = await createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict: backend === 'webgpu', gpu, stateSlots: stateCheckpoints });
+      const r = await createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict: backend === 'webgpu', gpu, stateSlots: slots });
       if (r.engine) {
         await src.close();
         const e = r.engine;
@@ -87,17 +88,17 @@ export async function createEngine({
     const tmax = Math.max(1, batch | 0);
 
     // one memory, sized once for everything; shrink the context if it doesn't fit (unless ctxStrict)
-    let ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize, strict: ctxStrict });
+    let ctxLen = chooseCtx(cfg, { ctx, tmax, threads: poolSize, strict: ctxStrict, slots });
     onProgress({ phase: 'compile', loaded: 0, total: 1 });
     for (;;) {
-      const mb = Math.ceil(planMemory(cfg, { ctx: ctxLen, tmax, threads: poolSize }).total / MiB) + 2;
+      const mb = Math.ceil(planMemory(cfg, { ctx: ctxLen, tmax, threads: poolSize, slots }).total / MiB) + 2;
       try {
         rt = await createRuntime({ build: build ?? buildName, auto: !build, threads: poolSize, initialMB: mb, maxMB: mb, features, spin });
         break;
       } catch (e) {
         if (!(e instanceof RangeError)) throw e;
         if (ctxStrict || ctxLen <= 256) {
-          const err = memoryError(cfg, ctxLen, tmax, poolSize, (mb - 1) * MiB);
+          const err = memoryError(cfg, ctxLen, tmax, poolSize, (mb - 1) * MiB, slots);
           err.message = `could not allocate ${mb} MiB of wasm memory (${e.message}); ${err.message}`;
           throw err;
         }
@@ -107,11 +108,11 @@ export async function createEngine({
     onProgress({ phase: 'compile', loaded: 1, total: 1 });
     Object.assign(timings, rt.timings); // compileMs, memoryMs, instantiateMs, workersMs
     t = now();
-    const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, onProgress, signal });
+    const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, slots, onProgress, signal });
     timings.loadMs = now() - t; // all tensors + RoPE table + descriptor
     Object.assign(timings, m.timings); // readMs, repackMs (overlapping sums), tensorsMs, ropeMs
     await src.close();
-    const engine = await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode, warmupTokens, stateSlots: stateCheckpoints });
+    const engine = await makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode, warmupTokens, stateSlots: slots });
     timings.tuneMs = engine.info.tuning?.ms ?? 0;
     timings.totalMs = now() - tStart;
     engine.info.timings = timings;
@@ -136,16 +137,27 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     new Int32Array(rt.memory.buffer, m.btok, tokens.length).set(tokens);
     return rt.run('forward_batch', [m.desc, tokens.length, pos0, '$tid', '$n', rt.ctl, prefillChunk, want ? 1 : 0], thr.prefill);
   };
-  // K/V for tokens at pos0.. ; logits of the last one end up in logits().
+  // K/V for tokens at pos0.. ; logits of the last one end up in logits() (want 'logits').
+  // snaps: [{pos, slot}] recurrent-state checkpoints to take when the prefill passes pos (Qwen3.5).
   // Returns how many tokens were processed (fewer than tokens.length if aborted between chunks).
-  async function prefill(tokens, pos0, signal, want = 'logits') {
+  async function prefill(tokens, pos0, signal, want = 'logits', snaps = []) {
+    for (const s of snaps) if (s.pos === pos0) await be.saveState(s.slot);
     for (let i = 0; i < tokens.length; i += tmax) {
       if (signal?.aborted) return i;
-      const part = tokens.slice(i, i + tmax), last = i + tmax >= tokens.length;
-      if (part.length === 1) await forward(part[0], pos0 + i);
-      else await forwardBatch(part, pos0 + i, last && want !== 'none');
+      const part = tokens.slice(i, i + tmax), last = i + tmax >= tokens.length, logitsNow = last && want !== 'none';
+      const due = snaps.filter((s) => s.pos > pos0 + i && s.pos <= pos0 + i + part.length);
+      if (due.length) setSnapshots(due);
+      if (part.length === 1 && logitsNow) await forward(part[0], pos0 + i);
+      else await forwardBatch(part, pos0 + i, logitsNow);
+      if (due.length) setSnapshots([]);
     }
     return tokens.length;
+  }
+  const slotAddr = (slot) => m.plan.ckBase + slot * m.stateBytes;
+  function setSnapshots(list) {
+    const t = new Int32Array(rt.memory.buffer, m.plan.snap, 1 + 2 * list.length);
+    list.forEach((s, k) => { t[1 + 2 * k] = s.pos; t[2 + 2 * k] = slotAddr(s.slot) - m.plan.stateBase; });
+    t[0] = list.length;
   }
 
   // thread counts
@@ -220,15 +232,17 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   const info = {
     backend: 'wasm', features, build: rt.buildName, variant: rt.variant, threads: thr.decode, prefillThreads: thr.prefill, poolSize,
     ctx: ctxLen, batch: tmax, chunk, prefillChunk, config: cfg, memoryBytes: m.memoryBytes, weightBytes: m.weightBytes, scratchBytes: m.scratchBytes,
-    kvBytes: m.kvBytes, stateBytes: m.stateBytes, wasmBytes: rt.wasmBytes, tuning,
+    kvBytes: m.kvBytes, stateBytes: m.stateBytes, stateSlots: m.stateSlots, checkpointBytes: m.checkpointBytes, wasmBytes: rt.wasmBytes, tuning,
   };
   const be = { forward, prefill, logits, close: () => rt.close() };
   if (m.stateBytes) {
-    // Gated DeltaNet states (one contiguous region): checkpoints are copies in JS memory (main thread,
-    // between calls; generate() calls are serialized so no worker touches the states meanwhile)
-    const saved = [], region = () => new Uint8Array(rt.memory.buffer, m.plan.stateBase, m.stateBytes);
-    be.saveState = async (slot) => { (saved[slot] ??= new Uint8Array(m.stateBytes)).set(region()); };
-    be.loadState = async (slot) => { region().set(saved[slot]); };
+    // Gated DeltaNet states (one contiguous region) and their checkpoint slots live in wasm memory (planned
+    // with the model); forward_batch snapshots into the slots mid-prompt (see setSnapshots), saveState /
+    // loadState copy between calls (generate() calls are serialized: no worker touches the states meanwhile)
+    const copy = (dst, src) => new Uint8Array(rt.memory.buffer).copyWithin(dst, src, src + m.stateBytes);
+    be.saveState = async (slot) => { copy(slotAddr(slot), m.plan.stateBase); };
+    be.loadState = async (slot) => { copy(m.plan.stateBase, slotAddr(slot)); };
+    be.snapshots = true;
   }
   const engine = finishEngine({ be, tokenizer, ctxLen, info, template: templateFor(cfg), stateSlots });
   Object.assign(engine.raw, {
@@ -271,13 +285,14 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
     const ctxLen = Math.min(ctx ?? 4096, cfg.ctxLen || Infinity);
     const be = await mod.createWebGPUBackend({
       src, header, cfg, ctx: ctxLen, batch: gpu.batch ?? 256, onProgress, signal, adapter: r.adapter,
-      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache',
+      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache', stateSlots,
     });
     const g = be.info;
     const info = {
       backend: 'webgpu', gpu: g, features, build: 'webgpu', variant: 'webgpu', threads: null, prefillThreads: null, poolSize: 0,
       ctx: g.ctx, batch: g.batch, config: cfg, memoryBytes: 0, weightBytes: g.weightBytes, kvBytes: g.kvBytes, stateBytes: g.stateBytes,
-      scratchBytes: g.activationBytes, gpuBytes: g.weightBytes + g.kvBytes + g.activationBytes, timings: { ...g.timings },
+      stateSlots: g.stateSlots, checkpointBytes: g.checkpointBytes, scratchBytes: g.activationBytes, // activations incl. the 2 live state slots
+      gpuBytes: g.weightBytes + g.kvBytes + g.activationBytes + g.checkpointBytes, timings: { ...g.timings },
     };
     const engine = finishEngine({ be, tokenizer, ctxLen: g.ctx, info, template: templateFor(cfg), stateSlots });
     Object.assign(engine.raw, {
@@ -319,12 +334,17 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
   const recurrent = !!be.saveState && stateSlots > 0;
   let checkpoints = [], clock = 0; // {slot, pos, tokens: the prompt prefix [0, pos), used}
   const samePrefix = (a, b, n) => { for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false; return true; };
-  async function saveCheckpoint(tokens, pos) {
-    if (checkpoints.some((c) => c.pos === pos && samePrefix(c.tokens, tokens, pos))) return;
+  const hasCheckpoint = (tokens, pos) => checkpoints.some((c) => c.pos === pos && samePrefix(c.tokens, tokens, pos));
+  // claim a slot (free or least recently used) for a checkpoint at pos; the caller fills it
+  function claimSlot(tokens, pos) {
     const c = checkpoints.length < stateSlots ? { slot: checkpoints.length } : checkpoints.reduce((a, b) => (b.used < a.used ? b : a));
     if (!checkpoints.includes(c)) checkpoints.push(c);
     Object.assign(c, { pos, tokens: tokens.slice(0, pos), used: ++clock });
-    await be.saveState(c.slot, pos);
+    return c;
+  }
+  async function saveCheckpoint(tokens, pos) {
+    if (hasCheckpoint(tokens, pos)) return;
+    await be.saveState(claimSlot(tokens, pos).slot, pos);
   }
 
   async function* run(input, {
@@ -368,29 +388,39 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
       let t0 = now();
       let done;
       if (recurrent) {
-        // Prefill in segments that end at checkpoint positions: the last two <|im_start|> of the prompt
-        // (start of the last user turn: an edited last message; start of the assistant header: the next
-        // turn, whose re-rendered history drops this turn's empty <think> block) and n-1 (regenerate),
-        // save the state at each, then run the last token for its logits.
+        // Checkpoints at the last two <|im_start|> of the prompt (start of the last user turn: an edited
+        // last message; start of the assistant header: the next turn, whose re-rendered history drops this
+        // turn's empty <think> block) and at n-1 (regenerate).
         const n = tokens.length, ims = tokenizer.tokenToId('<|im_start|>'), marks = [n - 1];
         for (let i = n - 2; i >= p && marks.length < 3; i--) if (tokens[i] === ims) marks.unshift(i);
-        let at = p;
-        done = 0;
-        for (const c of marks) {
-          if (c > at) {
-            const k = await be.prefill(tokens.slice(at, c), at, signal, 'none');
-            kvTokens.push(...tokens.slice(at, at + k));
-            done += k;
-            if (k < c - at) break;
-            at = c;
+        if (be.snapshots) {
+          // one prefill: the backend copies the state into the claimed slots when it passes each mark
+          const snaps = [];
+          for (const c of marks.slice(-stateSlots)) if (!hasCheckpoint(tokens, c)) snaps.push({ pos: c, slot: claimSlot(tokens, c).slot });
+          done = await be.prefill(tokens.slice(p), p, signal, want, snaps);
+          kvTokens.push(...tokens.slice(p, p + done));
+          checkpoints = checkpoints.filter((c) => c.pos <= p + done); // marks past an abort were never written
+        } else {
+          // backends without in-batch snapshots: prefill in segments that end at the marks, save the
+          // state at each, then run the last token for its logits
+          let at = p;
+          done = 0;
+          for (const c of marks) {
+            if (c > at) {
+              const k = await be.prefill(tokens.slice(at, c), at, signal, 'none');
+              kvTokens.push(...tokens.slice(at, at + k));
+              done += k;
+              if (k < c - at) break;
+              at = c;
+            }
+            if (signal?.aborted) break;
+            await saveCheckpoint(tokens, c);
           }
-          if (signal?.aborted) break;
-          await saveCheckpoint(tokens, c);
-        }
-        if (at === n - 1 && !signal?.aborted) {
-          await be.forward(tokens[n - 1], n - 1, want);
-          kvTokens.push(tokens[n - 1]);
-          done++;
+          if (at === n - 1 && !signal?.aborted) {
+            await be.forward(tokens[n - 1], n - 1, want);
+            kvTokens.push(tokens[n - 1]);
+            done++;
+          }
         }
       } else {
         done = await be.prefill(tokens.slice(p), p, signal, want);
@@ -474,7 +504,8 @@ function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSl
       /** Recurrent-state checkpoints held (Qwen3.5): [{slot, pos}] */
       checkpoints: () => checkpoints.map(({ slot, pos }) => ({ slot, pos })),
       forward: (token, pos) => { kvTokens = []; return be.forward(token, pos, 'logits'); },
-      prefill: (tokens, pos0 = 0) => { kvTokens = []; return be.prefill(tokens, pos0, null, 'logits'); },
+      /** snaps: [{pos, slot}] recurrent-state checkpoints taken inside the prefill (backends with be.snapshots) */
+      prefill: (tokens, pos0 = 0, snaps) => { kvTokens = []; return be.prefill(tokens, pos0, null, 'logits', snaps); },
       logits: () => be.logits(),
     },
   };

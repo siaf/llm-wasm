@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createEngine } from '../src/js/engine.js';
+import { planMemory, defaultStateSlots } from '../src/js/model.js';
 import { argmax, topK } from '../src/js/reference.js';
 import { parseGGUFHeader, modelConfig, inprojParts } from '../src/js/gguf.js';
 import { ggufBytes } from './fixtures/gguf-writer.js';
@@ -57,6 +58,12 @@ test('Qwen3.5 Q8_0: per-model module, memory split, logits match the JS referenc
   // 6 attention layers x 2 kv heads x 256 dims x 2 (K, V) x bf16 x ctx; DeltaNet states are fixed size
   assert.equal(engine.info.kvBytes, 6 * 512 * 512 * 2 * 2);
   assert.equal(engine.info.stateBytes, 18 * (3 * 6144 + 16 * 128 * 128) * 4);
+  // checkpoint slots are planned wasm memory (4 by default; 3 when one state is > 32 MiB, e.g. Qwen3.5-4B)
+  assert.equal(engine.info.stateSlots, 4);
+  assert.equal(engine.info.checkpointBytes, 4 * engine.info.stateBytes);
+  const plan = planMemory(engine.info.config, { ctx: 512, tmax: 64, threads: THREADS });
+  assert.equal(plan.checkpoints, 4 * plan.state);
+  assert.equal(defaultStateSlots({ ...engine.info.config, ssm: { ...engine.info.config.ssm, nV: 32, inner: 4096 } }), 3);
   const worst = await checkFixture(engine, fixture('Q8_0'), 0.5);
   console.log(`Q8_0: max |delta| top-5 logits vs reference: ${worst.toFixed(3)}`);
 });
@@ -139,6 +146,22 @@ test('Qwen3.5 chat: multi-turn, regenerate, edit and abort reuse checkpoints and
   const e1 = await collect(engine.generate(turn2, { ...g, signal: ab.signal }));
   assert.equal(e1.stats.stopReason, 'abort');
   assert.deepEqual((await collect(engine.generate(turn2, g))).ids, bf.ids);
+});
+
+test('Qwen3.5: checkpoints taken inside one prefill (any chunk) equal the state after exactly that many tokens', { skip }, async () => {
+  const toks = engine.tokenizer.encode('The sea is wide and deep. '.repeat(20)).slice(0, 100);
+  assert.equal(toks.length, 100);
+  const { rt, plan } = engine.raw, bytes = engine.info.stateBytes;
+  const slot = (k) => new Uint8Array(rt.memory.buffer, plan.ckBase + k * bytes, bytes).slice();
+  const live = () => new Uint8Array(rt.memory.buffer, plan.stateBase, bytes).slice();
+  // batch 64: pos 37 inside the first chunk, 64 at its end, 90 in the second chunk
+  await engine.raw.prefill(toks, 0, [{ pos: 37, slot: 0 }, { pos: 64, slot: 1 }, { pos: 90, slot: 2 }]);
+  const snaps = [slot(0), slot(1), slot(2)];
+  for (const [k, c] of [37, 64, 90].entries()) {
+    await engine.raw.prefill(toks.slice(0, c), 0);
+    assert.ok(Buffer.from(live()).equals(Buffer.from(snaps[k])), `snapshot at ${c} differs`);
+  }
+  engine.reset();
 });
 
 test('Qwen3.5 Q4_K_M (Q4_K + Q5_K + Q6_K + Q8_0): module q4km5, logits match the JS reference', { skip: skip || skipQ4 }, async () => {

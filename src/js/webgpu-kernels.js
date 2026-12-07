@@ -20,7 +20,15 @@
 export const KIND_NAMES = ['q8_0', 'q4_0', 'q4_1', 'q4_k', 'q6_k', 'q5_k'];
 
 const PM = 'struct PM { rows: u32, cols: u32, soff: u32, yoff: u32, ldy: u32, row0: u32, p6: u32, p7: u32 }';
-const ST = 'struct St { pos0: u32, ntok: u32, nsplit: u32, chunk: u32 }';
+// step uniform; nsnap / sn* / ss*: recurrent-state checkpoints to take after sn tokens of the step into slot ss (Qwen3.5)
+const ST = 'struct St { pos0: u32, ntok: u32, nsplit: u32, chunk: u32, nsnap: u32, sn0: u32, sn1: u32, sn2: u32, ss0: u32, ss1: u32, ss2: u32, p11: u32 }';
+const SNAP = /* wgsl */ `
+fn snap_slot(n: u32) -> i32 {
+  if (st.nsnap > 0u && st.sn0 == n) { return i32(st.ss0); }
+  if (st.nsnap > 1u && st.sn1 == n) { return i32(st.ss1); }
+  if (st.nsnap > 2u && st.sn2 == n) { return i32(st.ss2); }
+  return -1;
+}`;
 
 const COMMON = /* wgsl */ `
 fn i8x4(w: u32) -> vec4<f32> {
@@ -628,12 +636,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 /** Causal depthwise conv (kernel 4) + SiLU, one thread per channel over all tokens, in place in X. */
 export const dnConv = () => /* wgsl */ `
 ${ST}
-struct PC { cd: u32, ldx: u32, cw: u32, st0: u32, st1: u32, p5: u32, p6: u32, p7: u32 }
+struct PC { cd: u32, ldx: u32, cw: u32, st0: u32, st1: u32, lw: u32, p6: u32, p7: u32 }
 @group(0) @binding(0) var<uniform> p: PC;
 @group(0) @binding(1) var<storage, read_write> X: array<f32>;
 @group(0) @binding(2) var<storage, read> SP: array<f32>;
 @group(0) @binding(3) var<storage, read_write> S: array<f32>;
 @group(0) @binding(4) var<uniform> st: St;
+@group(0) @binding(5) var<storage, read_write> CK: array<f32>;
+${SNAP}
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let c = gid.x;
@@ -653,6 +663,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     s0 = s1;
     s1 = s2;
     s2 = x;
+    let k = snap_slot(t + 1u);
+    if (k >= 0) { let o = u32(k) * p.lw; CK[o + c] = s0; CK[o + p.cd + c] = s1; CK[o + 2u * p.cd + c] = s2; }
   }
   S[ws + c] = s0;
   S[ws + p.cd + c] = s1;
@@ -684,7 +696,7 @@ export const dnRecur = (dk) => {
   const TPR = dk / 32, RB = 128 / TPR;
   return /* wgsl */ `
 ${ST}
-struct PD { nk: u32, nv: u32, dv: u32, ldx: u32, cd: u32, inner: u32, ao: u32, dto: u32, s0: u32, s1: u32, scale: f32, p11: u32 }
+struct PD { nk: u32, nv: u32, dv: u32, ldx: u32, cd: u32, inner: u32, ao: u32, dto: u32, s0: u32, s1: u32, scale: f32, lw4: u32, ck4: u32, p13: u32, p14: u32, p15: u32 }
 const DK = ${dk}u;
 const TPR = ${TPR}u;
 const RB = ${RB}u;
@@ -694,6 +706,8 @@ const RB = ${RB}u;
 @group(0) @binding(3) var<storage, read_write> S: array<vec4<f32>>;
 @group(0) @binding(4) var<uniform> st: St;
 @group(0) @binding(5) var<storage, read_write> O: array<f32>;
+@group(0) @binding(6) var<storage, read_write> CK: array<vec4<f32>>;
+${SNAP}
 var<workgroup> qs: array<vec4<f32>, ${dk / 4}>;
 var<workgroup> ks: array<vec4<f32>, ${dk / 4}>;
 var<workgroup> red: array<f32, 128>;
@@ -744,6 +758,8 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
       for (var q = 0u; q < TPR; q++) { ov += red[r * TPR + q]; }
       O[t * p.inner + h * p.dv + j] = ov * p.scale;
     }
+    let k = snap_slot(t + 1u);
+    if (k >= 0) { for (var e = 0u; e < 8u; e++) { CK[u32(k) * p.lw4 + p.ck4 + base + e] = s[e]; } }
     workgroupBarrier();
   }
   for (var e = 0u; e < 8u; e++) { S[ws + base + e] = s[e]; }
