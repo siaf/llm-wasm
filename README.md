@@ -1,11 +1,68 @@
 # llm.wasm
 
 A WebAssembly port of the [llm.asm](https://github.com/alesha-pro/llm.asm) design: hand-written
-WAT kernels for Q8_0 LLM inference (Qwen3-0.6B) in the browser. No C, no Rust, no Emscripten:
-`src/wat/llm.wat` is the whole compute module (**4 KB** of wasm).
+WAT for Q8_0 LLM inference (Qwen3-0.6B) in the browser. No C, no Rust, no Emscripten:
+`src/wat/llm.wat` is the whole compute module — kernels **and** the complete forward pass — in
+**11 KB** of wasm.
 
-Milestone 1 (this): the go/no-go gate — a fast Q8_0 matrix-vector kernel, threading primitives
-and honest numbers. Milestone 2 builds the forward pass on top of them.
+- Milestone 1: the go/no-go gate — Q8_0 matvec kernels, threading primitives, honest numbers.
+- Milestone 2 (this): full Qwen3-0.6B Q8_0 inference: WAT forward pass (decode + batched prefill)
+  running on all workers in lockstep over one shared memory, streaming model loader with OPFS
+  cache, a generation engine (`src/js/engine.js`) for the chat UI, end-to-end benchmarks.
+
+## Quick start
+
+```
+npm run build                      # dist/*.wasm
+npm run serve                      # http://localhost:8080/web/smoke.html  (greedy answer, OPFS cache)
+npm run bench:e2e                  # Chromium + Node: prefill/decode tok/s, TTFT, greedy ids/text
+npm test                           # kernels, threads, forward pass vs reference, engine, browser smoke
+```
+The model is expected at `models/Qwen3-0.6B-Q8_0.gguf` (gitignored; served as
+`/models/Qwen3-0.6B-Q8_0.gguf`).
+
+## Engine API (`src/js/engine.js`)
+
+```js
+import { createEngine } from './src/js/engine.js';
+const engine = await createEngine({
+  model,            // URL (browser: fetchModel -> OPFS cache), Blob/File, or a file path (Node)
+  threads: 'auto',  // or a number; 'auto' = hardwareConcurrency workers + ~0.5 s autotune of the
+                    // decode / prefill thread counts (override: decodeThreads, prefillThreads)
+  ctx,              // default: 4096 if the memory plan stays < 2 GiB (else 2048, ...), capped by the model
+  onProgress,       // ({phase: 'download'|'compile'|'load'|'tune', loaded, total, cached})
+  // advanced: batch (prefill tokens per call, 128), chunk (decode split, 0 = static),
+  //           prefillChunk (1 = dynamic), build ('llm' | 'llm-simd' | 'llm-scalar' | '*-st' | 'llm-prof'), signal
+});
+engine.info  // {features, build, variant, threads, prefillThreads, poolSize, ctx, batch, chunk, prefillChunk,
+             //  config, memoryBytes, weightBytes, kvBytes, wasmBytes, tuning}
+const stream = engine.generate(messagesOrPrompt, {
+  maxTokens: 1024, temperature: 0.7, topK: 20, topP: 0.8, minP: 0, repetitionPenalty: 1,
+  seed, enableThinking: false, signal, raw: false,   // raw: the string is the exact prompt (no chat template)
+  stopTokens: [], ignoreEos: false,
+});
+for await (const ev of stream) {
+  // {type: 'token', text, id} ... then {type: 'done', stats: {promptTokens, cachedTokens, genTokens,
+  //   prefillMs, decodeMs, prefillTokS, decodeTokS, stopReason: 'eos'|'length'|'ctx'|'abort'}}
+}
+engine.reset();          // forget the KV cache
+await engine.dispose();  // terminate workers
+```
+- A string without `raw` is one user message; an array is a chat (`formatChat`, Qwen3 ChatML).
+  Greedy when `temperature <= 0`; otherwise repetition penalty (last 64 tokens) → temperature →
+  top-k → min-p → top-p → seeded draw (`sampler.js`, mulberry32).
+- **Multi-turn**: the KV cache is kept across calls; the new prompt is compared with the cached
+  tokens and only the differing suffix is prefilled (`stats.cachedTokens`). Note Qwen3's template
+  drops the `<think>` block of earlier assistant turns, so in chat mode reuse ends at the previous
+  assistant turn (as in llama.cpp); raw continuations reuse everything.
+- **Context overflow**: a prompt that does not fit yields `done` with `stopReason: 'ctx'` and no
+  tokens; generation stops with `'ctx'` when the cache is full.
+- Calls are serialized; the main thread only posts messages and reads logits from shared memory.
+- `engine.raw` exposes `forward`, `forwardBatch`, `prefill`, `logits`, `setThreads`, `setChunk` and
+  `profile()` (with `build: 'llm-prof'`) for tests and benchmarks.
+- Model-agnostic: all dimensions come from GGUF metadata (tied or separate `output.weight`); the
+  memory plan is computed before allocating, `ctx` auto-shrinks if the allocation fails, and a
+  clear `RangeError` (`code: 'memory'`) is thrown if nothing fits.
 
 ## Build / test / bench
 
@@ -13,12 +70,21 @@ Portable Node lives in `tools/node` (prefix PowerShell commands with
 `$env:PATH="$PWD\tools\node;$env:PATH";`).
 
 ```
-npm run build        # src/wat/*.wat -> dist/*.wasm (wabt CLI, 6 variants of llm.wat)
-npm test             # build + node:test (kernels vs JS reference, threads, races)
-npm run bench        # headless Chromium via Playwright, COOP/COEP server -> results/bench-chromium.json
+npm run build        # src/wat/*.wat -> dist/*.wasm (wabt CLI, 7 variants of llm.wat)
+npm test             # build + node:test (kernels, threads, races, forward pass, engine, browser smoke)
+npm run bench        # M1 matvec bench, headless Chromium via Playwright -> results/bench-chromium.json
 npm run bench:node   # same bench in Node (worker_threads) -> results/bench-node.json
-npm run serve        # http://localhost:8080/web/bench.html (Run button)
+npm run bench:e2e    # end-to-end generation bench (Chromium + Node) -> results/bench-e2e.json
+npm run serve        # http://localhost:8080/web/bench.html, /web/bench-e2e.html, /web/smoke.html
 ```
+
+`bench:e2e` options (for apples-to-apples runs against wllama / llama.cpp / llm.asm on the same
+GGUF): `--target chromium|node|both`, `--threads 1,2,4,8`, `--gen 128`, `--reps 3`,
+`--prompt "..."` or `--prompt-file f` (default: a fixed 128-token paragraph, raw, no template),
+`--chat` (apply the chat template), `--ctx`, `--chunk`, `--prefill-chunk`, `--build llm-prof`
+(adds a per-phase profile), `--json out.json`. It prints prefill tok/s, TTFT, decode tok/s and
+ms/token per thread count, checks that the greedy output is identical for every thread count, and
+prints the greedy token ids and text (EOS is ignored so exactly `--gen` tokens are generated).
 
 ## Architecture
 
@@ -50,11 +116,14 @@ set → `'signed'` / `'unsigned-b'` / `'other'`; `relaxed_signed` is enabled onl
 `'signed'`, it matches the scalar kernel bit-for-bit on a random matrix, **and** it wins a
 micro-bench. On this x86 machine: probe = `unsigned-b` → rejected (and a test proves it is wrong here).
 
-**Builds.** `scripts/build.mjs` preprocesses `;;#if simd|relaxed|shared` and emits
-`llm.wasm` (simd+relaxed+shared, 4071 B), `llm-simd.wasm` (2945 B), `llm-scalar.wasm` (1608 B)
-and `-st` twins (non-shared memory) for pages that are not `crossOriginIsolated`: they run
-single-threaded on the main thread with the same entry points (barrier = no-op).
-`wasmBuildName(features)` picks one; missing kernels are `unreachable` stubs.
+**Builds.** `scripts/build.mjs` preprocesses `;;#if simd|relaxed|shared|prof` and emits
+`llm.wasm` (simd+relaxed+shared, 11.4 KB), `llm-simd.wasm` (10.3 KB), `llm-scalar.wasm` (6.1 KB),
+`-st` twins (non-shared memory) for pages that are not `crossOriginIsolated` — they run
+single-threaded on the main thread with the same entry points (barrier = no-op) and contain **no
+atomic opcodes** (Firefox rejects any atomic op on such pages; the build fails if one slips in) —
+and `llm-prof.wasm` (per-phase timers). `wasmBuildName(features)` picks one; `createRuntime`
+falls back llm → llm-simd → llm-scalar if a build fails to compile. Missing kernels are
+`unreachable` stubs.
 
 **Threads (llm.asm SMP style).** JS owns one (shared) `WebAssembly.Memory` and a bump
 allocator (`alloc.js`); `pool.js` spawns N module Workers (or Node `worker_threads`) that
@@ -73,7 +142,138 @@ main thread never blocks.
   any thread count and split mode** (tested, plus a 2000-iteration race stress test).
 - *Auto-tune*: `pool.autotune(measure)` tries 1,2,4,6,…,hardwareConcurrency and keeps the fastest.
 
-## Results
+## Forward pass (M2)
+
+`forward(desc, token, pos, tid, nt, ctl, chunk)` and `forward_batch(desc, n, pos0, tid, nt, ctl,
+chunk, want_logits)` are WAT exports that **every worker calls at the same time**; JS posts one
+message per worker per call and the workers do the whole step, synchronising only through
+barriers. All model state is described by a 256-byte descriptor in linear memory written by
+`model.js` (dims, eps, kernel variant, pointers to per-layer records, buffers, KV cache, RoPE
+table; layout documented at the top of the forward section of `llm.wat`). Each weight matrix is a
+16-byte `{kind, q, s}` record and the matvec/matmul dispatch goes through `table[kind*4 +
+variant]` (only kind 0 = Q8_0x4 today; other quant types slot in as new kinds).
+
+Decode step (one token), per layer:
+
+| phase | who | barrier after |
+|---|---|---|
+| RMSNorm(x) → quantize | every thread, redundantly, on its private copy of the residual stream | – |
+| `[Wq;Wk;Wv]` matvec (4096×1024, fused at load) | rows split over threads | 1 |
+| per kv head: QK-norm, NeoX RoPE (precomputed cos/sin table), K/V → bf16 cache; both q heads of the GQA pair attend in one pass over K and V (numerically stable softmax, SIMD exp) | kv heads split over threads | 2 |
+| quantize(att) → o-proj matvec | redundant / rows | 3 |
+| x += o; RMSNorm → quantize → `[Wgate;Wup]` matvec (6144×1024, fused) | redundant / rows | 4 |
+| SwiGLU (SIMD silu) → quantize → down matvec | redundant / rows | 5 |
+| x += down | redundant | – |
+
+then final RMSNorm → tied lm_head (151936×1024 Q8_0 token embedding) → logits in shared
+memory (+1 barrier). 5 barriers per layer, 141 per token. The residual stream is replicated per
+thread: residual adds, norms, activation quantization and SwiGLU are a few µs, cheaper than the
+barrier they replace, and bit-identical in every thread (same code, same inputs).
+
+**Batched prefill** (`forward_batch`, up to `batch` = 128 tokens per call): token-parallel phases
+(embedding, residual + norm + quantize, QK-norm/RoPE/KV write, SwiGLU) use a static token split
+that is the same in every phase, so each residual row has one owner; matmuls cut the weight rows
+into L1-sized tiles (~16 KB) and apply each tile to all n activations before moving on, so
+weights are streamed from DRAM once per batch instead of once per token (prefill becomes
+compute-bound); attention runs per token over its causal prefix, dynamically scheduled. Only the
+last token goes through lm_head. 9 barriers per layer.
+
+**Determinism.** Every value is computed by exactly one code path in a fixed order, so the logits
+are **bit-identical for any thread count, static or dynamic split, and batched vs token-by-token
+prefill** (all tested). Node and Chromium give identical greedy outputs.
+
+**Accuracy** vs the pure-JS f32 reference (`test/fixtures/reference-logits.json`, 10 positions of
+"The capital of France is Paris. The capital of France"): argmax identical at every position,
+top-5 logits within **0.16** at positions 1–9. Position 0 is off by ~2.7 logits: the
+attention-sink token has one layer-27 FFN input of ~514 against a median of 0.04, and Q8_0
+activation quantization (what llama.cpp does for Q8_0 weights too) zeroes the rest of that
+32-block. It only affects position 0's own logits (last layer), which are never sampled.
+
+**Threads.** Decode is DRAM-bound: 2–4 threads saturate the ~60 GB/s wasm read ceiling and more
+only add barrier cost (SMT siblings, Zen 5c cores), so decode uses a static row split. Prefill is
+compute-bound and scales to 8–12 threads with dynamic L1-tile scheduling (`prefillChunk`, default
+on), which evens out the fast/slow cores. With `threads: 'auto'` the engine spawns
+`hardwareConcurrency` workers and picks the decode / prefill counts with a ~0.5 s autotune.
+
+**Loading** (`model.js`). The GGUF header is parsed from the first 8 MB; the memory plan is
+computed from the metadata and the shared memory is created **once** at its final size. Tensors
+are then streamed in 16 MB chunks (`Blob.slice().arrayBuffer()` in browsers, `fs` reads in Node)
+into a double-buffered staging area — the KV cache region, unused at that point — and repacked
+to Q8_0x4 in parallel by the workers (`repack_q8_0`: f16 scales → f32, -128 → -127) while the next
+chunk is read. q/k/v and gate/up are written into their fused matrices. The 640 MB file is never
+held in a JS ArrayBuffer. `fetchModel` (`model-cache.js`) downloads into OPFS (resumable) and
+returns the OPFS `File` on later loads. Load time: ~0.4 s in Node (warm page cache), ~1.1 s in
+Chromium from OPFS, ~3.5 s including the first "download" from a localhost server.
+
+### Memory map (Qwen3-0.6B, one shared `WebAssembly.Memory`)
+
+| region | size |
+|---|---|
+| descriptor, layer records, profile timers | < 4 KB |
+| token embedding / lm_head (Q8_0x4: int8 + f32 scales) | 155.6 + 19.5 MB |
+| 28 layers × (qkv 4096×1024, o 1024×2048, gate\|up 6144×1024, down 1024×3072, 4 norms) | 28 × 16.9 MB |
+| **weights total** | **639.7 MiB** |
+| RoPE table ctx × 128 f32 | 2 MB @4096 |
+| decode buffers (qkv, att, proj, gate\|up, logits 151936 f32) | 0.7 MB |
+| per-thread regions (residual, norm, quantized activations, 2 score rows) | ~50 KB × threads |
+| prefill buffers (128 tokens) | ~7 MB |
+| **KV cache** `[layer][kv_head][pos][head_dim]` **bf16** (also the load staging area) | 112 KiB × ctx = **448 MiB @4096** |
+| **total** | 761 MiB @1024, 873 MiB @2048, **1.07 GiB @4096 (default)**, 1.51 GiB @8192 |
+
+The KV cache is bf16 (f32 → bf16 round-to-nearest-even on write, bf16 → f32 is a single byte
+shuffle on read): half the memory and attention bandwidth of f32 at the same test accuracy.
+
+## Results (M2, end to end)
+
+AMD Ryzen AI 7 PRO 350 laptop (4 Zen 5 + 4 Zen 5c, 16 threads, 2× DDR5-5600), Windows, on AC;
+headless Chromium 159 (Playwright), Node 22.23 (V8 12.4); 2026-12-06. `npm run bench:e2e`:
+128-token raw prompt, 128 greedy tokens (EOS ignored), median of 3, ctx 4096, bf16 KV.
+Greedy output identical across all thread counts and between Node and Chromium.
+
+| threads | Chromium prefill tok/s | Chromium TTFT ms | Chromium decode tok/s | Node prefill tok/s | Node decode tok/s |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 101 | 1270 | 46–54 | 59 | 38 |
+| 2 | 193–201 | 640–665 | 58–71 | 117 | 55 |
+| 3 | 275 | 466 | 61–73 | | |
+| 4 | 322–394 | 330–400 | 56–74 | 201 | 56 |
+| 8 | 407–583 | 230–315 | 54–70 | 269 | 52 |
+| 12 | 400–452 | 284–320 | 48–52 | 228 | 42 |
+
+Ranges are across runs on the same day: this is a laptop shared with other apps, and clocks
+move by ±10–15% with heat (a Node run right before a Chromium run costs it ~15%). Best decode
+seen: **74 tok/s (13.4 ms/token, 4 threads)** vs the M1 estimate of the matvec ceiling, 85 tok/s
+(11.8 ms); best prefill: **583 tok/s (8 threads)**, TTFT 228 ms for 128 tokens. Long context
+(1526-token prompt, 64 tokens): prefill 288 tok/s (8t, attention-heavy), decode 48 tok/s (4t).
+Node is slower than Chromium (older V8: weaker codegen for the relaxed dot), as in M1.
+
+**Profile** (`--build llm-prof`, thread 0's wall time per phase, Chromium, decode around position
+160, ms/token):
+
+| | qkv | attention | o | gate\|up | down | lm_head | norms/quant/SwiGLU | barrier wait | total |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 threads | 2.32 | 1.06 | 1.17 | 3.49 | 1.75 | 3.08 | 0.22 | 0.68 | 14.0 |
+| 4 threads | 2.15 | 0.64 | 1.12 | 3.26 | 1.62 | 2.99 | 0.23 | 1.10 | 13.3 |
+
+The five matvecs take 11.1 ms at 4 threads = 670 MB at **60 GB/s, the measured wasm read
+ceiling**; the rest is attention (0.6 ms), barrier wait / load imbalance (1.1 ms) and ~0.25 ms of
+serial work; per-token JS overhead (postMessage round trip, sampling) is ~0.2 ms. Prefill of 128
+tokens at 8 threads (250 ms): matmuls 223 ms (≈ 45 GMAC/s per core, the in-L1 rate of the
+relaxed kernel), attention 9 ms, token-parallel phases 5 ms, barrier wait 7 ms.
+
+**Known issues / next steps**
+- Decode is at the bandwidth ceiling; the remaining levers are fewer bytes: f16 instead of f32
+  weight scales (−5.5%), and skipping work (speculative decoding).
+- Long contexts: attention grows linearly (decode) / quadratically (prefill). Next: multi-query
+  tiles in batched attention (share K/V loads across tokens), int8 K with the relaxed dot for
+  QKᵀ, splitting long-context decode attention across positions as well as heads.
+- Prefill per core is limited by 128-bit SIMD (~2.3 int8 MACs per instruction incl. the sign
+  trick); a 4-row × 2-token microkernel would save weight loads/conversions (~10%).
+- Position-0 logits deviate (see Accuracy); a two-pass residual quantization for "spiky" blocks
+  would fix it at ~2× cost for those blocks only.
+- Thread autotune is a heuristic 0.5 s measurement; on hybrid CPUs the best decode count can
+  shift with load.
+
+## Results (M1, matvec kernels)
 
 AMD Ryzen AI 7 PRO 350 (4 Zen 5 + 4 Zen 5c, 16 threads), 2× DDR5-5600 SO-DIMM
 (**89.6 GB/s theoretical**), Windows; headless Chromium 159.0.8154.33 (Playwright), 2026-12-06.
@@ -120,11 +320,19 @@ Takeaways
 ## Layout
 
 ```
-src/wat/llm.wat      kernels, barrier, matvec_mt, bench entry points (exports documented at top)
+src/wat/llm.wat      kernels, barrier, matvec_mt/matmul_mt, repack, forward/forward_batch (exports documented in the file)
+src/js/engine.js     createEngine / generate / reset / dispose (+ raw access, autotune)
+src/js/model.js      GGUF source (Blob / fs / bytes), memory plan, streaming load + repack, descriptor
+src/js/sampler.js    greedy / temperature / top-k / top-p / min-p / repetition penalty, seeded RNG
+src/js/model-cache.js  fetchModel: download -> OPFS cache (resumable)
+src/js/gguf.js, tokenizer.js, chat-template.js, reference.js   GGUF parser, Qwen3 BPE, ChatML, pure-JS oracle
 src/js/features.js   feature probes (embedded bytes, see scripts/gen-probes.mjs), relaxed-dot probe, kernel choice
-src/js/runtime.js    one-call setup: build choice, memory, arena, control block, pool, kernel
+src/js/runtime.js    one-call setup: build choice (+ compile fallback), memory, arena, control block, pool
 src/js/pool.js       worker pool + thread auto-tune;  src/js/worker.js  worker side
 src/js/alloc.js      bump allocator / memory;  src/js/q8.js  repack, JS reference + baseline
-src/js/bench.js      bench (browser + Node);  web/bench.html  bench page
-scripts/bench.mjs    Playwright driver;  scripts/bench-node.mjs  Node driver
+src/js/bench.js, bench-e2e.js   matvec bench, end-to-end bench (browser + Node)
+web/smoke.html       minimal browser check (fetchModel + OPFS + greedy answer);  web/bench*.html  bench pages
+scripts/bench.mjs, bench-node.mjs, bench-e2e.mjs   Playwright / Node drivers
+test/forward.test.js   WAT vs reference logits, thread/batch bit-identity, engine (chat, multi-turn, ctx, abort, seeds), -st / scalar builds
+test/smoke-browser.test.js   web/smoke.html in Chromium: download -> OPFS -> answer, reload from OPFS
 ```
