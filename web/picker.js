@@ -244,6 +244,7 @@ export function createPicker(ui) {
         }));
         if (seq !== searchSeq) return;
         s.items.push(...fresh);
+        verifyUnknown(fresh);
         if (!s.next) s.done = true;
         const found = s.items.filter((it) => repoState(it).kind === 'ok').length;
         const stop = s.done || !filters().supported || s.scanned - start >= SCAN.maxRepos
@@ -257,6 +258,16 @@ export function createPicker(ui) {
     }
     s.scanning = false;
     renderSearch();
+  }
+
+  /** Repos without gguf metadata: header-check their smallest Q8_0 candidate in the background. */
+  function verifyUnknown(items) {
+    for (const it of items) {
+      if (it.r.arch || it.v.ok === false || !it.files) continue;
+      const c = it.files.filter((x) => x.v.ok !== false).sort((a, b) => a.f.size - b.f.size)[0];
+      if (!c) continue;
+      check(compatKey(c.f.url, c.f.size), c.f.url, { size: c.f.size }).then((r) => { if (r && search?.items.includes(it)) renderSearch(); });
+    }
   }
 
   /** Per-file state, folding in header-check results we already have. */
@@ -280,6 +291,9 @@ export function createPicker(ui) {
     const st = (it.files || []).map(fileState);
     const ok = st.filter((x) => x.kind === 'ok').length, large = st.filter((x) => x.kind === 'large').length;
     const qwen3 = !!it.r.arch; // metadata says qwen3 (repoVerdict rejected the others)
+    if (!qwen3 && (ok || large) && !st.some((x) => x.checked && x.kind !== 'bad')) {
+      return { kind: 'bad', unverified: true, reason: 'No architecture metadata; checking a file header…' };
+    }
     if (ok || (large && !fits)) return { kind: 'ok', ok, large };
     if (large) return { kind: qwen3 ? 'near' : 'bad', large, reason: 'Its Q8_0 files need more than the ~2 GB memory budget.' };
     if (!it.files?.length) return { kind: 'bad', reason: 'No .gguf files.' };

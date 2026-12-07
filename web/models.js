@@ -267,7 +267,7 @@ export const fitsBudget = (cfg) => estimateMemory(cfg).bytes <= MEMORY_BUDGET;
  */
 export function repoVerdict(r) {
   if (r.arch && !SUPPORTED_ARCHS.has(r.arch)) return { ok: false, kind: 'arch', reason: `${r.arch} architecture isn't supported (this engine runs qwen3).` };
-  if (isNotChat(r)) return { ok: false, kind: 'notchat', reason: 'Embedding / reranker model — not a chat model.' };
+  if (isNotChat(r)) return { ok: false, kind: 'notchat', reason: `${/tts|speech|voice|asr|audio/i.test([r.id, r.pipeline].join(' ')) ? 'Speech' : 'Embedding / reranker'} model — not a chat model.` };
   const q8 = r.params ? r.params * 34 / 32 : 0; // Q8_0: 34 bytes per 32 weights
   if (q8 > HARD_LIMIT) {
     return { ok: false, kind: 'toolarge', near: !!r.arch, reason: `Too large: ${fmtParams(r.params)} parameters need ~${fmtSize(q8)} at Q8_0 (browser limit 4 GiB); usable once 4-bit kernels land.` };
@@ -275,10 +275,11 @@ export function repoVerdict(r) {
   return { ok: null, large: q8 > MEMORY_BUDGET };
 }
 
-/** Qwen3 embedding / reranker repos share the architecture but aren't chat models. */
+/** Qwen3 embedding / reranker / speech repos share the architecture but aren't chat models. */
 export function isNotChat(r) {
   const text = [r.id, ...(r.tags || [])].join(' ');
-  return /embed|rerank/i.test(text) || ['feature-extraction', 'sentence-similarity', 'text-ranking'].includes(r.pipeline);
+  return /embed|rerank|[-_ ]tts\b|[-_ ]asr\b/i.test(text)
+    || ['feature-extraction', 'sentence-similarity', 'text-ranking', 'text-to-speech', 'text-to-audio', 'automatic-speech-recognition'].includes(r.pipeline);
 }
 
 /** File-level verdict from name and size: unusable files, or a candidate to confirm via its header. */

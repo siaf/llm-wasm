@@ -519,10 +519,11 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   await page.waitForSelector('#pk-hf-results .repo');
   assert.match(hits.searchUrl, /expand(%5B%5D|\[\])=gguf/);
   const ids = () => page.$$eval('#pk-hf-results .repo-id', (e) => e.map((x) => x.textContent));
-  // official repo first despite fewer downloads; repos without runnable files hidden
-  assert.deepEqual(await ids(), ['Qwen/Qwen3-0.6B-GGUF', 'community/Qwen3-1.7B-GGUF', 'mystery/Some-GGUF']);
-  const status = await page.textContent('#pk-hf-status');
-  assert.match(status, /3 compatible repositories, trusted publishers first\..*Show 2 unsupported/);
+  // official repo first despite fewer downloads; repos without runnable files hidden, and a repo
+  // without architecture metadata only after a file header confirms it (here: it's llama)
+  assert.deepEqual(await ids(), ['Qwen/Qwen3-0.6B-GGUF', 'community/Qwen3-1.7B-GGUF']);
+  await page.waitForFunction(() => /Show 3 unsupported/.test(document.querySelector('#pk-hf-status').textContent));
+  assert.match(await page.textContent('#pk-hf-status'), /2 compatible repositories, trusted publishers first\./);
   // near misses (qwen3, but only 4-bit files / too large) are grouped separately
   const near = await page.textContent('#pk-hf-near summary');
   assert.match(near, /3 Qwen3 repositories in formats not supported yet.*4-bit kernels/);
@@ -536,9 +537,6 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   await qwen.locator('.model-row .badge.ok').waitFor();
   assert.equal(await qwen.locator('.model-row').count(), 1);
   assert.match(await qwen.textContent(), /Official.*1 compatible file · 639 MB.*1 other file hidden \(unsupported or too large\)/);
-  // a repo without metadata is confirmed by a header peek; failing files make it disappear
-  await page.click('.repo-btn:has-text("mystery/Some-GGUF")');
-  await page.waitForFunction(() => ![...document.querySelectorAll('#pk-hf-results .repo-id')].some((e) => e.textContent === 'mystery/Some-GGUF'));
   // only plausible Q8_0 candidates were Range-read
   assert.deepEqual([...new Set(hits.ranges)].sort(), ['Qwen3-0.6B-Q8_0.gguf', 'model-Q8_0.gguf']);
   // "Show N unsupported" reveals everything with reasons

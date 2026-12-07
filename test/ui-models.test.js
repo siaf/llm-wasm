@@ -61,6 +61,17 @@ for (const entry of CATALOG) {
   });
 }
 
+test('repo verdicts from search metadata: architecture, non-chat models, size', async () => {
+  const { repoVerdict } = await import('../web/models.js');
+  assert.match(repoVerdict({ id: 'a/Qwen3.8-27B-GGUF', arch: 'qwen35', tags: [] }).reason, /qwen35 architecture/);
+  assert.match(repoVerdict({ id: 'Qwen/Qwen3-Embedding-0.6B-GGUF', arch: 'qwen3', tags: [] }).reason, /Embedding \/ reranker model/);
+  assert.match(repoVerdict({ id: 'x/Qwen3-TTS-12Hz-0.6B-GGUF', arch: 'qwen3', tags: [] }).reason, /Speech model/);
+  assert.match(repoVerdict({ id: 'x/y', arch: 'qwen3', tags: [], pipeline: 'feature-extraction' }).reason, /not a chat model/);
+  const big = repoVerdict({ id: 'x/Qwen3-8B-GGUF', arch: 'qwen3', tags: [], params: 8.19e9 });
+  assert.equal(big.near, true);
+  assert.deepEqual(repoVerdict({ id: 'Qwen/Qwen3-0.6B-GGUF', arch: 'qwen3', tags: [], params: 7.5e8 }), { ok: null, large: false });
+});
+
 test('memory estimates and labels', () => {
   const small = estimateMemory(CATALOG[0].cfg, 4096), big = estimateMemory(CATALOG[1].cfg);
   assert.ok(small.bytes > 1.0e9 && small.bytes < 1.3e9, String(small.bytes));
