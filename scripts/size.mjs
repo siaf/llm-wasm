@@ -5,7 +5,9 @@
 //   (b) (a) + the minimal runtime JS for CLI-equivalent inference (engine, GGUF parse, tokenizer,
 //       chat template, sampler, worker pool + worker), bundled and minified with esbuild
 //   (c) the full chat demo page (HTML, CSS, icon, all JS it can load incl. lazy chunks, (a))
-// Fails (exit 1) when (a), llm.wasm or (b) exceed the budgets in scripts/size-budget.json.
+//   (d) the WebGPU backend (src/js/webgpu.js + WGSL kernels + the self-test's reference dequantization),
+//       fetched with a dynamic import() only when the GPU is used; not part of (b)
+// Fails (exit 1) when (a), llm.wasm, (b) or (d) exceed the budgets in scripts/size-budget.json.
 // Flags: --json (machine-readable), --update-budget (set budgets = current + margin).
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync } from 'node:fs';
@@ -27,11 +29,13 @@ const sizes = (buf) => ({
 });
 const sum = (list) => list.reduce((a, s) => ({ raw: a.raw + s.raw, gzip: a.gzip + s.gzip, brotli: a.brotli + s.brotli }), { raw: 0, gzip: 0, brotli: 0 });
 
-async function bundle(entryPoints, { splitting = false } = {}) {
+// external: module paths (regex sources) left as imports, e.g. the lazily loaded WebGPU backend
+async function bundle(entryPoints, { splitting = false, external = [] } = {}) {
+  const ext = external.length ? [{ name: 'external', setup(b) { b.onResolve({ filter: new RegExp(`(${external.join('|')})$`) }, (r) => ({ path: r.path, external: true })); } }] : [];
   const res = await build({
     entryPoints: entryPoints.map((e) => join(root, e)), bundle: true, minify: true, format: 'esm',
     platform: 'browser', target: 'es2022', write: false, splitting, outdir: join(root, 'results', 'size-tmp'),
-    external: ['node:*', 'playwright'], logLevel: 'error', metafile: true,
+    external: ['node:*', 'playwright'], logLevel: 'error', metafile: true, plugins: ext,
   });
   const outputs = res.outputFiles.filter((f) => f.path.endsWith('.js') || f.path.endsWith('.css'));
   const inputs = Object.keys(res.metafile.inputs).map((p) => p.replace(/\\/g, '/'));
@@ -46,7 +50,7 @@ const aName = perModel.reduce((x, y) => (wasmVariants[y].raw > wasmVariants[x].r
 const a = wasmVariants[aName], all = wasmVariants['llm.wasm'];
 
 // (b) minimal runtime JS alone; main-thread runtime + the worker script are separate entry points
-const rt = await bundle(['src/js/engine.js', 'src/js/worker.js']);
+const rt = await bundle(['src/js/engine.js', 'src/js/worker.js'], { external: ['/webgpu\\.js'] });
 const js = sum(rt.files);
 const b = sum([a, js]);
 const forbidden = rt.inputs.filter((p) => /reference|bench|picker|models\.js$|mcp|agent|tools\//.test(p));
@@ -57,12 +61,16 @@ const staticFiles = ['web/index.html', 'web/style.css', 'web/icon.svg'].filter((
   .map((f) => sizes(readFileSync(join(root, f))));
 const c = sum([a, ...page.files, ...staticFiles]);
 
-const report = { aName, a, all, js, b, c, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
+// (d): the WebGPU module alone (gguf.js / quants.js are shared with the runtime)
+const gpuBundle = await bundle(['src/js/webgpu.js'], { external: ['/gguf\\.js', '/quants\\.js'] });
+const d = sum(gpuBundle.files);
+
+const report = { aName, a, all, js, b, c, d, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
 const margin = (n) => Math.ceil(n * 1.1 / 256) * 256;
 if (args.includes('--update-budget')) {
   const prev = existsSync(budgetFile) ? JSON.parse(readFileSync(budgetFile, 'utf8')) : {};
   const budget = { note: prev.note ?? 'bytes; update with: npm run size -- --update-budget', justification: prev.justification,
-    wasmRaw: margin(a.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli) };
+    wasmRaw: margin(a.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli) };
   writeFileSync(budgetFile, JSON.stringify(budget, null, 2) + '\n');
 }
 const budget = JSON.parse(readFileSync(budgetFile, 'utf8'));
@@ -77,10 +85,11 @@ if (args.includes('--json')) {
   row('(b) minimal runtime JS (esbuild, minified)', js);
   row('(a)+(b) total for CLI-equivalent inference', b);
   row('(c) full chat demo page', c);
+  row('(d) WebGPU backend JS (lazy, when used)', d);
   console.log('\nwasm build variants:');
   for (const [n, s] of Object.entries(wasmVariants)) row(`    ${n}`, s);
   console.log(`\nbaseline: llm.asm inference binary ~14.7 KB (reported upstream; to be measured under WSL2)`);
-  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B, llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B`);
+  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B, llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B`);
 }
 
 const fails = [];
@@ -88,5 +97,6 @@ if (a.raw > budget.wasmRaw) fails.push(`(a) wasm ${aName} ${a.raw} B > budget ${
 if (all.raw > budget.wasmAllRaw) fails.push(`llm.wasm ${all.raw} B > budget ${budget.wasmAllRaw} B`);
 if (js.brotli > budget.jsBrotli) fails.push(`(b) runtime JS ${js.brotli} B brotli > budget ${budget.jsBrotli} B`);
 if (b.brotli > budget.totalBrotli) fails.push(`total ${b.brotli} B brotli > budget ${budget.totalBrotli} B`);
+if (d.brotli > budget.webgpuBrotli) fails.push(`(d) WebGPU backend ${d.brotli} B brotli > budget ${budget.webgpuBrotli} B`);
 if (forbidden.length) fails.push(`(b) runtime bundle pulls in non-core modules: ${forbidden.join(', ')}`);
 if (fails.length) { console.error('\nSIZE BUDGET EXCEEDED:\n  ' + fails.join('\n  ')); process.exit(1); }

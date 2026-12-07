@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — WebGPU test harness</title>
+</head>
+<body>
+<!-- Driven by test/webgpu.test.js (Playwright, installed Chrome): the model comes in as a File. -->
+<input type="file" id="file" accept=".gguf">
+<script type="module">
+import { createEngine } from '../../src/js/engine.js';
+
+window.engines = {};
+window.load = async (name, opts) => {
+  const file = document.getElementById('file').files[0];
+  const t0 = performance.now();
+  const e = await createEngine({ model: file, ...opts });
+  window.engines[name] = e;
+  const { config, features, ...info } = e.info;
+  return { ...info, loadMs: performance.now() - t0 };
+};
+window.unload = async (name) => { await window.engines[name]?.dispose(); delete window.engines[name]; };
+window.adapter = async () => {
+  const a = await navigator.gpu?.requestAdapter();
+  return a ? { vendor: a.info.vendor, architecture: a.info.architecture, isFallbackAdapter: !!a.info.isFallbackAdapter } : null;
+};
+const top = (l, k) => {
+  const ids = [];
+  for (let i = 0; i < l.length; i++) {
+    if (ids.length < k || l[i] > l[ids[ids.length - 1]]) {
+      ids.push(i);
+      ids.sort((a, b) => l[b] - l[a]);
+      if (ids.length > k) ids.pop();
+    }
+  }
+  return ids;
+};
+// logits after feeding `tokens` one at a time (positions 0..), sampled at `at` (ids -> logit) and top-k
+window.seq = async (name, tokens, ids = []) => {
+  const e = window.engines[name];
+  const out = [];
+  for (let i = 0; i < tokens.length; i++) {
+    await e.raw.forward(tokens[i], i);
+    const l = e.raw.logits();
+    out.push({ pos: i, top: top(l, 5).map((id) => [id, l[id]]), at: (ids[i] ?? []).map((id) => l[id]) });
+  }
+  return out;
+};
+// batched prefill of `tokens`: top-k of the last logits (+ logits of ids)
+window.prefill = async (name, tokens, ids = []) => {
+  const e = window.engines[name];
+  e.reset();
+  await e.raw.prefill(tokens, 0);
+  const l = e.raw.logits();
+  return { top: top(l, 5).map((id) => [id, l[id]]), at: ids.map((id) => l[id]) };
+};
+window.encode = (name, text) => window.engines[name].tokenizer.encode(text);
+window.gen = async (name, input, opts = {}, processor = false) => {
+  const e = window.engines[name];
+  e.reset();
+  const ids = [];
+  let text = '', stats;
+  let calls = 0;
+  const logitsProcessor = processor ? (l) => { calls++; if (processor === 'ban') l[processor.id ?? 12095] = -Infinity; } : undefined;
+  for await (const ev of e.generate(input, { ...opts, logitsProcessor })) {
+    if (ev.type === 'token') { if (ev.id >= 0) ids.push(ev.id); text += ev.text; } else stats = ev.stats;
+  }
+  return { ids, text, stats, calls };
+};
+window.ready = true;
+</script>
+</body>
+</html>

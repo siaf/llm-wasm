@@ -1,9 +1,10 @@
-// High-level engine: model download/cache -> load -> generate (streaming), on top of the WAT
-// forward pass. The main thread only orchestrates: all compute runs in the worker pool and
-// logits are read straight from shared wasm memory. Works in browsers and in Node
-// (worker_threads; pass a file path as `model`).
+// High-level engine: model download/cache -> load -> generate (streaming), on top of one of two
+// backends: the WAT forward pass (backend 'wasm': all compute in the worker pool, logits read
+// straight from shared wasm memory; browsers, and Node via worker_threads - pass a file path as
+// `model`) or the WebGPU forward pass (backend 'webgpu', src/js/webgpu.js, loaded with a dynamic
+// import() only when used). Tokenizer, sampling and scheduling are the same JS for both.
 //
-//   const engine = await createEngine({ model, threads: 'auto', ctx, onProgress });
+//   const engine = await createEngine({ model, backend: 'auto', threads: 'auto', ctx, onProgress });
 //   for await (const ev of engine.generate(messagesOrPrompt, { maxTokens, temperature, ... })) ...
 //   engine.reset(); await engine.dispose();
 import { detectFeatures, isNode, wasmBuildName } from './features.js';
@@ -21,6 +22,11 @@ const now = () => performance.now();
 /**
  * @param {object} o
  * @param {string|URL|Blob} o.model  URL (browser: fetched + cached in OPFS), file path (Node), Blob/File
+ * @param {'auto'|'wasm'|'webgpu'} [o.backend='auto']  'auto' = WebGPU when a hardware adapter exists, passes
+ *   the kernel self-test and the model loads onto it, else wasm (info.gpuFallback says why); 'webgpu'
+ *   throws instead of falling back (and also accepts a software adapter)
+ * @param {object} [o.gpu]  WebGPU options: { batch: prefill tokens per pass (256), selfTest (true), matvec: {wg, tpr},
+ *   maxBinding: cap on bytes per weight buffer (tests; default: the device's binding / buffer limits) }
  * @param {number|'auto'} [o.threads='auto']  worker count; 'auto' = hardwareConcurrency and the
  *   decode / prefill thread counts are auto-tuned at load (override with decodeThreads / prefillThreads)
  * @param {number} [o.ctx]  context length (default 4096, or less if memory would exceed ~2 GiB). A requested ctx
@@ -38,7 +44,7 @@ const now = () => performance.now();
  * @param {number} [o.warmupTokens=16]  JIT warm-up batch run before tuning (a smaller one mis-tunes)
  */
 export async function createEngine({
-  model, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
+  model, backend = 'auto', gpu = {}, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
   decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16,
 } = {}) {
   const tStart = now(), timings = {};
@@ -60,6 +66,19 @@ export async function createEngine({
     const cfg = qwen3Config(header.metadata, header.tensors);
     const tokenizer = Tokenizer.fromGGUF(header.metadata);
     timings.headerMs = now() - t; // read + parse the GGUF header, build the tokenizer
+    let gpuFallback = null;
+    if (backend === 'webgpu' || backend === 'auto') {
+      const r = await createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict: backend === 'webgpu', gpu });
+      if (r.engine) {
+        await src.close();
+        const e = r.engine;
+        e.info.timings = { ...timings, ...e.info.timings, totalMs: now() - tStart };
+        e.info.requestedCtx = ctx ?? null;
+        e.info.ctxClamped = !!ctx && e.info.ctx < Math.min(ctx, cfg.ctxLen || Infinity);
+        return e;
+      }
+      gpuFallback = r.reason;
+    } else if (backend !== 'wasm') throw new Error(`unknown backend ${backend} (auto, wasm, webgpu)`);
     const buildName = build ?? wasmBuildName(features, { set: quantSetFor(headerKinds(header)) });
     const shared = !buildName.endsWith('-st');
     const hc = features.hardwareConcurrency || 1;
@@ -97,6 +116,7 @@ export async function createEngine({
     engine.info.timings = timings;
     engine.info.requestedCtx = ctx ?? null;
     engine.info.ctxClamped = !!ctx && ctxLen < Math.min(ctx, cfg.ctxLen || Infinity);
+    if (gpuFallback) engine.info.gpuFallback = gpuFallback;
     return engine;
   } catch (e) {
     await rt?.close();
@@ -108,8 +128,6 @@ export async function createEngine({
 async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode = 'cache', warmupTokens = 16 }) {
   const V = cfg.vocabSize, poolSize = rt.pool?.size ?? 1;
   const thr = { decode: 1, prefill: 1 };
-  let kvTokens = []; // tokens whose K/V are in the cache at positions 0..length-1
-  let busy = null, disposed = false;
 
   const logits = () => new Float32Array(rt.memory.buffer, m.logits, V);
   const forward = (token, pos) => rt.run('forward', [m.desc, token, pos, '$tid', '$n', rt.ctl, chunk], thr.decode);
@@ -147,7 +165,6 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       tuning = await autotune();
       writeTune(key, { decode: thr.decode, prefill: thr.prefill, date: Date.now() });
     }
-    kvTokens = [];
   }
   // autotune's warm-up runs on the whole pool; restore explicitly requested counts
   if (decodeThreads != null) thr.decode = Math.min(poolSize, decodeThreads);
@@ -199,6 +216,86 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     return warm;
   }
 
+  const info = {
+    backend: 'wasm', features, build: rt.buildName, variant: rt.variant, threads: thr.decode, prefillThreads: thr.prefill, poolSize,
+    ctx: ctxLen, batch: tmax, chunk, prefillChunk, config: cfg, memoryBytes: m.memoryBytes, weightBytes: m.weightBytes, scratchBytes: m.scratchBytes,
+    kvBytes: m.kvBytes, wasmBytes: rt.wasmBytes, tuning,
+  };
+  const be = { forward, prefill, logits, close: () => rt.close() };
+  const engine = finishEngine({ be, tokenizer, ctxLen, info });
+  Object.assign(engine.raw, {
+    rt, desc: m.desc, plan: m.plan,
+    forwardBatch: (tokens, pos0, want = true) => { engine.raw.invalidate(); return forwardBatch(tokens, pos0, want); },
+    setThreads({ decode, prefill: pf } = {}) {
+      if (decode) info.threads = thr.decode = Math.min(decode, poolSize);
+      if (pf) info.prefillThreads = thr.prefill = Math.min(pf, poolSize);
+    },
+    setChunk(c, pc = prefillChunk) { chunk = c; prefillChunk = pc; info.chunk = c; info.prefillChunk = pc; },
+    /** llm-prof build only: ms per phase accumulated by thread 0 since the last call (then reset). */
+    profile() {
+      const a = new Float64Array(rt.memory.buffer, m.plan.prof, 16);
+      const names = ['serial', 'qkv', 'attention', 'o', 'swiglu', 'gate_up', 'down', 'lm_head', 'batch_serial'];
+      const r = Object.fromEntries(names.map((n, i) => [n, a[i]]));
+      r.barrier_wait = a[15];
+      a.fill(0);
+      return r;
+    },
+  });
+  const close = engine.dispose;
+  engine.dispose = async () => { await close(); engine.raw.rt = null; };
+  return engine;
+}
+
+/**
+ * WebGPU engine (dynamic import of webgpu.js). Returns { engine } or, unless `strict`, { reason } when
+ * there is no usable adapter or anything fails (the caller falls back to wasm). Abort errors propagate.
+ */
+async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict, gpu = {} }) {
+  const fail = (reason, e) => {
+    if (strict || e?.name === 'AbortError') throw e ?? new Error(reason);
+    return { reason };
+  };
+  if (!globalThis.navigator?.gpu) return fail('WebGPU is not available (navigator.gpu missing)');
+  try {
+    const mod = await import('./webgpu.js');
+    const r = await mod.requestAdapter({ allowFallback: strict });
+    if (!r.adapter || r.reason) return fail(r.reason);
+    const ctxLen = Math.min(ctx ?? 4096, cfg.ctxLen || Infinity);
+    const be = await mod.createWebGPUBackend({
+      src, header, cfg, ctx: ctxLen, batch: gpu.batch ?? 256, onProgress, signal, adapter: r.adapter,
+      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, maxBinding: gpu.maxBinding,
+    });
+    const g = be.info;
+    const info = {
+      backend: 'webgpu', gpu: g, features, build: 'webgpu', variant: 'webgpu', threads: null, prefillThreads: null, poolSize: 0,
+      ctx: g.ctx, batch: g.batch, config: cfg, memoryBytes: 0, weightBytes: g.weightBytes, kvBytes: g.kvBytes,
+      scratchBytes: g.activationBytes, gpuBytes: g.weightBytes + g.kvBytes + g.activationBytes, timings: { ...g.timings },
+    };
+    const engine = finishEngine({ be, tokenizer, ctxLen: g.ctx, info });
+    Object.assign(engine.raw, {
+      rt: null,
+      forwardBatch: (tokens, pos0, want = true) => { engine.raw.invalidate(); return be.prefill(tokens, pos0, null, want ? 'logits' : 'none'); },
+      setThreads() {}, setChunk() {},
+      /** Per-kernel GPU ms (timestamp queries) of the forwards run inside fn(); null without 'timestamp-query'. */
+      gpuProfile: (fn) => be.profile(fn),
+      argmax: () => be.argmax(),
+      /** {forwards, encodeMs (JS command encoding + submit), waitMs (submit -> result read back)} since load */
+      gpuCounters: () => ({ ...be.counters }),
+    });
+    return { engine };
+  } catch (e) {
+    return fail(`WebGPU: ${e?.message ?? e}`, e);
+  }
+}
+
+/**
+ * The backend-independent part: prompt handling, prefix reuse (multi-turn KV cache), sampling,
+ * streaming. be: { forward(token, pos, want), prefill(tokens, pos0, signal, want) -> processed,
+ * logits() -> Float32Array, close(), argmaxOnDevice?, argmax?() } with want 'logits' | 'argmax' | 'none'.
+ */
+function finishEngine({ be, tokenizer, ctxLen, info }) {
+  let kvTokens = []; // tokens whose K/V are in the cache at positions 0..length-1
+  let busy = null, disposed = false;
   const stopIds = new Set([tokenizer.tokenToId('<|im_end|>'), tokenizer.tokenToId('<|endoftext|>'), tokenizer.eosId].filter((x) => x != null));
 
   async function* run(input, {
@@ -221,6 +318,10 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
         yield { type: 'done', stats };
         return;
       }
+      // greedy without a processor / penalty: the backend may pick on the device (WebGPU: argmax
+      // kernel, 4-byte readback instead of all logits); identical result to sample()'s argmax
+      const onDevice = !!be.argmaxOnDevice && !(temperature > 0) && !logitsProcessor && (!repetitionPenalty || repetitionPenalty === 1);
+      const want = onDevice ? 'argmax' : 'logits';
       // reuse the cached prefix (multi-turn); the last prompt token is always re-run for its logits
       let p = 0;
       const lim = Math.min(kvTokens.length, tokens.length - 1);
@@ -228,7 +329,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       kvTokens.length = p;
       stats.cachedTokens = p;
       let t0 = now();
-      const done = await prefill(tokens.slice(p), p, signal);
+      const done = await be.prefill(tokens.slice(p), p, signal, want);
       kvTokens.push(...tokens.slice(p, p + done));
       stats.prefillMs = now() - t0;
       stats.prefillTokS = done ? (done * 1000) / stats.prefillMs : 0;
@@ -247,11 +348,15 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       for (;;) {
         if (signal?.aborted) { stats.stopReason = 'abort'; break; }
         t0 = now();
-        if (logitsProcessor) {
-          logitsProcessor(logits(), generated);
-          stats.processorMs += now() - t0;
+        let id;
+        if (onDevice) id = be.argmax();
+        else {
+          if (logitsProcessor) {
+            logitsProcessor(be.logits(), generated);
+            stats.processorMs += now() - t0;
+          }
+          id = sample(be.logits(), { temperature, topK, topP, minP, repetitionPenalty, recent, rng });
         }
-        const id = sample(logits(), { temperature, topK, topP, minP, repetitionPenalty, recent, rng });
         stats.decodeMs += now() - t0;
         if (stops.has(id)) { stats.stopReason = 'eos'; break; }
         generated.push(id);
@@ -263,7 +368,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
         if (pos >= ctxLen) { stats.stopReason = 'ctx'; break; }
         if (signal?.aborted) { stats.stopReason = 'abort'; break; }
         t0 = now();
-        await forward(id, pos);
+        await be.forward(id, pos, want);
         stats.decodeMs += now() - t0;
         kvTokens.push(id);
         pos++;
@@ -280,11 +385,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   }
 
   const engine = {
-    info: {
-      features, build: rt.buildName, variant: rt.variant, threads: thr.decode, prefillThreads: thr.prefill, poolSize,
-      ctx: ctxLen, batch: tmax, chunk, prefillChunk, config: cfg, memoryBytes: m.memoryBytes, weightBytes: m.weightBytes, scratchBytes: m.scratchBytes,
-      kvBytes: m.kvBytes, wasmBytes: rt.wasmBytes, tuning,
-    },
+    info,
     tokenizer,
     /**
      * Async iterator of {type:'token', text, id} ... {type:'done', stats}. `input`: chat messages, a
@@ -294,40 +395,23 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     generate: (input, opts) => run(input, opts),
     /** Forget the KV cache (next generate re-prefills everything). */
     reset() { kvTokens = []; },
-    /** Terminate the workers and release the wasm memory (all references dropped). Idempotent. */
+    /** Release the backend (wasm: terminate the workers and drop the memory; WebGPU: destroy the device). Idempotent. */
     async dispose() {
       if (disposed) return;
       disposed = true;
       kvTokens = [];
-      await rt.close();
-      engine.raw.rt = null;
+      await be.close();
     },
     /** Low-level access (tests, benchmarks). forward/prefill invalidate the generate() prefix cache. */
     raw: {
-      rt, desc: m.desc, plan: m.plan,
-      forward: (token, pos) => { kvTokens = []; return forward(token, pos); },
-      forwardBatch: (tokens, pos0, want = true) => { kvTokens = []; return forwardBatch(tokens, pos0, want); },
-      prefill: (tokens, pos0 = 0) => { kvTokens = []; return prefill(tokens, pos0); },
-      logits,
-      setThreads({ decode, prefill: pf } = {}) {
-        if (decode) engine.info.threads = thr.decode = Math.min(decode, poolSize);
-        if (pf) engine.info.prefillThreads = thr.prefill = Math.min(pf, poolSize);
-      },
-      setChunk(c, pc = prefillChunk) { chunk = c; prefillChunk = pc; engine.info.chunk = c; engine.info.prefillChunk = pc; },
-      /** llm-prof build only: ms per phase accumulated by thread 0 since the last call (then reset). */
-      profile() {
-        const a = new Float64Array(rt.memory.buffer, m.plan.prof, 16);
-        const names = ['serial', 'qkv', 'attention', 'o', 'swiglu', 'gate_up', 'down', 'lm_head', 'batch_serial'];
-        const r = Object.fromEntries(names.map((n, i) => [n, a[i]]));
-        r.barrier_wait = a[15];
-        a.fill(0);
-        return r;
-      },
+      invalidate() { kvTokens = []; },
+      forward: (token, pos) => { kvTokens = []; return be.forward(token, pos, 'logits'); },
+      prefill: (tokens, pos0 = 0) => { kvTokens = []; return be.prefill(tokens, pos0, null, 'logits'); },
+      logits: () => be.logits(),
     },
   };
   return engine;
 }
-
 // Thread-tuning cache (browser main thread only; Node and workers have no localStorage).
 function readTune(key) {
   try {

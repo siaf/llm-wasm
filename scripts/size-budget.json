@@ -1,8 +1,9 @@
 {
-  "note": "bytes; wasmRaw = largest per-model module (dist/llm-qwen3-<set>.wasm, relaxed SIMD + threads), wasmAllRaw = dist/llm.wasm (every quant type, fallback), runtime JS brotli, total (per-model wasm + JS) brotli. Update with: npm run size -- --update-budget",
+  "note": "bytes; wasmRaw = largest per-model module (dist/llm-qwen3-<set>.wasm, relaxed SIMD + threads), wasmAllRaw = dist/llm.wasm (every quant type, fallback), runtime JS brotli, total (per-model wasm + JS) brotli, webgpuBrotli = the lazily imported WebGPU backend (src/js/webgpu.js + kernels + self-test reference). Update with: npm run size -- --update-budget",
   "justification": "step 2 (4-bit weights): per-model modules keep a page at one quant set: q8 22.8 KB (v2 llm.wasm was 22.0 KB; +segments, activation sums, kernel table), q4km 30 KB and q40 34.5 KB (Q4_K + Q6_K / Q4_0 + Q4_1 + Q6_K kernels: unrolled decode + 4-token prefill, scalar, SIMD128, repack, embedding); llm.wasm with every kind 50 KB. Runtime JS +1.4 KB brotli (quant kinds, module choice, file-type names).",
   "wasmRaw": 38912,
   "wasmAllRaw": 57856,
   "jsBrotli": 18432,
-  "totalBrotli": 26368
+  "totalBrotli": 26368,
+  "webgpuBrotli": 16384
 }

@@ -1,0 +1,190 @@
+// WebGPU backend (src/js/webgpu.js) in the installed Chrome (Playwright channel 'chrome': the bundled
+// Chromium has no GPU adapter): logits of every supported quant type vs the pure-JS reference forward
+// (f32), batched prefill vs token-by-token, long-context (split attention) decode vs the wasm engine,
+// weight buffers split at a small binding limit, the on-device greedy path vs logits + sampler,
+// logitsProcessor, backend 'auto', greedy " Paris" (0.6B, 1.7B). Skipped without Chrome, a hardware
+// adapter or the model files. Env LLM_WASM_GPU_CHANNEL picks another browser channel (e.g. msedge).
+//
+// The GPU path is not bit-identical to the wasm path: activations stay f32 (the wasm kernels quantize
+// them to int8 per 32 values), the KV cache is f16 (wasm: bf16) and accumulation orders differ. Measured
+// against the f32 reference it is the closer of the two: top-5 |delta| <= 0.01 at positions 0-9 for every
+// quant type (wasm: ~0.2, and ~2.7 at position 0); asserted < 0.05.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const model = (name) => join(root, 'models', name);
+const fixture = (quant) => JSON.parse(readFileSync(join(root, 'test', 'fixtures', quant === 'Q8_0' ? 'reference-logits.json' : `reference-logits-${quant}.json`), 'utf8'));
+let skip = false, server, browser, base;
+
+before(async () => {
+  try {
+    const { chromium } = await import('playwright');
+    browser = await chromium.launch({ channel: process.env.LLM_WASM_GPU_CHANNEL || 'chrome' });
+  } catch (e) {
+    skip = `installed Chrome unavailable: ${e.message.split('\n')[0]}`;
+    return;
+  }
+  const port = await new Promise((resolve) => {
+    const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  server = spawn(process.execPath, [join(root, 'scripts', 'serve.mjs'), String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((resolve, reject) => {
+    server.stdout.on('data', (d) => { if (String(d).includes('http://')) resolve(); });
+    server.on('exit', (c) => reject(new Error(`server exited ${c}`)));
+  });
+  base = `http://localhost:${port}`;
+  const page = await openPage();
+  const a = await page.evaluate(() => window.adapter());
+  await page.close();
+  if (!a || a.isFallbackAdapter) skip = `no hardware WebGPU adapter (${JSON.stringify(a)})`;
+  else console.log(`WebGPU adapter: ${a.vendor} ${a.architecture}`);
+});
+after(async () => {
+  await browser?.close();
+  server?.kill();
+});
+
+async function openPage(file) {
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => console.error('[page error]', e.message));
+  await page.goto(`${base}/test/fixtures/webgpu.html`);
+  await page.waitForFunction(() => window.ready === true);
+  if (file) await page.setInputFiles('#file', file);
+  return page;
+}
+
+/** Compare per-position GPU logits with a reference fixture (pure-JS f32 forward). */
+function checkFixture(fx, got, { tol, tol0 }) {
+  let worst = 0;
+  for (const p of fx.positions) {
+    const g = got[p.pos], ref = new Map(p.top5.map((e) => [e.id, e.logit]));
+    const gap = (id) => p.top5[0].logit - (ref.get(id) ?? -Infinity);
+    const am = g.top[0][0];
+    if (am !== p.argmax) assert.ok(gap(am) < 0.25, `argmax at pos ${p.pos}: ${am} (reference ${p.argmax}, gap ${gap(am)})`);
+    const d = Math.max(...p.top5.map((e, i) => Math.abs(g.at[i] - e.logit)));
+    assert.ok(d < (p.pos === 0 ? tol0 : tol), `top-5 logit delta ${d} at pos ${p.pos}`);
+    if (p.pos > 0) worst = Math.max(worst, d);
+    assert.ok(g.top.filter(([id]) => ref.has(id)).length >= 4, `top-5 ids at pos ${p.pos}: ${g.top.map((x) => x[0])}`);
+  }
+  return worst;
+}
+
+const QUANTS = [
+  { quant: 'Q8_0', file: 'Qwen3-0.6B-Q8_0.gguf', weights: ['q8_0'] },
+  { quant: 'Q4_K_M', file: 'Qwen3-0.6B-Q4_K_M.gguf', weights: ['q4_k', 'q6_k'] },
+  { quant: 'Q4_0', file: 'Qwen3-0.6B-Q4_0.gguf', weights: ['q4_0', 'q4_1', 'q6_k'] },
+  { quant: 'Q6_K', file: 'Qwen3-0.6B-Q6_K.gguf', weights: ['q6_k'] },
+];
+
+for (const { quant, file, weights } of QUANTS) {
+  const missing = existsSync(model(file)) ? false : `models/${file} not downloaded`;
+  describe(`WebGPU Qwen3-0.6B-${quant}`, { skip: missing }, () => {
+    let page;
+    const fx = fixture(quant);
+    const ids = fx.positions.map((p) => p.top5.map((e) => e.id));
+    before(async () => {
+      if (skip) return;
+      page = await openPage(model(file));
+      const info = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 1024 }));
+      assert.equal(info.backend, 'webgpu');
+      assert.deepEqual([...info.gpu.kernels.weights].sort(), [...weights].sort());
+      console.log(`${quant}: loaded in ${info.loadMs.toFixed(0)} ms, ${info.gpu.chunks} weight buffers, ${(info.weightBytes / 2 ** 20).toFixed(0)} MiB weights`);
+    });
+    after(async () => { await page?.evaluate(() => window.unload('gpu')); await page?.close(); });
+
+    test('logits match the JS reference forward; batched prefill matches token-by-token', { timeout: 120e3 }, async (t) => {
+      if (skip) return t.skip(skip);
+      const got = await page.evaluate(([tok, at]) => window.seq('gpu', tok, at), [fx.tokens, ids]);
+      const worst = checkFixture(fx, got, { tol: 0.05, tol0: 0.05 });
+      const last = fx.positions.at(-1);
+      const pf = await page.evaluate(([tok, at]) => window.prefill('gpu', tok, at), [fx.tokens.slice(0, last.pos + 1), ids[last.pos]]);
+      const dp = Math.max(...pf.at.map((v, i) => Math.abs(v - got[last.pos].at[i])));
+      assert.equal(pf.top[0][0], got[last.pos].top[0][0]);
+      assert.ok(dp < 0.02, `prefill vs token-by-token: top-5 delta ${dp}`);
+      const d0 = Math.max(...fx.positions[0].top5.map((e, i) => Math.abs(got[0].at[i] - e.logit)));
+      console.log(`${quant}: max |delta| top-5 logits vs reference, pos 1..9: ${worst.toFixed(3)} (pos 0: ${d0.toFixed(3)}); prefill vs sequential ${dp.toExponential(1)}`);
+    });
+
+    test('greedy " Paris"', { timeout: 60e3 }, async (t) => {
+      if (skip) return t.skip(skip);
+      const r = await page.evaluate(() => window.gen('gpu', 'The capital of France is', { raw: true, temperature: 0, maxTokens: 8 }));
+      assert.match(r.text, /^ Paris/);
+    });
+  });
+}
+
+describe('WebGPU engine (Qwen3-0.6B-Q8_0)', { skip: existsSync(model('Qwen3-0.6B-Q8_0.gguf')) ? false : 'model not downloaded' }, () => {
+  let page;
+  before(async () => {
+    if (skip) return;
+    page = await openPage(model('Qwen3-0.6B-Q8_0.gguf'));
+  });
+  after(async () => { await page?.close(); });
+
+  test('backend auto picks WebGPU and reports the adapter', { timeout: 60e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const info = await page.evaluate(() => window.load('auto', { ctx: 512 }));
+    await page.evaluate(() => window.unload('auto'));
+    assert.equal(info.backend, 'webgpu');
+    assert.ok(info.gpu.adapter.vendor || info.gpu.adapter.architecture, 'adapter info');
+    assert.equal(info.memoryBytes, 0, 'no wasm memory on the GPU path');
+    assert.ok(info.gpu.timings.selfTestMs >= 0);
+  });
+
+  test('weights split across buffers at a 16 MiB binding limit give identical logits', { timeout: 120e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const toks = [785, 6722, 315, 9625, 374];
+    await page.evaluate(() => window.load('a', { backend: 'webgpu', ctx: 256 }));
+    const a = await page.evaluate((tk) => window.seq('a', tk), toks);
+    await page.evaluate(() => window.unload('a'));
+    const info = await page.evaluate(() => window.load('b', { backend: 'webgpu', ctx: 256, gpu: { maxBinding: 16 << 20 } }));
+    const b = await page.evaluate((tk) => window.seq('b', tk), toks);
+    await page.evaluate(() => window.unload('b'));
+    assert.ok(info.gpu.chunks > 141, `chunks ${info.gpu.chunks}`);
+    assert.deepEqual(b, a);
+  });
+
+  test('long context (split-K decode attention) and greedy paths agree with the wasm engine', { timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 2048 }));
+    await page.evaluate(() => window.load('cpu', { backend: 'wasm', ctx: 2048 }));
+    const text = readFileSync(join(root, 'bench', 'ppl', 'alice-ch1-2.txt'), 'utf8').slice(0, 4000);
+    const prompt = await page.evaluate((s) => window.encode('gpu', s), text);
+    const opts = { temperature: 0, maxTokens: 24, ignoreEos: true };
+    // on-device argmax + speculative steps vs CPU argmax over read-back logits (a no-op processor forces it)
+    const g1 = await page.evaluate(([p, o]) => window.gen('gpu', p, o), [prompt, opts]);
+    const g2 = await page.evaluate(([p, o]) => window.gen('gpu', p, o, 'noop'), [prompt, opts]);
+    const c = await page.evaluate(([p, o]) => window.gen('cpu', p, o), [prompt, opts]);
+    assert.ok(prompt.length > 800, `prompt ${prompt.length} tokens`);
+    assert.deepEqual(g1.ids, g2.ids, 'on-device greedy == read-back logits + sampler');
+    assert.equal(g2.calls, 24, 'logitsProcessor called per token');
+    let same = 0;
+    while (same < g1.ids.length && g1.ids[same] === c.ids[same]) same++;
+    console.log(`long context: ${prompt.length}-token prompt, GPU and wasm greedy agree for ${same}/24 tokens; GPU prefill ${g1.stats.prefillTokS.toFixed(0)} tok/s, decode ${g1.stats.decodeTokS.toFixed(1)} tok/s`);
+    assert.ok(same >= 8, `GPU vs wasm greedy diverge at token ${same}`);
+    // banned token never appears
+    const b = await page.evaluate(([p, o]) => window.gen('gpu', p, o, 'ban'), [prompt, opts]);
+    assert.ok(!b.ids.includes(12095));
+    await page.evaluate(() => window.unload('gpu'));
+    await page.evaluate(() => window.unload('cpu'));
+  });
+});
+
+for (const file of ['Qwen3-1.7B-Q8_0.gguf', 'Qwen3-1.7B-Q4_K_M.gguf']) {
+  test(`WebGPU ${file}: greedy " Paris"`, { skip: existsSync(model(file)) ? false : `models/${file} not downloaded`, timeout: 180e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const page = await openPage(model(file));
+    try {
+      await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 512 }));
+      const r = await page.evaluate(() => window.gen('gpu', 'The capital of France is', { raw: true, temperature: 0, maxTokens: 8 }));
+      assert.match(r.text, /^ Paris/);
+      await page.evaluate(() => window.unload('gpu'));
+    } finally { await page.close(); }
+  });
+}

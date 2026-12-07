@@ -1,4 +1,5 @@
-// Size budget (scripts/size.mjs): the wasm and the minimal runtime must stay within scripts/size-budget.json.
+// Size budget (scripts/size.mjs): the wasm, the minimal runtime and the lazily loaded WebGPU backend must stay
+// within scripts/size-budget.json.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -19,5 +20,6 @@ test('wasm + minimal runtime stay within the size budget', () => {
   assert.ok(r.all.raw <= r.budget.wasmAllRaw);
   assert.ok(r.js.brotli <= r.budget.jsBrotli);
   assert.ok(r.b.brotli <= r.budget.totalBrotli);
+  assert.ok(r.d.brotli <= r.budget.webgpuBrotli);
   assert.deepEqual(r.forbidden, []);
 });
