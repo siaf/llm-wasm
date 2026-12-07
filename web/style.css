@@ -62,6 +62,10 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
 }
+body > .top { grid-row: 1; }
+body > .banner { grid-row: 2; }
+body > main { grid-row: 3; }
+body > .composer-wrap { grid-row: 4; }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--accent); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }

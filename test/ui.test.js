@@ -73,6 +73,12 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
   await page.screenshot({ path: join(shots, 'ui-desktop-light-loading.png') });
   await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
   assert.match(await page.textContent('#model-chip'), /Qwen3-0\.6B-Q8_0/);
+  // composer stays docked at the bottom whether or not the banner is shown
+  for (const hide of [false, true]) {
+    const gap = await page.evaluate((h) => { document.querySelector('#banner').hidden = h; return innerHeight - document.querySelector('.composer-wrap').getBoundingClientRect().bottom; }, hide);
+    assert.ok(gap >= 0 && gap < 2, `composer docked (banner hidden=${hide}, gap ${gap})`);
+  }
+  await page.evaluate(() => { document.querySelector('#banner').hidden = false; });
   await page.screenshot({ path: join(shots, 'ui-desktop-light-empty.png') });
 
   // streaming: tokens arrive while aria-busy, then markdown with a code block + copy

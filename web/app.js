@@ -47,7 +47,6 @@ function fmtBytes(n) {
 }
 function fmtDur(s) {
   if (!isFinite(s) || s < 0) return '';
-  if (s < 1) return 'less than a second';
   if (s < 60) return Math.ceil(s) + ' s';
   const m = Math.floor(s / 60);
   return m < 60 ? `${m} min ${Math.round(s % 60)} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
@@ -270,7 +269,8 @@ function drawProgress() {
       detail = p.total ? `${fmtBytes(p.loaded)} of ${fmtBytes(p.total)}` : fmtBytes(p.loaded);
       if (speed > 0) {
         detail += ` · ${fmtBytes(speed)}/s`;
-        if (p.total) detail += ` · about ${fmtDur((p.total - p.loaded) / speed)} left`;
+        const eta = p.total ? (p.total - p.loaded) / speed : NaN;
+        if (eta >= 1) detail += ` · about ${fmtDur(eta)} left`; else if (eta >= 0) detail += ' · almost done';
       }
     }
   } else if (phase === 'compile') {
