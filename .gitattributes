@@ -1,0 +1,2 @@
+# fixed texts whose exact bytes are tokenized (perplexity: ours and llama-perplexity read the same file)
+bench/ppl/*.txt text eol=lf

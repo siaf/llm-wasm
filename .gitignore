@@ -22,3 +22,5 @@ results/*
 !results/regimes-*.md
 !results/size-*.json
 !results/tool-eval-*.json
+!results/quant-*.json
+!results/quant-*.md

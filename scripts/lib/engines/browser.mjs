@@ -55,8 +55,8 @@ const ENGINES = {
     },
     sizes: () => {
       const js = jsGraph([join(root, 'src', 'js', 'engine.js'), join(root, 'src', 'js', 'worker.js'), join(root, 'src', 'js', 'model-cache.js')]);
-      const files = [fileInfo(join(root, 'dist', 'llm.wasm')), ...js.map(fileInfo)];
-      return { ...sumFiles(files), note: 'dist/llm.wasm (the build Chromium picks) + the engine JS module graph (unminified); the 6 fallback builds (-simd, -scalar, -st) are another ~50 KB, fetched only when needed' };
+      const files = [fileInfo(join(root, 'dist', 'llm-qwen3-q8.wasm')), ...js.map(fileInfo)];
+      return { ...sumFiles(files), note: 'dist/llm-qwen3-q8.wasm (the per-model module Chromium loads for a Q8_0 file; Q4_K_M files load llm-qwen3-q4km.wasm) + the engine JS module graph (unminified); fallback builds (-simd, -scalar, -st, all-quants llm.wasm) are fetched only when needed' };
     },
   },
   wllama: {
