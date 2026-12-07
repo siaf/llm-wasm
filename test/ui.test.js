@@ -774,6 +774,7 @@ test('tools: MCP server (Streamable HTTP) — connect, list tools, call through 
     await page.click('#tools-add-server button[type=submit]');
     await page.waitForSelector('.srv .badge.bad', { timeout: 20000 });
     assert.match(await page.textContent('.srv-error'), /CORS/);
+    await page.evaluate(() => { const b = document.querySelector('#tools-dialog .sheet-body'); b.scrollTop = b.scrollHeight; });
     await page.screenshot({ path: join(shots, 'ui-tools-panel.png') });
     await page.locator('.srv:has-text("127.0.0.1:1/") button[aria-label^="Remove server"]').click();
     assert.equal(await page.locator('.srv').count(), 1);
