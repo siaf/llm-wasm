@@ -219,8 +219,9 @@ export function createRunJs({ timeoutMs = RUN_JS_DEFAULTS.timeoutMs, maxChars = 
     name: 'run_js',
     description: 'Run JavaScript in an isolated sandbox (no network, no page access, 2 s limit) and return the value of the last expression ' +
       '(or of a `return`) plus console.log output. Use it for any calculation, date arithmetic, counting, sorting or data processing ' +
-      'instead of working it out yourself, e.g. days until New Year: ' +
-      '"const t = new Date(); Math.ceil((new Date(t.getFullYear() + 1, 0, 1) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5)".',
+      'instead of working it out yourself. new Date() is the current date and time. Examples: days until New Year: ' +
+      '"const now = new Date(); const ny = new Date(now.getFullYear() + 1, 0, 1); Math.ceil((ny - now) / 86400000)"; ' +
+      'sort numbers: "[42, 7, 19].sort((a, b) => a - b)".',
     parameters: {
       type: 'object',
       properties: { code: { type: 'string', description: 'JavaScript source; the last expression is the result' } },

@@ -31,7 +31,8 @@ export const TOOL_SYSTEM_PROMPT = 'You are a helpful assistant with access to to
   'anything that depends on live or external data you cannot know (the current date or time, weather, web pages, records in other systems). ' +
   'Never guess or make up such values. Never do arithmetic in your head: use a calculator, date or code tool for every calculation, ' +
   'including percentages, totals, unit conversions and counting days or weekdays. You may call tools one after another, using one ' +
-  'result in the next call; base the answer on the tool results and do not recompute them. If no tool fits the request, answer directly.';
+  'result in the next call; base the answer on the tool results and do not recompute them. When the answer depends on today\'s date ("this year", ' +
+  '"until", "ago", "how old"), get the date with a tool first instead of assuming a year. If no tool fits the request, answer directly.';
 
 /** The previous TOOL_SYSTEM_PROMPT (before the arithmetic / chaining rules), kept for before/after evals. */
 export const TOOL_SYSTEM_PROMPT_V1 = 'You are a helpful assistant with access to tools. Call a tool whenever one can answer the request: ' +

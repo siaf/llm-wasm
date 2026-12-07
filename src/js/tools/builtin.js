@@ -199,23 +199,27 @@ export const dateMath = {
     const opts = { now: nowOf(ctx), timeZone: zoneOf(timezone, ctx) };
     const a = parseDate(date, opts);
     const label = (c) => `${weekdayOf(c)}, ${isoDate(c)}`;
+    // every result carries today's date: small models otherwise assume the year of their training data
+    const today = parseDate('today', opts), todayText = label(today);
     switch (operation) {
       case 'days_between': {
         if (endDate == null || endDate === '') throw new Error('days_between needs end_date');
         const b = parseDate(endDate, opts);
         const days = dayNumber(b) - dayNumber(a);
         const abs = Math.abs(days), w = Math.floor(abs / 7);
+        const past = dayNumber(b) < dayNumber(today) && dayNumber(a) >= dayNumber(today);
         return {
-          from: isoDate(a), to: isoDate(b), days, weeks_and_days: `${w} weeks and ${abs - 7 * w} days`,
-          text: days >= 0 ? `${label(b)} is ${days} day${days === 1 ? '' : 's'} after ${label(a)}.` : `${label(b)} is ${abs} day${abs === 1 ? '' : 's'} before ${label(a)}.`,
+          from: isoDate(a), to: isoDate(b), days, weeks_and_days: `${w} weeks and ${abs - 7 * w} days`, today: todayText,
+          text: (days >= 0 ? `${label(b)} is ${days} day${days === 1 ? '' : 's'} after ${label(a)}.` : `${label(b)} is ${abs} day${abs === 1 ? '' : 's'} before ${label(a)}.`) +
+            (past ? ` Note: ${isoDate(b)} is in the past (today is ${todayText}); for a date that is still ahead, use a later year.` : ''),
         };
       }
       case 'add': {
         const u = unit || 'days', r = addToDate(a, amount ?? 0, u);
-        return { date: isoDate(a), amount: Math.trunc(Number(amount ?? 0)), unit: u, result: isoDate(r), weekday: weekdayOf(r), text: `${label(a)} ${Number(amount) < 0 ? '-' : '+'} ${Math.abs(Math.trunc(Number(amount ?? 0)))} ${u} = ${label(r)}.` };
+        return { date: isoDate(a), amount: Math.trunc(Number(amount ?? 0)), unit: u, result: isoDate(r), weekday: weekdayOf(r), today: todayText, text: `${label(a)} ${Number(amount) < 0 ? '-' : '+'} ${Math.abs(Math.trunc(Number(amount ?? 0)))} ${u} = ${label(r)}.` };
       }
       case 'weekday':
-        return { date: isoDate(a), weekday: weekdayOf(a), day_of_year: dayOfYear(a), text: `${isoDate(a)} is a ${weekdayOf(a)}.` };
+        return { date: isoDate(a), weekday: weekdayOf(a), day_of_year: dayOfYear(a), today: todayText, text: `${isoDate(a)} is a ${weekdayOf(a)}.` };
       default: throw new Error(`unknown operation "${operation}" (days_between, add or weekday)`);
     }
   },

@@ -1,16 +1,23 @@
-// Tool-calling eval: N fixed prompts (bench/tool-eval.json), first assistant turn only; reports
-// tool-selection accuracy, argument accuracy, valid-JSON rate and latency, with and without
-// schema-constrained decoding. Greedy. Tools are not executed.
+// Tool-calling eval (bench/tool-eval.json), greedy, with and without schema-constrained decoding:
+// - cases: N fixed prompts, first assistant turn only (tools are not executed): tool-selection accuracy,
+//   argument accuracy, valid-call rate, latency;
+// - arith_cases: "tool result + arithmetic" prompts run to the end (up to 5 steps; calculator, current_time,
+//   date_math and run_js are executed with the clock pinned to 2026-12-07T15:00:00Z, America/New_York),
+//   scored on the final answer.
 //
 //   node scripts/tool-eval.mjs [--model models/Qwen3-0.6B-Q8_0.gguf] [--n 24] [--configs unconstrained,constrained]
-//        [--thinking] [--system none|default|<text>] [--max-tokens 128] [--ctx 2048] [--threads N] [--json results/tool-eval-....json]
+//        [--thinking] [--system none|default|v1|<text>] [--toolset v1|v2|v2js|js] [--subset all|orig|arith]
+//        [--max-tokens 128] [--ctx 2048] [--threads N] [--json results/tool-eval-....json]
 //        [--dry-run]   (no model: a scripted engine emits the expected calls; checks the harness)
+// toolsets: v1 = the 8 tools of the original eval (current_time with its old output); v2 = + date_math and the
+// richer current_time; v2js = v2 + run_js; js = run_js instead of calculator / date_math. --system v1 = the old
+// TOOL_SYSTEM_PROMPT (before the arithmetic / chaining rules).
 import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync } from 'node:fs';
 import { basename } from 'node:path';
-import { runAgent, TOOL_SYSTEM_PROMPT } from '../src/js/agent.js';
+import { runAgent, TOOL_SYSTEM_PROMPT, TOOL_SYSTEM_PROMPT_V1 } from '../src/js/agent.js';
 import { toJson, formatChat, toolSchema, renderToolCall35 } from '../src/js/tools-template.js';
 import { templateFor } from '../src/js/chat-template.js';
-import { evaluateExpression } from '../src/js/tools/builtin.js';
+import { evaluateExpression, calculator, currentTime, dateMath, createRunJs } from '../src/js/tools/builtin.js';
 
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
@@ -21,10 +28,26 @@ const maxTokens = Number(opt('max-tokens', thinking ? 768 : 128));
 const configs = opt('configs', 'unconstrained,constrained').split(',');
 const dryRun = flag('dry-run');
 const systemOpt = opt('system', 'none'); // none | default (agent.js TOOL_SYSTEM_PROMPT) | any other text
-const systemPrompt = systemOpt === 'none' ? undefined : systemOpt === 'default' ? TOOL_SYSTEM_PROMPT : systemOpt;
+const systemPrompt = systemOpt === 'none' ? undefined : systemOpt === 'default' ? TOOL_SYSTEM_PROMPT : systemOpt === 'v1' ? TOOL_SYSTEM_PROMPT_V1 : systemOpt;
+const toolset = opt('toolset', 'v2');
+const subset = opt('subset', 'all');
+const NOW = new Date('2026-12-07T15:00:00Z'), ZONE = 'America/New_York';
 const spec = JSON.parse(readFileSync(new URL('../bench/tool-eval.json', import.meta.url), 'utf8'));
-const cases = spec.cases.slice(0, Number(opt('n', spec.cases.length)));
-const tools = spec.tools.map((t) => ({ ...t, call: () => { throw new Error('not executed in the eval'); } }));
+const cases = subset === 'arith' ? [] : spec.cases.slice(0, Number(opt('n', spec.cases.length)));
+const arithCases = subset === 'orig' ? [] : spec.arith_cases;
+// tool definitions as the model sees them; calculator / current_time / date_math / run_js really run (arith cases)
+const notRun = () => { throw new Error('not executed in the eval'); };
+const legacyTime = { ...currentTime, call: (a, c) => { const r = currentTime.call(a, c); return { timezone: r.timezone, local: r.local, iso_utc: r.iso_utc }; } };
+const run = { calculator, current_time: toolset === 'v1' ? legacyTime : currentTime, date_math: dateMath, run_js: createRunJs() };
+const def = (t) => ({ name: t.name, description: t.description, parameters: t.parameters });
+const tools = [];
+for (const t of spec.tools) {
+  if (toolset === 'js' && t.name === 'calculator') continue;
+  const d = t.name === 'current_time' && toolset !== 'v1' ? def(currentTime) : t;
+  tools.push({ ...d, call: run[t.name]?.call ?? notRun });
+  if (t.name === 'current_time' && (toolset === 'v2' || toolset === 'v2js')) tools.push({ ...def(dateMath), call: dateMath.call });
+}
+if (toolset === 'v2js' || toolset === 'js') tools.push({ ...def(run.run_js), call: run.run_js.call });
 
 // ---- scoring ----
 const norm = (s) => String(s).trim().toLowerCase().replace(/\s+/g, ' ');
@@ -41,6 +64,14 @@ function matchArg(m, v) {
   return typeof m === 'number' ? Number(v) === m : norm(v) === norm(m);
 }
 const argsOk = (want, got) => Object.entries(want ?? {}).every(([k, m]) => matchArg(m, got?.[k]));
+// final answers (arith cases): every group must match one of its alternatives
+function answerOk(groups, text) {
+  const t = String(text).toLowerCase().replace(/(\d),(?=\d)/g, '$1').replace(/\s+/g, ' ');
+  const nums = [...t.matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+  const alt = (a) => (typeof a === 'string' ? t.includes(a.toLowerCase()) : 'num' in a ? nums.some((n) => Math.abs(n - a.num) <= (a.tol ?? 0) + 1e-9) : new RegExp(a.regex, 'i').test(t));
+  return groups.every((g) => g.some(alt));
+}
+const COMPUTE = new Set(['calculator', 'date_math', 'current_time', 'run_js']);
 
 // ---- engine ----
 async function loadEngine() {
@@ -147,7 +178,43 @@ for (const cfg of configs) {
     avgPrefilled: sum(rows, (r) => r.promptTokens - r.cachedTokens) / rows.length,
     avgPromptTokens: sum(rows, (r) => r.promptTokens) / rows.length,
   };
-  results[cfg] = { summary, rows };
+  results[cfg] = rows.length ? { summary, rows } : {};
+
+  // tool result + arithmetic: full runs, scored on the final answer
+  const arows = [];
+  for (const c of arithCases) {
+    engine.current = { tool: null };
+    const t0 = performance.now();
+    const used = [], failures = [];
+    let final = '', steps = 0, stopReason = '', gen = 0, decode = 0;
+    for await (const ev of runAgent(engine, [{ role: 'user', content: c.prompt }], {
+      tools, maxSteps: 5, constrained, enableThinking: thinking, temperature: 0, maxTokens: Math.max(maxTokens, 256), systemPrompt,
+      toolContext: { now: NOW, timeZone: ZONE },
+    })) {
+      if (ev.type === 'tool_call') used.push({ name: ev.name, args: ev.arguments, error: ev.error });
+      else if (ev.type === 'tool_result' && !ev.ok) failures.push(`${ev.name}: ${ev.output.slice(0, 160)}`);
+      else if (ev.type === 'step') { gen += ev.stats.genTokens; decode += ev.stats.decodeMs; }
+      else if (ev.type === 'done') { final = ev.text; steps = ev.steps.length; stopReason = ev.stopReason; }
+    }
+    const row = {
+      id: c.id, ok: answerOk(c.answer, final), usedTool: used.some((u) => COMPUTE.has(u.name) && !u.error),
+      calls: used, failures, steps, stopReason, answer: final.slice(0, 400), ms: performance.now() - t0, genTokens: gen, decodeMs: decode,
+    };
+    arows.push(row);
+    const callsText = used.map((u) => `${u.name}(${JSON.stringify(u.args ?? {}).slice(0, 90)})${u.error ? '!' : ''}`).join(' -> ') || '(no tool)';
+    console.log(`[${cfg}] ${c.id.padEnd(12)} ${row.ok ? 'ok' : 'XX'} ${steps} steps, ${row.ms.toFixed(0)} ms  ${callsText}  => ${JSON.stringify(final.slice(0, 140))}${failures.length ? `  [${failures.join(' | ')}]` : ''}`);
+  }
+  if (arows.length) {
+    const sumA = (f) => arows.reduce((s, r) => s + f(r), 0);
+    results[cfg].arith = {
+      summary: {
+        cases: arows.length, answerAcc: sumA((r) => +r.ok) / arows.length, toolUseRate: sumA((r) => +r.usedTool) / arows.length,
+        avgSteps: sumA((r) => r.steps) / arows.length, avgMs: sumA((r) => r.ms) / arows.length, toolFailures: sumA((r) => r.failures.length),
+        decodeMsPerToken: sumA((r) => r.genTokens) ? sumA((r) => r.decodeMs) / sumA((r) => r.genTokens) : null,
+      },
+      rows: arows,
+    };
+  }
 }
 
 const pct = (x) => (x == null ? '—' : `${(100 * x).toFixed(0)}%`);
@@ -155,12 +222,23 @@ const f1 = (x, d = 1) => (x == null ? '—' : x.toFixed(d));
 console.log(`\n| ${modelName}${thinking ? ' (thinking)' : ''}${systemPrompt ? ' + system prompt' : ''} | tool selection | args (all tool cases) | args given right tool | valid JSON | no-tool correct | avg call latency | ms/token decode | constraint ms/token |`);
 console.log('|---|---|---|---|---|---|---|---|---|');
 for (const [cfg, { summary: s }] of Object.entries(results)) {
+  if (!s) continue;
   console.log(`| ${cfg} | ${pct(s.selectionAcc)} | ${pct(s.argsAcc)} | ${pct(s.argsAccGivenSelection)} | ${pct(s.validJsonRate)} | ${pct(s.noToolAcc)} | ${f1(s.avgCallMs, 0)} ms (${f1(s.avgCallTokens)} tok) | ${f1(s.decodeMsPerToken, 2)} | ${s.constraintMsPerToken == null ? '—' : `${f1(s.constraintMsPerToken, 3)} (${f1(s.constraintMsPerConstrainedToken, 3)} per constrained, max ${f1(s.constraintMaxMs)})`} |`);
 }
 const first = Object.values(results)[0];
-console.log(`\nprompt ${f1(first.summary.avgPromptTokens, 0)} tokens avg, prefilled ${f1(first.summary.avgPrefilled, 0)} avg (the shared tools/system block is reused from the KV cache)`);
-const out = opt('json', `results/tool-eval-${modelName}${thinking ? '-thinking' : ''}${systemOpt === 'none' ? '' : systemOpt === 'default' ? '-sys' : '-custom'}.json`);
+if (first.summary) console.log(`\nprompt ${f1(first.summary.avgPromptTokens, 0)} tokens avg, prefilled ${f1(first.summary.avgPrefilled, 0)} avg (the shared tools/system block is reused from the KV cache)`);
+if (arithCases.length) {
+  console.log(`\n| ${modelName} arithmetic (toolset ${toolset}, system ${systemOpt}) | final answer correct | used a compute tool | avg steps | avg latency | tool errors |`);
+  console.log('|---|---|---|---|---|---|');
+  for (const [cfg, r] of Object.entries(results)) {
+    if (!r.arith) continue;
+    const a = r.arith.summary;
+    console.log(`| ${cfg} | ${pct(a.answerAcc)} | ${pct(a.toolUseRate)} | ${f1(a.avgSteps)} | ${f1(a.avgMs / 1000)} s | ${a.toolFailures} |`);
+  }
+}
+const sysTag = systemOpt === 'none' ? '' : systemOpt === 'default' ? '-sys' : systemOpt === 'v1' ? '-sysv1' : '-custom';
+const out = opt('json', `results/tool-eval-${modelName}${thinking ? '-thinking' : ''}${sysTag}${toolset === 'v1' && subset === 'orig' ? '' : '-' + toolset}.json`);
 mkdirSync('results', { recursive: true });
-writeFileSync(out, JSON.stringify({ model: modelName, thinking, system: systemOpt, maxTokens, info: dryRun ? null : { threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, build: engine.info.build }, date: new Date().toISOString(), warmup: warmup && { promptTokens: warmup.promptTokens, prefillMs: warmup.prefillMs }, results }, null, 1));
+writeFileSync(out, JSON.stringify({ model: modelName, thinking, system: systemOpt, toolset, subset, now: NOW.toISOString(), timeZone: ZONE, maxTokens, info: dryRun ? null : { threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, build: engine.info.build }, date: new Date().toISOString(), warmup: warmup && { promptTokens: warmup.promptTokens, prefillMs: warmup.prefillMs }, results }, null, 1));
 console.log(`wrote ${out}`);
 await engine.dispose();

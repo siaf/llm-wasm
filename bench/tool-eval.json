@@ -43,5 +43,19 @@
     { "id": "none-1", "prompt": "Write a haiku about autumn leaves.", "tool": null },
     { "id": "none-2", "prompt": "What is the capital of Italy?", "tool": null },
     { "id": "none-3", "prompt": "Translate \"thank you very much\" into Spanish.", "tool": null }
+  ],
+  "arith_description": "Tool result + arithmetic: multi-step runs (tools really executed: calculator, current_time, date_math, run_js; clock pinned to 2026-12-07T15:00:00Z, America/New_York = Monday, December 7, 2026), scored on the FINAL ANSWER. answer: a list of groups that must all match; a group is a list of alternatives: a string (case-insensitive substring; commas between digits ignored), {\"num\": x, \"tol\": t} (some number in the answer within t of x), {\"regex\": \"...\"} (case-insensitive).",
+  "arith_cases": [
+    { "id": "days-ny", "prompt": "How many days are left until New Year?", "answer": [[{ "num": 25, "tol": 0 }]] },
+    { "id": "days-between", "prompt": "How many days are there between March 3, 2026 and July 19, 2026?", "answer": [[{ "num": 138, "tol": 0 }]] },
+    { "id": "weekday", "prompt": "What day of the week was July 4, 1976?", "answer": [["sunday"]] },
+    { "id": "age-days", "prompt": "I was born on May 15, 1990. How many days old am I today?", "answer": [[{ "num": 13355, "tol": 0 }]] },
+    { "id": "add-days", "prompt": "What date will it be 100 days from today?", "answer": [["2027-03-17", "march 17", "17 march", "3/17/2027", "17/03/2027"]] },
+    { "id": "christmas", "prompt": "How many days are left until Christmas this year, and what day of the week is Christmas?", "answer": [[{ "num": 18, "tol": 0 }, "2 weeks and 4 days"], ["friday"]] },
+    { "id": "price-tax", "prompt": "A laptop costs $849.99. I'm buying 3 of them and the sales tax is 8.25%. What is the total?", "answer": [[{ "num": 2760.34, "tol": 0.011 }]] },
+    { "id": "unit-temp", "prompt": "What is 72 degrees Fahrenheit in Celsius?", "answer": [[{ "num": 22.22, "tol": 0.03 }]] },
+    { "id": "compound", "prompt": "If I invest $5,000 at 4% annual interest compounded monthly, how much will I have after 10 years?", "answer": [[{ "num": 7454.16, "tol": 0.02 }]] },
+    { "id": "average", "prompt": "What is the average of 17.5, 23.25, 31 and 8.75?", "answer": [[{ "num": 20.125, "tol": 0.006 }]] },
+    { "id": "sort", "prompt": "Sort these numbers from smallest to largest: 42, 7, 19, 88, 3, 56.", "answer": [[{ "regex": "\\b3\\D+7\\D+19\\D+42\\D+56\\D+88\\b" }]] }
   ]
 }
