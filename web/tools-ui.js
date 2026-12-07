@@ -113,8 +113,8 @@ export function createToolsUi(ui) {
     for (const s of cfg().servers) if (s.enabled && !conns.has(s.url)) connect(s.url);
   }
 
-  function check(label, checked, onChange, { hint, disabled } = {}) {
-    const input = el('input', { type: 'checkbox' });
+  function check(label, checked, onChange, { hint, disabled, ariaLabel } = {}) {
+    const input = el('input', { type: 'checkbox', 'aria-label': ariaLabel || null });
     input.checked = !!checked;
     input.disabled = !!disabled;
     input.addEventListener('change', () => onChange(input.checked));
@@ -143,7 +143,7 @@ export function createToolsUi(ui) {
         : c.status === 'connected' ? { cls: 'ok', text: 'Connected' } : { cls: 'bad', text: 'Error' };
     const name = c?.serverInfo?.name ? `${c.serverInfo.name}${c.serverInfo.version ? ' ' + c.serverInfo.version : ''}` : s.url;
     const head = el('div', { class: 'srv-head' },
-      check('', s.enabled, (v) => { s.enabled = v; save(); if (v) connect(s.url); else disconnect(s.url); renderPanel(); }),
+      check('', s.enabled, (v) => { s.enabled = v; save(); if (v) connect(s.url); else disconnect(s.url); renderPanel(); }, { ariaLabel: `Use server ${name}` }),
       el('div', { class: 'srv-main' }, el('div', { class: 'srv-name', text: name }), el('div', { class: 'srv-url', text: s.url })),
       el('span', { class: `badge ${status.cls}`, text: status.text }));
     const actions = el('div', { class: 'srv-actions' });
