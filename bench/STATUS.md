@@ -87,10 +87,19 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
    3 memories: same decode, prefill −1–3%; 4B Q8_0 also runs on WebGPU unchanged (15.2 tok/s). Results:
    `results/compare-2026-12-07-multimemory-summary.md` (+ `-q8-final`, `-q8`, `quant-…-4b-q8-multimemory`);
    README "Multi-memory (models > 4 GiB)". **Next: M6.**
-6. M6 large MoE models: primarily unsloth/Qwen4-35B-A3B-GGUF (arch qwen4exp: MoE ~3.8B active, Gated
-   DeltaNet + Qwen Sparse Attention, n-gram embeddings, MTP) plus a few strong unsloth picks. Needs MoE
-   routing/expert kernels, the K-quant/IQ formats of unsloth UD files, > 4 GB memory (multi-memory / WebGPU /
-   wasmtime host) and possibly expert streaming. Design steps 2–5 (quant dispatch, DeltaNet kernels,
-   multi-memory, per-model wasm variants) so they carry forward. Ask before any download > 5 GB.
-   Step 2 carried forward: quant kinds + segment records + build-time `;;#if` composition per quant set
-   (add an arch dimension to `buildFileName` / `QUANT_SETS` for new architectures).
+6. ~~M6 large MoE models: unsloth/Qwen4-35B-A3B-GGUF UD-Q4_K_M~~ — done (e8580e2, 6463f4a, 4183bcd, b0e8fb6,
+   3007f5f, 09b8d6c, 38c2ab7 + docs commit): arch qwen4exp (256-expert MoE top 8 + shared expert, hyper-connections
+   4 × 2048, per-layer n-gram embeddings from an IQ4_NL table read row by row, Gated DeltaNet with sigmoid gate,
+   QSA = dense at ctx <= 2048, MTP skipped) on **both backends**: f32 JS reference (= llama.cpp greedy), IQ4_XS / IQ4_NL
+   (WAT all tiers + WGSL), split GGUF sources (Node siblings, file picker, HTTP Range per part, OPFS per part),
+   picker entry + fit states (GPU first; CPU via 6 wasm memories; neither = not supported), Qwen4 chat template +
+   XML tool calls, `tool-eval --backend webgpu`. Results (Ryzen AI 7 PRO 350 + 860M): decode 12.1 tok/s WebGPU /
+   12.0 wasm (6 memories, 22.1 GiB) vs llama.cpp CPU 11.4 / Vulkan 11.8; prefill WebGPU 112 (expert-major MoE
+   prefill; Vulkan 152), wasm 14–16 (token loop; llama.cpp CPU 68); load 24 s GPU / 28–30 s wasm; greedy = llama.cpp
+   (24 tokens, code prompt) on both; PPL 1.042–1.047 GPU / 1.049 wasm vs llama-perplexity 1.0439 (memorized text,
+   MoE near-ties); tool eval 24/24 + 11/11 arithmetic (Qwen3.5-4B: 24/24, 10/11). wllama / llm.asm N/A.
+   `results/compare-2026-12-07-qwen4-summary.md`; README "Qwen4-35B-A3B (M6)". The dev server's /api/models now
+   lists subfolders (restart a running `serve.mjs`). **Next (M6 follow-ups)**: QSA indexer (ctx > 2048), batched
+   wasm MoE prefill, expert offload for 16 GB GPUs (RTX 4090 laptop: 21.6 GiB doesn't fit; native-bench
+   `--n-cpu-moe`), MTP speculative decoding, Qwen4 vision (mmproj 0.9 GB, ask before download); bench the 4090
+   laptop and the M4 Max (128 GB) with the kit.

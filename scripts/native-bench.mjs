@@ -3,11 +3,13 @@
 // (Node 18+, uses the system `tar`, which also unpacks .zip on Windows 10+ and macOS).
 //
 //   node scripts/native-bench.mjs [--backend cpu|cuda|vulkan|metal] [--build b13041] [--model models/Qwen3-0.6B-Q8_0.gguf]
-//     [--threads 1,4,8,auto] [--reps 3] [--quick] [--label name] [--dir tools/llama.cpp-<build>-<backend>]
+//     [--threads 1,4,8,auto] [--reps 3] [--quick] [--label name] [--dir tools/llama.cpp-<build>-<backend>] [--n-cpu-moe n]
 //
 // Backends: Windows x64: cpu (default), cuda (CUDA 12.4 build + runtime DLLs, ~770 MB download),
 // vulkan; macOS arm64: metal (default; the same build also runs CPU-only with -ngl 0); Linux x64: cpu, vulkan.
-// GPU backends are measured twice: all layers on the GPU (-ngl 99) and CPU only (-ngl 0).
+// GPU backends are measured twice: all layers on the GPU (-ngl 99) and CPU only (-ngl 0). --n-cpu-moe n keeps the MoE
+// experts of the first n layers in CPU memory on the GPU runs (llama.cpp -ncmoe; MoE models larger than the VRAM, e.g.
+// Qwen4-35B-A3B on a 16 GB GPU).
 // Output: results/kit-native-<label>-<date>.json (machine info + every llama-bench row).
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -30,6 +32,7 @@ const quick = flag('quick');
 const reps = Number(arg('reps', quick ? 1 : 3));
 const threads = arg('threads', '1,4,8,auto').split(',').map((s) => (s === 'auto' ? 'auto' : Number(s)));
 const dir = join(root, arg('dir', `tools/llama.cpp-${build}-${backend}`));
+const ncmoe = arg('n-cpu-moe', null), moeArgs = ncmoe ? ['-ncmoe', String(Number(ncmoe))] : [];
 
 const ASSETS = {
   'win32-x64': { cpu: ['bin-win-cpu-x64.zip'], cuda: ['bin-win-cuda-12.4-x64.zip', 'cudart:cudart-llama-bin-win-cuda-12.4-x64.zip'], vulkan: ['bin-win-vulkan-x64.zip'] },
@@ -84,7 +87,7 @@ const version = `${/version:\s*(.+)/.exec(ver.stdout + ver.stderr)?.[1] ?? build
 console.log(`llama.cpp ${version} (${backend}) in ${binDir}`);
 
 // 2. benchmarks
-const out = { kind: 'llm-wasm-bench-kit-native', version: 1, date: new Date().toISOString(), label: arg('label', null), machine: describeMachine(), llamacpp: { build, backend, version }, model: basename(model), rows: [], batched: [], logs: [] };
+const out = { kind: 'llm-wasm-bench-kit-native', version: 1, date: new Date().toISOString(), label: arg('label', null), machine: describeMachine(), llamacpp: { build, backend, version, nCpuMoe: ncmoe ? Number(ncmoe) : null }, model: basename(model), rows: [], batched: [], logs: [] };
 const gpu = backend !== 'cpu';
 const lb = async (name, args) => {
   console.log(`llama-bench ${name}: ${args.join(' ')}`);
@@ -102,13 +105,13 @@ for (const t of threads) await lb(`cpu t=${t}`, ['-ngl', '0', '-p', '128', '-n',
 await lb('cpu prefill sweep', ['-ngl', '0', '-p', '32,128,512,2048', '-n', '0']);
 if (!quick) await lb('cpu depth', ['-ngl', '0', '-p', '0', '-n', '32', '-d', '2048,8192,16384']);
 if (gpu) {
-  await lb('gpu', ['-ngl', '99', '-p', '32,128,512,2048', '-n', '128']);
-  if (!quick) await lb('gpu depth', ['-ngl', '99', '-p', '0', '-n', '32', '-d', '2048,8192,16384']);
+  await lb('gpu', ['-ngl', '99', ...moeArgs, '-p', '32,128,512,2048', '-n', '128']);
+  if (!quick) await lb('gpu depth', ['-ngl', '99', ...moeArgs, '-p', '0', '-n', '32', '-d', '2048,8192,16384']);
 }
 if (bbench && !quick) {
   for (const ngl of gpu ? [0, 99] : [0]) {
     console.log(`llama-batched-bench ngl=${ngl}`);
-    const r = await run(bbench, ['-m', model, '-c', '8192', '-b', '2048', '-ub', '512', '-npp', '128', '-ntg', '128', '-npl', '1,2,4,8,16', '-ngl', String(ngl), '--output-format', 'jsonl'], { env, cwd: binDir });
+    const r = await run(bbench, ['-m', model, '-c', '8192', '-b', '2048', '-ub', '512', '-npp', '128', '-ntg', '128', '-npl', '1,2,4,8,16', '-ngl', String(ngl), ...(ngl ? moeArgs : []), '--output-format', 'jsonl'], { env, cwd: binDir });
     for (const l of r.stdout.split(/\r?\n/).filter((x) => x.startsWith('{'))) {
       const x = JSON.parse(l);
       out.batched.push({ ngl, sequences: x.pl, tgTokS: x.speed_tg, ppTokS: x.speed_pp });

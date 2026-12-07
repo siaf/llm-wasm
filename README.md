@@ -34,6 +34,10 @@ Q8_0 files, **31.7 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 
 - Step 5: **multi-memory** — models over one 4 GiB wasm memory (Qwen3.5-4B Q8_0) run on the wasm
   backend with their weights spread over several memories, kernels unchanged — see
   [Multi-memory](#multi-memory-models--4-gib).
+- M6: **Qwen4-35B-A3B** (unsloth UD-Q4_K_M, arch `qwen4exp`: 256-expert MoE with 8 active, hyper-connections,
+  n-gram embeddings, IQ4_XS / IQ4_NL weights, a 2-part 35 GB split GGUF) on **WebGPU** (GPU first) and on the
+  **wasm CPU path with its 22 GiB of weights in 6 memories**; decode on par with native llama.cpp on this laptop,
+  24/24 tool calls — see [Qwen4-35B-A3B (M6)](#qwen4-35b-a3b-m6).
 
 Parked ideas for later (not implemented): [docs/future-ideas.md](docs/future-ideas.md).
 
@@ -109,7 +113,8 @@ the kit page and the native llama.cpp script. Needs only Node 18+ on the target 
    build + runtime, ~770 MB, or `--backend vulkan`; macOS arm64 Metal) into `tools/` and runs
    llama-bench (CPU at threads 1/4/8/auto, prefill sweep, depth 2K/8K/16K; GPU builds also with all
    layers on the GPU) and llama-batched-bench → `results/kit-native-*.json`. `--quick` skips depth and
-   batched runs.
+   batched runs. `--n-cpu-moe n` (llama.cpp `-ncmoe`) keeps the experts of the first n layers in RAM on the GPU
+   runs, for MoE models larger than the VRAM (Qwen4-35B-A3B on a 16 GB GPU; see [Qwen4-35B-A3B (M6)](#qwen4-35b-a3b-m6)).
 5. Send back the `results/kit-*.json` files. Here, `npm run report:kit` merges any number of
    machines into `results/kit-report.md` (one section per machine + a cross-machine table).
    Machine info (CPU, cores, P/E split, RAM type/speed, GPUs, OS, power source, browser UA,
@@ -1571,7 +1576,7 @@ many < 2 GiB buffers. On the Radeon 860M iGPU (shared memory) it loads in 5.9 s 
 decode / 227 tok/s prefill, with the same greedy tokens as wasm and llama.cpp. The renderer stays at
 ~0.7 GiB; the weights live in GPU allocations.
 
-**M6 carry-over** (Qwen4-35B-A3B UD-Q4_K_M: 22 GB of main weights, 256 experts × 41 layers, plus a 10.7 GB
+**M6 carry-over** (done — see [Qwen4-35B-A3B (M6)](#qwen4-35b-a3b-m6); Qwen4-35B-A3B UD-Q4_K_M: 22 GB of main weights, 256 experts × 41 layers, plus a 10.7 GB
 IQ4_NL n-gram embedding table):
 - Any number of memories. A plan is a list of segments → memory; the record encoding `kind + 6m` and the
   table copies scale to 6–8+ memories (48 entries each). The kind stride is the table length / 8, so new
@@ -1587,6 +1592,129 @@ IQ4_NL n-gram embedding table):
 - Address space: 22 GB of weights = 6 weight memories, each a 4 GiB reservation plus guard regions (V8
   reserves ~8 GiB+ of virtual space per 32-bit memory). That is fine on 64-bit desktops; RAM is the real
   limit (and wasm memories can't be freed piecemeal).
+
+## Qwen4-35B-A3B (M6)
+
+[unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) `UD-Q4_K_M`: 56.4B parameters, ~3.8B
+active per token, 33.6 GiB in two files (`…-00001-of-00002.gguf` 23.7 GB: everything but the n-gram table;
+`…-00002-of-00002.gguf` 11.5 GB: the IQ4_NL n-gram embedding table). It runs on both backends; **WebGPU is the
+default** (GPU first), the wasm CPU path holds the weights in **6 wasm memories** (multi-memory).
+
+**Architecture** (GGUF arch `qwen4exp`; checked line by line against llama.cpp b13041 `src/models/qwen4exp.cpp`):
+- 40 layers (+ an MTP block, skipped) of Qwen3.5-style Gated DeltaNet (30) and gated full attention (10, every 4th;
+  16 q / 2 kv heads of 256, QK-norm, partial NeoX RoPE on 64 dims, θ = 1e7). DeltaNet: 32 value heads / 16 key
+  heads (value head h uses key head h mod 16), output gate **sigmoid**(z) instead of SiLU.
+- **Hyper-connections**: the residual is 4 streams of 2048. Before each block, a mixer: per-stream RMSNorm,
+  `[lo | inject] = W_down_inject · xn / 4` (rank 256 + 4), `gate = W_up · silu(lo)`, block input =
+  mean_s(xn_s · σ(gate_s)); after it, `res_s += y · 2σ(inject_s)`. The head mixes the streams the same way (no
+  output_norm) before the untied Q8_0 lm_head.
+- **MoE FFN**: softmax router over 256 experts, top 8, weights renormalized; SwiGLU experts of 512; plus a shared
+  expert scaled by σ(w_shexp · x).
+- **Qwen Sparse Attention** (an indexer picks the top 2048 keys per query from compressed KV): exactly dense while a
+  token sees ≤ 2048 keys, so the engines run dense attention with **ctx 2048** by default (the indexer is not
+  implemented; longer contexts work but differ from llama.cpp past 2048 tokens).
+- **Per-layer n-gram embeddings** (layer 1): for each token 16 rows (bigram + trigram × 8 hash heads; uint64
+  multiply/xor hashes of the previous token ids, cut at EOS) of a 248K-row IQ4_NL table → key / value projections →
+  a sign-sqrt sigmoid gate per stream → RMSNorm → depthwise conv (K 4, dilation 3) over the history → added to the
+  residual streams.
+- Weight types: Q4_K / Q5_K / Q6_K / Q8_0, **IQ4_XS** (expert gate/up of some layers), **IQ4_NL** (the n-gram table),
+  F32 / F16 / BF16 small matrices (router, hyper-connections, n-gram projections).
+
+**What was built.**
+- `src/js/reference-qwen4.js`: an f32 JS reference forward (experts dequantized on demand, ~5 s/token). Greedy
+  `def fibonacci(n):` = llama.cpp for all 24 tokens; "The capital of France is" = llama.cpp for 5 tokens, then a
+  0.055-logit near-tie ("Spain" vs "Germany"). `test/fixtures/reference-logits-qwen4.json` (10 positions, top 5 +
+  the experts picked at position 0) is the oracle for both engines.
+- **IQ4_XS / IQ4_NL**: dequantization identical to gguf-py (`test/qwen4.test.js`); IQ4_XS WAT kernels in every tier
+  (relaxed SIMD with the sign trick on the 16-entry non-linear table via `i8x16.swizzle`, SIMD128, scalar; decode,
+  4-token prefill, repack, embedding; new quant set `q4x`) and WGSL (repacked 136 → 144 B super-blocks). The n-gram
+  table is never loaded: `src/js/ple.js` reads the 16 rows of a token (72 B each) from the file through a row
+  cache, on both backends.
+- **wasm** (`llm-qwen4exp-q4x.wasm`, 64 KB, behind `;;#if qwen4exp` so other modules don't grow): the layer program
+  `$q4_token` — hyper-connection mix / combine, router + top 8 + per-expert gate|up / down matvecs over the selected
+  rows only (one 16-segment record list per thread, threaded through the usual `$mv`), the gated shared expert,
+  the n-gram gate / conv. Small F32 / F16 / BF16 matrices are re-quantized to Q8_0 at load. Prefill runs the decode
+  program token by token.
+- **WebGPU**: the same program in WGSL (`programQ4`), with an f32 weight kind for the small matrices and an
+  **expert-major MoE prefill**: one workgroup sorts the batch's (token, slot) pairs by expert, a grouped matvec
+  dequantizes each weight block once per group of 8 pairs (prefill 59 → 112 tok/s), a combine kernel sums the
+  weighted outputs. Exact: with f32 tiles the prefill logits equal the decode logits within 4e-4.
+- **Split GGUF**: a model source may be several files (parts concatenated into one virtual offset space); Node
+  paths open their siblings, the picker / file input take both files (or drop both), same-origin URLs read each
+  part over HTTP Range (no OPFS copy of 35 GB), other URLs download every part to OPFS. The dev server's
+  `/api/models` lists one folder level and shows a split set as its first part with the total size.
+- **Picker**: a catalog entry (family "Qwen4 (large MoE, GPU)", 35 GB download) with fit states: WebGPU present →
+  *Tight fit* ("Runs on the GPU: needs ~23.7 GB of GPU memory … otherwise the CPU (WebAssembly) engine with the
+  weights split across 6 memories and ~23.8 GB of free RAM"); no WebGPU but multi-memory → *Tight fit* on the CPU;
+  neither → *Not supported*. `backend: 'auto'` tries WebGPU first and falls back to wasm when the GPU can't
+  allocate the buffers.
+- Chat template + XML tool calls (the GGUF's jinja template, identical output on 4 chats, `test/qwen4.test.js`).
+
+**Correctness.**
+
+| check | WebGPU | wasm (6 memories) |
+|---|---|---|
+| top-5 logits vs the f32 reference, 10 positions | max \|Δ\| **0.001** | max \|Δ\| 0.87 (int8 activations; argmax equal except two near-ties < 0.2) |
+| greedy `def fibonacci(n):`, 24 tokens | **= llama.cpp** | **= llama.cpp** |
+| perplexity (Alice ch. I–II, n_ctx 512, 11 chunks; llama-perplexity **1.0439 ± 0.0075**) | 1.0424 – 1.0471 ± 0.0075 | 1.0489 ± 0.0088 |
+
+The PPL text is memorized by this model (PPL ≈ 1): per-token NLLs are tiny and dominated by a few uncertain
+tokens, where MoE routing near-ties flip with any numeric change — the WebGPU value moves by 0.005 with the
+summation order of the grouped kernel, and llama.cpp CPU and Vulkan diverge after 12 greedy tokens of the bench
+prompt. All values are within the error bars of llama-perplexity.
+
+**Speed** (Ryzen AI 7 PRO 350 + Radeon 860M sharing 56 GB LPDDR5X; 128-token prompt, 128 greedy tokens, ctx 2048,
+3 runs; `results/compare-2026-12-07-qwen4-summary.md`):
+
+| engine | threads | decode tok/s | prefill tok/s | TTFT ms | load s | peak RSS GB |
+|---|---|---:|---:|---:|---:|---:|
+| **llm.wasm WebGPU** | gpu | **12.1** | **112** | 1138 | 23.6 | 2.5 |
+| **llm.wasm** (wasm, 6 memories) | auto (3 / 8) | **12.0** | 14 | 9152 | 39.2 (incl. 14 s thread tune) | 23.3 |
+| **llm.wasm** (wasm, 6 memories) | 4 | 11.5 | 16 | 8209 | 30.1 | 23.3 |
+| llama.cpp CPU (native) | auto (8) | 11.4 | 68 | 2298 | 6.5 (mmap) | 23.8 (8.3 private) |
+| llama.cpp Vulkan (native, -ngl 99) | gpu | 11.8 | 152 | 915 | 18.4 | 31.2 |
+| wllama / llm.asm | | N/A: wasm32 4 GiB limit and no qwen4exp / Qwen3 dense only | | | | |
+
+- Decode is memory-bound and on par everywhere: ~2.9 GiB of weights per token (8 of 256 experts = 0.6 GiB, 1.7 GiB of
+  attention / DeltaNet / hyper-connection / router / n-gram matrices, shared experts, the 0.5 GB lm_head) ≈ 35 GB/s.
+- Prefill: WebGPU reaches 0.74× llama.cpp Vulkan. wasm prefill is the decode program per token (0.2× llama.cpp CPU);
+  a batched wasm MoE program (experts grouped like the WebGPU prefill, 4-token tiles for the dense matrices) is the
+  next step there.
+- Load: 22 GB are copied and repacked (wasm: 128 MB slabs, 4 in flight; 16 MB slabs took 60–75 s in Chromium).
+- Machine limits: the iGPU's WebGPU buffers (21.6 GiB in 526 buffers ≤ 2 GiB) and the wasm memories both come out
+  of system RAM; either backend needs ~24 GB free.
+
+**Usefulness — tool eval** (`scripts/tool-eval.mjs --backend webgpu`, system prompt default, toolset v2,
+constrained decoding; `results/tool-eval-Qwen4-35B-A3B-UD-Q4_K_M-sys-v2.json`):
+
+| model | tool selection (24) | args | valid calls | no-tool correct | avg call | arithmetic final answer (11) | used a compute tool |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Qwen4-35B-A3B UD-Q4_K_M** (WebGPU) | **100%** | **100%** | 100% | 100% | 4.3 s | **100%** | 91% |
+| Qwen3.5-4B Q4_K_M (wasm) | 100% | 100% | 100% | 100% | 6.4 s | 91% (100% with run_js) | 100% |
+
+Qwen4 answers all 11 arithmetic / date prompts right (one mentally, correctly); Qwen3.5-4B needs run_js for 100%.
+Vision: Qwen4 has an mmproj (0.9 GB, not downloaded) — out of scope for M6; the image-token id is wired into the
+n-gram hashing so the image path can be added like Qwen3.5's.
+
+**Other machines** (not measured yet; the bench kit runs it — `?engines=llmwasm-webgpu,llmwasm&model=/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf&regimes=0`
+on `web/bench-kit.html`, both parts in `models/Qwen4-35B-A3B/`; native: `node scripts/native-bench.mjs --model
+models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf --backend cuda|metal --quick`):
+- **Apple M4 Max, 128 GB** (unified memory, 546 GB/s): everything fits. Chrome's Metal WebGPU has large buffer limits
+  (the loader splits by `maxStorageBufferBindingSize` anyway). Decode is bandwidth-bound: expect several times this
+  laptop's 12 tok/s on WebGPU. wasm runs in Chrome / Firefox (Safari has no multi-memory) at CPU bandwidth.
+- **RTX 4090 laptop GPU (16 GB VRAM)**: 21.6 GiB of buffers don't fit in VRAM. Chrome (D3D12) either fails the
+  allocation — `backend: 'auto'` then falls back to the wasm CPU path (needs ~24 GB of free RAM; decode bound by
+  DDR5 bandwidth, roughly this laptop's speed) — or lets Windows page buffers to shared system memory over PCIe,
+  which is slow. Native: `native-bench.mjs --backend cuda --n-cpu-moe 20` keeps half the layers' experts in RAM
+  (llama.cpp `-ncmoe`), the fair comparison. Making 16 GB GPUs fast needs **expert offload** (designed, not built):
+  keep the non-expert weights (2.7 GiB) + an LRU cache of ~12 GiB of experts (~60% of the 19.3 GiB) on the GPU,
+  read back each layer's top-8 (40 small readbacks per token) and upload missing experts (1.75 MiB each) from CPU
+  memory; decode then depends on the cache hit rate.
+
+**Limits / next.** QSA indexer for contexts > 2048 (compressed KV + top-k selection); batched wasm prefill; MTP
+block (speculative decoding); vision (mmproj); expert offload for GPUs with less memory than the weights; the
+wasm path's int8 activations cost more accuracy here (0.87 logits) than on dense models — a f32 router / hc path
+would narrow it.
 
 ## Build / test / bench
 
