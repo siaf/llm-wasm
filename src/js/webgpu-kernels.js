@@ -17,7 +17,9 @@
 // = the same 16 weights dotted with x (scale factored out). Decode matvecs, prefill matmuls and the
 // embedding lookup are all built on them.
 
-export const KIND_NAMES = ['q8_0', 'q4_0', 'q4_1', 'q4_k', 'q6_k', 'q5_k'];
+export const KIND_NAMES = ['q8_0', 'q4_0', 'q4_1', 'q4_k', 'q6_k', 'q5_k', 'iq4_xs', 'f32'];
+/** GPU-only weight kind: f32 rows (F32 tensors copied, F16 / BF16 converted at load; small matrices such as MoE routers). */
+export const KIND_F32 = 7;
 
 const PM = 'struct PM { rows: u32, cols: u32, soff: u32, yoff: u32, ldy: u32, row0: u32, p6: u32, p7: u32 }';
 // step uniform; nsnap / sn* / ss*: recurrent-state checkpoints to take after sn tokens of the step into slot ss (Qwen3.5)
@@ -49,6 +51,8 @@ fn q6v(l: u32, h: u32, ls: u32, hs: u32) -> vec4<f32> {
   return vec4<f32>(lo | (hi << vec4<u32>(4u))) - vec4<f32>(32.0);
 }
 fn hb4(w: u32, b: u32) -> vec4<f32> { return vec4<f32>(((vec4<u32>(w) >> vec4<u32>(0u, 8u, 16u, 24u)) >> vec4<u32>(b)) & vec4<u32>(1u)) * 16.0; }
+var<private> IQ4: array<f32, 16> = array<f32, 16>(-127.0, -104.0, -83.0, -65.0, -49.0, -35.0, -22.0, -10.0, 1.0, 13.0, 25.0, 38.0, 53.0, 69.0, 89.0, 113.0);
+fn iq4v(w: u32) -> vec4<f32> { return vec4<f32>(IQ4[w & 15u], IQ4[(w >> 8u) & 15u], IQ4[(w >> 16u) & 15u], IQ4[(w >> 24u) & 15u]); }
 `;
 
 /** deq16 / dot16 of one kind over weight buffer `B` (array<vec4<u32>>), function suffix `S`. Reads p.cols, p.soff. */
@@ -126,6 +130,21 @@ fn dot16${S}(r: u32, c: u32, x: mat4x4<f32>) -> f32 {${load}
   let m = dd.y * sm.y;`,
     `${cols4((k) => `(nib4(q.${k} >> sh) + hb4(qh.${k}, j)) * a - vec4<f32>(m)`)}`,
     `a * (${sum4((k, i) => `dot(nib4(q.${k} >> sh) + hb4(qh.${k}, j), x[${i}])`)}) - m * (${sum4((k, i) => `hsum(x[${i}])`)})`);
+    // IQ4_XS: super-blocks padded to 144 B (9 vec4: d | scales_h << 16, scales_l, 0, 0, then the 128 code bytes)
+    case 6: return fns(`
+  let sb = (r * (p.cols >> 8u) + (c >> 4u)) * 9u;
+  let g = c & 15u;
+  let ib = g >> 1u;
+  let h = ${B}[sb];
+  let q = ${B}[sb + 1u + ib] >> vec4<u32>((g & 1u) << 2u);
+  let ls = ((h.y >> (ib << 2u)) & 15u) | (((h.x >> (16u + 2u * ib)) & 3u) << 4u);
+  let a = unpack2x16float(h.x).x * f32(i32(ls) - 32);`,
+    `${cols4((k) => `iq4v(q.${k})`)} * a`,
+    `a * (${sum4((k, i) => `dot(iq4v(q.${k}), x[${i}])`)})`);
+    case 7: return fns(`
+  let b = r * (p.cols >> 2u) + (c << 2u);`,
+    `${cols4((k, i) => `bitcast<vec4<f32>>(${B}[b + ${'xyzw'.indexOf(k)}u])`)}`,
+    `${sum4((k, i) => `dot(bitcast<vec4<f32>>(${B}[b + ${i}u]), x[${i}])`)}`);
   }
   throw new Error(`no WebGPU kernels for kind ${kind}`);
 }
@@ -332,6 +351,21 @@ export function kindI8(kind) {
   let q1 = ((W[sb + 4u + 2u * ch] >> sh) & ${M}) | (((W[sb + 2u] >> hb) & vec4<u32>(0x01010101u)) << vec4<u32>(4u));
   return WI8(q0, q1, vec4<f32>(a, a, m, m));
 }`;
+    case 6: return `fn lut4(w: u32) -> u32 {
+  var o = 0u;
+  for (var k = 0u; k < 32u; k += 8u) { o |= (bitcast<u32>(i32(IQ4[(w >> k) & 15u])) & 255u) << k; }
+  return o;
+}
+fn lut44(v: vec4<u32>) -> vec4<u32> { return vec4<u32>(lut4(v.x), lut4(v.y), lut4(v.z), lut4(v.w)); }
+fn deqi8(r: u32, b: u32) -> WI8 {
+  let sb = (r * (p.cols >> 8u) + (b >> 3u)) * 9u;
+  let ib = b & 7u;
+  let h = W[sb];
+  let q = W[sb + 1u + ib];
+  let ls = ((h.y >> (ib << 2u)) & 15u) | (((h.x >> (16u + 2u * ib)) & 3u) << 4u);
+  let a = unpack2x16float(h.x).x * f32(i32(ls) - 32);
+  return WI8(lut44(q), lut44(q >> vec4<u32>(4u)), vec4<f32>(a, a, 0.0, 0.0));
+}`;
   }
   throw new Error(`no int8 kernels for kind ${kind}`);
 }
@@ -500,6 +534,10 @@ export function repack(kind) {
     case 1: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 18u * (w >> 2u) + 2u + 4u * (w & 3u))', 'sh16(p.src + 36u * j) | (sh16(p.src + 36u * j + 18u) << 16u)');
     case 2: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 20u * (w >> 2u) + 4u + 4u * (w & 3u))', 'sw(p.src + 20u * j)');
     case 4: return REPACK_HEAD + REPACK_MAIN('sw(p.src + 210u * (w / 52u) + 4u * (w % 52u))', 'sh16(p.src + 420u * j + 208u) | (sh16(p.src + 420u * j + 418u) << 16u)');
+    // IQ4_XS: 136-byte super-blocks -> 144 (9 vec4: d | scales_h, scales_l, 0, 0, codes)
+    case 6: return REPACK_HEAD + REPACK_MAIN('select(select(0u, sw(p.src + 136u * (w / 36u) + 4u * max(w % 36u, 2u) - 8u), (w % 36u) >= 4u), sw(p.src + 136u * (w / 36u) + 4u * (w % 36u)), (w % 36u) < 2u)', '0u');
+    // f32 rows from F16 / BF16 (p.p5: 1 = F16, 2 = BF16)
+    case 7: return REPACK_HEAD + REPACK_MAIN('select(bitcast<u32>(unpack2x16float(sh16(p.src + 2u * w)).x), sh16(p.src + 2u * w) << 16u, p.p5 == 2u)', '0u');
   }
   throw new Error(`no repack kernel for kind ${kind}`);
 }
@@ -510,6 +548,8 @@ export function repackWords(kind, blocks) {
     case 1: return { nq: blocks * 4, ns: blocks / 2 };
     case 2: return { nq: blocks * 4, ns: blocks };
     case 4: return { nq: blocks * 52, ns: blocks / 2 };
+    case 6: return { nq: blocks * 36, ns: 0 }; // blocks = super-blocks
+    case 7: return { nq: blocks, ns: 0 }; // blocks = values
   }
   throw new Error(`no repack kernel for kind ${kind}`);
 }
@@ -766,8 +806,8 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
 }`;
 };
 
-/** Gated RMSNorm per (value head, token), in place in O: norm(o) * ssm_norm * silu(z). */
-export const dnGated = (dv) => /* wgsl */ `
+/** Gated RMSNorm per (value head, token), in place in O: norm(o) * ssm_norm * silu(z) (sig: sigmoid(z), Qwen4). */
+export const dnGated = (dv, sig = false) => /* wgsl */ `
 ${ST}
 struct PG { ldx: u32, zo: u32, inner: u32, no: u32, eps: f32, p5: u32, p6: u32, p7: u32 }
 @group(0) @binding(0) var<uniform> p: PG;
@@ -783,7 +823,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   let o = O[i];
   let inv = 1.0 / sqrt(red_all(o * o, li) / ${dv}.0 + p.eps);
   let z = X[t * p.ldx + p.zo + h * ${dv}u + li];
-  O[i] = o * inv * SP[p.no + li] * (z / (1.0 + exp(-z)));
+  O[i] = o * inv * SP[p.no + li] * (${sig ? '1.0' : 'z'} / (1.0 + exp(-z)));
 }`;
 
 /**
@@ -1073,4 +1113,308 @@ fn main(@builtin(local_invocation_index) li: u32) {
   }
   argred(li, v, k);
   if (li == 0u) { R[0] = bi[0]; TOK[0] = bi[0]; }
+}`;
+
+// ------------------------------------------------------------------ Qwen4 (qwen4exp): hyper-connections, MoE, PLE
+// The residual is hc parallel streams: RES[t] = hc rows of dim floats.
+
+/** hc mix, step 1: XN[t][s] = rmsnorm(RES[t][s]) * gamma[s] (grid [hc, T]; p.last: only the last token, into row 0). */
+export const hcNorm = () => /* wgsl */ `
+${ST}
+struct PH { dim: u32, hc: u32, eps: f32, goff: u32, last: u32, p5: u32, p6: u32, p7: u32 }
+@group(0) @binding(0) var<uniform> p: PH;
+@group(0) @binding(1) var<storage, read> RES: array<f32>;
+@group(0) @binding(2) var<storage, read> G: array<f32>;
+@group(0) @binding(3) var<storage, read_write> XN: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+${RED('red', 256, (a, b) => `${a} + ${b}`)}
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
+  let s = wid.x;
+  let t = wid.y;
+  let src = (select(t, st.ntok - 1u, p.last == 1u) * p.hc + s) * p.dim;
+  let dst = (t * p.hc + s) * p.dim;
+  var ss = 0.0;
+  for (var i = li; i < p.dim; i += 256u) { let v = RES[src + i]; ss += v * v; }
+  let inv = 1.0 / sqrt(red_all(ss, li) / f32(p.dim) + p.eps);
+  for (var i = li; i < p.dim; i += 256u) { XN[dst + i] = RES[src + i] * inv * G[p.goff + s * p.dim + i]; }
+}`;
+
+/** hc mix, step 2: LOS[t][i] = silu(LOI[t][i] / hc) for i < rank (LOI rows: [lo (rank) | inject (hc)], ldx floats). */
+export const hcLo = () => /* wgsl */ `
+${ST}
+struct PL { rank: u32, ldx: u32, hc: u32, p3: u32 }
+@group(0) @binding(0) var<uniform> p: PL;
+@group(0) @binding(1) var<storage, read> LOI: array<f32>;
+@group(0) @binding(3) var<storage, read_write> LOS: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  let t = gid.y;
+  if (i >= p.rank || t >= st.ntok) { return; }
+  let v = LOI[t * p.ldx + i] / f32(p.hc);
+  LOS[t * p.rank + i] = v / (1.0 + exp(-v));
+}`;
+
+/** hc mix, step 3: Y[t][i] = mean_s XN[t][s][i] * sigmoid(GATE[t][s][i]). */
+export const hcMix = () => /* wgsl */ `
+${ST}
+struct PM2 { dim: u32, hc: u32, p2: u32, p3: u32 }
+@group(0) @binding(0) var<uniform> p: PM2;
+@group(0) @binding(1) var<storage, read> XN: array<f32>;
+@group(0) @binding(2) var<storage, read> GATE: array<f32>;
+@group(0) @binding(3) var<storage, read_write> Y: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  let t = gid.y;
+  if (i >= p.dim || t >= st.ntok) { return; }
+  var acc = 0.0;
+  for (var s = 0u; s < p.hc; s++) {
+    let o = (t * p.hc + s) * p.dim + i;
+    acc += XN[o] / (1.0 + exp(-GATE[o]));
+  }
+  Y[t * p.dim + i] = acc / f32(p.hc);
+}`;
+
+/**
+ * hc combine: RES[t][s][i] += y * 2 * sigmoid(LOI[t][rank + s] / hc), y = Y[t][i] (+ sigmoid(SG[t]) * Y2[t][i] with
+ * p.has2: the MoE output plus the gated shared expert).
+ */
+export const hcCombine = () => /* wgsl */ `
+${ST}
+struct PC2 { dim: u32, hc: u32, rank: u32, ldl: u32, has2: u32, p5: u32, p6: u32, p7: u32 }
+@group(0) @binding(0) var<uniform> p: PC2;
+@group(0) @binding(1) var<storage, read_write> RES: array<f32>;
+@group(0) @binding(2) var<storage, read> Y: array<f32>;
+@group(0) @binding(3) var<storage, read> LOI: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@group(0) @binding(5) var<storage, read> Y2: array<f32>;
+@group(0) @binding(6) var<storage, read> SG: array<f32>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  let t = gid.y;
+  if (i >= p.dim || t >= st.ntok) { return; }
+  var y = Y[t * p.dim + i];
+  if (p.has2 == 1u) { y += Y2[t * p.dim + i] / (1.0 + exp(-SG[t])); }
+  for (var s = 0u; s < p.hc; s++) {
+    RES[(t * p.hc + s) * p.dim + i] += y * 2.0 / (1.0 + exp(-LOI[t * p.ldl + p.rank + s] / f32(p.hc)));
+  }
+}`;
+
+/**
+ * MoE router: softmax over the ne expert logits RL[t] (one workgroup of ne <= 256 threads per token), the top k
+ * (ties: lower index first) -> SEL[t][k], weights renormalized to sum 1 (sum clamped at 6.1e-5, llama.cpp).
+ */
+export const moeRoute = (ne) => /* wgsl */ `
+${ST}
+struct PR2 { ne: u32, k: u32, dim: u32, sg: u32 }
+@group(0) @binding(0) var<uniform> p: PR2;
+@group(0) @binding(1) var<storage, read> RL: array<f32>;
+@group(0) @binding(2) var<storage, read_write> SEL: array<u32>;
+@group(0) @binding(3) var<storage, read_write> WTS: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@group(0) @binding(5) var<storage, read> X: array<f32>;
+@group(0) @binding(6) var<storage, read> SP: array<f32>;
+@group(0) @binding(7) var<storage, read_write> SG: array<f32>;
+${RED('rmax', ne, (a, b) => `max(${a}, ${b})`)}
+${RED('rsum', ne, (a, b) => `${a} + ${b}`)}
+var<workgroup> pr: array<f32, ${ne}>;
+var<workgroup> wsel: array<u32, 32>;
+var<workgroup> wwt: array<f32, 32>;
+@compute @workgroup_size(${ne})
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
+  let t = wid.x;
+  if (t >= st.ntok) { return; }
+  var sg = 0.0;
+  for (var i = li; i < p.dim; i += ${ne}u) { sg += X[t * p.dim + i] * SP[p.sg + i]; }
+  let sgs = rsum_all(sg, li);
+  if (li == 0u) { SG[t] = sgs; }
+  let v = RL[t * p.ne + li];
+  let m = rmax_all(v, li);
+  let e = exp(v - m);
+  let pv = e / rsum_all(e, li);
+  pr[li] = pv;
+  workgroupBarrier();
+  var rank = 0u;
+  for (var j = 0u; j < ${ne}u; j++) { let q = pr[j]; if (q > pv || (q == pv && j < li)) { rank++; } }
+  if (rank < p.k) { wsel[rank] = li; wwt[rank] = pv; }
+  workgroupBarrier();
+  if (li < p.k) {
+    var s = 0.0;
+    for (var j = 0u; j < p.k; j++) { s += wwt[j]; }
+    SEL[t * p.k + li] = wsel[li];
+    WTS[t * p.k + li] = wwt[li] / max(s, 6.103515625e-5);
+  }
+}`;
+
+/**
+ * MoE expert matvec over the k selected experts of each token (grid [., T]); W = a chunk of a stacked expert tensor
+ * holding experts [e0, e0 + ne), n rows each. mode 'gate': H[t][slot][r] = W_e[r] . X[t];
+ * 'up': H[t][slot][r] = silu(H[t][slot][r]) * (W_e[r] . X[t]); 'down' (X = H): Y[t][r] (=, += unless p.first)
+ * sum_slot WTS[t][slot] * W_e[r] . H[t][slot].
+ */
+export function moeMatvec(kind, { wg = 256, tpr = 64, mode = 'gate' } = {}) {
+  const rpw = wg / tpr, down = mode === 'down';
+  return /* wgsl */ `${ST}
+struct PE { n: u32, cols: u32, soff: u32, e0: u32, ne: u32, k: u32, first: u32, p7: u32 }
+@group(0) @binding(0) var<uniform> p: PE;
+@group(0) @binding(1) var<storage, read> W: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> X: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> Y: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@group(0) @binding(5) var<storage, read> SEL: array<u32>;
+${down ? '@group(0) @binding(6) var<storage, read> WTS: array<f32>;' : ''}
+${COMMON}
+${kindFns(kind, 'W', '')}
+var<workgroup> red: array<f32, ${wg}>;
+@compute @workgroup_size(${wg})
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
+  let lane = li % ${tpr}u;
+  let t = wid.y;
+  if (t >= st.ntok) { return; }
+  let n16 = p.cols >> 4u;
+  var acc = 0.0;
+${down ? `  let r = wid.x * ${rpw}u + li / ${tpr}u;
+  if (r < p.n) {
+    for (var slot = 0u; slot < p.k; slot++) {
+      let e = SEL[t * p.k + slot] - p.e0;
+      if (e < p.ne) {
+        var a = 0.0;
+        let xr = (t * p.k + slot) * (p.cols >> 2u);
+        for (var c = lane; c < n16; c += ${tpr}u) {
+          let xb = xr + (c << 2u);
+          a += dot16(e * p.n + r, c, mat4x4<f32>(X[xb], X[xb + 1u], X[xb + 2u], X[xb + 3u]));
+        }
+        acc += WTS[t * p.k + slot] * a;
+      }
+    }
+  }` : `  let rr = wid.x * ${rpw}u + li / ${tpr}u;
+  let slot = rr / p.n;
+  let r = rr % p.n;
+  var e = 0xffffffffu;
+  if (slot < p.k) { e = SEL[t * p.k + slot] - p.e0; }
+  if (e < p.ne) {
+    let xr = t * (p.cols >> 2u);
+    for (var c = lane; c < n16; c += ${tpr}u) {
+      let xb = xr + (c << 2u);
+      acc += dot16(e * p.n + r, c, mat4x4<f32>(X[xb], X[xb + 1u], X[xb + 2u], X[xb + 3u]));
+    }
+  }`}
+  red[li] = acc;
+  for (var s = ${tpr >> 1}u; s > 0u; s >>= 1u) {
+    workgroupBarrier();
+    if (lane < s) { red[li] += red[li + s]; }
+  }
+${down ? `  if (lane == 0u && r < p.n) {
+    let o = t * p.n + r;
+    if (p.first == 1u) { Y[o] = red[li]; } else { Y[o] += red[li]; }
+  }` : `  if (lane == 0u && e < p.ne) {
+    let o = (t * p.k + slot) * p.n + r;
+    ${mode === 'gate' ? 'Y[o] = red[li];' : 'let g = Y[o]; Y[o] = g / (1.0 + exp(-g)) * red[li];'}
+  }`}
+}`;
+}
+
+/**
+ * PLE gate per (stream s, token t): k = rmsnorm(PK[t][s]) * nk[s], q = rmsnorm(RES[t][s]) * nq[s],
+ * d = k.q / sqrt(dim), g = sigmoid(sign(d) * sqrt(max(|d|, 1e-6))); PG[t][s] = PV[t] * g;
+ * PN[t][s] = rmsnorm(PG[t][s]) * nc[s] (the conv input).
+ */
+export const pleGate = () => /* wgsl */ `
+${ST}
+struct PP2 { dim: u32, hc: u32, eps: f32, nk: u32, nq: u32, nc: u32, p6: u32, p7: u32 }
+@group(0) @binding(0) var<uniform> p: PP2;
+@group(0) @binding(1) var<storage, read> PK: array<f32>;
+@group(0) @binding(2) var<storage, read> RES: array<f32>;
+@group(0) @binding(3) var<storage, read> PV: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@group(0) @binding(5) var<storage, read> SP: array<f32>;
+@group(0) @binding(6) var<storage, read_write> PG: array<f32>;
+@group(0) @binding(7) var<storage, read_write> PN: array<f32>;
+${RED('red', 256, (a, b) => `${a} + ${b}`)}
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
+  let s = wid.x;
+  let t = wid.y;
+  if (t >= st.ntok) { return; }
+  let base = (t * p.hc + s) * p.dim;
+  let fd = f32(p.dim);
+  var ks = 0.0;
+  var qs = 0.0;
+  for (var i = li; i < p.dim; i += 256u) { let k = PK[base + i]; let q = RES[base + i]; ks += k * k; qs += q * q; }
+  let ik = 1.0 / sqrt(red_all(ks, li) / fd + p.eps);
+  let iq = 1.0 / sqrt(red_all(qs, li) / fd + p.eps);
+  var d = 0.0;
+  for (var i = li; i < p.dim; i += 256u) { d += PK[base + i] * ik * SP[p.nk + s * p.dim + i] * RES[base + i] * iq * SP[p.nq + s * p.dim + i]; }
+  d = red_all(d, li) / sqrt(fd);
+  let g = 1.0 / (1.0 + exp(-(sign(d) * sqrt(max(abs(d), 1e-6)))));
+  var gs = 0.0;
+  for (var i = li; i < p.dim; i += 256u) { let v = PV[t * p.dim + i] * g; PG[base + i] = v; gs += v * v; }
+  let ig = 1.0 / sqrt(red_all(gs, li) / fd + p.eps);
+  for (var i = li; i < p.dim; i += 256u) { PN[base + i] = PG[base + i] * ig * SP[p.nc + s * p.dim + i]; }
+}`;
+
+/**
+ * PLE causal depthwise conv (kernel K, dilation D) + SiLU, one thread per channel over the tokens in order:
+ * RES[t][c] += PG[t][c] + silu(sum_k w[c][k] * PN[t - (K-1-k)*D][c]). The last (K-1)*D inputs are the state
+ * (two parity slots like the Gated DeltaNet states; checkpoints at snap positions into CK).
+ */
+export const pleConv = (K, D) => {
+  const H = (K - 1) * D;
+  const taps = Array.from({ length: K }, (_, k) => (k === K - 1 ? `w[${k}] * x` : `w[${k}] * h[${H - (K - 1 - k) * D}]`)).join(' + ');
+  return /* wgsl */ `
+${ST}
+struct PV2 { ch: u32, cw: u32, st0: u32, st1: u32, lw: u32, p5: u32, p6: u32, p7: u32 }
+@group(0) @binding(0) var<uniform> p: PV2;
+@group(0) @binding(1) var<storage, read_write> RES: array<f32>;
+@group(0) @binding(2) var<storage, read> SP: array<f32>;
+@group(0) @binding(3) var<storage, read_write> S: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@group(0) @binding(5) var<storage, read_write> CK: array<f32>;
+@group(0) @binding(6) var<storage, read> PG: array<f32>;
+@group(0) @binding(7) var<storage, read> PN: array<f32>;
+${SNAP}
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let c = gid.x;
+  if (c >= p.ch) { return; }
+  let rs = select(p.st0, p.st1, (st.pos0 & 1u) == 1u);
+  let ws = select(p.st0, p.st1, ((st.pos0 + st.ntok) & 1u) == 1u);
+  var h: array<f32, ${H}>;
+  for (var j = 0u; j < ${H}u; j++) { h[j] = select(0.0, S[rs + j * p.ch + c], st.pos0 > 0u); }
+  var w: array<f32, ${K}>;
+  for (var k = 0u; k < ${K}u; k++) { w[k] = SP[p.cw + c * ${K}u + k]; }
+  for (var t = 0u; t < st.ntok; t++) {
+    let i = t * p.ch + c;
+    let x = PN[i];
+    let y = ${taps};
+    RES[i] += PG[i] + y / (1.0 + exp(-y));
+    for (var j = 0u; j < ${H - 1}u; j++) { h[j] = h[j + 1u]; }
+    h[${H - 1}u] = x;
+    let k = snap_slot(t + 1u);
+    if (k >= 0) { for (var j = 0u; j < ${H}u; j++) { CK[u32(k) * p.lw + j * p.ch + c] = h[j]; } }
+  }
+  for (var j = 0u; j < ${H}u; j++) { S[ws + j * p.ch + c] = h[j]; }
+}`;
+};
+
+/** hc residual start: RES[t][s] = X[t] for every stream s. */
+export const hcInit = () => /* wgsl */ `
+${ST}
+struct PI { dim: u32, hc: u32, p2: u32, p3: u32 }
+@group(0) @binding(0) var<uniform> p: PI;
+@group(0) @binding(1) var<storage, read> X: array<f32>;
+@group(0) @binding(3) var<storage, read_write> RES: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  let t = gid.y;
+  if (i >= p.dim || t >= st.ntok) { return; }
+  let v = X[t * p.dim + i];
+  for (var s = 0u; s < p.hc; s++) { RES[(t * p.hc + s) * p.dim + i] = v; }
 }`;

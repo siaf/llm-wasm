@@ -5,7 +5,7 @@
 // - Qwen3.5 (`template: 'qwen35'`): the Qwen3.5 GGUF template's tools header and XML-style calls
 //   (`<tool_call>\n<function=NAME>\n<parameter=ARG>\nVALUE\n</parameter>\n</function>\n</tool_call>`);
 //   the conversation itself is rendered by chat-template.js's Qwen3.5 port.
-import { toJson, formatChat as formatPlain } from './chat-template.js';
+import { toJson, formatChat as formatPlain, formatChat4 } from './chat-template.js';
 
 export { toJson };
 
@@ -55,6 +55,7 @@ export function renderToolCall(call) {
  */
 export function formatChat(messages, { tools, addGenerationPrompt = true, enableThinking = true, template = 'qwen3' } = {}) {
   if (template === 'qwen35') return formatChat35(messages, { tools, addGenerationPrompt, enableThinking });
+  if (template === 'qwen4') return formatChat4(messages, { tools: tools?.map(toolSchema), addGenerationPrompt, enableThinking: enableThinking === true });
   let out = '';
   const sys = messages.length && messages[0].role === 'system' ? messages[0].content : null;
   if (tools?.length) out += '<|im_start|>system\n' + toolsSystemText(tools, sys) + '<|im_end|>\n';

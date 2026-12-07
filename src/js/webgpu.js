@@ -10,7 +10,7 @@
 // No wasm memory is allocated on this path. A matrix (or a fused [Wq; Wk; Wv]) is a list of chunks
 // (one GPUBuffer each): consecutive parts of one quant type share a chunk, and chunks are split by
 // rows to stay under maxStorageBufferBindingSize / maxBufferSize (e.g. a 128 MiB binding limit).
-import { GGML_TYPE, GGML_TYPES, inprojParts } from './gguf.js';
+import { GGML_TYPE, GGML_TYPES, inprojParts, f16ToF32, pleRows } from './gguf.js';
 import { KIND, kindOfType, ggufRowBytes, SUPPORTED_TYPES } from './quants.js';
 import * as WG from './webgpu-kernels.js';
 
@@ -38,6 +38,8 @@ export function gpuLayout(kind, rows, cols) {
     case KIND.Q4_K: return { q: rows * ns * 144, s: 0 };
     case KIND.Q6_K: return { q: rows * ns * 208, s: rows * ns * 2 };
     case KIND.Q5_K: return { q: rows * ns * 176, s: 0 };
+    case KIND.IQ4_XS: return { q: rows * ns * 144, s: 0 }; // super-blocks padded 136 -> 144 B
+    case WG.KIND_F32: return { q: rows * cols * 4, s: 0 };
   }
   throw new Error(`WebGPU: no layout for kind ${kind}`);
 }
@@ -140,14 +142,17 @@ export async function createWebGPUBackend({
       return t;
     };
     const kindsUsed = new Set();
-    const mat = (cols, parts) => {
+    // GPU weight kind of a GGUF type: the quant kinds, or f32 rows for F32 / F16 / BF16 matrices (small ones: MoE routers, PLE)
+    const gpuKind = (type) => (type === GGML_TYPE.F32 || type === GGML_TYPE.F16 || type === GGML_TYPE.BF16 ? WG.KIND_F32 : kindOfType(type));
+    // align: chunks split at multiples of this many rows (stacked MoE experts: whole experts per buffer)
+    const mat = (cols, parts, align = 8) => {
       const segs = [], ps = [];
       let row = 0;
       for (const [name, rows] of parts) {
-        const t = tensor(name), kind = kindOfType(t.type);
+        const t = tensor(name), kind = gpuKind(t.type);
         if (kind < 0) throw new Error(`${name}: ${GGML_TYPES[t.type]?.name ?? t.type} weights are not supported (supported: ${SUPPORTED_TYPES.join(', ')})`);
-        if (t.dims[0] !== cols || (t.dims[1] ?? 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
-        if (cols % 256 && (kind === KIND.Q4_K || kind === KIND.Q6_K || kind === KIND.Q5_K)) throw new Error(`${name}: ${cols} columns`);
+        if (t.dims[0] !== cols || t.dims.slice(1).reduce((a, b) => a * b, 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
+        if (cols % 256 && (kind === KIND.Q4_K || kind === KIND.Q6_K || kind === KIND.Q5_K || kind === KIND.IQ4_XS)) throw new Error(`${name}: ${cols} columns`);
         if (cols % 64 || rows % 2) throw new Error(`${name}: WebGPU kernels need columns % 64 == 0 and an even row count`);
         kindsUsed.add(kind);
         const last = segs.at(-1);
@@ -158,7 +163,8 @@ export async function createWebGPUBackend({
       const chunks = [];
       for (const s of segs) {
         const L1 = gpuLayout(s.kind, 1, cols);
-        const maxRows = Math.max(8, Math.floor((maxChunk - 64) / (L1.q + L1.s) / 8) * 8);
+        const maxRows = Math.floor((maxChunk - 64) / (L1.q + L1.s) / align) * align;
+        if (maxRows < align) throw new Error(`WebGPU: ${align} rows of ${parts[0][0]} exceed the buffer binding limit`);
         for (let r = 0; r < s.rows; r += maxRows) {
           const n = Math.min(maxRows, s.rows - r), L = gpuLayout(s.kind, n, cols), qb = alignUp(L.q, 16);
           chunks.push({ kind: s.kind, row0: s.row0 + r, rows: n, cols, soff: qb / 4, size: alignUp(qb + L.s, 16), buf: null });
@@ -170,9 +176,21 @@ export async function createWebGPUBackend({
     const out = header.tensorMap.has('output.weight') ? mat(dim, [['output.weight', V]]) : tok;
     const layers = [];
     let nAttn = 0;
+    // Qwen4 MoE (qwen4exp): hyper-connection mixers per layer (attention / FFN), router, stacked experts (whole experts
+    // per buffer), shared expert, the PLE key / value projections in their layer, and the final hc mixer (no output_norm)
+    const Q4X = cfg.arch === 'qwen4exp', MOE = cfg.moe, PLE = cfg.ple;
+    const HC = Q4X ? cfg.hc.n : 0, HR = Q4X ? cfg.hc.rank : 0, hcDim = HC * dim;
+    if (Q4X && (MOE.nExpert > 256 || (MOE.nExpert & (MOE.nExpert - 1)) || MOE.nUsed > 32 || MOE.ffShexp !== MOE.ffExp)) throw new Error(`WebGPU: MoE shape ${JSON.stringify(MOE)} not supported`);
+    const hcMats = (b, w) => ({ down: mat(hcDim, [[`${b}${w}_down${b ? '_inject' : ''}.weight`, HR + (b ? HC : 0)]]), up: mat(HR, [[`${b}${w}_up.weight`, hcDim]]) });
     for (let l = 0; l < nLayers; l++) {
       const b = `blk.${l}.`;
-      const ffn = {
+      const ffn = Q4X ? {
+        hcA: hcMats(b, 'hc_attn'), hcF: hcMats(b, 'hc_ffn'), router: mat(dim, [[b + 'ffn_gate_inp.weight', MOE.nExpert]]),
+        ge: mat(dim, [[b + 'ffn_gate_exps.weight', MOE.nExpert * MOE.ffExp]], MOE.ffExp), ue: mat(dim, [[b + 'ffn_up_exps.weight', MOE.nExpert * MOE.ffExp]], MOE.ffExp),
+        de: mat(MOE.ffExp, [[b + 'ffn_down_exps.weight', MOE.nExpert * dim]], dim),
+        gate: mat(dim, [[b + 'ffn_gate_shexp.weight', hid]]), up: mat(dim, [[b + 'ffn_up_shexp.weight', hid]]), down: mat(hid, [[b + 'ffn_down_shexp.weight', dim]]),
+        ...(PLE && l === PLE.layer ? { pk: mat(dim, [[b + 'ple_key.weight', hcDim]]), pv: mat(dim, [[b + 'ple_value.weight', dim]]) } : {}),
+      } : {
         gate: mat(dim, [[b + 'ffn_gate.weight', hid]]), up: mat(dim, [[b + 'ffn_up.weight', hid]]),
         down: mat(hid, [[b + 'ffn_down.weight', dim]]),
       };
@@ -188,7 +206,9 @@ export async function createWebGPUBackend({
         });
       }
     }
-    const mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap((L) => [L.qkv, L.o, L.gate, L.up, L.down])];
+    const hcHead = Q4X ? hcMats('', 'output_hc') : null;
+    const lmats = (L) => [L.qkv, L.o, L.gate, L.up, L.down, ...(Q4X ? [L.hcA.down, L.hcA.up, L.hcF.down, L.hcF.up, L.router, L.ge, L.ue, L.de, ...(L.pk ? [L.pk, L.pv] : [])] : [])];
+    const mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...(hcHead ? [hcHead.down, hcHead.up] : [])];
     let weightBytes = 0;
     for (const M of mats) for (const c of M.chunks) weightBytes += c.size;
 
@@ -208,9 +228,16 @@ export async function createWebGPUBackend({
     // decode matvec / prefill matmul pipelines per weight kind, mode and tile config (autotuned below)
     const mvKey = (k, mode, c) => `mv_${WG.KIND_NAMES[k]}_${mode}_${c.wg}x${c.tpr}`;
     const mmKey = (k, mode, c) => `mm_${WG.KIND_NAMES[k]}_${mode}_${c.bm}x${c.bn}x${c.bk}${c.f16 ? 'h' : ''}${c.i8 ? 'q' : ''}`;
+    // f32 weights (routers, PLE) always prefill with f32 tiles (no int8 codes; f16 tiles would round the router logits)
+    const mmF32 = (c) => (wgMem({ bm: 64, bn: c.bn, bk: 32 }) <= DL.maxComputeWorkgroupStorageSize ? { bm: 64, bn: c.bn, bk: 32 } : { bm: 64, bn: 32, bk: 32 });
+    const mmFor = (k, c) => (k === WG.KIND_F32 && (c.i8 || c.f16) ? mmF32(c) : c);
     const mvPipes = (c, modes = ['set', 'add', 'swiglu'], kinds = kindsUsed) => Promise.all([...kinds].flatMap((k) => modes.map((mode) => compile(mvKey(k, mode, c), () => WG.matvec(k, { ...c, mode })))));
     const mmPipes = (c, modes = ['set', 'add'], kinds = kindsUsed) => Promise.all([...(c.i8 ? [compile('quantx', WG.quantx)] : []),
-      ...[...kinds].flatMap((k) => modes.map((mode) => compile(mmKey(k, mode, c), () => (c.i8 ? WG.matmulI8(k, { ...c, mode }) : WG.matmul(k, { ...c, mode })))))]);
+      ...[...kinds].flatMap((k) => modes.map((mode) => { const kc = mmFor(k, c); return compile(mmKey(k, mode, kc), () => (kc.i8 ? WG.matmulI8(k, { ...kc, mode }) : WG.matmul(k, { ...kc, mode }))); }))]);
+    // MoE expert matvecs (per kind of the stacked expert tensors)
+    const moeKinds = new Set(Q4X ? layers.flatMap((L) => [L.ge, L.ue, L.de]).flatMap((M) => M.chunks.map((c) => c.kind)) : []);
+    const moeKey = (k, mode, c) => `moe_${WG.KIND_NAMES[k]}_${mode}_${c.wg}x${c.tpr}`;
+    const moePipes = (c) => Promise.all([...moeKinds].flatMap((k) => ['gate', 'up', 'down'].map((mode) => compile(moeKey(k, mode, c), () => WG.moeMatvec(k, { ...c, mode })))));
     let mvCfg = { wg: mvOpt.wg ?? 256, tpr: mvOpt.tpr ?? 64 };
     const jobs = [
       compile('rmsnorm', WG.rmsnorm), compile('rope', () => WG.rope(HD, RD, QS)), compile('attn', () => WG.attnDecode(HD, AG, ACH)), compile('attnp', () => WG.attnPrefill(HD)),
@@ -218,7 +245,10 @@ export async function createWebGPUBackend({
       mvPipes(mvCfg), mmPipes(mmCfg),
       ...(cfg.attnGate ? [compile('gate', () => WG.attnGate(HD, QS))] : []),
       ...(SS ? [compile('dnConv', WG.dnConv), compile('dnNorm', () => WG.dnNorm(SS.headK)), compile('dnRecur', () => WG.dnRecur(SS.headK)),
-        compile('dnGated', () => WG.dnGated(SS.headV))] : []),
+        compile('dnGated', () => WG.dnGated(SS.headV, Q4X))] : []),
+      ...(Q4X ? [compile('hcInit', WG.hcInit), compile('hcNorm', WG.hcNorm), compile('hcLo', WG.hcLo), compile('hcMix', WG.hcMix), compile('hcCombine', WG.hcCombine),
+        compile('moeRoute', () => WG.moeRoute(MOE.nExpert)), moePipes(mvCfg),
+        ...(PLE ? [compile('pleGate', WG.pleGate), compile('pleConv', () => WG.pleConv(PLE.conv, PLE.nGram))] : [])] : []),
     ];
     const tokKinds = new Set([...tok.chunks].map((c) => c.kind));
     for (const k of kindsUsed) {
@@ -284,6 +314,17 @@ export async function createWebGPUBackend({
       L.st = { conv: slotWords, ssm: slotWords + a64(3 * SS.convDim) };
       slotWords = L.st.ssm + a64(SS.nV * SS.headV * SS.headK);
     }
+    // Qwen4: small f32 parameters in SP too (hc gammas, shared-expert gate vectors, the PLE norms + conv taps),
+    // and the PLE conv history ((conv - 1) * nGram inputs of hc*dim channels) as one more state region
+    const qp = {};
+    const spAlloc = (n) => { const o = spWords; spWords += a64(n); return o; };
+    const pleH = PLE ? (PLE.conv - 1) * PLE.nGram : 0, pleWords = a64(pleH * hcDim);
+    let pleSt = 0;
+    if (Q4X) {
+      for (const L of layers) L.qp = { a: spAlloc(hcDim), f: spAlloc(hcDim), sg: spAlloc(dim) };
+      qp.head = spAlloc(hcDim);
+      if (PLE) { qp.nk = spAlloc(hcDim); qp.nq = spAlloc(hcDim); qp.nc = spAlloc(hcDim); qp.cw = spAlloc(hcDim * PLE.conv); pleSt = slotWords; slotWords += pleWords; }
+    }
     const stateBytes = slotWords * 4;
     const SP = SS ? buf(spWords * 4, B.STORAGE | B.COPY_DST, 'ssm-params') : null;
     const STATE = SS ? buf(2 * stateBytes, B.STORAGE | B.COPY_SRC | B.COPY_DST, 'ssm-state') : null;
@@ -294,14 +335,16 @@ export async function createWebGPUBackend({
     let ckWords = 0;
     const layerWords = SS ? a64(3 * SS.convDim) + a64(SS.nV * SS.headV * SS.headK) : 0;
     for (const L of layers) if (L.type === 1) { L.ck = ckWords; ckWords += nSlots * layerWords; }
+    const pleCk = ckWords;
+    if (PLE) ckWords += nSlots * pleWords;
     const CKB = SS ? buf(ckWords * 4, B.STORAGE | B.COPY_SRC | B.COPY_DST, 'state-checkpoints') : null;
     const checkpointBytes = ckWords * 4;
     const maxSplit = Math.max(Math.ceil(ctx / ACH), Math.min(Math.ceil(ctx / 64), Math.floor((ATT_WG * AG) / nHeads)));
     const S = B.STORAGE, SD = B.STORAGE | B.COPY_DST;
     const qkvW = Math.max(qkvRows, inprojRows), attW = Math.max(qdim, inner);
     const X = buf(tmax * dim * 4, SD, 'x'), XB = buf(tmax * dim * 4, SD, 'xb'), QKV = buf(tmax * qkvW * 4, S, 'qkv');
-    const Q = buf(tmax * qdim * 4, S, 'q'), ATT = buf(tmax * attW * 4, S, 'att'), GU = buf(tmax * 2 * hid * 4, S, 'gu');
-    const maxCols = Math.max(dim, qdim, hid, inner);
+    const Q = buf(tmax * qdim * 4, S, 'q'), ATT = buf(tmax * attW * 4, SD, 'att'), GU = buf(tmax * 2 * hid * 4, S, 'gu');
+    const maxCols = Math.max(dim, qdim, hid, inner, hcDim);
     const XQ = buf(tmax * maxCols, S, 'xq'), XSB = buf(tmax * (maxCols / 32) * 16, S, 'xs'); // int8 activations (dot4I8Packed prefill)
     const H = buf(tmax * hid * 4, SD, 'h'), LOGITS = buf(V * 4, S | B.COPY_SRC, 'logits');
     const TOK = buf(tmax * 4, SD, 'tok'), RES = buf(16, S | B.COPY_SRC, 'res'), AM = buf(8 * Math.ceil(V / 1024), S, 'argmax');
@@ -309,7 +352,18 @@ export async function createWebGPUBackend({
     const STEP = buf(48, B.UNIFORM | B.COPY_DST, 'step');
     const LOGRB = buf(V * 4, B.MAP_READ | B.COPY_DST, 'logits-rb'), RESRB = buf(16, B.MAP_READ | B.COPY_DST, 'res-rb');
     const kvBytes = 2 * nAttn * kvLayer;
-    const actBytes = (2 * tmax * dim + tmax * qkvW + tmax * qdim + tmax * attW + 3 * tmax * hid + 2 * V) * 4 + ctx * RD * 4 + 2 * stateBytes;
+    // Qwen4: hc residual streams, mixer intermediates, MoE routing / expert hiddens, PLE inputs
+    const LDL = HR + HC, K8 = Q4X ? MOE.nUsed : 0;
+    const q4b = Q4X ? {
+      HRES: buf(tmax * hcDim * 4, S, 'hc-res'), XN: buf(tmax * hcDim * 4, S, 'hc-xn'), LOI: buf(tmax * LDL * 4, S, 'hc-lo'), LOS: buf(tmax * HR * 4, S, 'hc-los'),
+      GATE: buf(tmax * hcDim * 4, S, 'hc-gate'), OUT: buf(tmax * dim * 4, S, 'out'), OUT2: buf(tmax * dim * 4, S, 'out2'),
+      RL: buf(tmax * MOE.nExpert * 4, S, 'router'), SEL: buf(tmax * K8 * 4, S, 'moe-sel'), WTS: buf(tmax * K8 * 4, S, 'moe-w'), SG: buf(tmax * 4, S, 'shexp-gate'),
+      H8: buf(tmax * K8 * MOE.ffExp * 4, S, 'moe-h'),
+      ...(PLE ? { PE: buf(tmax * PLE.heads * PLE.headDim * 4, SD, 'ple-e'), PK: buf(tmax * hcDim * 4, S, 'ple-k'), PV: buf(tmax * dim * 4, S, 'ple-v'),
+        PG: buf(tmax * hcDim * 4, S, 'ple-g'), PN: buf(tmax * hcDim * 4, S, 'ple-n') } : {}),
+    } : null;
+    const actBytes = (2 * tmax * dim + tmax * qkvW + tmax * qdim + tmax * attW + 3 * tmax * hid + 2 * V) * 4 + ctx * RD * 4 + 2 * stateBytes
+      + (Q4X ? tmax * 4 * (7 * hcDim + LDL + HR + 3 * dim + MOE.nExpert + 2 * K8 + 1 + K8 * MOE.ffExp) : 0);
 
     // ------------------------------------------------------------ weights
     t = now();
@@ -329,12 +383,13 @@ export async function createWebGPUBackend({
     const tuning = await autotune();
     const mmSmall = { ...mmCfg, bn: Math.min(mmCfg.bn, 32) };
     await mmPipes(mmSmall);
+    if (Q4X) await moePipes(mvCfg);
     timings.tuneMs = now() - t;
 
     // ------------------------------------------------------------ programs
     // A program is the list of dispatches of one forward; bind groups are static, only the dispatch
     // sizes depend on the step (T tokens, ns attention splits, what to read back).
-    const P = mkParams(64 + nLayers * 64 + 4 * (tok.chunks.length + out.chunks.length));
+    const P = mkParams(64 + nLayers * (Q4X ? 256 : 64) + 4 * (tok.chunks.length + out.chunks.length));
     const nwg = (n) => (n <= 65535 ? [n, 1, 1] : [65535, Math.ceil(n / 65535), 1]);
     const rpw = mvCfg.wg / mvCfg.tpr;
     const pm = (c, yoff, ldy) => P.slot([c.rows, c.cols, c.soff, yoff + c.row0, ldy, c.row0, f2u(cfg.rmsEps), 0]);
@@ -347,8 +402,11 @@ export async function createWebGPUBackend({
     // prefill matmuls (int8 config: preceded by one quantx of their input, shared by consecutive matmuls)
     // (batches of <= SMALL_T tokens use the same kernel with a 32-token tile: less wasted work for short prompts)
     const mmRecs = (name, M, Xb, Yb, mode, ldy, yoff = 0) => M.chunks.map((c) => {
-      const e = mmCfg.i8 ? { 0: pm(c, yoff, ldy), 1: c.buf, 2: XQ, 3: Yb, 4: STEP, 5: XSB } : { 0: pm(c, yoff, ldy), 1: c.buf, 2: Xb, 3: Yb, 4: STEP };
-      const v = [mmCfg, mmSmall].map((k) => { const p = pipes[mmKey(c.kind, mode, k)]; return { pipe: p, bg: bg(p, e), k }; });
+      const v = [mmCfg, mmSmall].map((k0) => {
+        const k = mmFor(c.kind, k0), p = pipes[mmKey(c.kind, mode, k)];
+        const e = k.i8 ? { 0: pm(c, yoff, ldy), 1: c.buf, 2: XQ, 3: Yb, 4: STEP, 5: XSB } : { 0: pm(c, yoff, ldy), 1: c.buf, 2: Xb, 3: Yb, 4: STEP };
+        return { pipe: p, bg: bg(p, e), k };
+      });
       const at = (T) => v[T <= SMALL_T && mmSmall.bn < mmCfg.bn ? 1 : 0];
       return { name, pick: (T) => at(T), size: (T) => [Math.ceil(c.rows / at(T).k.bm), Math.ceil(T / at(T).k.bn), 1] };
     });
@@ -422,7 +480,81 @@ export async function createWebGPUBackend({
       recs.push({ name: 'argmax', pipe: pipes.argmax2, bg: bg(pipes.argmax2, { 0: pArg, 2: AM, 3: RES, 4: TOK }), size: (T, ns, want) => (want === 'argmax' ? [1, 1, 1] : null) });
       return recs;
     }
-    const progDecode = program(true), progPrefill = program(false);
+    // Qwen4 MoE program (see reference-qwen4.js): hc residual HRES, per layer [PLE] -> hc mix -> DeltaNet / attention
+    // -> OUT -> hc combine -> hc mix -> router + top-k -> experts (gate, up, down over the selected rows) + shared
+    // expert -> hc combine; then the final hc mix of the last token -> lm_head.
+    function programQ4(decode) {
+      const Qb = q4b, recs = [...embedRecs];
+      const lin = (name, M, Xb, Yb, cols, ldy, dec = decode) => (dec ? mvRecs(name, M, Xb, Yb, 'set') : [...quant(Xb, cols), ...mmRecs(name, M, Xb, Yb, 'set', ldy)]);
+      recs.push({ name: 'hc', pipe: pipes.hcInit, bg: bg(pipes.hcInit, { 0: P.slot([dim, HC, 0, 0]), 1: X, 3: Qb.HRES, 4: STEP }), size: (T) => [Math.ceil(dim / 256), T, 1] });
+      const mix = (goff, M, last = 0) => {
+        const tt = (T) => (last ? 1 : T);
+        return [
+          { name: 'hc', pipe: pipes.hcNorm, bg: bg(pipes.hcNorm, { 0: P.slot([dim, HC, f2u(cfg.rmsEps), goff, last, 0, 0, 0]), 1: Qb.HRES, 2: SP, 3: Qb.XN, 4: STEP }), size: (T) => [HC, tt(T), 1] },
+          ...lin('hc', M.down, Qb.XN, Qb.LOI, hcDim, LDL, decode || !!last),
+          { name: 'hc', pipe: pipes.hcLo, bg: bg(pipes.hcLo, { 0: P.slot([HR, LDL, HC, 0]), 1: Qb.LOI, 3: Qb.LOS, 4: STEP }), size: (T) => [Math.ceil(HR / 256), tt(T), 1] },
+          ...lin('hc', M.up, Qb.LOS, Qb.GATE, HR, hcDim, decode || !!last),
+          { name: 'hc', pipe: pipes.hcMix, bg: bg(pipes.hcMix, { 0: P.slot([dim, HC, 0, 0]), 1: Qb.XN, 2: Qb.GATE, 3: XB, 4: STEP }), size: (T) => [Math.ceil(dim / 256), tt(T), 1] },
+        ];
+      };
+      const combine = (has2) => ({
+        name: 'hc', pipe: pipes.hcCombine, size: (T) => [Math.ceil(dim / 256), T, 1],
+        bg: bg(pipes.hcCombine, { 0: P.slot([dim, HC, HR, LDL, has2, 0, 0, 0]), 1: Qb.HRES, 2: Qb.OUT, 3: Qb.LOI, 4: STEP, 5: Qb.OUT2, 6: Qb.SG }),
+      });
+      const experts = (mode, M, Xb, Yb, n) => M.chunks.map((c, i) => {
+        const p = pipes[moeKey(c.kind, mode, mvCfg)], e = { 0: P.slot([n, c.cols, c.soff, c.row0 / n, c.rows / n, K8, i === 0 ? 1 : 0, 0]), 1: c.buf, 2: Xb, 3: Yb, 4: STEP, 5: Qb.SEL };
+        if (mode === 'down') e[6] = Qb.WTS;
+        return { name: 'moe', pipe: p, bg: bg(p, e), size: (T) => [Math.ceil((mode === 'down' ? n : K8 * n) / rpw), T, 1] };
+      });
+      layers.forEach((L, l) => {
+        if (L.pk) {
+          recs.push(...lin('ple', L.pk, Qb.PE, Qb.PK, dim, hcDim), ...lin('ple', L.pv, Qb.PE, Qb.PV, dim, dim));
+          recs.push({ name: 'ple', pipe: pipes.pleGate, size: (T) => [HC, T, 1],
+            bg: bg(pipes.pleGate, { 0: P.slot([dim, HC, f2u(cfg.rmsEps), qp.nk, qp.nq, qp.nc, 0, 0]), 1: Qb.PK, 2: Qb.HRES, 3: Qb.PV, 4: STEP, 5: SP, 6: Qb.PG, 7: Qb.PN }) });
+          recs.push({ name: 'ple', pipe: pipes.pleConv, size: () => [Math.ceil(hcDim / 256), 1, 1],
+            bg: bg(pipes.pleConv, { 0: P.slot([hcDim, qp.cw, pleSt, slotWords + pleSt, pleWords, 0, 0, 0]), 1: Qb.HRES, 2: SP, 3: STATE, 4: STEP,
+              5: { buffer: CKB, offset: pleCk * 4, size: nSlots * pleWords * 4 }, 6: Qb.PG, 7: Qb.PN }) });
+        }
+        recs.push(...mix(L.qp.a, L.hcA));
+        const rows = L.type === 1 ? inprojRows : qkvRows, ocols = L.type === 1 ? inner : qdim;
+        recs.push(...lin('qkv', L.qkv, XB, QKV, dim, rows));
+        if (L.type === 1) recs.push(...dnRecs(L));
+        else {
+          recs.push({
+            name: 'rope', pipe: pipes.rope,
+            bg: bg(pipes.rope, { 0: pRope, 1: QKV, 2: { buffer: NORM, offset: normAt(l, 2), size: HD * 4 }, 3: { buffer: NORM, offset: normAt(l, 3), size: HD * 4 }, 4: ROPE, 5: Q, 6: KC[L.kvl], 7: VC[L.kvl], 8: STEP }),
+            size: (T) => [nHeads + 2 * nKvHeads, T, 1],
+          });
+          if (decode) recs.push({ name: 'attn', pipe: pipes.attn, bg: bg(pipes.attn, { 0: pAttn, 1: STEP, 2: Q, 3: KC[L.kvl], 4: VC[L.kvl], 5: ATT, 6: PART }), size: (T, ns) => [nHeads / AG, ns, 1] });
+          else recs.push({ name: 'attn', pipe: pipes.attnp, bg: bg(pipes.attnp, { 0: pAttn, 1: STEP, 2: Q, 3: KC[L.kvl], 4: VC[L.kvl], 5: ATT }), size: (T) => [nHeads, Math.ceil(T / 16), 1] });
+          if (decode) recs.push({ name: 'attn', pipe: pipes.combine, bg: bg(pipes.combine, { 0: pAttn, 1: STEP, 5: ATT, 6: PART }), size: (T, ns) => (ns > 1 ? [nHeads, 1, 1] : null) });
+          recs.push({ name: 'attn', pipe: pipes.gate, bg: bg(pipes.gate, { 0: pGate, 1: QKV, 3: ATT, 4: STEP }), size: (T) => [Math.ceil(qdim / 256), T, 1] });
+        }
+        recs.push(...lin('o', L.o, ATT, Qb.OUT, ocols, dim));
+        recs.push(combine(0));
+        recs.push(...mix(L.qp.f, L.hcF));
+        recs.push(...lin('router', L.router, XB, Qb.RL, dim, MOE.nExpert));
+        recs.push({ name: 'router', pipe: pipes.moeRoute, size: (T) => [T, 1, 1],
+          bg: bg(pipes.moeRoute, { 0: P.slot([MOE.nExpert, K8, dim, L.qp.sg]), 1: Qb.RL, 2: Qb.SEL, 3: Qb.WTS, 4: STEP, 5: XB, 6: SP, 7: Qb.SG }) });
+        recs.push(...experts('gate', L.ge, XB, Qb.H8, MOE.ffExp), ...experts('up', L.ue, XB, Qb.H8, MOE.ffExp), ...experts('down', L.de, Qb.H8, Qb.OUT, dim));
+        if (decode && fusedSwiglu(L)) {
+          const c = L.gate.chunks[0], p = pipes[mvKey(c.kind, 'swiglu', mvCfg)];
+          recs.push({ name: 'shexp', pipe: p, bg: bg(p, { 0: pm(c, 0, 0), 1: c.buf, 5: L.up.chunks[0].buf, 2: XB, 3: H }), size: () => nwg(Math.ceil(c.rows / rpw)) });
+        } else {
+          recs.push(...(decode ? mvRecs('shexp', L.gate, XB, GU, 'set') : [...quant(XB, dim), ...mmRecs('shexp', L.gate, XB, GU, 'set', 2 * hid)]));
+          recs.push(...(decode ? mvRecs('shexp', L.up, XB, GU, 'set', hid) : mmRecs('shexp', L.up, XB, GU, 'set', 2 * hid, hid)));
+          recs.push({ name: 'shexp', pipe: pipes.swiglu, bg: bg(pipes.swiglu, { 0: pSwi, 1: GU, 3: H, 4: STEP }), size: (T) => [Math.ceil(hid / 256), T, 1] });
+        }
+        recs.push(...lin('shexp', L.down, H, Qb.OUT2, hid, dim));
+        recs.push(combine(1));
+      });
+      // the final hc mixer of the last token (no output_norm) + lm_head + optional argmax
+      recs.push(...ifOut([...mix(qp.head, hcHead, 1), ...mvRecs('lm_head', out, XB, LOGITS, 'set')]));
+      recs.push({ name: 'argmax', pipe: pipes.argmax1, bg: bg(pipes.argmax1, { 0: pArg, 1: LOGITS, 2: AM }), size: (T, ns, want) => (want === 'argmax' ? [Math.ceil(V / 1024), 1, 1] : null) });
+      recs.push({ name: 'argmax', pipe: pipes.argmax2, bg: bg(pipes.argmax2, { 0: pArg, 2: AM, 3: RES, 4: TOK }), size: (T, ns, want) => (want === 'argmax' ? [1, 1, 1] : null) });
+      return recs;
+    }
+    const progDecode = (Q4X ? programQ4 : program)(true), progPrefill = (Q4X ? programQ4 : program)(false);
     P.flush();
     await queue.onSubmittedWorkDone();
     const verr = await device.popErrorScope(), oom = await device.popErrorScope(); // LIFO
@@ -529,13 +661,42 @@ export async function createWebGPUBackend({
         counters.specHits++;
       } else {
         await drop();
+        if (PLE) await pleWrite(tokens, pos0);
         r = submit(tokens.length, pos0, tokens, want, snaps);
       }
-      // no speculation while profiling: two in-flight timed submits would share the query buffers
-      if (want === 'argmax' && !prof) speculate(pos0 + tokens.length);
+      // no speculation while profiling: two in-flight timed submits would share the query buffers; nor with PLE
+      // n-gram embeddings (the next token's rows are fetched on the CPU from the file)
+      if (want === 'argmax' && !prof && !PLE) speculate(pos0 + tokens.length);
       const v = await r;
       if (want === 'argmax') lastArgmax = v;
       counters.waitMs += now() - tw;
+    }
+    // PLE (Qwen4): the per-layer n-gram embedding rows of each token (16 hashed rows of 128 values) are read from the
+    // model file (the 11 GB IQ4_NL table is not uploaded) and written to PE before the forward; tokAt[pos] keeps the
+    // tokens by position for the n-gram predecessors (prefix reuse rewinds positions, the earlier entries stay valid).
+    const tokAt = PLE ? new Int32Array(ctx).fill(-1) : null;
+    const pleT = PLE ? tensor('per_layer_token_embd.weight') : null;
+    const pleRb = PLE ? ggufRowBytes(pleT.type, PLE.headDim) : 0, pleCache = new Map(), QR = PLE ? await import('./quants-ref.js') : null;
+    const pleRow = async (r) => {
+      let v = pleCache.get(r);
+      if (v) { pleCache.delete(r); pleCache.set(r, v); return v; }
+      const raw = new Uint8Array(pleRb);
+      await src.readInto(pleT.offset + r * pleRb, raw);
+      v = QR.dequantRow(pleT.type, raw, 0, PLE.headDim);
+      pleCache.set(r, v);
+      if (pleCache.size > 65536) pleCache.delete(pleCache.keys().next().value);
+      return v;
+    };
+    async function pleWrite(tokens, pos0) {
+      const tp = now(), E = new Float32Array(tokens.length * PLE.heads * PLE.headDim), jobs = [];
+      tokens.forEach((id, t) => { tokAt[pos0 + t] = id < 0 ? PLE.image : id; });
+      for (let t = 0; t < tokens.length; t++) {
+        const p = pos0 + t, prev = Array.from({ length: PLE.nGram - 1 }, (_, s) => (p - s - 1 >= 0 ? tokAt[p - s - 1] : -1));
+        pleRows(PLE, tokAt[p], prev).forEach((r, h) => jobs.push(pleRow(r).then((v) => E.set(v, (t * PLE.heads + h) * PLE.headDim))));
+      }
+      await Promise.all(jobs);
+      queue.writeBuffer(q4b.PE, 0, E);
+      counters.pleMs = (counters.pleMs ?? 0) + now() - tp;
     }
 
     const info = {
@@ -565,6 +726,11 @@ export async function createWebGPUBackend({
         const live = (pos & 1) * stateBytes + L.st.conv * 4, ck = (L.ck + slot * layerWords) * 4;
         if (save) enc.copyBufferToBuffer(STATE, live, CKB, ck, layerWords * 4);
         else enc.copyBufferToBuffer(CKB, ck, STATE, live, layerWords * 4);
+      }
+      if (PLE) {
+        const live = (pos & 1) * stateBytes + pleSt * 4, ck = (pleCk + slot * pleWords) * 4;
+        if (save) enc.copyBufferToBuffer(STATE, live, CKB, ck, pleWords * 4);
+        else enc.copyBufferToBuffer(CKB, ck, STATE, live, pleWords * 4);
       }
       queue.submit([enc.finish()]);
     };
@@ -609,7 +775,9 @@ export async function createWebGPUBackend({
       async close() {
         await drop().catch(() => {});
         try { device.destroy(); } catch { /* ignore */ }
+        if (PLE) await src.close();
       },
+      ownsSource: !!PLE, // PLE rows are read from the model file while generating: the backend closes the source
     };
     return api;
 
@@ -623,26 +791,39 @@ export async function createWebGPUBackend({
           for (let r = 0; r < pt.rows;) {
             const mrow = pt.row0 + r, c = M.chunks.find((x) => mrow >= x.row0 && mrow < x.row0 + x.rows);
             const n = Math.min(pt.rows - r, c.row0 + c.rows - mrow, maxRows);
-            pieces.push({ off: pt.t.offset + r * rb, len: n * rb, kind: pt.kind, chunk: c, crow: mrow - c.row0, rows: n, cols: M.cols });
+            pieces.push({ off: pt.t.offset + r * rb, len: n * rb, kind: pt.kind, type: pt.t.type, chunk: c, crow: mrow - c.row0, rows: n, cols: M.cols });
             r += n;
           }
         }
       }
+      const late = []; // F16 vectors: converted on the CPU after the upload
       const f32 = (name, off, n, dst = NORM) => {
         const t = tensor(name);
+        if (t.type === GGML_TYPE.F16 && t.nelements === n) { late.push({ t, off, n, dst }); return; }
         if (t.type !== GGML_TYPE.F32 || t.nelements !== n) throw new Error(`${name}: expected F32[${n}], got ${t.typeName}[${t.nelements}]`);
         pieces.push({ off: t.offset, len: n * 4, dst, dstOff: off });
       };
       for (let l = 0; l < nLayers; l++) {
         const b = `blk.${l}.`, L = layers[l];
-        f32(b + 'attn_norm.weight', normAt(l, 0), dim);
-        f32(b + (cfg.arch === 'qwen35' ? 'post_attention_norm.weight' : 'ffn_norm.weight'), normAt(l, 1), dim);
+        if (!Q4X) {
+          f32(b + 'attn_norm.weight', normAt(l, 0), dim);
+          f32(b + (cfg.arch === 'qwen35' ? 'post_attention_norm.weight' : 'ffn_norm.weight'), normAt(l, 1), dim);
+        }
         if (L.type === 1) {
           f32(b + 'ssm_conv1d.weight', L.sp.cw * 4, 4 * SS.convDim, SP); f32(b + 'ssm_a', L.sp.ao * 4, SS.nV, SP);
           f32(b + 'ssm_dt.bias', L.sp.dto * 4, SS.nV, SP); f32(b + 'ssm_norm.weight', L.sp.no * 4, SS.headV, SP);
         } else { f32(b + 'attn_q_norm.weight', normAt(l, 2), HD); f32(b + 'attn_k_norm.weight', normAt(l, 3), HD); }
+        if (Q4X) {
+          f32(b + 'hc_attn_norm.weight', L.qp.a * 4, hcDim, SP); f32(b + 'hc_ffn_norm.weight', L.qp.f * 4, hcDim, SP);
+          f32(b + 'ffn_gate_inp_shexp.weight', L.qp.sg * 4, dim, SP);
+          if (PLE && l === PLE.layer) {
+            f32(b + 'ple_norm_key.weight', qp.nk * 4, hcDim, SP); f32(b + 'ple_norm_query.weight', qp.nq * 4, hcDim, SP);
+            f32(b + 'ple_norm_conv.weight', qp.nc * 4, hcDim, SP); f32(b + 'ple_conv1d.weight', qp.cw * 4, hcDim * PLE.conv, SP);
+          }
+        }
       }
-      f32('output_norm.weight', outNormAt, dim);
+      if (Q4X) f32('output_hc_norm.weight', qp.head * 4, hcDim, SP);
+      else f32('output_norm.weight', outNormAt, dim);
       for (const pc of pieces) {
         total += pc.len;
         if (pc.off % 4) throw new Error(`WebGPU loader: unaligned tensor data at ${pc.off}`);
@@ -688,13 +869,16 @@ export async function createWebGPUBackend({
             if (pc.dst) { enc.copyBufferToBuffer(up, at, pc.dst, pc.dstOff, pc.len); continue; }
             const c = pc.chunk, kind = pc.kind, nb = pc.cols / 32, ns = pc.cols / 256;
             if (RAW_KINDS.has(kind)) { enc.copyBufferToBuffer(up, at, c.buf, pc.crow * ns * rawBlockBytes(kind), pc.len); continue; }
+            if (kind === WG.KIND_F32 && pc.type === GGML_TYPE.F32) { enc.copyBufferToBuffer(up, at, c.buf, pc.crow * pc.cols * 4, pc.len); continue; }
             if (!staged) { enc.copyBufferToBuffer(up, 0, staging[slot], 0, len4); staged = true; }
             const [blocks, dq, ds] = kind === KIND.Q8_0 ? [pc.rows * nb, (pc.crow * pc.cols) / 4, c.soff + (pc.crow * nb) / 2]
               : kind === KIND.Q4_0 ? [pc.rows * nb, (pc.crow * pc.cols) / 8, c.soff + (pc.crow * nb) / 2]
                 : kind === KIND.Q4_1 ? [pc.rows * nb, (pc.crow * pc.cols) / 8, c.soff + pc.crow * nb]
-                  : [pc.rows * ns, pc.crow * ns * 52, c.soff + (pc.crow * ns) / 2];
+                  : kind === KIND.IQ4_XS ? [pc.rows * ns, pc.crow * ns * 36, c.soff]
+                    : kind === WG.KIND_F32 ? [pc.rows * pc.cols, pc.crow * pc.cols, c.soff]
+                      : [pc.rows * ns, pc.crow * ns * 52, c.soff + (pc.crow * ns) / 2];
             const w = WG.repackWords(kind, blocks), o = SLOT * (ring++ % 1024);
-            queue.writeBuffer(LPB, o, Uint32Array.of(w.nq, w.ns, at, dq, ds, 0, 0, 0));
+            queue.writeBuffer(LPB, o, Uint32Array.of(w.nq, w.ns, at, dq, ds, pc.type === GGML_TYPE.BF16 ? 2 : 1, 0, 0));
             reps.push({ p: pipes[`repack_${WG.KIND_NAMES[kind]}`], o, c, n: w.nq + w.ns });
           }
           if (reps.length) {
@@ -720,6 +904,13 @@ export async function createWebGPUBackend({
       await queue.onSubmittedWorkDone();
       for (const b of [...UP, ...staging, LPB]) b.destroy();
       if (failed) throw failed;
+      for (const { t, off, n, dst } of late) {
+        const raw = new Uint8Array(n * 2);
+        await src.readInto(t.offset, raw);
+        const f = new Float32Array(n);
+        for (let i = 0; i < n; i++) f[i] = f16ToF32(raw[2 * i] | (raw[2 * i + 1] << 8));
+        queue.writeBuffer(dst, off, f);
+      }
       return { bytesRead: loaded, timings: tm };
     }
     function nwgL(n) { return n <= 65535 ? [n, 1, 1] : [65535, Math.ceil(n / 65535), 1]; }
@@ -733,7 +924,7 @@ export async function createWebGPUBackend({
       const fixedMv = mvOpt.wg != null || mvOpt.tpr != null, fixedMm = ['bm', 'bn', 'bk', 'f16'].some((k) => mmOpt[k] != null);
       if (tune === false || (fixedMv && fixedMm)) return null;
       const ai = adapter.info ?? {};
-      const key = `llm-wasm:gputune:v2:${[ai.vendor, ai.architecture, ai.device, ai.description].join('/')}:${features.join(',')}:${[...kindsUsed].sort()}:${dim}x${hid}`;
+      const key = `llm-wasm:gputune:v2:${[ai.vendor, ai.architecture, ai.device, ai.description].join('/')}:${features.join(',')}:${[...kindsUsed].sort()}:${dim}x${hid}${Q4X ? ':qwen4exp' : ''}`;
       const okMv = (c) => c && Number.isInteger(c.wg) && Number.isInteger(c.tpr) && c.wg <= DL.maxComputeInvocationsPerWorkgroup && c.wg % c.tpr === 0 && (c.tpr & (c.tpr - 1)) === 0;
       const okMm = (c) => c && [16, 32, 64, 128].includes(c.bm) && [16, 32, 64, 128].includes(c.bn) && [16, 32, 64].includes(c.bk) && (!c.f16 || features.includes('shader-f16'))
         && (!c.i8 || hasDot4) && !(c.i8 && c.f16) && wgMem(c) <= DL.maxComputeWorkgroupStorageSize;
@@ -747,15 +938,16 @@ export async function createWebGPUBackend({
         }
       }
       onProgress({ phase: 'tune', loaded: 0, total: 2 });
-      const L = layers[nLayers >> 1], test = [L.gate.chunks[0], L.down.chunks[0]];
+      const L = layers[nLayers >> 1], test = Q4X ? [L.qkv.chunks[0], L.o.chunks[0]] : [L.gate.chunks[0], L.down.chunks[0]];
+      const xin = Q4X ? [XB, ATT] : [XB, H]; // inputs of the two test matrices
       const kinds = new Set(test.map((c) => c.kind));
-      const T = Math.min(tmax, 128), ymax = T * Math.max(hid, dim); // the matmul tile is tuned for 128-token batches
+      const T = Math.min(tmax, 128), ymax = T * Math.max(hid, dim, ...test.map((c) => c.rows)); // the matmul tile is tuned for 128-token batches
       // matvec reps per measurement: ~128 MB of weights (timestamps are quantized to ~0.1 ms)
       const mvReps = Math.max(4, Math.min(32, Math.round((128 * MiB) / (test[0].size + test[1].size))));
       let seed = 0x2545f491;
       const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 2 ** 32 - 0.5; };
       queue.writeBuffer(XB, 0, Float32Array.from({ length: T * dim }, rnd));
-      queue.writeBuffer(H, 0, Float32Array.from({ length: T * hid }, rnd));
+      queue.writeBuffer(xin[1], 0, Float32Array.from({ length: T * test[1].cols }, rnd));
       queue.writeBuffer(STEP, 0, Uint32Array.of(0, T, 1, 0));
       const YT = buf(ymax * 4, B.STORAGE | B.COPY_SRC, 'tune-y'), RBT = buf(ymax * 4, B.MAP_READ | B.COPY_DST, 'tune-rb');
       const PT = mkParams(16);
@@ -829,7 +1021,7 @@ export async function createWebGPUBackend({
         if (Number.isFinite(res[0].ms)) for (const r of res.slice(1)) if (r.ms > res[0].ms * 0.97) r.slower = true;
         return res;
       };
-      const tmv = (c, m, i) => bg(pipes[mvKey(m.kind, 'set', c)], { 0: pmv[i], 1: m.buf, 2: i ? H : XB, 3: YT });
+      const tmv = (c, m, i) => bg(pipes[mvKey(m.kind, 'set', c)], { 0: pmv[i], 1: m.buf, 2: xin[i], 3: YT });
       const mvC = [mvCfg, { wg: 256, tpr: 32 }, { wg: 128, tpr: 32 }, { wg: 64, tpr: 64 }, { wg: 128, tpr: 16 }, { wg: 64, tpr: 16 }]
         .filter((c, i, a) => okMv(c) && a.findIndex((x) => x.wg === c.wg && x.tpr === c.tpr) === i);
       const f16 = features.includes('shader-f16');
@@ -848,11 +1040,11 @@ export async function createWebGPUBackend({
         const p = pipes[mmKey(m.kind, 'set', c)];
         if (c.i8) { // the int8 path pays for its activation quantization
           pass.setPipeline(pipes.quantx);
-          pass.setBindGroup(0, bg(pipes.quantx, { 0: pq[i], 1: i ? H : XB, 2: XQ, 3: XSB, 4: STEP }));
+          pass.setBindGroup(0, bg(pipes.quantx, { 0: pq[i], 1: xin[i], 2: XQ, 3: XSB, 4: STEP }));
           pass.dispatchWorkgroups(Math.ceil(m.cols / 32 / 64), T, 1);
         }
         pass.setPipeline(p);
-        pass.setBindGroup(0, bg(p, c.i8 ? { 0: pmm[i], 1: m.buf, 2: XQ, 3: YT, 4: STEP, 5: XSB } : { 0: pmm[i], 1: m.buf, 2: i ? H : XB, 3: YT, 4: STEP }));
+        pass.setBindGroup(0, bg(p, c.i8 ? { 0: pmm[i], 1: m.buf, 2: XQ, 3: YT, 4: STEP, 5: XSB } : { 0: pmm[i], 1: m.buf, 2: xin[i], 3: YT, 4: STEP }));
         pass.dispatchWorkgroups(Math.ceil(m.rows / c.bm), Math.ceil(T / c.bn), 1);
       }, T * test[1].rows, 1, (c) => (c.f16 || c.i8 ? 3e-2 : 1e-4));
       onProgress({ phase: 'tune', loaded: 2, total: 2 });
@@ -873,7 +1065,7 @@ export async function createWebGPUBackend({
     // matmul pipelines; results must match a JS dot product over llama.cpp's dequantization.
     async function kernelSelfTest(kinds) {
       const { randomRows, dequantRow } = await import('./quants-ref.js');
-      const KT = [GGML_TYPE.Q8_0, GGML_TYPE.Q4_0, 3, GGML_TYPE.Q4_K, GGML_TYPE.Q6_K, 13];
+      const KT = [GGML_TYPE.Q8_0, GGML_TYPE.Q4_0, 3, GGML_TYPE.Q4_K, GGML_TYPE.Q6_K, 13, 23];
       const rows = 24, cols = 512, T = 3;
       let seed = 0x9e3779b9;
       const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 2 ** 32; };
@@ -885,6 +1077,7 @@ export async function createWebGPUBackend({
       const made = [XT, LP.buf, STT];
       try {
         for (const kind of kinds) {
+          if (kind === WG.KIND_F32) continue;
           const type = KT[kind], raw = randomRows(type, rows, cols, rnd), n = WG.KIND_NAMES[kind];
           const L = gpuLayout(kind, rows, cols), qb = alignUp(L.q, 16), nb = cols / 32, ns = cols / 256;
           const W = buf(qb + L.s, B.STORAGE | B.COPY_DST, 'test-w'), Y1 = buf(rows * 4, B.STORAGE | B.COPY_SRC, 'test-y1');
@@ -898,7 +1091,7 @@ export async function createWebGPUBackend({
             const pad = new Uint8Array(alignUp(raw.length, 4));
             pad.set(raw);
             queue.writeBuffer(SB, 0, pad);
-            const w = WG.repackWords(kind, kind === KIND.Q6_K ? rows * ns : rows * nb);
+            const w = WG.repackWords(kind, kind === KIND.Q6_K || kind === KIND.IQ4_XS ? rows * ns : rows * nb);
             pass.setPipeline(pipes[`repack_${n}`]);
             pass.setBindGroup(0, bg(pipes[`repack_${n}`], { 0: LP.slot([w.nq, w.ns, 0, 0, qb / 4, 0, 0, 0]), 1: SB, 2: W }));
             pass.dispatchWorkgroups(Math.ceil((w.nq + w.ns) / 256));

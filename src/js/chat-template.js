@@ -9,6 +9,7 @@
  */
 export function formatChat(messages, { addGenerationPrompt = true, enableThinking = true, template = 'qwen3' } = {}) {
   if (template === 'qwen35') return formatChat35(messages, { addGenerationPrompt, enableThinking });
+  if (template === 'qwen4') return formatChat4(messages, { addGenerationPrompt, enableThinking });
   let out = '';
   if (messages.length && messages[0].role === 'system') {
     out += '<|im_start|>system\n' + messages[0].content + '<|im_end|>\n';
@@ -114,8 +115,50 @@ export function toJson(v) {
   return JSON.stringify(v);
 }
 
-/** Chat template variant of a model: 'qwen35' for Qwen3.5 GGUFs, else 'qwen3'. */
-export const templateFor = (cfg) => (cfg?.arch === 'qwen35' ? 'qwen35' : 'qwen3');
+/** Chat template variant of a model: 'qwen35' for Qwen3.5 GGUFs, 'qwen4' for Qwen4 (qwen4exp), else 'qwen3'. */
+export const templateFor = (cfg) => (cfg?.arch === 'qwen35' ? 'qwen35' : cfg?.arch === 'qwen4exp' ? 'qwen4' : 'qwen3');
+
+// Qwen4 (GGUF tokenizer.chat_template of unsloth/Qwen4-35B-A3B): a system turn "Reasoning effort is set to <effort>."
+// (+ the tools block) always comes first; a system message from the chat is its own turn after it; assistant turns
+// render <think>reasoning</think>content (reasoning kept for every turn: preserve_thinking) + XML tool calls; tool
+// results are `tool` turns; the generation prompt opens <think> (closed right away when thinking is off).
+// Not ported: the reordering of tool results by tool_call_id (results are expected in call order).
+export function formatChat4(messages, { addGenerationPrompt = true, enableThinking = false, reasoningEffort, tools } = {}) {
+  const text = (c) => (typeof c === 'string' ? c : Array.isArray(c)
+    ? c.map((it) => (typeof it === 'string' ? it : 'text' in it ? it.text ?? '' : it.type === 'video' || 'video' in it ? '<|vision_start|><|video_pad|><|vision_end|>'
+      : '<|vision_start|><|image_pad|><|vision_end|>')).join('') : c == null ? '' : toJson(c));
+  const effort = reasoningEffort ?? (enableThinking ? 'high' : 'off');
+  let out = '<|im_start|>system\nReasoning effort is set to ' + effort + '.';
+  if (tools?.length) {
+    out += '\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n';
+    for (const t of tools) out += toJson(t.type === 'function' && t.function ? t : { type: 'function', function: t.function ?? t }) + '\n';
+    out += '</tools>\n\nIf you choose to call a function, use exactly this format:\n<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call>';
+  }
+  out += '<|im_end|>\n';
+  for (const m of messages) {
+    const role = m.role === 'developer' ? 'system' : m.role;
+    if (role === 'system' || role === 'user') out += '<|im_start|>' + role + '\n' + text(m.content) + '<|im_end|>\n';
+    else if (role === 'assistant') {
+      let content = text(m.content), reasoning = typeof m.reasoning_content === 'string' ? m.reasoning_content : typeof m.reasoning === 'string' ? m.reasoning : '';
+      if (!reasoning && content.includes('</think>')) {
+        reasoning = content.split('</think>')[0].split('<think>').at(-1);
+        content = content.split('</think>').at(-1);
+      }
+      out += '<|im_start|>assistant\n<think>' + reasoning.trim() + '</think>' + content.trim();
+      for (const tc of m.tool_calls ?? []) {
+        const f = tc.function ?? tc;
+        const args = typeof f.arguments === 'string' ? JSON.parse(f.arguments || '{}') : f.arguments ?? {};
+        out += '<tool_call>\n<function=' + f.name + '>\n';
+        for (const [k, v] of Object.entries(args)) out += '<parameter=' + k + '>\n' + (typeof v === 'string' ? v : toJson(v)) + '\n</parameter>\n';
+        out += '</function>\n</tool_call>';
+      }
+      out += '<|im_end|>\n';
+    } else if (role === 'tool') out += '<|im_start|>tool\n' + text(m.content) + '\n<|im_end|>\n';
+    else throw new Error(`Unexpected message role ${m.role}.`);
+  }
+  if (addGenerationPrompt) out += '<|im_start|>assistant\n<think>' + (effort === 'off' ? '</think>' : '');
+  return out;
+}
 
 /** Remove a leading <think>…</think> block from generated assistant text. */
 export function stripThinking(text) {

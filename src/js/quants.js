@@ -23,7 +23,7 @@
 import { GGML_TYPES } from './gguf.js';
 
 /** WAT matrix kinds (index into the kernel table: kind*8 + variant, see src/wat/llm.wat). */
-export const KIND = { Q8_0: 0, Q4_0: 1, Q4_1: 2, Q4_K: 3, Q6_K: 4, Q5_K: 5 };
+export const KIND = { Q8_0: 0, Q4_0: 1, Q4_1: 2, Q4_K: 3, Q6_K: 4, Q5_K: 5, IQ4_XS: 6 };
 /** Per kind: GGML type, repacked bytes per 8-row x 32-column group-block (qb weights, sb scales),
  *  GGUF block size, and the build flag whose wasm modules contain its kernels. */
 export const KINDS = [
@@ -33,6 +33,7 @@ export const KINDS = [
   { name: 'Q4_K', ggml: 12, qb: 128, sb: 20, block: 256, flag: 'q4k' },
   { name: 'Q6_K', ggml: 14, qb: 192, sb: 18, block: 256, flag: 'q6k' },
   { name: 'Q5_K', ggml: 13, qb: 160, sb: 20, block: 256, flag: 'q5k' },
+  { name: 'IQ4_XS', ggml: 23, qb: 128, sb: 10, block: 256, flag: 'iq4' },
 ];
 const KIND_BY_GGML = new Map(KINDS.map((k, i) => [k.ggml, i]));
 

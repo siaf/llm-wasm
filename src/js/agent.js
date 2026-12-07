@@ -83,7 +83,7 @@ export async function* runAgent(engine, messages, {
 } = {}) {
   const tok = engine.tokenizer;
   template ??= templateFor(engine.info?.config);
-  const q35 = template === 'qwen35', format = q35 ? 'xml' : 'json';
+  const q4 = template === 'qwen4', q35 = template === 'qwen35' || q4, format = q35 ? 'xml' : 'json'; // Qwen4: the Qwen3.5 XML calls
   const THINK = tok.tokenToId('<think>'), UNTHINK = tok.tokenToId('</think>');
   const byName = new Map();
   for (const t of tools) {
@@ -187,10 +187,17 @@ export async function* runAgent(engine, messages, {
     if (exactTemplate) prompt = render();
     else {
       let suffix = '<|im_end|>\n<|im_start|>user';
-      for (const r of results) suffix += '\n<tool_response>\n' + (q35 ? r.trim() : r) + '\n</tool_response>';
-      suffix += '<|im_end|>\n<|im_start|>assistant\n';
-      if (q35) suffix += enableThinking ? '<think>\n' : '<think>\n\n</think>\n\n';
-      else if (!enableThinking) suffix += '<think>\n\n</think>\n\n';
+      if (q4) {
+        // Qwen4: each result is its own `tool` turn; the generation prompt reopens <think>
+        suffix = '<|im_end|>\n';
+        for (const r of results) suffix += '<|im_start|>tool\n' + r + '\n<|im_end|>\n';
+        suffix += '<|im_start|>assistant\n<think>' + (enableThinking ? '' : '</think>');
+      } else {
+        for (const r of results) suffix += '\n<tool_response>\n' + (q35 ? r.trim() : r) + '\n</tool_response>';
+        suffix += '<|im_end|>\n<|im_start|>assistant\n';
+        if (q35) suffix += enableThinking ? '<think>\n' : '<think>\n\n</think>\n\n';
+        else if (!enableThinking) suffix += '<think>\n\n</think>\n\n';
+      }
       prompt = [...prompt, ...generated, ...tok.encode(suffix)];
     }
   }

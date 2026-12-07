@@ -360,3 +360,28 @@ describe('vision (Qwen3.5-0.8B + mmproj) in the browser vs llama.cpp', { skip: e
     });
   }
 });
+// Qwen4 MoE (qwen4exp, unsloth Qwen4-35B-A3B UD-Q4_K_M, 2-part split GGUF, ~23 GB of GPU buffers)
+const Q4_PARTS = [1, 2].map((i) => model(`Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-0000${i}-of-00002.gguf`));
+describe('WebGPU Qwen4-35B-A3B (MoE)', { skip: Q4_PARTS.every((p) => existsSync(p)) ? false : 'models/Qwen4-35B-A3B not downloaded' }, () => {
+  let page, info;
+  const fx = JSON.parse(readFileSync(join(root, 'test', 'fixtures', 'reference-logits-qwen4.json'), 'utf8'));
+  before(async () => {
+    if (skip) return;
+    page = await openPage(Q4_PARTS);
+    info = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 1024 }));
+    console.log(`Qwen4: loaded in ${(info.loadMs / 1000).toFixed(1)} s, ${(info.weightBytes / 2 ** 30).toFixed(1)} GiB of weights in ${info.gpu.chunks} buffers`);
+  });
+  after(async () => { await page?.evaluate(() => window.unload('gpu')); await page?.close(); });
+
+  test('logits match the JS reference forward; greedy = llama.cpp', { timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    assert.deepEqual([...info.gpu.kernels.weights].sort(), ['f32', 'iq4_xs', 'q4_k', 'q5_k', 'q6_k', 'q8_0']);
+    const ids = fx.positions.map((p) => p.top5.map((e) => e.id));
+    const got = await page.evaluate(([tok, at]) => window.seq('gpu', tok, at), [fx.tokens, ids]);
+    const worst = checkFixture(fx, got, { tol: 0.02, tol0: 0.02 });
+    // llama.cpp b13041 (llama-completion --temp 0, CPU): the same 24 tokens
+    const r = await page.evaluate(() => window.gen('gpu', 'def fibonacci(n):', { raw: true, temperature: 0, maxTokens: 24 }));
+    assert.equal(r.text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)');
+    console.log(`Qwen4: max |delta| top-5 logits vs reference ${worst.toFixed(4)}; decode ${r.stats.decodeTokS.toFixed(1)} tok/s`);
+  });
+});

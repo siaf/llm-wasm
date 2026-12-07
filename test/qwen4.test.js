@@ -66,3 +66,18 @@ test('qwen4exp: split source + merged header + config', { skip: !haveModel && 'n
     await src.close();
   }
 });
+
+test('Qwen4 chat template (formatChat4) = the GGUF jinja template (HF @huggingface/jinja renderer)', async () => {
+  const { Template } = await import('@huggingface/jinja');
+  const { formatChat4 } = await import('../src/js/chat-template.js');
+  // the {% generation %} tags (assistant-mask markers of HF's renderer) are not supported by the JS renderer: drop them
+  const t = new Template(readFileSync('test/fixtures/qwen4-chat-template.jinja', 'utf8').replace(/\{%-?\s*(end)?generation\s*-?%\}/g, ''));
+  const tools = [{ type: 'function', function: { name: 'get_weather', description: 'Weather', parameters: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] } } }];
+  const cases = [
+    [{ messages: [{ role: 'user', content: 'Hi' }], enable_thinking: false }, { enableThinking: false }],
+    [{ messages: [{ role: 'user', content: 'Hi' }], enable_thinking: true }, { enableThinking: true }],
+    [{ messages: [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hi' }, { role: 'assistant', content: ' Hello! ', reasoning_content: ' hmm ' }, { role: 'user', content: 'Again' }], enable_thinking: false }, { enableThinking: false }],
+    [{ messages: [{ role: 'user', content: 'Weather in Paris?' }, { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_weather', arguments: { city: 'Paris', n: 3, o: { a: [1, 2] } } } }] }, { role: 'tool', tool_call_id: 'c1', content: 'sunny' }], tools, enable_thinking: false }, { enableThinking: false, tools }],
+  ];
+  for (const [ctx, opts] of cases) assert.equal(formatChat4(ctx.messages, opts), t.render({ ...ctx, add_generation_prompt: true, bos_token: '' }));
+});

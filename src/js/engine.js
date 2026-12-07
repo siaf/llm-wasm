@@ -81,7 +81,7 @@ export async function createEngine({
     if (backend === 'webgpu' || backend === 'auto') {
       const r = await createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict: backend === 'webgpu', gpu, stateSlots: slots });
       if (r.engine) {
-        await src.close();
+        if (!r.engine.ownsSource) await src.close();
         const e = r.engine;
         e.info.timings = { ...timings, ...e.info.timings, totalMs: now() - tStart };
         e.info.requestedCtx = ctx ?? null;
@@ -335,6 +335,7 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
       gpuBytes: g.weightBytes + g.kvBytes + g.activationBytes + g.checkpointBytes, timings: { ...g.timings },
     };
     const engine = finishEngine({ be, tokenizer, ctxLen: g.ctx, info, template: templateFor(cfg), stateSlots });
+    engine.ownsSource = !!be.ownsSource;
     Object.assign(engine.raw, {
       rt: null,
       forwardBatch: (tokens, pos0, want = true) => { engine.raw.invalidate(); return be.prefill(tokens, pos0, null, want ? 'logits' : 'none'); },

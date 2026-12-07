@@ -6,7 +6,7 @@
 </head>
 <body>
 <!-- Driven by test/webgpu.test.js (Playwright, installed Chrome): the model comes in as a File. -->
-<input type="file" id="file" accept=".gguf">
+<input type="file" id="file" accept=".gguf" multiple>
 <input type="file" id="mmproj" accept=".gguf">
 <input type="file" id="image" accept="image/*">
 <script type="module">
@@ -14,7 +14,8 @@ import { createEngine } from '../../src/js/engine.js';
 
 window.engines = {};
 window.load = async (name, opts) => {
-  const file = document.getElementById('file').files[0];
+  const files = [...document.getElementById('file').files];
+  const file = files.length > 1 ? files : files[0]; // split GGUF: every part
   const t0 = performance.now();
   const e = await createEngine({ model: file, ...opts });
   window.engines[name] = e;
