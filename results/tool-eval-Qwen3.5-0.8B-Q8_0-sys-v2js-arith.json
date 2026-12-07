@@ -1,0 +1,313 @@
+{
+ "model": "Qwen3.5-0.8B-Q8_0",
+ "thinking": false,
+ "system": "default",
+ "toolset": "v2js",
+ "subset": "arith",
+ "now": "2026-12-07T15:00:00.000Z",
+ "timeZone": "America/New_York",
+ "maxTokens": 128,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 4096,
+  "build": "llm-qwen35-q8"
+ },
+ "date": "2026-12-07T17:36:01.227Z",
+ "warmup": {
+  "promptTokens": 1740,
+  "prefillMs": 11300.123599999999
+ },
+ "results": {
+  "constrained": {
+   "arith": {
+    "summary": {
+     "cases": 11,
+     "answerAcc": 0.8181818181818182,
+     "toolUseRate": 1,
+     "avgSteps": 2.5454545454545454,
+     "avgMs": 4905.041954545456,
+     "toolFailures": 4,
+     "decodeMsPerToken": 23.761345058139348
+    },
+    "rows": [
+     {
+      "id": "days-ny",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "days_between",
+         "date": "today",
+         "end_date": "2027-01-01"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "There are 25 days left until New Year, which is 3 weeks and 4 days.",
+      "ms": 3220.609400000001,
+      "genTokens": 79,
+      "decodeMs": 1854.06339999999
+     },
+     {
+      "id": "days-between",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "days_between",
+         "date": "2026-03-03",
+         "end_date": "2026-07-19"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "There are 138 days between March 3, 2026 and July 19, 2026.",
+      "ms": 3392.295400000001,
+      "genTokens": 96,
+      "decodeMs": 2228.554199999975
+     },
+     {
+      "id": "weekday",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "weekday",
+         "date": "July 4, 1976"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "July 4, 1976 was a Sunday.",
+      "ms": 2126.7078999999976,
+      "genTokens": 57,
+      "decodeMs": 1327.6915999999983
+     },
+     {
+      "id": "age-days",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       },
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "days_between",
+         "date": "1990-05-15",
+         "end_date": "2026-12-07"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 3,
+      "stopReason": "answer",
+      "answer": "You are **13,355 days** old today.\n\nTo put this in a more relatable context:\n- 13,355 days is approximately **36 years, 1 month, and 11 days**\n\nSince you were born on May 15, 1990, and today is December 7, 2026, you have lived through 36 years and 11 days.",
+      "ms": 8558.7828,
+      "genTokens": 270,
+      "decodeMs": 6309.408499999998
+     },
+     {
+      "id": "add-days",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       },
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "add",
+         "date": "2026-12-07",
+         "amount": 100,
+         "unit": "days"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 3,
+      "stopReason": "answer",
+      "answer": "It will be Wednesday, 2027-03-17.",
+      "ms": 4528.293699999998,
+      "genTokens": 101,
+      "decodeMs": 2381.1480999999985
+     },
+     {
+      "id": "christmas",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "days_between",
+         "date": "today",
+         "end_date": "2024-12-31"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const now = new Date();\nconst christmas = new Date(now.getFullYear(), 11, 31);\nconst christmas2024 = new Date(now.getFullYear(), 11, 31);\nconst daysDiff = christmas2024 - now;\nconsole.log(\"Days until Christmas 2024:\", daysDiff);\nconsole.log(\"Day of week for Christmas 2024:\", christmas2024.getDay());"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 3,
+      "stopReason": "answer",
+      "answer": "Based on the calculation, there are **2,037,600,000 days** until Christmas 2024.\n\nChristmas 2024 is a **Thursday** (day of week 4).\n\nTo summarize:\n- **Days until Christmas 2024**: 2,037,600,000 days\n- **Day of the week for Christmas 2024**: Thursday",
+      "ms": 14053.9948,
+      "genTokens": 514,
+      "decodeMs": 12099.78279999992
+     },
+     {
+      "id": "price-tax",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "849.99 * 3 + 849.99 * 3 * 0.0825"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The total cost is $2,760.34.",
+      "ms": 2050.2734000000055,
+      "genTokens": 66,
+      "decodeMs": 1515.6959000000352
+     },
+     {
+      "id": "unit-temp",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(72 * 9/5) + 32"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "72 degrees Fahrenheit is equal to 22.22 degrees Celsius.",
+      "ms": 1527.9341000000059,
+      "genTokens": 53,
+      "decodeMs": 1206.4563000000053
+     },
+     {
+      "id": "compound",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "5000 * (1 + 0.04 / 12) ** (10 * 12)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "After 10 years, you will have approximately $7,454.16.\n\nHere's the calculation:\n- Principal: $5,000\n- Annual interest rate: 4%\n- Compounded monthly (12 times per year)\n- Time period: 10 years\n\nThe formula is: $5,000 × (1 + 0.04/12)^(10 × 12) = $7,454.16",
+      "ms": 4122.074500000002,
+      "genTokens": 159,
+      "decodeMs": 3610.5486999999193
+     },
+     {
+      "id": "average",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(17.5 + 23.25 + 31 + 8.75) / 4"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The average of 17.5, 23.25, 31, and 8.75 is 20.125.",
+      "ms": 2459.8129000000044,
+      "genTokens": 85,
+      "decodeMs": 1992.0342999999193
+     },
+     {
+      "id": "sort",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(42, 7, 19, 88, 3, 56).sort()"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(42, 7, 19, 88, 3, 56).sort()"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(42, 7, 19, 88, 3, 56).sort()"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(42, 7, 19, 88, 3, 56).sort()"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(42, 7, 19, 88, 3, 56).sort()"
+        }
+       }
+      ],
+      "failures": [
+       "calculator: Error: expected \")\" at position 3 in \"(42, 7, 19, 88, 3, 56).sort()\"",
+       "calculator: Error: expected \")\" at position 3 in \"(42, 7, 19, 88, 3, 56).sort()\"",
+       "calculator: Error: expected \")\" at position 3 in \"(42, 7, 19, 88, 3, 56).sort()\"",
+       "calculator: Error: expected \")\" at position 3 in \"(42, 7, 19, 88, 3, 56).sort()\""
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 7914.6826,
+      "genTokens": 240,
+      "decodeMs": 6344.129699999918
+     }
+    ]
+   }
+  }
+ }
+}

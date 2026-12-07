@@ -1,0 +1,308 @@
+{
+ "model": "Qwen3.5-2B-Q4_K_M",
+ "thinking": false,
+ "system": "v1",
+ "toolset": "v1",
+ "subset": "arith",
+ "now": "2026-12-07T15:00:00.000Z",
+ "timeZone": "America/New_York",
+ "maxTokens": 128,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 4096,
+  "build": "llm-qwen35-q4km5"
+ },
+ "date": "2026-12-07T17:40:35.236Z",
+ "warmup": {
+  "promptTokens": 1082,
+  "prefillMs": 10089.9505
+ },
+ "results": {
+  "constrained": {
+   "arith": {
+    "summary": {
+     "cases": 11,
+     "answerAcc": 0.5454545454545454,
+     "toolUseRate": 0.9090909090909091,
+     "avgSteps": 2.6363636363636362,
+     "avgMs": 15769.335927272728,
+     "toolFailures": 5,
+     "decodeMsPerToken": 49.7290881975624
+    },
+    "rows": [
+     {
+      "id": "days-ny",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "There are 35 days left until New Year's Day.",
+      "ms": 2359.4830999999995,
+      "genTokens": 26,
+      "decodeMs": 912.4460000000054
+     },
+     {
+      "id": "days-between",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(31 - 3) + 30 + 31 + 30 + 19"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "There are **138 days** between March 3, 2026, and July 19, 2026.",
+      "ms": 7558.992100000001,
+      "genTokens": 197,
+      "decodeMs": 6914.983099999978
+     },
+     {
+      "id": "weekday",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "length",
+      "answer": "I can help you find the day of the week for July 4, 1976. Since I don't have a built-in calendar lookup tool, I'll use the calculator to determine the day of the week based on the known date.\n\nLet me calculate the day of the week for July 4, 1976. I'll use the known fact that January 1, 1976, was a Saturday, and work through the days of the year.\n\nActually, let me use the calculator to verify this",
+      "ms": 13667.425600000002,
+      "genTokens": 384,
+      "decodeMs": 13370.26470000001
+     },
+     {
+      "id": "age-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(2026 - 1990) * 365 + 1"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(2026 - 1990) * 365 + 1 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + 366 + "
+        },
+        "error": "unterminated <tool_call>"
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "36 * 365 + 11 + 184"
+        }
+       }
+      ],
+      "failures": [
+       "calculator: Error: unterminated <tool_call>"
+      ],
+      "steps": 5,
+      "stopReason": "length",
+      "answer": "Let me verify this calculation. From May 15, 1990 to May 15, 2026 is 36 years. In 36 years, there are 11 leap years (1992, 1994, 1996, 1998, 2000, 2004, 2008, 2012, 2016, 2020, 2024), so 36 * 365 + 11 = 13,151 days.\n\nThen from May 15, 2026 to December 7, 2026:\n- May 15 to May 31: 16 days\n- June: 30 days\n- July: 31 days\n- August: 31 days\n- September: 30 days\n- October: 31 days\n- November: 30 days\n-",
+      "ms": 64471.9209,
+      "genTokens": 1269,
+      "decodeMs": 61964.290599999906
+     },
+     {
+      "id": "add-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "today + 100 days"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "today + 100"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "today + 100"
+        }
+       },
+       {
+        "name": "current_time",
+        "args": {}
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "2026-12-07 + 100 days"
+        }
+       }
+      ],
+      "failures": [
+       "calculator: Error: unknown name \"today\" at position 5 in \"today + 100 days\"",
+       "calculator: Error: unknown name \"today\" at position 5 in \"today + 100\"",
+       "calculator: Error: unknown name \"today\" at position 5 in \"today + 100\""
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "Today is December 7, 2026. Now I'll calculate the date 100 days from today.",
+      "ms": 17408.30750000001,
+      "genTokens": 251,
+      "decodeMs": 13538.40729999973
+     },
+     {
+      "id": "christmas",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "Europe/Paris"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "This year, Christmas is on December 25th.\n\nSince Christmas is on December 25th, and today is December 7th, there are **18 days** left until Christmas.\n\nChristmas is a **Friday**.",
+      "ms": 6327.83660000001,
+      "genTokens": 76,
+      "decodeMs": 4241.044500000062
+     },
+     {
+      "id": "price-tax",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "849.99 * 3"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "849.99 * 0.0825"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "2549.97 + 70.124175"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 4,
+      "stopReason": "answer",
+      "answer": "The total cost for 3 laptops with 8.25% sales tax is **$2,620.09** (rounded to two decimal places).",
+      "ms": 18809.708499999993,
+      "genTokens": 281,
+      "decodeMs": 16399.695100000026
+     },
+     {
+      "id": "unit-temp",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(72 - 32) * 5 / 9"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "72 degrees Fahrenheit is approximately **22.22 degrees Celsius**.",
+      "ms": 6480.447600000014,
+      "genTokens": 97,
+      "decodeMs": 5505.779699999985
+     },
+     {
+      "id": "compound",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "5000 * (1 + 0.04/12)^(12 * 10)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "After 10 years, you will have approximately **$7,454.16** if you invest $5,000 at 4% annual interest compounded monthly.\n\nThis means your investment will grow to about 149% of its original value over the 10-year period.",
+      "ms": 15085.450600000011,
+      "genTokens": 227,
+      "decodeMs": 13669.057499999908
+     },
+     {
+      "id": "average",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(17.5 + 23.25 + 31 + 8.75) / 4"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The average of 17.5, 23.25, 31, and 8.75 is **20.125**.",
+      "ms": 8452.859399999987,
+      "genTokens": 125,
+      "decodeMs": 7341.141099999775
+     },
+     {
+      "id": "sort",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "3, 7, 19, 42, 56, 88"
+        }
+       }
+      ],
+      "failures": [
+       "calculator: Error: unexpected \",\" at position 1 in \"3, 7, 19, 42, 56, 88\""
+      ],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "Let me just list them in order:\n\n3, 7, 19, 42, 56, 88",
+      "ms": 12840.263299999991,
+      "genTokens": 185,
+      "decodeMs": 11198.18740000017
+     }
+    ]
+   }
+  }
+ }
+}

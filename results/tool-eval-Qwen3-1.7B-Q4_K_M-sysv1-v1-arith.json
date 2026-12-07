@@ -1,0 +1,264 @@
+{
+ "model": "Qwen3-1.7B-Q4_K_M",
+ "thinking": false,
+ "system": "v1",
+ "toolset": "v1",
+ "subset": "arith",
+ "now": "2026-12-07T15:00:00.000Z",
+ "timeZone": "America/New_York",
+ "maxTokens": 128,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 4096,
+  "build": "llm-qwen3-q4km"
+ },
+ "date": "2026-12-07T17:47:42.891Z",
+ "warmup": {
+  "promptTokens": 963,
+  "prefillMs": 14468.2212
+ },
+ "results": {
+  "constrained": {
+   "arith": {
+    "summary": {
+     "cases": 11,
+     "answerAcc": 0.2727272727272727,
+     "toolUseRate": 0.36363636363636365,
+     "avgSteps": 1.9090909090909092,
+     "avgMs": 4203.036809090909,
+     "toolFailures": 5,
+     "decodeMsPerToken": 31.832403628691875
+    },
+    "rows": [
+     {
+      "id": "days-ny",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The number of days left until New Year cannot be determined without knowing the current date. Please provide the current date.",
+      "ms": 1563.8296999999984,
+      "genTokens": 23,
+      "decodeMs": 731.48650000001
+     },
+     {
+      "id": "days-between",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "3/3/2026 - 19/7/2026"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The result of the calculation is approximately -0.000846142998167 days.\n\nThis negative value indicates that the date July 19, 2026, is earlier than March 3, 2026. Therefore, the number of days between March 3, 2026, and July 19, 2026, is negative, which means the date July 19, 2026, is earlier than March 3, 2026.\n\nIf you need the absolute value of the difference in days, it is approximately 0.0008",
+      "ms": 10587.3926,
+      "genTokens": 306,
+      "decodeMs": 9822.983499999991
+     },
+     {
+      "id": "weekday",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The day of the week for July 4, 1976, was **Wednesday**.",
+      "ms": 925.5941999999995,
+      "genTokens": 21,
+      "decodeMs": 657.8516999999993
+     },
+     {
+      "id": "age-days",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "To calculate how many days old you are today, I need to determine the current date and subtract your birth date from it. Let me calculate the difference between today's date and your birth date.",
+      "ms": 1572.4213000000018,
+      "genTokens": 39,
+      "decodeMs": 1238.4830000000147
+     },
+     {
+      "id": "add-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "set_timer",
+        "args": {
+         "minutes": 100,
+         "label": "100 days from today"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "100 days from today"
+        }
+       },
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "set_timer",
+        "args": {
+         "minutes": 100,
+         "label": "100 days from today"
+        }
+       }
+      ],
+      "failures": [
+       "set_timer: Error: not executed in the eval",
+       "calculator: Error: unexpected \"d\" at position 4 in \"100 days from today\""
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 6837.049299999999,
+      "genTokens": 125,
+      "decodeMs": 4077.392599999963
+     },
+     {
+      "id": "christmas",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The current date is October 25, 2025. Christmas is on December 25, 2025. There are 69 days left until Christmas, and Christmas is a Saturday.",
+      "ms": 1695.181199999999,
+      "genTokens": 45,
+      "decodeMs": 1401.1816999999355
+     },
+     {
+      "id": "price-tax",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The total cost of the laptop including sales tax can be calculated as follows:\n\n1. Calculate the cost of 3 laptops: $849.99 * 3 = $2549.97\n2. Calculate the sales tax: $2549.97 * 0.0825 = $209.74\n3. Add the sales tax to the total cost: $2549.97 + $209.74 = $2759.71\n\nThe total cost is $2759.71.",
+      "ms": 4480.5095,
+      "genTokens": 127,
+      "decodeMs": 4039.856799999965
+     },
+     {
+      "id": "unit-temp",
+      "ok": true,
+      "usedTool": false,
+      "calls": [
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Boston",
+         "unit": "fahrenheit"
+        }
+       },
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Boston",
+         "unit": "fahrenheit"
+        }
+       },
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Boston",
+         "unit": "fahrenheit"
+        }
+       }
+      ],
+      "failures": [
+       "get_weather: Error: not executed in the eval",
+       "get_weather: Error: not executed in the eval",
+       "get_weather: Error: not executed in the eval"
+      ],
+      "steps": 4,
+      "stopReason": "answer",
+      "answer": "I'm unable to execute the `get_weather` function in this environment. Let me provide the formula to convert Fahrenheit to Celsius directly:\n\n°C = (°F - 32) × 5/9\n\nUsing this formula, 72 degrees Fahrenheit in Celsius is:\n\n°C = (72 - 32) × 5/9 = 40 × 5/9 ≈ 22.22°C\n\nSo, 72 degrees Fahrenheit is approximately 22.22 degrees Celsius.",
+      "ms": 11726.763299999999,
+      "genTokens": 336,
+      "decodeMs": 10671.024099999995
+     },
+     {
+      "id": "compound",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "5000 * (1 + 0.04/12)^(12*10)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "After 10 years, you will have approximately $7,454.16.",
+      "ms": 2648.714899999999,
+      "genTokens": 61,
+      "decodeMs": 1908.703000000016
+     },
+     {
+      "id": "average",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "17.5 + 23.25 + 31 + 8.75"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The average of 17.5, 23.25, 31, and 8.75 is 80.5.",
+      "ms": 2836.258399999999,
+      "genTokens": 71,
+      "decodeMs": 2210.3367999999755
+     },
+     {
+      "id": "sort",
+      "ok": true,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The numbers sorted from smallest to largest are: 3, 7, 19, 42, 56, 88.",
+      "ms": 1359.690499999997,
+      "genTokens": 31,
+      "decodeMs": 962.0986000000048
+     }
+    ]
+   }
+  }
+ }
+}

@@ -188,7 +188,7 @@ for (const cfg of configs) {
     const used = [], failures = [];
     let final = '', steps = 0, stopReason = '', gen = 0, decode = 0;
     for await (const ev of runAgent(engine, [{ role: 'user', content: c.prompt }], {
-      tools, maxSteps: 5, constrained, enableThinking: thinking, temperature: 0, maxTokens: Math.max(maxTokens, 256), systemPrompt,
+      tools, maxSteps: 5, constrained, enableThinking: thinking, temperature: 0, maxTokens: Math.max(maxTokens, 384), systemPrompt,
       toolContext: { now: NOW, timeZone: ZONE },
     })) {
       if (ev.type === 'tool_call') used.push({ name: ev.name, args: ev.arguments, error: ev.error });

@@ -1,0 +1,326 @@
+{
+ "model": "Qwen3-1.7B-Q4_K_M",
+ "thinking": false,
+ "system": "default",
+ "toolset": "v2",
+ "subset": "arith",
+ "now": "2026-12-07T15:00:00.000Z",
+ "timeZone": "America/New_York",
+ "maxTokens": 128,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 4096,
+  "build": "llm-qwen3-q4km"
+ },
+ "date": "2026-12-07T17:48:57.040Z",
+ "warmup": {
+  "promptTokens": 1407,
+  "prefillMs": 13681.8861
+ },
+ "results": {
+  "constrained": {
+   "arith": {
+    "summary": {
+     "cases": 11,
+     "answerAcc": 0.6363636363636364,
+     "toolUseRate": 0.9090909090909091,
+     "avgSteps": 2.6363636363636362,
+     "avgMs": 5374.342090909091,
+     "toolFailures": 3,
+     "decodeMsPerToken": 40.50860362149504
+    },
+    "rows": [
+     {
+      "id": "days-ny",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "days_between",
+         "date": "today",
+         "end_date": "2027-01-01"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "There are 25 days left until New Year.",
+      "ms": 3686.7067000000006,
+      "genTokens": 53,
+      "decodeMs": 1800.1274000000067
+     },
+     {
+      "id": "days-between",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "days_between",
+         "date": "2026-03-03",
+         "end_date": "2026-07-19"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The number of days between March 3, 2026, and July 19, 2026, is 138 days.",
+      "ms": 4566.3917,
+      "genTokens": 85,
+      "decodeMs": 2838.396699999961
+     },
+     {
+      "id": "weekday",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "weekday",
+         "date": "2076-07-04"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 3,
+      "stopReason": "answer",
+      "answer": "July 4, 1976 was a Saturday.",
+      "ms": 5131.143,
+      "genTokens": 66,
+      "decodeMs": 2218.6076000000176
+     },
+     {
+      "id": "age-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "weekday",
+         "date": "2026-12-07"
+        }
+       },
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "days_between",
+         "date": "2026-12-07",
+         "end_date": "2026-05-15"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "206 days"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "206"
+        }
+       }
+      ],
+      "failures": [
+       "calculator: Error: unexpected \"d\" at position 4 in \"206 days\""
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 10293.778200000004,
+      "genTokens": 145,
+      "decodeMs": 4909.060099999959
+     },
+     {
+      "id": "add-days",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "add",
+         "date": "today",
+         "amount": 100,
+         "unit": "days"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The date 100 days from today will be Wednesday, 2027-03-17.",
+      "ms": 3713.0985999999975,
+      "genTokens": 64,
+      "decodeMs": 2113.3221999999805
+     },
+     {
+      "id": "christmas",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "days_between",
+         "date": "2026-12-07",
+         "end_date": "2026-12-25"
+        }
+       },
+       {
+        "name": "date_math",
+        "args": {
+         "operation": "weekday",
+         "date": "2026-12-25"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 4,
+      "stopReason": "answer",
+      "answer": "The number of days left until Christmas this year is 18 days. Christmas is a Friday this year.",
+      "ms": 9993.373,
+      "genTokens": 126,
+      "decodeMs": 5109.522099999907
+     },
+     {
+      "id": "price-tax",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "3 * 849.99 * 1.0825"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The total cost for 3 laptops with an 8.25% sales tax is $2760.34.",
+      "ms": 4142.619700000003,
+      "genTokens": 61,
+      "decodeMs": 3037.2476000000097
+     },
+     {
+      "id": "unit-temp",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Boston",
+         "unit": "fahrenheit"
+        }
+       },
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Boston",
+         "unit": "celsius"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "72 * (5/9)"
+        }
+       }
+      ],
+      "failures": [
+       "get_weather: Error: not executed in the eval",
+       "get_weather: Error: not executed in the eval"
+      ],
+      "steps": 4,
+      "stopReason": "answer",
+      "answer": "The conversion of 72 degrees Fahrenheit to Celsius is 40 degrees.",
+      "ms": 5659.357100000001,
+      "genTokens": 93,
+      "decodeMs": 3958.889300000039
+     },
+     {
+      "id": "compound",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "5000 * (1 + 0.04/12)^(12*10)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "After 10 years, you will have approximately $7,454.16.",
+      "ms": 4575.3675,
+      "genTokens": 61,
+      "decodeMs": 3226.89659999992
+     },
+     {
+      "id": "average",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "17.5 + 23.25 + 31 + 8.75"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The average of 17.5, 23.25, 31, and 8.75 is 80.5.",
+      "ms": 4659.452900000004,
+      "genTokens": 71,
+      "decodeMs": 3521.9133999999467
+     },
+     {
+      "id": "sort",
+      "ok": true,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The numbers sorted from smallest to largest are: 3, 7, 19, 42, 56, 88.",
+      "ms": 2696.474599999987,
+      "genTokens": 31,
+      "decodeMs": 1941.3817000000126
+     }
+    ]
+   }
+  }
+ }
+}

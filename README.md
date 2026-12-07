@@ -202,6 +202,7 @@ for await (const ev of runAgent(engine, messagesOrString, {
   toolChoice: 'auto',    // 'auto' | 'none' | 'required' | {name} (first step; forcing assumes thinking off)
   template,              // 'qwen3' (JSON calls) | 'qwen35' (XML calls); default from engine.info.config.arch
   enableThinking: false, maxTokens: 512, toolTimeoutMs: 30000, signal, onEvent,
+  toolContext,           // extra fields for every tool.call(args, ctx), e.g. {now, timeZone}: a pinned clock for the date tools
   systemPrompt: TOOL_SYSTEM_PROMPT, // optional; prepended only if there is no system message
   maxResultChars: 8000,  // longer tool results are cut (with a "[truncated: N more characters]" note)
   temperature, topK, topP, minP, repetitionPenalty, seed,   // passed to engine.generate
@@ -225,10 +226,15 @@ generation resumes, up to `maxSteps` generations. `done.messages` is the full Op
 transcript (`assistant.tool_calls`, `role: 'tool'`), so it can be passed straight back in for the
 next user turn.
 
-`TOOL_SYSTEM_PROMPT` is a short, generic instruction to call a tool for live/external data or exact
-arithmetic instead of guessing, and to answer directly when no tool fits. Without it, small models
-often answer "The current time is 12:34" from memory. It is opt-in in the library; the chat UI uses
-it when the user has not set a system prompt. Its effect is measured in the eval below.
+`TOOL_SYSTEM_PROMPT` is a short, generic instruction: call a tool for live / external data instead of
+guessing; never do arithmetic in your head but use a calculator, date or code tool for every
+calculation (percentages, totals, unit conversions, counting days or weekdays); tools may be chained,
+one result feeding the next call; base the answer on the results; answer directly when no tool fits.
+Without it, small models often answer "The current time is 12:34" from memory. It is opt-in in the
+library; the chat UI uses it when the user has not set a system prompt. Its effect is measured in the
+eval below (`TOOL_SYSTEM_PROMPT_V1` is the earlier version without the arithmetic / chaining rules).
+A tool may set `callTimeoutMs` to override `toolTimeoutMs` (run_js does while it waits for the user's
+confirmation).
 
 **Prefix reuse**: within a run, the prompt for step k+1 is the step-k prompt, plus the tokens the
 model actually generated, plus the tool-response turn. So the engine's prefix cache prefills only
@@ -308,14 +314,99 @@ server with CORS and tools `get_weather(city, unit?)`, `add(a, b)` and `lookup_o
 backed by canned data. Its page size is 2, to exercise pagination. `test/mcp.test.js` runs the
 client against it in both response modes and drives the agent loop through it.
 
-**Built-in tools** (`src/js/tools/builtin.js`):
+**Built-in tools** (`src/js/tools/builtin.js`; in the chat's Tools panel calculator, current_time and
+date_math are on by default, fetch_page_text and run_js off):
 - `calculator`: a recursive-descent parser, never `eval`.
-- `current_time`: IANA time zones via `Intl`.
+- `current_time`: IANA time zones via `Intl`. Returns the formatted local time plus the fields a model
+  would otherwise compute (and get wrong): `date` (YYYY-MM-DD), `time`, `weekday`, `day_of_year`,
+  `days_left_in_year` (including today, i.e. the days until January 1), `iso_utc`, `unix`.
+- `date_math`: exact calendar arithmetic on civil dates (no time of day, so DST never shifts a count):
+  `days_between` (date → end_date), `add` (amount days / weeks / months / years, negative to subtract;
+  Jan 31 + 1 month = Feb 28/29), `weekday` (+ day of the year). Dates: `YYYY-MM-DD`, `"today"` /
+  `"tomorrow"` / `"yesterday"` in the given (or local) time zone, or English month names. Each result
+  includes a sentence the model can repeat (`"Friday, 2027-01-01 is 25 days after Monday,
+  2026-12-07."`). Errors say what to send instead. Tests cover leap years (2000, 2024, 2100), month
+  ends, DST weekends in two zones and "today" across zones near midnight.
 - `fetch_page_text`: fetch → readable text, truncated. In browsers this is subject to CORS: most
   sites block cross-origin reads, so it only works on CORS-enabled pages or through a proxy. In
   Node it works for any URL.
+- `run_js`: runs JavaScript the model writes, in a sandbox. See [run_js](#run_js-sandboxed-javascript).
 
-**Eval** (`npm run eval:tools -- [--n 24] [--model …] [--thinking] [--system none|default|<text>] [--threads N] [--configs unconstrained,constrained] [--dry-run]`):
+The real-world trigger for date_math: asked "how many days till new year?" on December 7, 2026, a model
+correctly called current_time and then answered "27 days" (the answer is 25) — its own date arithmetic.
+
+#### run_js (sandboxed JavaScript)
+
+`run_js({code})` returns the value of the code's last expression (or of a `return`; top-level `await`
+works), JSON-formatted when possible, plus captured `console.log` output. Errors come back readable:
+`SyntaxError: Unexpected end of input`, `TypeError: Cannot read properties of null (reading 'x') (line 2)`,
+`timed out after 2 s (the code was stopped)`. The description tells small models to use it for any
+calculation, date arithmetic, counting or sorting, with a days-until-New-Year snippet.
+
+**Threat model.** The code is untrusted: a model wrote it, possibly steered by a malicious web page or
+tool result. It must not reach the chat page (DOM, cookies, localStorage / IndexedDB / OPFS / caches,
+the model's memory, other tools), the network, or the host's objects, and it must not hang the app.
+
+**Browser** (`src/js/tools/run-js.js`), per run:
+1. A fresh `<iframe sandbox="allow-scripts">` (no `allow-same-origin`: an **opaque origin** — no access
+   to the app's cookies, storage or DOM, and the parent's objects are unreachable). Its `srcdoc`
+   carries a CSP: `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:;
+   connect-src 'none'`, so no request can leave (fetch, XHR, WebSocket, EventSource, `import()` of a URL
+   or `data:`, `importScripts`, images). It works under the app's COOP / COEP `require-corp` (srcdoc
+   needs no network load). The frame is **not cross-origin isolated** (the permissions policy keeps that
+   to same-origin frames), so `SharedArrayBuffer` does not exist there, and no memory is ever shared.
+2. The iframe starts a dedicated **Worker** from a blob URL (it inherits the CSP); the code runs in
+   that worker, off the page's main thread. Before the code runs, the worker deletes (and pins to
+   `undefined`, on the global and its prototypes) `fetch`, `XMLHttpRequest`, `WebSocket`,
+   `EventSource`, `WebTransport`, `importScripts`, `indexedDB`, `caches`, `BroadcastChannel`, `Worker`,
+   `SharedWorker`, `postMessage`, `close` and `navigator.storage` / `locks` — defense in depth on top
+   of the origin and the CSP. The code cannot forge a result: it has no `postMessage`; the worker's
+   reporter is a closure it cannot reach; the iframe forwards only the first message.
+3. Results travel worker → iframe → page as **strings only** (structured clone of plain strings and
+   booleans), capped at 4,000 characters each. The page accepts messages only from that iframe's
+   window, and only for the run it started.
+4. The page **removes the iframe** after every run, which also kills the worker: on a result, on the
+   timeout (default 2 s, measured from when the code is sent), or on abort. Nothing survives between
+   runs.
+
+**Node** (`run-js-node.js`, used by tests and the eval): a `worker_threads` Worker with V8 heap limits
+(64 MB) runs the code in a fresh `vm` context that has only the JavaScript built-ins (no `require`,
+`process`, `Buffer`, `fetch`, timers). No host object ever enters the context: the result and its
+promise are settled inside the context (`microtaskMode: 'afterEvaluate'`, under the timeout) and only
+strings come out; host errors are never passed in; `import()` rejects with an error created inside the
+context (without that, Node's own error object leaked the host `Function` constructor — a test checks
+it); WebAssembly code generation is off. Node's `vm` is not a security boundary in general, so this
+backend is for the app's own tests and evals, not for hostile input in a server.
+
+**Limits and guarantees**:
+- Time: 2 s by default (worker terminated / iframe removed). Synchronous loops and microtask loops
+  are both stopped.
+- Output: result and console output are each cut at 4,000 characters (`[output truncated]`).
+- Memory: Node enforces a 64 MB heap (`out of memory (limit 64 MB)`). Browsers have no per-worker
+  memory API, so in the browser this is **best-effort**. In installed Chrome a memory bomb (an array
+  growing by 8 MB per step) is contained — sandboxed iframes get their own renderer process, the page
+  stays responsive, and the run times out after 1.5–2 s (tested). In the Playwright headless shell (and
+  presumably browsers that keep sandboxed frames in the page's process) it can freeze the tab. This is
+  one reason run_js is off by default and asks first.
+- Fidelity: full JavaScript (Date, Intl, BigInt, …) in browsers. In Node the context has no timers,
+  so a promise that waits on one never settles: "the code returned a promise that never settled".
+- Not protected against: the code spending its 2 s of CPU, and the user approving harmful-looking
+  code (it still cannot reach anything).
+
+**UI**: run_js is **off by default**. The Tools panel enables it, with "Ask before running code" (on by
+default): the tool-call card then shows the code as written (monospace) with **Run** / **Don't run**
+buttons, and "Don't run" sends `Error: the user declined to run this code` back to the model. Cards
+show the result and the console output.
+
+**Tests**: `test/run-js.test.js` (Node: results, errors with line numbers, timeout, output cap, 32 MB
+memory bomb, escapes via `this.constructor.constructor`, `Function`, `import()`'s rejection, a hostile
+`then` / `toJSON`, WebAssembly, prototype pollution, state between runs). `test/ui.test.js` (headless
+Chromium, the app page with COOP / COEP: the globals the code sees, fetch / `import()` / `importScripts` /
+XHR / WebSocket / nested worker / `Atomics.wait` all fail and no request reaches the network, forged
+`postMessage` results, timeout, huge output, host prototype pollution, no iframe left behind; the
+Run / Don't run flow in a chat; and the memory bomb in installed Chrome).
+
+**Eval** (`npm run eval:tools -- [--n 24] [--model …] [--thinking] [--system none|default|v1|<text>] [--toolset v1|v2|v2js|js] [--subset all|orig|arith] [--threads N] [--ctx N] [--configs unconstrained,constrained] [--dry-run]`; the arithmetic prompts are described [below](#arithmetic-and-dates-date_math-the-tool-prompt-and-run_js-eval); the table here is the original run: toolset v1, the v1 prompt):
 `bench/tool-eval.json` has 24 fixed prompts over 8 tools: calculator, time zones, weather with a
 unit enum, order ids, currency (number + 2 enums), timer (integer + optional label), email (3
 string arguments), fetch, plus 3 prompts that need no tool. Each run scores the first assistant
@@ -393,6 +484,70 @@ on, adds the MCP server through the Tools panel (a cross-origin call from the pa
 - Tool results longer than `maxResultChars` (8,000) are truncated; the UI shows at most 4,000
   characters per result card.
 - MCP: no stdio (needs a bridge), no OAuth, CORS required in browsers (see above).
+
+#### Arithmetic and dates: date_math, the tool prompt and run_js (eval)
+
+`bench/tool-eval.json` also has 11 **"tool result + arithmetic"** prompts. They run to the end (up to 5
+steps, ctx 4096), with calculator, current_time, date_math and run_js really executed and the clock
+pinned to Monday, 2026-12-07 10:00 in New York (`toolContext: {now, timeZone}`). They are scored on the
+**final answer** (e.g. "How many days are left until New Year?" must answer 25), not on the call: days
+until New Year, days between two dates, weekday of a past date, age in days, today + 100 days, days to
+Christmas and its weekday, price × quantity + tax, °F → °C, compound interest, an average, a sort.
+`npm run eval:tools -- --model … --configs constrained --subset arith --system v1|default --toolset
+v1|v2|v2js|js --ctx 4096` (`results/tool-eval-<model>-<sys>-<toolset>-arith.json`; the original 24:
+`--subset all`, `results/tool-eval-<model>-sysv1-v1.json` / `-sys-v2.json`). Constrained, thinking off,
+greedy, wasm with 8 threads; latencies are noisy (a 33 GB download was running).
+
+- **before**: the old `TOOL_SYSTEM_PROMPT_V1`, the 8 original tools, and current_time with its old output
+  (formatted time only);
+- **after**: the new prompt (no mental arithmetic; chain tools; get today's date first), date_math, and
+  the richer current_time;
+- **+ run_js**: after, plus run_js;
+- **run_js only**: run_js instead of calculator and date_math.
+
+| model | original 24: selection / args, before → after | arithmetic: before | after | after + run_js | run_js only |
+|---|---|---|---|---|---|
+| Qwen3.5-0.8B Q8_0 | 96% / 95% → 96% / 95% | 36% | **82%** | 82% | 27% |
+| Qwen3.5-2B Q4_K_M | 96% / 100% → 96% / 100% | 55% | **100%** | 73% | 55% |
+| Qwen3.5-4B Q4_K_M | 100% / 100% → 100% / 100% | 82% | 91% | **100%** | 91% |
+| Qwen3-1.7B Q4_K_M (JSON calls) | 92% / 90% → **100% / 100%** | 27% | **64%** | 64% | 55% |
+
+Per case (before / after / + run_js / run_js only):
+
+| case | Qwen3.5-0.8B | Qwen3.5-2B | Qwen3.5-4B | Qwen3-1.7B |
+|---|---|---|---|---|
+| days until New Year | ✗ ✓ ✓ ✓ | ✗ ✓ ✓ ✓ | ✗ ✓ ✓ ✓ | ✗ ✓ ✓ ✓ |
+| days between two dates | ✓ ✓ ✓ ✗ | ✓ ✓ ✓ ✓ | ✓ ✓ ✓ ✓ | ✗ ✓ ✓ ✓ |
+| weekday of 1976-07-04 | ✗ ✓ ✓ ✗ | ✗ ✓ ✓ ✗ | ✓ ✓ ✓ ✓ | ✗ ✗ ✓ ✗ |
+| age in days | ✗ ✓ ✓ ✗ | ✗ ✓ ✓ ✗ | ✗ ✓ ✓ ✓ | ✗ ✗ ✗ ✗ |
+| today + 100 days | ✗ ✓ ✓ ✗ | ✗ ✓ ✓ ✗ | ✓ ✓ ✓ ✓ | ✗ ✓ ✓ ✗ |
+| days to Christmas + weekday | ✗ ✗ ✗ ✗ | ✓ ✓ ✗ ✗ | ✓ ✓ ✓ ✗ | ✗ ✓ ✗ ✗ |
+| 3 × $849.99 + 8.25% tax | ✗ ✗ ✓ ✗ | ✗ ✓ ✗ ✓ | ✓ ✓ ✓ ✓ | ✗ ✓ ✓ ✓ |
+| 72 °F → °C | ✗ ✓ ✓ ✗ | ✓ ✓ ✓ ✗ | ✓ ✓ ✓ ✓ | ✓ ✗ ✗ ✗ |
+| compound interest | ✓ ✓ ✓ ✗ | ✓ ✓ ✓ ✓ | ✓ ✓ ✓ ✓ | ✓ ✓ ✓ ✓ |
+| average of 4 numbers | ✓ ✓ ✓ ✓ | ✓ ✓ ✓ ✓ | ✓ ✓ ✓ ✓ | ✗ ✗ ✗ ✓ |
+| sort 6 numbers | ✓ ✓ ✗ ✓ | ✓ ✓ ✗ ✓ | ✓ ✗ ✓ ✓ | ✓ ✓ ✓ ✓ |
+
+- **The reported bug is fixed for all four models.** Before, "How many days are left until New Year?"
+  was wrong everywhere: Qwen3.5-4B called current_time and answered 24, 2B answered 35, and 0.8B and
+  Qwen3-1.7B said they could not know the date. After, every model calls `date_math {"operation":
+  "days_between", "date": "today", "end_date": "2027-01-01"}` and answers 25.
+- **date_math + the new prompt more than double arithmetic accuracy for the small models** (0.8B 36% →
+  82%, Qwen3-1.7B 27% → 64%, 2B 55% → 100%) and never hurt the original 24. Qwen3-1.7B even gains 8 / 10
+  points there: the prompt fixes its "answer from memory" misses.
+- Two cheap changes came from reading the failures: date_math results carry today's date (with a note
+  when a target date is already past), and the prompt says to get today's date before "this year" /
+  "until" questions. Small models otherwise pass dates from their training years ("2024-12-25"). An earlier
+  round without them (and at ctx 2048, where some runs overflowed) gave 0.8B 55% and 2B 73%.
+- **run_js** works as a general fallback for the strongest model (4B: 100% with it), but small models
+  write buggy code: `[42, 7, 19, 88, 3, 56].sort()` (lexicographic), `new Date.getFullYear()`,
+  `import … from "https://deno.land/…"` (blocked), and dates in the wrong year. As the only compute tool
+  it is never better than calculator + date_math (4B: equal; the others: 9–55 points worse). Added next to them, it helps 4B, is neutral
+  for 0.8B and Qwen3-1.7B, and costs 2B 27 points (it reaches for code where date_math was right). So
+  **date_math stays on by default and run_js stays opt-in**.
+- Remaining misses: "this year" without calling current_time first (Christmas), arithmetic set up wrong
+  (`72 * 5/9`; adding instead of averaging), and 4B "sorting" with five `min()` calculator calls until it
+  ran out of steps — the "never do arithmetic in your head" rule pushes some models to over-use tools.
 
 ### Qwen3.5 XML tool calls
 

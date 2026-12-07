@@ -68,6 +68,14 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
      ctx 2048), greedy = llama.cpp, PPL −0.2% / −0.9% vs llama-perplexity; decode wasm 29 / 15 tok/s, WebGPU
      42 / 20 tok/s. Results: `results/tool-eval-*`, `results/quant-2026-12-07-qwen35-2b4b.md`,
      `results/compare-2026-12-07-qwen35-2b4b.md`; README "Qwen3.5 XML tool calls", "Qwen3.5-2B and 4B".
+   - ~~Arithmetic / dates / run_js (user requests)~~ — done (654e053, a07e269 + docs commit): `date_math` built-in
+     (days between / add / weekday; DST- and leap-safe; results carry today's date), richer `current_time`, tool
+     prompt v2 (no mental arithmetic, chain tools, get today's date first), `run_js` sandbox (browser: sandboxed
+     opaque-origin iframe + CSP + worker; Node: worker_threads + vm; off by default, "Ask before running code"),
+     11 final-answer arithmetic prompts in the eval with a pinned clock. "Days until New Year" now 25 on all 4
+     models; arithmetic accuracy before → after: 0.8B 36 → 82%, 2B 55 → 100%, 4B 82 → 91% (100% with run_js),
+     Qwen3-1.7B 27 → 64%. README "Arithmetic and dates", "run_js (sandboxed JavaScript)". Open: a security
+     review of run_js; memory caps for run_js in browsers without process-isolated sandboxed iframes.
 5. wasm multi-memory only for models > 4 GB.
 6. M6 large MoE models: primarily unsloth/Qwen4-35B-A3B-GGUF (arch qwen4exp: MoE ~3.8B active, Gated
    DeltaNet + Qwen Sparse Attention, n-gram embeddings, MTP) plus a few strong unsloth picks. Needs MoE

@@ -1,0 +1,387 @@
+{
+ "model": "Qwen3.5-0.8B-Q8_0",
+ "thinking": false,
+ "system": "default",
+ "toolset": "js",
+ "subset": "arith",
+ "now": "2026-12-07T15:00:00.000Z",
+ "timeZone": "America/New_York",
+ "maxTokens": 128,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 4096,
+  "build": "llm-qwen35-q8"
+ },
+ "date": "2026-12-07T17:37:29.250Z",
+ "warmup": {
+  "promptTokens": 1287,
+  "prefillMs": 14108.3072
+ },
+ "results": {
+  "constrained": {
+   "arith": {
+    "summary": {
+     "cases": 11,
+     "answerAcc": 0.2727272727272727,
+     "toolUseRate": 0.8181818181818182,
+     "avgSteps": 3.1818181818181817,
+     "avgMs": 6634.849672727273,
+     "toolFailures": 12,
+     "decodeMsPerToken": 25.083351822053853
+    },
+    "rows": [
+     {
+      "id": "days-ny",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "There are 25 days left until New Year.",
+      "ms": 4165.0841,
+      "genTokens": 24,
+      "decodeMs": 1023.7362999999968
+     },
+     {
+      "id": "days-between",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "America/New_York"
+        }
+       },
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "America/New_York"
+        }
+       },
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "America/New_York"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 12107.6544,
+      "genTokens": 134,
+      "decodeMs": 5497.220699999987
+     },
+     {
+      "id": "weekday",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "America/New_York"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "July 4, 1976 was a Thursday.",
+      "ms": 3310.728299999999,
+      "genTokens": 41,
+      "decodeMs": 1588.1235000000015
+     },
+     {
+      "id": "age-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const now = new Date();\nconst birthDate = new Date(\"1990-05-15\");\nconst today = now;\nconst daysDiff = Math.ceil((today - birthDate) / (1000 * 60 * 60 * 24));\nconsole.log(daysDiff);"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 3,
+      "stopReason": "answer",
+      "answer": "You are approximately **13,356 days** old today.\n\nThis is equivalent to about 36 years, 10 months, and 15 days.",
+      "ms": 8603.650500000003,
+      "genTokens": 228,
+      "decodeMs": 6568.843599999898
+     },
+     {
+      "id": "add-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "100 days from today (December 7, 2026) will be **December 17, 2026**.",
+      "ms": 2186.194199999998,
+      "genTokens": 44,
+      "decodeMs": 976.480800000063
+     },
+     {
+      "id": "christmas",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "As of December 7, 2026, there are 25 days left in the year.\n\nChristmas is on December 25, 2026. Since December 7, 2026 is a Monday, and December 25, 2026 is a Wednesday, Christmas is a Wednesday.",
+      "ms": 3111.9955000000045,
+      "genTokens": 85,
+      "decodeMs": 1885.845099999984
+     },
+     {
+      "id": "price-tax",
+      "ok": false,
+      "usedTool": false,
+      "calls": [
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 849.99,
+         "from": "USD",
+         "to": "USD"
+        }
+       },
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 849.99,
+         "from": "USD",
+         "to": "USD"
+        }
+       },
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 849.99,
+         "from": "USD",
+         "to": "USD"
+        }
+       },
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 849.99,
+         "from": "USD",
+         "to": "USD"
+        }
+       },
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 849.99,
+         "from": "USD",
+         "to": "USD"
+        }
+       }
+      ],
+      "failures": [
+       "convert_currency: Error: not executed in the eval",
+       "convert_currency: Error: not executed in the eval",
+       "convert_currency: Error: not executed in the eval",
+       "convert_currency: Error: not executed in the eval"
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 7195.792800000003,
+      "genTokens": 275,
+      "decodeMs": 6171.346599999793
+     },
+     {
+      "id": "unit-temp",
+      "ok": false,
+      "usedTool": false,
+      "calls": [
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 72,
+         "from": "GBP",
+         "to": "CAD"
+        }
+       },
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 72,
+         "from": "GBP",
+         "to": "CAD"
+        }
+       },
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 72,
+         "from": "GBP",
+         "to": "CAD"
+        }
+       },
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 72,
+         "from": "GBP",
+         "to": "CAD"
+        }
+       },
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 72,
+         "from": "GBP",
+         "to": "CAD"
+        }
+       }
+      ],
+      "failures": [
+       "convert_currency: Error: not executed in the eval",
+       "convert_currency: Error: not executed in the eval",
+       "convert_currency: Error: not executed in the eval",
+       "convert_currency: Error: not executed in the eval"
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 6702.391900000002,
+      "genTokens": 260,
+      "decodeMs": 5810.309900000095
+     },
+     {
+      "id": "compound",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "import { convert_currency } from \"https://deno.land/x/convert_currency@v0.1.0/mod.js\";\nconst principal = 5000;\nconst annualInterestRate = 0.04;\nconst years = 10;\nconst monthlyInterestRate = annualInterestRate / 12;\nconst compoundingPeriods = years * 12;\nconst monthlyCompoundingFactor = Math.pow(1 + monthlyInterestRate, compoundingPeriods);\nconst monthlyInterest = principal * monthlyInterestRate;\nconst totalInterest = monthlyInterest * compoundingPeriods;\nconst totalAmount = principal + totalInterest;\nconst finalAmount = convert_currency(amount: totalAmount, from: \"USD\", to: \"USD\");\nconsole.log(finalAmount);"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const principal = 5000;\nconst annualInterestRate = 0.04;\nconst years = 10;\nconst monthlyInterestRate = annualInterestRate / 12;\nconst compoundingPeriods = years * 12;\nconst monthlyCompoundingFactor = Math.pow(1 + monthlyInterestRate, compoundingPeriods);\nconst monthlyInterest = principal * monthlyInterestRate;\nconst totalInterest = monthlyInterest * compoundingPeriods;\nconst totalAmount = principal + totalInterest;\nconst finalAmount = convert_currency(amount: totalAmount, from: \"USD\", to: \"USD\");\nconsole.log(finalAmount);"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const principal = 5000;\nconst annualInterestRate = 0.04;\nconst years = 10;\nconst monthlyInterestRate = annualInterestRate / 12;\nconst compoundingPeriods = years * 12;\nconst monthlyCompoundingFactor = Math.pow(1 + monthlyInterestRate, compoundingPeriods);\nconst monthlyInterest = principal * monthlyInterestRate;\nconst totalInterest = monthlyInterest * compoundingPeriods;\nconst totalAmount = principal + totalInterest;\nconst finalAmount = convert_currency(amount: totalAmount, from: \"USD\", to: \"USD\");\nconsole.log(finalAmount);"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const principal = 5000;\nconst annualInterestRate = 0.04;\nconst years = 10;\nconst monthlyInterestRate = annualInterestRate / 12;\nconst compoundingPeriods = years * 12;\nconst monthlyCompoundingFactor = Math.pow(1 + monthlyInterestRate, compoundingPeriods);\nconst monthlyInterest = principal * monthlyInterestRate;\nconst totalInterest = monthlyInterest * compoundingPeriods;\nconst totalAmount = principal + totalInterest;\nconst finalAmount = convert_currency(amount: totalAmount, from: \"USD\", to: \"USD\");\nconsole.log(finalAmount);"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const principal = 5000;\nconst annualInterestRate = 0.04;\nconst years = 10;\nconst monthlyInterestRate = annualInterestRate / 12;\nconst compoundingPeriods = years * 12;\nconst monthlyCompoundingFactor = Math.pow(1 + monthlyInterestRate, compoundingPeriods);\nconst monthlyInterest = principal * monthlyInterestRate;\nconst totalInterest = monthlyInterest * compoundingPeriods;\nconst totalAmount = principal + totalInterest;\nconst finalAmount = convert_currency(amount: totalAmount, from: \"USD\", to: \"USD\");\nconsole.log(finalAmount);"
+        }
+       }
+      ],
+      "failures": [
+       "run_js: Error: SyntaxError: Cannot use import statement outside a module",
+       "run_js: Error: SyntaxError: missing ) after argument list",
+       "run_js: Error: SyntaxError: missing ) after argument list",
+       "run_js: Error: SyntaxError: missing ) after argument list"
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 20763.2532,
+      "genTokens": 847,
+      "decodeMs": 19562.168299999787
+     },
+     {
+      "id": "average",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "(17.5 + 23.25 + 31 + 8.75) / 4"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The average of 17.5, 23.25, 31, and 8.75 is 20.125.",
+      "ms": 2323.0831000000035,
+      "genTokens": 86,
+      "decodeMs": 1903.632600000099
+     },
+     {
+      "id": "sort",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "[42, 7, 19, 88, 3, 56].sort((a, b) => a - b)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The numbers sorted from smallest to largest are: 3, 7, 19, 42, 56, 88.",
+      "ms": 2513.518400000001,
+      "genTokens": 89,
+      "decodeMs": 2013.415000000081
+     }
+    ]
+   }
+  }
+ }
+}

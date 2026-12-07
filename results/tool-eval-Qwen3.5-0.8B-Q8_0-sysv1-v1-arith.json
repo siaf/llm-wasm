@@ -1,0 +1,268 @@
+{
+ "model": "Qwen3.5-0.8B-Q8_0",
+ "thinking": false,
+ "system": "v1",
+ "toolset": "v1",
+ "subset": "arith",
+ "now": "2026-12-07T15:00:00.000Z",
+ "timeZone": "America/New_York",
+ "maxTokens": 128,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 4096,
+  "build": "llm-qwen35-q8"
+ },
+ "date": "2026-12-07T17:33:54.030Z",
+ "warmup": {
+  "promptTokens": 1082,
+  "prefillMs": 10052.6299
+ },
+ "results": {
+  "constrained": {
+   "arith": {
+    "summary": {
+     "cases": 11,
+     "answerAcc": 0.36363636363636365,
+     "toolUseRate": 0.8181818181818182,
+     "avgSteps": 2.090909090909091,
+     "avgMs": 5356.129690909092,
+     "toolFailures": 3,
+     "decodeMsPerToken": 36.384947966867735
+    },
+    "rows": [
+     {
+      "id": "days-ny",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "I can help you calculate the number of days until New Year. However, I don't have a tool to look up the current date or time. \n\nTo calculate this, I would need to know the current date. Could you provide the current date or time? Alternatively, I can tell you that New Year typically occurs on January 1st, so the number of days until it depends on when you are currently in the year.",
+      "ms": 4244.205100000001,
+      "genTokens": 87,
+      "decodeMs": 3125.691199999983
+     },
+     {
+      "id": "days-between",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "To calculate the number of days between March 3, 2026, and July 19, 2026, I need to determine the difference in days.\n\nFirst, let's count the days from March 3 to July 19:\n- March has 31 days, so from March 3 to March 31 is 28 days (31 - 3 = 28, but we need to be careful with the start date)\n- Actually, let's calculate it more precisely:\n  - Days in March after March 3: 31 - 3 = 28 days (March 4 t",
+      "ms": 14297.810300000001,
+      "genTokens": 354,
+      "decodeMs": 12936.366200000002
+     },
+     {
+      "id": "weekday",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "I don't have a tool to look up historical dates or calculate days of the week. I can help you with other tasks like looking up order statuses, checking weather, or converting currencies.",
+      "ms": 1645.666799999999,
+      "genTokens": 38,
+      "decodeMs": 1330.983300000018
+     },
+     {
+      "id": "age-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "To calculate your age, I need to know the current date. Based on the current time, today is December 7, 2026.\n\nYour birth date was May 15, 1990.\n\nLet me calculate the difference:\n- From May 15, 1990 to December 7, 2026\n\nFirst, let's figure out the days:\n- From May 15, 1990 to December 7, 2026 is approximately 36,900 days\n\nSo you are approximately **36,900 days** old today.",
+      "ms": 6670.6286,
+      "genTokens": 150,
+      "decodeMs": 5423.941200000019
+     },
+     {
+      "id": "add-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "To find the date 100 days from today, I need to know the current date. Based on the current time, today is December 7, 2026.\n\n100 days from today would be:\n- December 7, 2026 + 100 days = December 7, 2036\n\nSo, it will be **December 7, 2036**.",
+      "ms": 4934.0509999999995,
+      "genTokens": 105,
+      "decodeMs": 3805.6053999999203
+     },
+     {
+      "id": "christmas",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       },
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Christmas",
+         "unit": "celsius"
+        }
+       },
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Christmas",
+         "unit": "celsius"
+        }
+       },
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Christmas",
+         "unit": "celsius"
+        }
+       },
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Christmas",
+         "unit": "celsius"
+        }
+       }
+      ],
+      "failures": [
+       "get_weather: Error: not executed in the eval",
+       "get_weather: Error: not executed in the eval",
+       "get_weather: Error: not executed in the eval"
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 8178.340599999996,
+      "genTokens": 165,
+      "decodeMs": 6166.948600000062
+     },
+     {
+      "id": "price-tax",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "849.99 * 3 + 849.99 * 0.0825"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The total cost is $2,620.09.",
+      "ms": 3083.232299999996,
+      "genTokens": 63,
+      "decodeMs": 2285.000100000041
+     },
+     {
+      "id": "unit-temp",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(72 * 5/9)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "72 degrees Fahrenheit is equal to 40 degrees Celsius.",
+      "ms": 2147.1735000000044,
+      "genTokens": 46,
+      "decodeMs": 1677.158500000056
+     },
+     {
+      "id": "compound",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "5000 * (1 + 0.04 / 12) ** (10 * 12)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "After 10 years, you will have approximately $7,454.16.\n\nHere's the calculation:\n- Principal: $5,000\n- Annual interest rate: 4%\n- Compounded monthly (12 times per year)\n- Time period: 10 years\n\nThe formula is: $5,000 * (1 + 0.04/12)^(10*12) = $7,454.16",
+      "ms": 6418.144,
+      "genTokens": 158,
+      "decodeMs": 5650.711600000017
+     },
+     {
+      "id": "average",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(17.5 + 23.25 + 31 + 8.75) / 4"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The average of 17.5, 23.25, 31, and 8.75 is 20.125.",
+      "ms": 3834.6817000000083,
+      "genTokens": 85,
+      "decodeMs": 3133.3816000000734
+     },
+     {
+      "id": "sort",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(42 + 7 + 19 + 88 + 3 + 56)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The numbers sorted from smallest to largest are: 3, 7, 19, 42, 56, 88.",
+      "ms": 3463.4927000000025,
+      "genTokens": 77,
+      "decodeMs": 2783.423200000165
+     }
+    ]
+   }
+  }
+ }
+}

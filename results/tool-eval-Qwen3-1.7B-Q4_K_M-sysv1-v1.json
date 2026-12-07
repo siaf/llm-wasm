@@ -1,0 +1,906 @@
+{
+ "model": "Qwen3-1.7B-Q4_K_M",
+ "thinking": false,
+ "system": "v1",
+ "toolset": "v1",
+ "subset": "all",
+ "now": "2026-12-07T15:00:00.000Z",
+ "timeZone": "America/New_York",
+ "maxTokens": 128,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 2048,
+  "build": "llm-qwen3-q4km"
+ },
+ "date": "2026-12-07T16:38:33.951Z",
+ "warmup": {
+  "promptTokens": 963,
+  "prefillMs": 10255.1355
+ },
+ "results": {
+  "constrained": {
+   "summary": {
+    "cases": 24,
+    "selectionAcc": 0.9166666666666666,
+    "argsAcc": 0.9047619047619048,
+    "argsAccGivenSelection": 1,
+    "validJsonRate": 1,
+    "noToolAcc": 1,
+    "avgCallMs": 1266.0057736842098,
+    "avgCallTokens": 28.42105263157895,
+    "decodeMsPerToken": 34.065789456868885,
+    "constraintMsPerToken": 0.20843514376987565,
+    "constraintMsPerConstrainedToken": 0.250442226487413,
+    "constraintMaxMs": 3.050600000000486,
+    "avgPrefilled": 21.291666666666668,
+    "avgPromptTokens": 974.4583333333334
+   },
+   "rows": [
+    {
+     "id": "calc-1",
+     "want": "calculator",
+     "got": "calculator",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"calculator\", \"arguments\": {\"expression\": \"1234 * 5678\"}}\n",
+     "args": {
+      "expression": "1234 * 5678"
+     },
+     "ms": 1347.2338,
+     "promptTokens": 976,
+     "cachedTokens": 953,
+     "genTokens": 27,
+     "prefillMs": 252.0084999999999,
+     "decodeMs": 876.7486999999983,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 9.954300000003059,
+      "maxMs": 3.050600000000486,
+      "steps": 28,
+      "constrainedSteps": 26,
+      "masksBuilt": 15
+     }
+    },
+    {
+     "id": "calc-2",
+     "want": "calculator",
+     "got": "calculator",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"calculator\", \"arguments\": {\"expression\": \"sqrt(2025) + 17\"}}\n",
+     "args": {
+      "expression": "sqrt(2025) + 17"
+     },
+     "ms": 1177.0157,
+     "promptTokens": 978,
+     "cachedTokens": 953,
+     "genTokens": 28,
+     "prefillMs": 277.08490000000165,
+     "decodeMs": 896.9441999999981,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 5.007800000003044,
+      "maxMs": 2.120500000000902,
+      "steps": 29,
+      "constrainedSteps": 27,
+      "masksBuilt": 15
+     }
+    },
+    {
+     "id": "calc-3",
+     "want": "calculator",
+     "got": "calculator",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"calculator\", \"arguments\": {\"expression\": \"(3 * 48) - 29\"}}\n",
+     "args": {
+      "expression": "(3 * 48) - 29"
+     },
+     "ms": 1283.8580000000002,
+     "promptTokens": 989,
+     "cachedTokens": 953,
+     "genTokens": 27,
+     "prefillMs": 412.7322000000004,
+     "decodeMs": 868.5378000000037,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 5.598500000001877,
+      "maxMs": 2.301499999999578,
+      "steps": 28,
+      "constrainedSteps": 26,
+      "masksBuilt": 15
+     }
+    },
+    {
+     "id": "calc-4",
+     "want": "calculator",
+     "got": "calculator",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"calculator\", \"arguments\": {\"expression\": \"240 * 0.15\"}}\n",
+     "args": {
+      "expression": "240 * 0.15"
+     },
+     "ms": 1096.4189000000006,
+     "promptTokens": 974,
+     "cachedTokens": 953,
+     "genTokens": 26,
+     "prefillMs": 236.54470000000038,
+     "decodeMs": 857.4957000000104,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 4.729599999998754,
+      "maxMs": 2.2211999999999534,
+      "steps": 27,
+      "constrainedSteps": 25,
+      "masksBuilt": 15
+     }
+    },
+    {
+     "id": "time-1",
+     "want": "current_time",
+     "got": "current_time",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"current_time\", \"arguments\": {\"timezone\": \"Asia/Tokyo\"}}\n",
+     "args": {
+      "timezone": "Asia/Tokyo"
+     },
+     "ms": 901.0079000000005,
+     "promptTokens": 971,
+     "cachedTokens": 954,
+     "genTokens": 22,
+     "prefillMs": 196.16340000000127,
+     "decodeMs": 702.8660999999956,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 4.497099999985949,
+      "maxMs": 2.0054999999993015,
+      "steps": 23,
+      "constrainedSteps": 21,
+      "masksBuilt": 16
+     }
+    },
+    {
+     "id": "time-2",
+     "want": "current_time",
+     "got": "current_time",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"current_time\", \"arguments\": {\"timezone\": \"America/New_York\"}}\n",
+     "args": {
+      "timezone": "America/New_York"
+     },
+     "ms": 930.7291000000005,
+     "promptTokens": 973,
+     "cachedTokens": 953,
+     "genTokens": 22,
+     "prefillMs": 231.9233000000022,
+     "decodeMs": 696.7751999999819,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 4.149000000004889,
+      "maxMs": 1.9554000000025553,
+      "steps": 23,
+      "constrainedSteps": 21,
+      "masksBuilt": 16
+     }
+    },
+    {
+     "id": "time-3",
+     "want": "current_time",
+     "got": "current_time",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"current_time\", \"arguments\": {\"timezone\": \"UTC\"}}\n",
+     "args": {
+      "timezone": "UTC"
+     },
+     "ms": 784.0453999999991,
+     "promptTokens": 967,
+     "cachedTokens": 953,
+     "genTokens": 19,
+     "prefillMs": 170.7331000000013,
+     "decodeMs": 611.6407999999974,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 4.010600000001432,
+      "maxMs": 1.7203999999983353,
+      "steps": 20,
+      "constrainedSteps": 18,
+      "masksBuilt": 16
+     }
+    },
+    {
+     "id": "weather-1",
+     "want": "get_weather",
+     "got": "get_weather",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}}\n",
+     "args": {
+      "city": "Paris"
+     },
+     "ms": 789.8058999999994,
+     "promptTokens": 971,
+     "cachedTokens": 956,
+     "genTokens": 19,
+     "prefillMs": 172.4326000000001,
+     "decodeMs": 615.5004000000117,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 4.2682999999960884,
+      "maxMs": 2.1485000000029686,
+      "steps": 20,
+      "constrainedSteps": 18,
+      "masksBuilt": 16
+     }
+    },
+    {
+     "id": "weather-2",
+     "want": "get_weather",
+     "got": "get_weather",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Cairo\", \"unit\": \"fahrenheit\"}}\n",
+     "args": {
+      "city": "Cairo",
+      "unit": "fahrenheit"
+     },
+     "ms": 1160.5320999999967,
+     "promptTokens": 972,
+     "cachedTokens": 953,
+     "genTokens": 27,
+     "prefillMs": 236.1947,
+     "decodeMs": 921.639099999993,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 8.983400000011898,
+      "maxMs": 2.9540000000015425,
+      "steps": 28,
+      "constrainedSteps": 26,
+      "masksBuilt": 23
+     }
+    },
+    {
+     "id": "weather-3",
+     "want": "get_weather",
+     "got": null,
+     "selectionOk": false,
+     "argsOk": false,
+     "validJson": null,
+     "text": "The weather in London is currently unknown. I cannot provide the current weather information. Please check a weather ser",
+     "ms": 1034.5535999999993,
+     "promptTokens": 968,
+     "cachedTokens": 953,
+     "genTokens": 26,
+     "prefillMs": 173.357600000003,
+     "decodeMs": 857.6776999999893,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 0.4491999999881955,
+      "maxMs": 0.03960000000006403,
+      "steps": 27,
+      "constrainedSteps": 0,
+      "masksBuilt": 0
+     }
+    },
+    {
+     "id": "weather-4",
+     "want": "get_weather",
+     "got": "get_weather",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Buenos Aires\", \"unit\": \"celsius\"}}\n",
+     "args": {
+      "city": "Buenos Aires",
+      "unit": "celsius"
+     },
+     "ms": 1266.833999999999,
+     "promptTokens": 972,
+     "cachedTokens": 953,
+     "genTokens": 29,
+     "prefillMs": 259.5594999999994,
+     "decodeMs": 1004.1637999999984,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 7.3620000000046275,
+      "maxMs": 2.807700000001205,
+      "steps": 30,
+      "constrainedSteps": 28,
+      "masksBuilt": 23
+     }
+    },
+    {
+     "id": "order-1",
+     "want": "lookup_order",
+     "got": null,
+     "selectionOk": false,
+     "argsOk": false,
+     "validJson": null,
+     "text": "{\"name\": \"lookup_order\", \"arguments\": {\"order_id\": \"A-1001\"}}",
+     "ms": 995.1304999999993,
+     "promptTokens": 973,
+     "cachedTokens": 953,
+     "genTokens": 22,
+     "prefillMs": 245.83130000000165,
+     "decodeMs": 747.5113999999921,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 0.3245000000024447,
+      "maxMs": 0.020700000000942964,
+      "steps": 23,
+      "constrainedSteps": 0,
+      "masksBuilt": 0
+     }
+    },
+    {
+     "id": "order-2",
+     "want": "lookup_order",
+     "got": "lookup_order",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"lookup_order\", \"arguments\": {\"order_id\": \"B-2001\"}}\n",
+     "args": {
+      "order_id": "B-2001"
+     },
+     "ms": 1165.6198999999979,
+     "promptTokens": 979,
+     "cachedTokens": 953,
+     "genTokens": 25,
+     "prefillMs": 339.4662000000026,
+     "decodeMs": 823.434500000003,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 4.30710000000181,
+      "maxMs": 1.865300000001298,
+      "steps": 26,
+      "constrainedSteps": 24,
+      "masksBuilt": 17
+     }
+    },
+    {
+     "id": "fx-1",
+     "want": "convert_currency",
+     "got": "convert_currency",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"convert_currency\", \"arguments\": {\"amount\": 250, \"from\": \"USD\", \"to\": \"EUR\"}}\n",
+     "args": {
+      "amount": 250,
+      "from": "USD",
+      "to": "EUR"
+     },
+     "ms": 1691.8135999999977,
+     "promptTokens": 972,
+     "cachedTokens": 953,
+     "genTokens": 33,
+     "prefillMs": 248.1221000000005,
+     "decodeMs": 1440.3481999999822,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 9.506699999983539,
+      "maxMs": 1.023299999997107,
+      "steps": 34,
+      "constrainedSteps": 32,
+      "masksBuilt": 31
+     }
+    },
+    {
+     "id": "fx-2",
+     "want": "convert_currency",
+     "got": "convert_currency",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"convert_currency\", \"arguments\": {\"amount\": 80, \"from\": \"GBP\", \"to\": \"JPY\"}}\n",
+     "args": {
+      "amount": 80,
+      "from": "GBP",
+      "to": "JPY"
+     },
+     "ms": 1646.2796999999991,
+     "promptTokens": 973,
+     "cachedTokens": 953,
+     "genTokens": 33,
+     "prefillMs": 309.9743000000017,
+     "decodeMs": 1333.1977999999945,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 7.841199999991659,
+      "maxMs": 1.4114000000008673,
+      "steps": 34,
+      "constrainedSteps": 32,
+      "masksBuilt": 31
+     }
+    },
+    {
+     "id": "fx-3",
+     "want": "convert_currency",
+     "got": "convert_currency",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"convert_currency\", \"arguments\": {\"amount\": 1500, \"from\": \"CAD\", \"to\": \"USD\"}}\n",
+     "args": {
+      "amount": 1500,
+      "from": "CAD",
+      "to": "USD"
+     },
+     "ms": 1615.3613000000005,
+     "promptTokens": 974,
+     "cachedTokens": 953,
+     "genTokens": 34,
+     "prefillMs": 276.01070000000254,
+     "decodeMs": 1336.2808999999943,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 8.539999999986321,
+      "maxMs": 0.4724000000023807,
+      "steps": 35,
+      "constrainedSteps": 33,
+      "masksBuilt": 32
+     }
+    },
+    {
+     "id": "timer-1",
+     "want": "set_timer",
+     "got": "set_timer",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"set_timer\", \"arguments\": {\"minutes\": 25, \"label\": \"25 minutes\"}}\n",
+     "args": {
+      "minutes": 25,
+      "label": "25 minutes"
+     },
+     "ms": 1252.8142999999982,
+     "promptTokens": 971,
+     "cachedTokens": 953,
+     "genTokens": 28,
+     "prefillMs": 271.3248999999996,
+     "decodeMs": 979.2060999999921,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 6.46669999999358,
+      "maxMs": 2.435700000001816,
+      "steps": 29,
+      "constrainedSteps": 27,
+      "masksBuilt": 23
+     }
+    },
+    {
+     "id": "timer-2",
+     "want": "set_timer",
+     "got": "set_timer",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"set_timer\", \"arguments\": {\"minutes\": 90, \"label\": \"pizza\"}}\n",
+     "args": {
+      "minutes": 90,
+      "label": "pizza"
+     },
+     "ms": 1198.0078999999969,
+     "promptTokens": 983,
+     "cachedTokens": 953,
+     "genTokens": 26,
+     "prefillMs": 364.0011000000013,
+     "decodeMs": 830.2155000000057,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 6.577700000005279,
+      "maxMs": 2.583200000000943,
+      "steps": 27,
+      "constrainedSteps": 25,
+      "masksBuilt": 23
+     }
+    },
+    {
+     "id": "email-1",
+     "want": "send_email",
+     "got": "send_email",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"send_email\", \"arguments\": {\"to\": \"bob@example.com\", \"subject\": \"Lunch\", \"body\": \"See you at noon\"}}\n",
+     "args": {
+      "to": "bob@example.com",
+      "subject": "Lunch",
+      "body": "See you at noon"
+     },
+     "ms": 1536.7620000000024,
+     "promptTokens": 981,
+     "cachedTokens": 953,
+     "genTokens": 37,
+     "prefillMs": 323.1493000000046,
+     "decodeMs": 1210.702200000007,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 11.698700000000827,
+      "maxMs": 3.0336999999999534,
+      "steps": 38,
+      "constrainedSteps": 36,
+      "masksBuilt": 26
+     }
+    },
+    {
+     "id": "email-2",
+     "want": "send_email",
+     "got": "send_email",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"send_email\", \"arguments\": {\"to\": \"alice@corp.io\", \"subject\": \"Report ready\", \"body\": \"telling her the Q3 report is attached.\"}}\n",
+     "args": {
+      "to": "alice@corp.io",
+      "subject": "Report ready",
+      "body": "telling her the Q3 report is attached."
+     },
+     "ms": 1857.1154999999999,
+     "promptTokens": 983,
+     "cachedTokens": 953,
+     "genTokens": 44,
+     "prefillMs": 413.4832999999999,
+     "decodeMs": 1440.285799999976,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 10.39689999998518,
+      "maxMs": 2.025099999998929,
+      "steps": 45,
+      "constrainedSteps": 43,
+      "masksBuilt": 27
+     }
+    },
+    {
+     "id": "fetch-1",
+     "want": "fetch_page_text",
+     "got": "fetch_page_text",
+     "selectionOk": true,
+     "argsOk": true,
+     "validJson": true,
+     "raw": "\n{\"name\": \"fetch_page_text\", \"arguments\": {\"url\": \"https://example.com/news\", \"max_chars\": 4000}}\n",
+     "args": {
+      "url": "https://example.com/news",
+      "max_chars": 4000
+     },
+     "ms": 1352.8546999999962,
+     "promptTokens": 976,
+     "cachedTokens": 953,
+     "genTokens": 34,
+     "prefillMs": 270.64919999999984,
+     "decodeMs": 1079.401099999981,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 5.098999999958323,
+      "maxMs": 1.5885999999954947,
+      "steps": 35,
+      "constrainedSteps": 33,
+      "masksBuilt": 27
+     }
+    },
+    {
+     "id": "none-1",
+     "want": null,
+     "got": null,
+     "selectionOk": true,
+     "argsOk": null,
+     "validJson": null,
+     "text": "The leaves fall gently,  \nA dance of color in the wind,  \nNature's quiet farewell.",
+     "ms": 815.4573000000019,
+     "promptTokens": 970,
+     "cachedTokens": 953,
+     "genTokens": 20,
+     "prefillMs": 187.79209999999875,
+     "decodeMs": 625.9802000000273,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 0.40200000001641456,
+      "maxMs": 0.06409999999596039,
+      "steps": 21,
+      "constrainedSteps": 0,
+      "masksBuilt": 0
+     }
+    },
+    {
+     "id": "none-2",
+     "want": null,
+     "got": null,
+     "selectionOk": true,
+     "argsOk": null,
+     "validJson": null,
+     "text": "The capital of Italy is Rome.",
+     "ms": 398.60169999999925,
+     "promptTokens": 969,
+     "cachedTokens": 953,
+     "genTokens": 7,
+     "prefillMs": 176.42900000000373,
+     "decodeMs": 221.16639999998733,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 0.12129999999888241,
+      "maxMs": 0.023300000000745058,
+      "steps": 8,
+      "constrainedSteps": 0,
+      "masksBuilt": 0
+     }
+    },
+    {
+     "id": "none-3",
+     "want": null,
+     "got": null,
+     "selectionOk": true,
+     "argsOk": null,
+     "validJson": null,
+     "text": "There is no tool available to translate text into Spanish.",
+     "ms": 560.5504000000001,
+     "promptTokens": 972,
+     "cachedTokens": 953,
+     "genTokens": 11,
+     "prefillMs": 211.73830000000453,
+     "decodeMs": 347.46459999999934,
+     "stopReason": "eos",
+     "constraint": {
+      "ms": 0.18880000001809094,
+      "maxMs": 0.03440000000409782,
+      "steps": 12,
+      "constrainedSteps": 0,
+      "masksBuilt": 0
+     }
+    }
+   ],
+   "arith": {
+    "summary": {
+     "cases": 11,
+     "answerAcc": 0.2727272727272727,
+     "toolUseRate": 0.36363636363636365,
+     "avgSteps": 1.9090909090909092,
+     "avgMs": 5860.381090909091,
+     "toolFailures": 5,
+     "decodeMsPerToken": 44.70771265822808
+    },
+    "rows": [
+     {
+      "id": "days-ny",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The number of days left until New Year cannot be determined without knowing the current date. Please provide the current date.",
+      "ms": 915.0496000000057,
+      "genTokens": 23,
+      "decodeMs": 712.5522000000201
+     },
+     {
+      "id": "days-between",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "3/3/2026 - 19/7/2026"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The result of the calculation is approximately -0.000846142998167 days.\n\nThis negative value indicates that the date July 19, 2026, is earlier than March 3, 2026. Therefore, the number of days between March 3, 2026, and July 19, 2026, is negative, which means the date July 19, 2026, is earlier than March 3, 2026.\n\nIf you need the absolute value of the difference in days, it is approximately 0.0008",
+      "ms": 10961.801500000001,
+      "genTokens": 306,
+      "decodeMs": 10187.466900000021
+     },
+     {
+      "id": "weekday",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The day of the week for July 4, 1976, was **Wednesday**.",
+      "ms": 1007.9714999999997,
+      "genTokens": 21,
+      "decodeMs": 664.6105000000243
+     },
+     {
+      "id": "age-days",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "To calculate how many days old you are today, I need to determine the current date and subtract your birth date from it. Let me calculate the difference between today's date and your birth date.",
+      "ms": 1568.090400000001,
+      "genTokens": 39,
+      "decodeMs": 1215.7037999999739
+     },
+     {
+      "id": "add-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "set_timer",
+        "args": {
+         "minutes": 100,
+         "label": "100 days from today"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "100 days from today"
+        }
+       },
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "set_timer",
+        "args": {
+         "minutes": 100,
+         "label": "100 days from today"
+        }
+       }
+      ],
+      "failures": [
+       "set_timer: Error: not executed in the eval",
+       "calculator: Error: unexpected \"d\" at position 4 in \"100 days from today\""
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 6945.1947,
+      "genTokens": 125,
+      "decodeMs": 4109.806899999996
+     },
+     {
+      "id": "christmas",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The current date is October 25, 2025. Christmas is on December 25, 2025. There are 69 days left until Christmas, and Christmas is a Saturday.",
+      "ms": 1779.0967000000019,
+      "genTokens": 45,
+      "decodeMs": 1476.7412000000404
+     },
+     {
+      "id": "price-tax",
+      "ok": false,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The total cost of the laptop including sales tax can be calculated as follows:\n\n1. Calculate the cost of 3 laptops: $849.99 * 3 = $2549.97\n2. Calculate the sales tax: $2549.97 * 0.0825 = $209.74\n3. Add the sales tax to the total cost: $2549.97 + $209.74 = $2759.71\n\nThe total cost is $2759.71.",
+      "ms": 4633.325300000004,
+      "genTokens": 127,
+      "decodeMs": 4087.138300000159
+     },
+     {
+      "id": "unit-temp",
+      "ok": true,
+      "usedTool": false,
+      "calls": [
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Boston",
+         "unit": "fahrenheit"
+        }
+       },
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Boston",
+         "unit": "fahrenheit"
+        }
+       },
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "Boston",
+         "unit": "fahrenheit"
+        }
+       }
+      ],
+      "failures": [
+       "get_weather: Error: not executed in the eval",
+       "get_weather: Error: not executed in the eval",
+       "get_weather: Error: not executed in the eval"
+      ],
+      "steps": 4,
+      "stopReason": "answer",
+      "answer": "I'm unable to execute the `get_weather` function in this environment. Let me provide the formula to convert Fahrenheit to Celsius directly:\n\n°C = (°F - 32) × 5/9\n\nUsing this formula, 72 degrees Fahrenheit in Celsius is:\n\n°C = (72 - 32) × 5/9 = 40 × 5/9 ≈ 22.22°C\n\nSo, 72 degrees Fahrenheit is approximately 22.22 degrees Celsius.",
+      "ms": 12267.333899999998,
+      "genTokens": 336,
+      "decodeMs": 11132.900899999979
+     },
+     {
+      "id": "compound",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "5000 * (1 + 0.04/12)^(12*10)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "After 10 years, you will have approximately $7,454.16.",
+      "ms": 4230.598199999993,
+      "genTokens": 61,
+      "decodeMs": 3061.9941000000836
+     },
+     {
+      "id": "average",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "17.5 + 23.25 + 31 + 8.75"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The average of 17.5, 23.25, 31, and 8.75 is 80.5.",
+      "ms": 12845.411999999997,
+      "genTokens": 71,
+      "decodeMs": 10953.942899999893
+     },
+     {
+      "id": "sort",
+      "ok": true,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "The numbers sorted from smallest to largest are: 3, 7, 19, 42, 56, 88.",
+      "ms": 7310.318199999994,
+      "genTokens": 31,
+      "decodeMs": 5375.781800000084
+     }
+    ]
+   }
+  }
+ }
+}

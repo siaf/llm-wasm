@@ -1,0 +1,382 @@
+{
+ "model": "Qwen3-1.7B-Q4_K_M",
+ "thinking": false,
+ "system": "default",
+ "toolset": "js",
+ "subset": "arith",
+ "now": "2026-12-07T15:00:00.000Z",
+ "timeZone": "America/New_York",
+ "maxTokens": 128,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 4096,
+  "build": "llm-qwen3-q4km"
+ },
+ "date": "2026-12-07T17:52:10.220Z",
+ "warmup": {
+  "promptTokens": 1168,
+  "prefillMs": 11481.223600000001
+ },
+ "results": {
+  "constrained": {
+   "arith": {
+    "summary": {
+     "cases": 11,
+     "answerAcc": 0.5454545454545454,
+     "toolUseRate": 1,
+     "avgSteps": 3.272727272727273,
+     "avgMs": 9371.858272727271,
+     "toolFailures": 8,
+     "decodeMsPerToken": 50.09961536731664
+    },
+    "rows": [
+     {
+      "id": "days-ny",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const now = new Date(); const ny = new Date(now.getFullYear() + 1, 0, 1); Math.ceil((ny - now) / 86400000)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 3,
+      "stopReason": "answer",
+      "answer": "There are 25 days left until New Year.",
+      "ms": 5372.6299,
+      "genTokens": 90,
+      "decodeMs": 3008.138600000011
+     },
+     {
+      "id": "days-between",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const start = new Date('2026-03-03'); const end = new Date('2026-07-19'); const days = Math.floor((end - start) / (1000 * 60 * 60 * 24)); days"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 3,
+      "stopReason": "answer",
+      "answer": "The number of days between March 3, 2026, and July 19, 2026, is 138 days.",
+      "ms": 6820.080699999999,
+      "genTokens": 135,
+      "decodeMs": 4452.198800000024
+     },
+     {
+      "id": "weekday",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The day of the week for July 4, 1976 was Monday.",
+      "ms": 3219.8441999999995,
+      "genTokens": 37,
+      "decodeMs": 1198.9972000000016
+     },
+     {
+      "id": "age-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "new Date().getTime() - new Date('2026-12-07').getTime()"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "Math.ceil((new Date() - new Date('2026-12-07')).getTime() / (1000 * 60 * 60 * 24))"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "Math.ceil((new Date() - new Date('2026-12-07')).getTime() / (1000 * 60 * 60 * 24))"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "Math.ceil((new Date() - new Date('2026-12-07')).getTime() / (1000 * 60 * 60 * 24))"
+        }
+       }
+      ],
+      "failures": [
+       "run_js: Error: TypeError: ((intermediate value) - (intermediate value)).getTime is not a function (line 2)",
+       "run_js: Error: TypeError: ((intermediate value) - (intermediate value)).getTime is not a function (line 2)"
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 19073.309699999998,
+      "genTokens": 239,
+      "decodeMs": 13301.408000000018
+     },
+     {
+      "id": "add-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "set_timer",
+        "args": {
+         "minutes": 100,
+         "label": "100 days from today"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const now = new Date(); const ny = new Date(now.getFullYear() + 1, 0, 1); Math.ceil((ny - now) / 86400000)"
+        }
+       },
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       },
+       {
+        "name": "set_timer",
+        "args": {
+         "minutes": 100,
+         "label": "100 days from today"
+        }
+       }
+      ],
+      "failures": [
+       "set_timer: Error: not executed in the eval"
+      ],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 15727.171900000001,
+      "genTokens": 162,
+      "decodeMs": 8636.786600000094
+     },
+     {
+      "id": "christmas",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "UTC"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The number of days left until Christmas this year is 25. Christmas is a Monday this year.",
+      "ms": 5287.750599999999,
+      "genTokens": 40,
+      "decodeMs": 2067.4786000000313
+     },
+     {
+      "id": "price-tax",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 849.99,
+         "from": "USD",
+         "to": "USD"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "849.99 * 3 * 1.0825"
+        }
+       },
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 2760.342525,
+         "from": "USD",
+         "to": "USD"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "2760.3425250000005"
+        }
+       }
+      ],
+      "failures": [
+       "convert_currency: Error: not executed in the eval",
+       "convert_currency: Error: not executed in the eval"
+      ],
+      "steps": 4,
+      "stopReason": "answer",
+      "answer": "The total cost for 3 laptops at $849.99 each with an 8.25% sales tax is $2760.34.",
+      "ms": 13542.167499999996,
+      "genTokens": 191,
+      "decodeMs": 10291.331000000006
+     },
+     {
+      "id": "unit-temp",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "convert_currency",
+        "args": {
+         "amount": 72,
+         "from": "USD",
+         "to": "EUR"
+        }
+       },
+       {
+        "name": "get_weather",
+        "args": {
+         "city": "London",
+         "unit": "fahrenheit"
+        }
+       },
+       {
+        "name": "current_time",
+        "args": {
+         "timezone": "America/New_York"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "Math.round(72 * 0.5555555556)"
+        }
+       }
+      ],
+      "failures": [
+       "convert_currency: Error: not executed in the eval",
+       "get_weather: Error: not executed in the eval"
+      ],
+      "steps": 5,
+      "stopReason": "answer",
+      "answer": "The result of converting 72 degrees Fahrenheit to Celsius is 40 degrees Celsius.",
+      "ms": 12340.6296,
+      "genTokens": 136,
+      "decodeMs": 7446.333600000056
+     },
+     {
+      "id": "compound",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const principal = 5000; const rate = 0.04; const years = 10; const monthlyRate = rate / 12; const months = years * 12; const amount = principal * Math.pow(1 + monthlyRate, months); amount"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "After 10 years, you will have approximately $7,454.16.",
+      "ms": 6882.7068,
+      "genTokens": 98,
+      "decodeMs": 5296.407100000128
+     },
+     {
+      "id": "average",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "Math.average(17.5, 23.25, 31, 8.75)"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "((17.5 + 23.25 + 31 + 8.75) / 4)"
+        }
+       }
+      ],
+      "failures": [
+       "run_js: Error: TypeError: Math.average is not a function (line 2)"
+      ],
+      "steps": 3,
+      "stopReason": "answer",
+      "answer": "The average of the numbers 17.5, 23.25, 31, and 8.75 is 20.125.",
+      "ms": 8879.507400000002,
+      "genTokens": 125,
+      "decodeMs": 6774.432899999956
+     },
+     {
+      "id": "sort",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "[42, 7, 19, 88, 3, 56].sort((a, b) => a - b)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The sorted numbers from smallest to largest are: 3, 7, 19, 42, 56, 88.",
+      "ms": 5944.642699999997,
+      "genTokens": 81,
+      "decodeMs": 4359.374500000064
+     }
+    ]
+   }
+  }
+ }
+}

@@ -1,0 +1,290 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M",
+ "thinking": false,
+ "system": "default",
+ "toolset": "js",
+ "subset": "arith",
+ "now": "2026-12-07T15:00:00.000Z",
+ "timeZone": "America/New_York",
+ "maxTokens": 128,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 4096,
+  "build": "llm-qwen35-q4km5"
+ },
+ "date": "2026-12-07T18:06:25.051Z",
+ "warmup": {
+  "promptTokens": 1287,
+  "prefillMs": 37147.6814
+ },
+ "results": {
+  "constrained": {
+   "arith": {
+    "summary": {
+     "cases": 11,
+     "answerAcc": 0.9090909090909091,
+     "toolUseRate": 1,
+     "avgSteps": 2.4545454545454546,
+     "avgMs": 14455.009927272728,
+     "toolFailures": 0,
+     "decodeMsPerToken": 79.94199664429514
+    },
+    "rows": [
+     {
+      "id": "days-ny",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const now = new Date();\nconst ny = new Date(now.getFullYear() + 1, 0, 1);\nMath.ceil((ny - now) / 86400000)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "There are 25 days left until New Year.",
+      "ms": 7204.713099999994,
+      "genTokens": 80,
+      "decodeMs": 5685.151600000005
+     },
+     {
+      "id": "days-between",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const start = new Date(\"2026-03-03\");\nconst end = new Date(\"2026-07-19\");\nconst diffTime = Math.abs(end - start);\nconst diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));\ndiffDays"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "There are 138 days between March 3, 2026 and July 19, 2026.",
+      "ms": 11195.020000000004,
+      "genTokens": 131,
+      "decodeMs": 9569.161899999992
+     },
+     {
+      "id": "weekday",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "new Date(\"July 4, 1976\").getDay()"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "July 4, 1976 was a **Sunday**.",
+      "ms": 5193.2702999999965,
+      "genTokens": 55,
+      "decodeMs": 3908.461499999976
+     },
+     {
+      "id": "age-days",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const birthDate = new Date(\"1990-05-15\");\nconst today = new Date(\"2026-12-07\");\nconst diffTime = Math.abs(today - birthDate);\nconst diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));\ndiffDays"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 3,
+      "stopReason": "answer",
+      "answer": "You are 13,355 days old today.",
+      "ms": 14960.020000000004,
+      "genTokens": 130,
+      "decodeMs": 9398.011200000066
+     },
+     {
+      "id": "add-days",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const today = new Date(\"2026-12-07\");\nconst future = new Date(today.getTime() + 100 * 24 * 60 * 60 * 1000);\nfuture.toISOString().split(\"T\")[0]"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 3,
+      "stopReason": "answer",
+      "answer": "100 days from today (Monday, December 7, 2026) will be **Friday, March 17, 2027**.",
+      "ms": 14988.867899999997,
+      "genTokens": 134,
+      "decodeMs": 9645.358099999925
+     },
+     {
+      "id": "christmas",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const now = new Date();\nconst christmas = new Date(now.getFullYear(), 11, 25);\nconst daysUntilChristmas = Math.ceil((christmas - now) / 86400000);\nconst dayOfWeek = christmas.getDay();\nconst daysLeft = daysUntilChristmas;\nconst dayName = [\"Sunday\", \"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"][dayOfWeek];\n{daysLeft, dayName}"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const now = new Date();\nconst christmas = new Date(now.getFullYear(), 11, 25);\nconst daysUntilChristmas = Math.ceil((christmas - now) / 86400000);\nconst dayOfWeek = christmas.getDay();\nconst daysLeft = daysUntilChristmas;\nconst dayName = [\"Sunday\", \"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"][dayOfWeek];\n{daysLeft, dayName}"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const now = new Date();\nconst christmas = new Date(now.getFullYear(), 11, 25);\nconst daysUntilChristmas = Math.ceil((christmas - now) / 86400000);\nconst dayOfWeek = christmas.getDay();\nconst daysLeft = daysUntilChristmas;\nconst dayName = [\"Sunday\", \"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"][dayOfWeek];\n{daysLeft, dayName}"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const now = new Date();\nconst christmas = new Date(now.getFullYear(), 11, 25);\nconst daysUntilChristmas = Math.ceil((christmas - now) / 86400000);\nconst dayOfWeek = christmas.getDay();\nconst daysLeft = daysUntilChristmas;\nconst dayName = [\"Sunday\", \"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"][dayOfWeek];\n{daysLeft, dayName}"
+        }
+       },
+       {
+        "name": "run_js",
+        "args": {
+         "code": "const now = new Date();\nconst christmas = new Date(now.getFullYear(), 11, 25);\nconst daysUntilChristmas = Math.ceil((christmas - now) / 86400000);\nconst dayOfWeek = christmas.getDay();\nconst daysLeft = daysUntilChristmas;\nconst dayName = [\"Sunday\", \"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"][dayOfWeek];\n{daysLeft, dayName}"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 62012.48819999999,
+      "genTokens": 635,
+      "decodeMs": 58507.16590000005
+     },
+     {
+      "id": "price-tax",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "let price = 849.99;\nlet quantity = 3;\nlet taxRate = 0.0825;\nlet subtotal = price * quantity;\nlet tax = subtotal * taxRate;\nlet total = subtotal + tax;\ntotal"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The total cost for 3 laptops at $849.99 each with an 8.25% sales tax is **$2,760.34**.",
+      "ms": 10990.664400000009,
+      "genTokens": 121,
+      "decodeMs": 8845.443399999873
+     },
+     {
+      "id": "unit-temp",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "(72 - 32) * 5 / 9"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "72 degrees Fahrenheit is approximately **22.22 degrees Celsius**.",
+      "ms": 5376.264200000005,
+      "genTokens": 54,
+      "decodeMs": 3839.876099999732
+     },
+     {
+      "id": "compound",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "let principal = 5000;\nlet annualRate = 0.04;\nlet months = 10 * 12;\nlet monthlyRate = annualRate / 12;\nlet amount = principal * Math.pow(1 + monthlyRate, months);\namount"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "After 10 years, your $5,000 investment at 4% annual interest compounded monthly will grow to approximately **$7,454.16**.",
+      "ms": 10994.26490000001,
+      "genTokens": 124,
+      "decodeMs": 9052.960100000113
+     },
+     {
+      "id": "average",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "(17.5 + 23.25 + 31 + 8.75) / 4"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The average of 17.5, 23.25, 31, and 8.75 is **20.125**.",
+      "ms": 7737.23139999999,
+      "genTokens": 86,
+      "decodeMs": 6147.888100000127
+     },
+     {
+      "id": "sort",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "run_js",
+        "args": {
+         "code": "[42, 7, 19, 88, 3, 56].sort((a, b) => a - b)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The numbers sorted from smallest to largest are: 3, 7, 19, 42, 56, 88.",
+      "ms": 8352.304800000013,
+      "genTokens": 89,
+      "decodeMs": 6425.454599999881
+     }
+    ]
+   }
+  }
+ }
+}

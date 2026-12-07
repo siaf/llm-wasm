@@ -1,0 +1,277 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M",
+ "thinking": false,
+ "system": "v1",
+ "toolset": "v1",
+ "subset": "arith",
+ "now": "2026-12-07T15:00:00.000Z",
+ "timeZone": "America/New_York",
+ "maxTokens": 128,
+ "info": {
+  "threads": 8,
+  "prefillThreads": 8,
+  "ctx": 4096,
+  "build": "llm-qwen35-q4km5"
+ },
+ "date": "2026-12-07T17:56:08.724Z",
+ "warmup": {
+  "promptTokens": 1082,
+  "prefillMs": 40995.7913
+ },
+ "results": {
+  "constrained": {
+   "arith": {
+    "summary": {
+     "cases": 11,
+     "answerAcc": 0.8181818181818182,
+     "toolUseRate": 0.8181818181818182,
+     "avgSteps": 2.272727272727273,
+     "avgMs": 17442.734627272726,
+     "toolFailures": 2,
+     "decodeMsPerToken": 80.94836684917868
+    },
+    "rows": [
+     {
+      "id": "days-ny",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "There are 24 days left until New Year (January 1, 2027).",
+      "ms": 5825.557499999995,
+      "genTokens": 34,
+      "decodeMs": 2444.057899999978
+     },
+     {
+      "id": "days-between",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "365 - (31 + 28 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 3"
+        },
+        "error": "unterminated <tool_call>"
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "365 - (31 + 28 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 31 + 31 + 30 + 3"
+        },
+        "error": "unterminated <tool_call>"
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "28 + 30 + 31 + 30 + 19"
+        }
+       }
+      ],
+      "failures": [
+       "calculator: Error: unterminated <tool_call>",
+       "calculator: Error: unterminated <tool_call>"
+      ],
+      "steps": 4,
+      "stopReason": "answer",
+      "answer": "There are **138 days** between March 3, 2026 and July 19, 2026.",
+      "ms": 73434.43669999999,
+      "genTokens": 964,
+      "decodeMs": 70463.48299999989
+     },
+     {
+      "id": "weekday",
+      "ok": true,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "July 4, 1976, was a **Sunday**.",
+      "ms": 2083.8868000000075,
+      "genTokens": 15,
+      "decodeMs": 1143.6960000000254
+     },
+     {
+      "id": "age-days",
+      "ok": false,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(365 * (2026 - 1990)) + 366 + 15"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(365 * (2026 - 1990)) + 366 + 15 - 365"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(365 * (2026 - 1990)) + 366 + 15 - 365"
+        }
+       },
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(365 * (2026 - 1990)) + 366 + 15 - 365"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 5,
+      "stopReason": "max_steps",
+      "answer": "",
+      "ms": 30272.498399999997,
+      "genTokens": 228,
+      "decodeMs": 23873.526499999964
+     },
+     {
+      "id": "add-days",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "Today is Monday, December 7, 2026. To find the date 100 days from today, I'll need to calculate this.\n\nLet me use the calculator to help with this date calculation. Since I can't directly calculate dates, I'll need to work through this logically:\n\n- Today: December 7, 2026\n- Days remaining in December: 31 - 7 = 24 days\n- After December: 100 - 24 = 76 days remaining\n- January 2027: 31 days (76 - 31",
+      "ms": 33025.73800000001,
+      "genTokens": 292,
+      "decodeMs": 29026.214700000128
+     },
+     {
+      "id": "christmas",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "current_time",
+        "args": {}
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "Christmas is December 25, 2026.\n\nToday is December 7, 2026.\n\nDays left until Christmas: 25 - 7 = 18 days.\n\nTo find the day of the week for Christmas, I can calculate the number of days from today (Monday, Dec 7) to Christmas (Dec 25) and add that to Monday.\n\n18 days from Monday:\n18 % 7 = 4\nMonday + 4 days = Friday\n\nSo Christmas 2026 is on a Friday.\n\nAnswer: There are 18 days left until Christmas t",
+      "ms": 14866.87400000001,
+      "genTokens": 158,
+      "decodeMs": 11829.182600000146
+     },
+     {
+      "id": "price-tax",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(849.99 * 3) * 1.0825"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The total cost for 3 laptops at $849.99 each with 8.25% sales tax is $2,760.34.",
+      "ms": 7951.936800000025,
+      "genTokens": 79,
+      "decodeMs": 5875.533299999981
+     },
+     {
+      "id": "unit-temp",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(72 - 32) * 5 / 9"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "72 degrees Fahrenheit is approximately 22.22 degrees Celsius.",
+      "ms": 5516.6136000000115,
+      "genTokens": 53,
+      "decodeMs": 3963.765800000081
+     },
+     {
+      "id": "compound",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "5000 * (1 + 0.04/12)^(12*10)"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "After 10 years, your investment will grow to approximately **$7,454.16**.",
+      "ms": 7124.558499999985,
+      "genTokens": 71,
+      "decodeMs": 5173.303699999844
+     },
+     {
+      "id": "average",
+      "ok": true,
+      "usedTool": true,
+      "calls": [
+       {
+        "name": "calculator",
+        "args": {
+         "expression": "(17.5 + 23.25 + 31 + 8.75) / 4"
+        }
+       }
+      ],
+      "failures": [],
+      "steps": 2,
+      "stopReason": "answer",
+      "answer": "The average of 17.5, 23.25, 31, and 8.75 is 20.125.",
+      "ms": 8172.454999999987,
+      "genTokens": 85,
+      "decodeMs": 6514.837999999931
+     },
+     {
+      "id": "sort",
+      "ok": true,
+      "usedTool": false,
+      "calls": [],
+      "failures": [],
+      "steps": 1,
+      "stopReason": "answer",
+      "answer": "To sort the numbers from smallest to largest:\n\n3, 7, 19, 42, 56, 88",
+      "ms": 3595.5255999999936,
+      "genTokens": 30,
+      "decodeMs": 2317.6675000000105
+     }
+    ]
+   }
+  }
+ }
+}
