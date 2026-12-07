@@ -40,10 +40,14 @@ export async function createEngine({ model, threads = 'auto', ctx, onProgress = 
     }
     localStorage.setItem(CACHE_KEY, '1');
   }
-  for (let k = 1; k <= 10; k++) { await sleep(40); onProgress({ phase: 'load', loaded: Math.round(total * k / 10), total }); }
-  onProgress({ phase: 'compile', loaded: 0, total: 0 });
+  // same phase order as engine.js: compile -> load -> tune
+  onProgress({ phase: 'compile', loaded: 0, total: 1 });
   await sleep(200);
   onProgress({ phase: 'compile', loaded: 1, total: 1 });
+  for (let k = 1; k <= 10; k++) { await sleep(40); onProgress({ phase: 'load', loaded: Math.round(total * k / 10), total }); }
+  if (threads === 'auto' && features.threads) {
+    for (let k = 0; k <= 2; k++) { onProgress({ phase: 'tune', loaded: k, total: 2 }); await sleep(120); }
+  }
 
   const hc = features.hardwareConcurrency || 1;
   const nThreads = !features.threads ? 1 : threads === 'auto' ? Math.min(4, hc) : Math.max(1, Math.min(hc, Number(threads)));
@@ -55,10 +59,15 @@ export async function createEngine({ model, threads = 'auto', ctx, onProgress = 
     mock: true,
     features: { ...features, relaxedDotSemantics: features.relaxedDot },
     variant: features.relaxedSimd ? 'relaxed' : features.simd ? 'simd' : 'scalar',
+    build: features.threads ? 'llm' : 'llm-st',
     threads: nThreads,
+    prefillThreads: nThreads,
+    poolSize: features.threads ? Math.min(16, hc) : 1,
     ctx: nCtx,
     config: { arch: 'qwen3', n_layer: 28, n_embd: 1024, n_head: 16, n_head_kv: 8, n_ff: 3072, n_vocab: 151936 },
     memoryBytes: 812 * 2 ** 20,
+    weightBytes: 604 * 2 ** 20,
+    kvBytes: 112 * 2 ** 20,
     wasmBytes: 4071,
   };
 
@@ -83,20 +92,21 @@ export async function createEngine({ model, threads = 'auto', ctx, onProgress = 
     for (const piece of tokenize(text)) {
       if (signal?.aborted) { stopReason = 'abort'; break; }
       if (gen >= maxTokens) { stopReason = 'length'; break; }
-      if (past + promptTokens + gen >= nCtx) { stopReason = 'ctx'; break; }
+      if (promptTokens + gen >= nCtx) { stopReason = 'ctx'; break; }
       await sleep(1000 / TPS, signal);
       if (signal?.aborted) { stopReason = 'abort'; break; }
       gen++;
       yield { type: 'token', text: piece, id: gen };
     }
     const t1 = performance.now();
+    const cachedTokens = Math.min(past, promptTokens - 1);
     past = promptTokens + gen;
     const prefillMs = tPrefill - t0, decodeMs = t1 - tPrefill;
     yield {
       type: 'done',
       stats: {
-        promptTokens, genTokens: gen, prefillMs, decodeMs,
-        prefillTokS: promptTokens / (prefillMs / 1000), decodeTokS: gen ? gen / (decodeMs / 1000) : 0, stopReason,
+        promptTokens, cachedTokens, genTokens: gen, prefillMs, decodeMs,
+        prefillTokS: (promptTokens - cachedTokens) / (prefillMs / 1000), decodeTokS: gen ? gen / (decodeMs / 1000) : 0, stopReason,
       },
     };
   }

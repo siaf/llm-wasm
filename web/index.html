@@ -88,8 +88,9 @@
         <div id="load-progress" hidden>
           <ol class="phases" aria-label="Loading steps">
             <li data-phase="download"><span class="bullet" aria-hidden="true"></span><span class="ph-name">Download</span></li>
-            <li data-phase="load"><span class="bullet" aria-hidden="true"></span><span class="ph-name">Prepare weights</span></li>
-            <li data-phase="compile"><span class="bullet" aria-hidden="true"></span><span class="ph-name">Start kernels</span></li>
+            <li data-phase="compile"><span class="bullet" aria-hidden="true"></span><span class="ph-name">Compile</span></li>
+            <li data-phase="load"><span class="bullet" aria-hidden="true"></span><span class="ph-name">Load weights</span></li>
+            <li data-phase="tune"><span class="bullet" aria-hidden="true"></span><span class="ph-name">Tune</span></li>
           </ol>
           <div class="bar" id="bar" role="progressbar" aria-labelledby="progress-label" aria-valuemin="0" aria-valuemax="100"><span></span></div>
           <p class="progress-text"><span id="progress-label">Starting…</span> <span id="progress-detail" class="muted"></span></p>

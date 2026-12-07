@@ -173,10 +173,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 .empty { max-width: var(--measure); margin: 0 auto; padding: 14vh 1rem 1rem; text-align: center; }
 .empty h1 { font-size: 1.6rem; margin: 0 0 .4rem; letter-spacing: -.02em; }
 .empty p { margin: 0 auto; max-width: 30rem; font-size: .9rem; }
-.suggestions { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .6rem; margin-top: 1.75rem; text-align: left; }
+.suggestions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin-top: 1.75rem; text-align: left; }
 .suggestions button {
   border: 1px solid var(--border); background: var(--bg); border-radius: 12px; padding: .7rem .85rem;
-  cursor: pointer; font-size: .875rem; color: var(--fg); line-height: 1.4;
+  cursor: pointer; font-size: .875rem; color: var(--fg); line-height: 1.4; text-align: left;
 }
 .suggestions button:hover { background: var(--bg-soft); border-color: var(--border-strong); }
 .suggestions small { display: block; color: var(--fg-dim); font-size: .78rem; margin-top: .15rem; }
@@ -298,7 +298,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 .sheet section { padding: 1rem 0; border-bottom: 1px solid var(--border); }
 .sheet section:last-child { border-bottom: 0; }
 .sheet h3 { margin: 0 0 .65rem; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--fg-muted); }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .75rem; margin: .75rem 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: .75rem; margin: .75rem 0; }
 .field { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
 .field label { font-size: .85rem; font-weight: 550; }
 .field small { font-size: .75rem; color: var(--fg-dim); }

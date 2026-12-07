@@ -217,11 +217,14 @@ async function refreshStorage() {
 }
 
 // ---------- model loading ----------
-const PHASES = ['download', 'load', 'compile'];
+// Engine order: download (skipped for local files) -> compile -> load -> tune (threads: 'auto' only)
+const PHASES = ['download', 'compile', 'load', 'tune'];
+const PHASE_ANNOUNCE = { compile: 'Compiling WebAssembly', load: 'Loading weights', tune: 'Tuning thread count' };
 let prog = { phase: null, samples: [], cached: false, raf: 0, last: null };
 
 function onProgress(p) {
   prog.last = p;
+  if (p.phase === 'download' && p.cached) prog.cached = true;
   if (p.phase === 'download' && !p.cached) {
     const t = performance.now();
     prog.samples.push({ t, loaded: p.loaded });
@@ -236,29 +239,31 @@ function drawProgress() {
   if (!p) return;
   const phase = PHASES.includes(p.phase) ? p.phase : 'download';
   const idx = PHASES.indexOf(phase);
-  if (phase === 'download' && p.cached) prog.cached = true;
+  const skipDone = phase === 'download' && p.cached;
   document.querySelectorAll('.phases li').forEach((li, k) => {
-    li.classList.toggle('done', k < idx || (k === idx && phase === 'download' && p.cached));
-    li.classList.toggle('active', k === idx && !(phase === 'download' && p.cached));
+    li.classList.toggle('done', k < idx || (k === idx && skipDone));
+    li.classList.toggle('active', k === idx && !skipDone);
     if (k === idx) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
-    if (k === 0) li.querySelector('.ph-name').textContent = prog.cached ? 'From cache' : 'Download';
+    if (k === 0) li.querySelector('.ph-name').textContent = source.kind === 'file' ? 'Local file' : prog.cached ? 'From cache' : 'Download';
   });
   if (phase !== prog.phase) {
     prog.phase = phase;
-    announce(phase === 'download' ? (p.cached ? 'Model found in browser cache' : 'Downloading model') : phase === 'load' ? 'Preparing weights' : 'Starting kernels');
+    announce(phase === 'download' ? (p.cached ? 'Model found in browser cache' : 'Downloading model') : PHASE_ANNOUNCE[phase]);
   }
   const bar = $('bar');
-  const frac = p.total > 0 ? Math.min(1, p.loaded / p.total) : null;
+  let frac = p.total > 0 ? Math.min(1, p.loaded / p.total) : null;
+  if (phase === 'compile' && frac < 1) frac = null;
   bar.classList.toggle('indeterminate', frac == null);
   bar.firstElementChild.style.width = frac == null ? '' : (frac * 100).toFixed(1) + '%';
   if (frac == null) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', Math.round(frac * 100));
   let label, detail = '';
+  const pct = frac == null ? '…' : ` ${Math.floor(frac * 100)}%`;
   if (phase === 'download') {
     if (p.cached) {
       label = 'Loaded from cache';
-      detail = `${fmtBytes(p.total)} · no download needed`;
+      detail = `· ${fmtBytes(p.total)}, no download needed`;
     } else {
-      label = frac == null ? 'Downloading…' : `Downloading ${Math.floor(frac * 100)}%`;
+      label = 'Downloading' + pct;
       const s = prog.samples;
       const dt = s.length > 1 ? (s.at(-1).t - s[0].t) / 1000 : 0;
       const speed = dt > 0.3 ? (s.at(-1).loaded - s[0].loaded) / dt : 0;
@@ -268,12 +273,15 @@ function drawProgress() {
         if (p.total) detail += ` · about ${fmtDur((p.total - p.loaded) / speed)} left`;
       }
     }
+  } else if (phase === 'compile') {
+    label = 'Compiling WebAssembly…';
+    detail = '· allocating memory and starting worker threads';
   } else if (phase === 'load') {
-    label = frac == null ? 'Preparing weights…' : `Preparing weights ${Math.floor(frac * 100)}%`;
+    label = 'Loading weights' + pct;
     detail = '· repacking Q8_0 blocks for the SIMD kernels';
   } else {
-    label = 'Starting kernels…';
-    detail = '· compiling WebAssembly and spawning worker threads';
+    label = 'Tuning' + pct;
+    detail = '· measuring which thread count is fastest on this device';
   }
   $('progress-label').textContent = label;
   $('progress-detail').textContent = detail;
@@ -421,7 +429,10 @@ function finishEntry(entry, stats, error) {
   }
   if (stats) {
     const parts = [`${nf(stats.genTokens)} tokens`, `${fmtRate(stats.decodeTokS)} tok/s`];
-    if (stats.promptTokens) parts.push(`prefill ${nf(stats.promptTokens)} tok @ ${fmtRate(stats.prefillTokS)} tok/s`);
+    if (stats.promptTokens) {
+      const fresh = stats.promptTokens - (stats.cachedTokens || 0);
+      parts.push(`prefill ${nf(fresh)} tok @ ${fmtRate(stats.prefillTokS)} tok/s` + (stats.cachedTokens ? ` (+${nf(stats.cachedTokens)} cached)` : ''));
+    }
     if (stats.stopReason === 'abort') parts.push('stopped');
     items.push(el('span', { class: 'msg-stats', text: parts.join(' · ') }));
   }
@@ -466,6 +477,7 @@ async function runGeneration(entry) {
   const controller = new AbortController();
   let resolveDone;
   gen = { controller, entry, done: new Promise((r) => { resolveDone = r; }) };
+  document.querySelectorAll('.msg .regen').forEach((b) => b.remove());
   updateComposer();
   updateChip();
   announce('Generating response…');
@@ -855,10 +867,12 @@ function openSystem() {
   if (info) {
     rows.push(
       ['Kernel variant', VARIANT_INFO[info.variant] || String(info.variant ?? '—')],
-      ['Threads', String(info.threads ?? '—')],
+      ['Threads', info.prefillThreads && info.prefillThreads !== info.threads
+        ? `${info.threads} decode · ${info.prefillThreads} prefill${info.poolSize ? ` (pool of ${info.poolSize})` : ''}`
+        : `${info.threads ?? '—'}${info.poolSize && info.poolSize !== info.threads ? ` (pool of ${info.poolSize})` : ''}`],
       ['Context length', info.ctx ? `${nf(info.ctx)} tokens` : '—'],
-      ['Memory', fmtBytes(info.memoryBytes)],
-      ['WebAssembly module', fmtBytes(info.wasmBytes)],
+      ['Memory', fmtBytes(info.memoryBytes) + (info.weightBytes ? ` (weights ${fmtBytes(info.weightBytes)}${info.kvBytes ? `, KV cache ${fmtBytes(info.kvBytes)}` : ''})` : '')],
+      ['WebAssembly module', fmtBytes(info.wasmBytes) + (info.build ? ` (${info.build}.wasm)` : '')],
     );
   }
   rows.push(['Model', source.kind === 'file' ? `${source.file.name} (local file)` : new URL(source.url, location.href).href]);
@@ -898,6 +912,5 @@ async function boot() {
   window.llmUI = { get engine() { return engine; }, get backend() { return backend; }, settings, chat };
   document.body.dataset.ready = '1';
   if (isCached && params.get('autoload') !== '0') loadModel(source);
-  else $('load-btn').focus();
 }
 boot();
