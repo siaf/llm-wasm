@@ -236,6 +236,39 @@ test('load error shows retry; markdown output is not interpreted as HTML', { tim
   await ctx.close();
 });
 
+test('compute backend: Settings select, GPU chip, System panel adapter', { timeout: 60000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
+  await loadMock(page);
+  assert.match(await page.textContent('#model-chip'), /threads? — change model$/);
+  await page.click('#open-settings');
+  assert.equal(await page.inputValue('#backend'), 'auto');
+  assert.match(await page.textContent('#backend-hint'), /Now: CPU/);
+  await page.selectOption('#backend', 'webgpu');
+  assert.equal(await page.isVisible('#reload-note'), true);
+  assert.equal((await page.evaluate(() => JSON.parse(localStorage.getItem('llmwasm.settings.v1')))).backend, 'webgpu');
+  await page.click('#apply-reload');
+  await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
+  assert.match(await page.textContent('#model-chip'), /^Qwen3-0\.6B · GPU — change model$/);
+  assert.equal(await page.evaluate(() => window.llmUI.engine.info.backend), 'webgpu');
+  await page.click('#open-system');
+  await page.waitForSelector('#system[open]');
+  const sys = await page.textContent('#system');
+  for (const s of ['In use — mock mock-gpu', 'GPU adapter', 'GPU features', 'GPU memory', 'KV cache f16']) assert.ok(sys.includes(s), s);
+  await page.screenshot({ path: join(shots, 'ui-desktop-light-system-gpu.png') });
+  await page.keyboard.press('Escape');
+  await sendAndWait(page, 'What is the capital of France?');
+  // back to the CPU
+  await page.click('#open-settings');
+  assert.match(await page.textContent('#backend-hint'), /Now: GPU \(mock mock-gpu\)/);
+  await page.selectOption('#backend', 'wasm');
+  await page.click('#apply-reload');
+  await page.waitForSelector('#messages:not([hidden])', { timeout: 20000 });
+  assert.match(await page.textContent('#model-chip'), /threads? — change model$/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test('not cross-origin isolated: warning banner, threads disabled', { timeout: 60000 }, async (t) => {
   if (skip) return t.skip(skip);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });

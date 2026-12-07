@@ -187,6 +187,15 @@
       <h3 id="s-engine">Engine</h3>
       <div class="grid">
         <div class="field">
+          <label for="backend">Compute</label>
+          <select id="backend" aria-describedby="backend-hint">
+            <option value="auto">Auto</option>
+            <option value="wasm">CPU (WebAssembly)</option>
+            <option value="webgpu">GPU (WebGPU)</option>
+          </select>
+          <small id="backend-hint"></small>
+        </div>
+        <div class="field">
           <label for="threads">Threads</label>
           <select id="threads"></select>
           <small id="threads-hint"></small>
@@ -198,7 +207,7 @@
         </div>
       </div>
       <div id="reload-note" class="callout" hidden>
-        <p>Thread and context changes take effect after the model is reloaded (a few seconds when it is cached). Your conversation is kept.</p>
+        <p>Compute, thread and context changes take effect after the model is reloaded (a few seconds when it is cached). Your conversation is kept.</p>
         <button type="button" class="btn primary" id="apply-reload">Reload model now</button>
       </div>
     </section>

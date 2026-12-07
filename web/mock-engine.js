@@ -1,5 +1,6 @@
 // Mock of src/js/engine.js (same contract) + model-cache helpers, for UI development and tests.
-// URL params: mockspeed=<multiplier> (default 1), mockfail=1 (first load fails), mocktps=<tok/s>.
+// URL params: mockspeed=<multiplier> (default 1), mockfail=1 (first load fails), mocktps=<tok/s>,
+// mockgpu=1 (backend 'auto' picks the mock WebGPU backend; 'webgpu' always does).
 
 const params = new URLSearchParams(globalThis.location?.search || '');
 const SPEED = Number(params.get('mockspeed')) || 1;
@@ -33,8 +34,9 @@ export async function listCachedModels() {
 export async function storageInfo() { return { usage: Object.values(cache()).reduce((n, m) => n + m.size, 1.2e6), quota: 120e9, persisted: false }; }
 export async function requestPersistence() { return true; }
 
-export async function createEngine({ model, threads = 'auto', ctx, onProgress = () => {} } = {}) {
+export async function createEngine({ model, backend = 'auto', threads = 'auto', ctx, onProgress = () => {} } = {}) {
   const features = await detectFeatures();
+  const gpu = backend === 'webgpu' || (backend === 'auto' && params.get('mockgpu') === '1');
   const isFile = typeof model !== 'string';
   const total = isFile ? model.size || SIZE : /1\.7B/i.test(String(model)) ? 1834426016 : SIZE;
   if (isFile || isCached(model)) {
@@ -51,11 +53,12 @@ export async function createEngine({ model, threads = 'auto', ctx, onProgress = 
     saveCache(c);
   }
   // same phase order as engine.js: compile -> load -> tune
-  onProgress({ phase: 'compile', loaded: 0, total: 1 });
+  const be = gpu ? { backend: 'webgpu' } : {};
+  onProgress({ phase: 'compile', loaded: 0, total: 1, ...be });
   await sleep(200);
-  onProgress({ phase: 'compile', loaded: 1, total: 1 });
-  for (let k = 1; k <= 10; k++) { await sleep(40); onProgress({ phase: 'load', loaded: Math.round(total * k / 10), total }); }
-  if (threads === 'auto' && features.threads) {
+  onProgress({ phase: 'compile', loaded: 1, total: 1, ...be });
+  for (let k = 1; k <= 10; k++) { await sleep(40); onProgress({ phase: 'load', loaded: Math.round(total * k / 10), total, ...be }); }
+  if (threads === 'auto' && features.threads && !gpu) {
     for (let k = 0; k <= 2; k++) { onProgress({ phase: 'tune', loaded: k, total: 2 }); await sleep(120); }
   }
 
@@ -85,7 +88,18 @@ export async function createEngine({ model, threads = 'auto', ctx, onProgress = 
     weightBytes: 604 * 2 ** 20,
     kvBytes: 112 * 2 ** 20,
     wasmBytes: 4071,
+    backend: 'wasm',
   };
+  if (gpu) {
+    Object.assign(info, {
+      backend: 'webgpu', build: 'webgpu', variant: 'webgpu', threads: null, prefillThreads: null, poolSize: 0, memoryBytes: 0, wasmBytes: 0,
+      gpuBytes: 740 * 2 ** 20,
+      gpu: {
+        adapter: { vendor: 'mock', architecture: 'mock-gpu', description: 'Mock GPU', features: ['shader-f16', 'timestamp-query'] },
+        deviceFeatures: ['timestamp-query'], kernels: { weights: ['q8_0'], kv: 'f16 (packed)' },
+      },
+    });
+  } else if (backend === 'auto' && features.webgpu) info.gpuFallback = 'mock engine: WebGPU not simulated (add mockgpu=1)';
 
   function* tokenize(text) {
     const re = /\s*\S+|\s+/g;

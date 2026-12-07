@@ -18,6 +18,7 @@ const DEFAULTS = {
   repetitionPenalty: 1,
   maxTokens: 2048,
   seed: '',
+  backend: 'auto', // 'auto' | 'wasm' | 'webgpu' (engine.js createEngine({ backend }))
   threads: 'auto',
   ctxByModel: {}, // { [model key]: '1024' | ... }; missing = Auto (the engine fits it to memory)
   // tool calling (M3.5); the modules load only when used (web/tools-ui.js)
@@ -427,16 +428,16 @@ async function loadModel(src = source) {
   $('onboard').scrollIntoView({ block: 'start' });
   try {
     if (engine) { const old = engine; engine = null; await old.dispose?.(); }
-    const opts = { model: src.kind === 'file' ? src.file : src.url, threads: settings.threads === 'auto' ? 'auto' : Number(settings.threads), onProgress };
+    const opts = { model: src.kind === 'file' ? src.file : src.url, backend: settings.backend, threads: settings.threads === 'auto' ? 'auto' : Number(settings.threads), onProgress };
     if (effectiveCtx()) opts.ctx = effectiveCtx();
     if (src.kind === 'url') backend.requestPersistence?.().catch?.(() => {});
     engine = await backend.createEngine(opts);
-    loadedWith = { threads: settings.threads, ctx: ctxSetting(src), source: src };
+    loadedWith = { backend: settings.backend, threads: settings.threads, ctx: ctxSetting(src), source: src };
     if (engine.info?.ctxClamped) {
       showNotice(`Context reduced to ${nf(engine.info.ctx)} tokens (from ${nf(engine.info.requestedCtx)}) so ${shortName(src)} fits in memory.`);
     } else hideNotice();
     loading = false;
-    announce(`Model loaded${engine.info?.threads ? `, ${engine.info.threads} thread${engine.info.threads > 1 ? 's' : ''}` : ''}. Ready to chat.`);
+    announce(`Model loaded${engine.info?.backend === 'webgpu' ? ', running on the GPU' : engine.info?.threads ? `, ${engine.info.threads} thread${engine.info.threads > 1 ? 's' : ''}` : ''}. Ready to chat.`);
     showView();
     updateChip();
     updateStats();
@@ -485,7 +486,7 @@ function updateChip() {
   chip.classList.toggle('busy', loading || !!gen);
   const info = engine?.info || {};
   const text = loading ? `Loading ${shortName(source)}…`
-    : [shortName(source), info.threads ? `${info.threads} thread${info.threads > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
+    : [shortName(source), info.backend === 'webgpu' ? 'GPU' : info.threads ? `${info.threads} thread${info.threads > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
   chip.replaceChildren(el('span', { class: 'led', 'aria-hidden': 'true' }), el('span', { text }), el('span', { class: 'sr-only', text: ' — change model' }));
   chip.title = 'Change model';
 }
@@ -984,6 +985,8 @@ function fillSettings() {
   $('seed').value = settings.seed;
   $('systemPrompt').value = settings.systemPrompt;
   $('threads').value = String(settings.threads);
+  $('backend').value = settings.backend;
+  updateBackendHint();
   buildCtxOptions();
   $('model-source').textContent = source.kind === 'file' ? `Local file: ${source.file.name} (${fmtBytes(source.file.size)})` : new URL(source.url, location.href).href;
   updateReloadNote();
@@ -1001,6 +1004,19 @@ function buildThreadOptions() {
     ? `Auto measures the fastest count at load. ${hc} logical cores; usually 2–6 threads win.`
     : 'Unavailable: the page is not cross-origin isolated.';
 }
+
+/** Compute backend select: WebGPU availability, what the loaded engine runs on. */
+function updateBackendHint() {
+  const gpuOpt = $('backend').querySelector('option[value=webgpu]');
+  gpuOpt.disabled = !features.webgpu && settings.backend !== 'webgpu';
+  const info = engine?.info;
+  const on = info?.backend === 'webgpu' ? `Now: GPU (${gpuName(info.gpu?.adapter)}).`
+    : info ? `Now: CPU${info.gpuFallback ? ` (WebGPU not used: ${info.gpuFallback})` : ''}.` : '';
+  $('backend-hint').textContent = (features.webgpu
+    ? 'Auto uses the GPU when WebGPU works here, else the CPU. '
+    : 'WebGPU is not available in this browser, so the CPU is used. ') + on;
+}
+const gpuName = (a) => [a?.vendor, a?.architecture].filter(Boolean).join(' ') || a?.description || 'WebGPU adapter';
 
 /** Context options for the selected model with their memory use; options that can't fit are disabled. */
 function buildCtxOptions() {
@@ -1028,7 +1044,8 @@ function buildCtxOptions() {
 
 function updateReloadNote() {
   const same = loadedWith && modelKey(loadedWith.source) === modelKey(source);
-  const need = !!engine && same && (String(loadedWith.threads) !== String(settings.threads) || String(loadedWith.ctx) !== String(ctxSetting()));
+  const need = !!engine && same && (String(loadedWith.threads) !== String(settings.threads) || String(loadedWith.ctx) !== String(ctxSetting())
+    || String(loadedWith.backend ?? 'auto') !== String(settings.backend));
   $('reload-note').hidden = !need;
 }
 
@@ -1050,6 +1067,7 @@ $('seed').addEventListener('change', () => {
   saveSettings();
 });
 $('systemPrompt').addEventListener('input', () => { settings.systemPrompt = $('systemPrompt').value; saveSettings(); });
+$('backend').addEventListener('change', () => { settings.backend = $('backend').value; saveSettings(); updateBackendHint(); updateReloadNote(); });
 $('threads').addEventListener('change', () => { settings.threads = $('threads').value; saveSettings(); updateReloadNote(); updateRequirements(); });
 $('ctx').addEventListener('change', () => {
   const v = $('ctx').value;
@@ -1100,13 +1118,24 @@ function openSystem() {
     ['Threads (shared memory)', yesNo(f.threads)],
     ['Cross-origin isolated', yesNo(f.crossOriginIsolated)],
     ['Multi-memory', yesNo(f.multiMemory)],
-    ['WebGPU', f.webgpu ? 'Available (not used)' : 'Not available'],
+    ['WebGPU', !f.webgpu ? 'Not available' : engine?.info?.backend === 'webgpu' ? `In use — ${gpuName(engine.info.gpu?.adapter)}` : 'Available (not used)'],
     ['Logical CPU cores', String(f.hardwareConcurrency ?? navigator.hardwareConcurrency ?? '?')],
   ]);
   $('coi-warning').hidden = f.crossOriginIsolated !== false;
   const info = engine?.info;
   const rows = [['Status', loading ? 'Loading…' : engine ? (backend.mock ? 'Ready (mock engine)' : 'Ready') : 'Not loaded']];
-  if (info) {
+  if (info?.backend === 'webgpu') {
+    const g = info.gpu || {}, a = g.adapter || {};
+    rows.push(
+      ['Compute', `GPU (WebGPU)${settings.backend === 'auto' ? ' — chosen by Auto' : ''}`],
+      ['GPU adapter', [gpuName(a), a.description && a.description !== gpuName(a) ? a.description : ''].filter(Boolean).join(' · ')],
+      ['GPU features', (g.deviceFeatures || []).filter((x) => x !== 'core-features-and-limits').join(', ') || 'core WebGPU only'],
+      ['Kernels', g.kernels ? `weights ${(g.kernels.weights || []).join(', ')} · KV cache ${g.kernels.kv}` : '—'],
+      ['Context length', info.ctx ? `${nf(info.ctx)} tokens` : '—'],
+      ['GPU memory', fmtBytes(info.gpuBytes) + (info.weightBytes ? ` (weights ${fmtBytes(info.weightBytes)}, KV cache ${fmtBytes(info.kvBytes)})` : '')],
+    );
+  } else if (info) {
+    if (info.gpuFallback) rows.push(['Compute', `CPU (WebAssembly) — WebGPU not used: ${info.gpuFallback}`]);
     rows.push(
       ['Kernel variant', VARIANT_INFO[info.variant] || String(info.variant ?? '—')],
       ['Threads', info.prefillThreads && info.prefillThreads !== info.threads
