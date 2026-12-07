@@ -8,15 +8,16 @@
 //   Q4_1  q: as Q4_0 | s: one word per block (f16 d | f16 m << 16)
 //   Q4_K  the GGUF super-blocks as they are (144 B = 9 vec4: d|dmin, 12 scale bytes, 128 code bytes)
 //   Q6_K  q: per super-block 208 B = 13 vec4: ql[128] qh[64] scales[16] (GGUF order) | s: f16 d per super-block
+//   Q5_K  the GGUF super-blocks as they are (176 B = 11 vec4: d|dmin, 12 scale bytes, qh[32], 128 code bytes)
 // Q8_0 / Q4_0 / Q4_1 / Q6_K are repacked from the raw GGUF bytes by the repack_* kernels at load
-// (GGUF blocks of 34 / 18 / 20 / 210 B are not word aligned); Q4_K is uploaded unchanged.
+// (GGUF blocks of 34 / 18 / 20 / 210 B are not word aligned); Q4_K and Q5_K are uploaded unchanged.
 //
 // The weight-access primitive of every kind is deq16(row, c16) -> mat4x4<f32>: the 16 weights of
 // columns 16*c16 .. 16*c16+15 (column j of the matrix = 4 consecutive weights), and dot16(row, c16, x)
 // = the same 16 weights dotted with x (scale factored out). Decode matvecs, prefill matmuls and the
 // embedding lookup are all built on them.
 
-export const KIND_NAMES = ['q8_0', 'q4_0', 'q4_1', 'q4_k', 'q6_k'];
+export const KIND_NAMES = ['q8_0', 'q4_0', 'q4_1', 'q4_k', 'q6_k', 'q5_k'];
 
 const PM = 'struct PM { rows: u32, cols: u32, soff: u32, yoff: u32, ldy: u32, row0: u32, p6: u32, p7: u32 }';
 const ST = 'struct St { pos0: u32, ntok: u32, nsplit: u32, chunk: u32 }';
@@ -39,6 +40,7 @@ fn q6v(l: u32, h: u32, ls: u32, hs: u32) -> vec4<f32> {
   let hi = ((vec4<u32>(h) >> sh) >> vec4<u32>(hs)) & vec4<u32>(3u);
   return vec4<f32>(lo | (hi << vec4<u32>(4u))) - vec4<f32>(32.0);
 }
+fn hb4(w: u32, b: u32) -> vec4<f32> { return vec4<f32>(((vec4<u32>(w) >> vec4<u32>(0u, 8u, 16u, 24u)) >> vec4<u32>(b)) & vec4<u32>(1u)) * 16.0; }
 `;
 
 /** deq16 / dot16 of one kind over weight buffer `B` (array<vec4<u32>>), function suffix `S`. Reads p.cols, p.soff. */
@@ -102,6 +104,20 @@ fn dot16${S}(r: u32, c: u32, x: mat4x4<f32>) -> f32 {${load}
   let hs = k << 1u;`,
     `${cols4((k) => `q6v(ql.${k}, qh.${k}, ls, hs)`)} * d`,
     `d * (${sum4((k, i) => `dot(q6v(ql.${k}, qh.${k}, ls, hs), x[${i}])`)})`);
+    case 5: return fns(`
+  let sb = (r * (p.cols >> 8u) + (c >> 4u)) * 11u;
+  let g = c & 15u;
+  let h = ${B}[sb];
+  let q = ${B}[sb + 3u + ((g >> 2u) << 1u) + (g & 1u)];
+  let qh = ${B}[sb + 1u + (g & 1u)];
+  let sh = ((g >> 1u) & 1u) << 2u;
+  let j = ((g >> 2u) << 1u) + ((g >> 1u) & 1u);
+  let dd = unpack2x16float(h.x);
+  let sm = kscm(h, j);
+  let a = dd.x * sm.x;
+  let m = dd.y * sm.y;`,
+    `${cols4((k) => `(nib4(q.${k} >> sh) + hb4(qh.${k}, j)) * a - vec4<f32>(m)`)}`,
+    `a * (${sum4((k, i) => `dot(nib4(q.${k} >> sh) + hb4(qh.${k}, j), x[${i}])`)}) - m * (${sum4((k, i) => `hsum(x[${i}])`)})`);
   }
   throw new Error(`no WebGPU kernels for kind ${kind}`);
 }
@@ -292,6 +308,21 @@ export function kindI8(kind) {
   let q0 = ((W[qi] >> ls) & ${M}) | (((W[hi] >> hs) & vec4<u32>(0x03030303u)) << vec4<u32>(4u));
   let q1 = ((W[qi + 1u] >> ls) & ${M}) | (((W[hi + 1u] >> hs) & vec4<u32>(0x03030303u)) << vec4<u32>(4u));
   return WI8(q0, q1, vec4<f32>(c0, c1, 32.0 * c0, 32.0 * c1));
+}`;
+    case 5: return `fn deqi8(r: u32, b: u32) -> WI8 {
+  let sb = (r * (p.cols >> 8u) + (b >> 3u)) * 11u;
+  let bb = b & 7u;
+  let ch = bb >> 1u;
+  let sh = vec4<u32>((bb & 1u) << 2u);
+  let h = W[sb];
+  let dd = unpack2x16float(h.x);
+  let sm = kscm(h, bb);
+  let a = dd.x * sm.x;
+  let m = dd.y * sm.y;
+  let hb = vec4<u32>(bb);
+  let q0 = ((W[sb + 3u + 2u * ch] >> sh) & ${M}) | (((W[sb + 1u] >> hb) & vec4<u32>(0x01010101u)) << vec4<u32>(4u));
+  let q1 = ((W[sb + 4u + 2u * ch] >> sh) & ${M}) | (((W[sb + 2u] >> hb) & vec4<u32>(0x01010101u)) << vec4<u32>(4u));
+  return WI8(q0, q1, vec4<f32>(a, a, m, m));
 }`;
   }
   throw new Error(`no int8 kernels for kind ${kind}`);
@@ -498,12 +529,32 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
 /**
  * Per (head, token): q / k head RMSNorm + NeoX RoPE (table [pos][cos | sin]); q -> Q (f32),
  * k / v -> the layer's KV cache (packed f16 pairs, [kv head][pos][hd / 2] words).
+ * qs: floats between q heads in a qkv row (2*hd when each q head is followed by its output gate, Qwen3.5);
+ * rd < hd: partial RoPE on the first rd dims (pairs (i, i + rd/2); rd <= hd/2).
  */
-export const rope = (hd) => /* wgsl */ `
+export const rope = (hd, rd = hd, qs = hd) => {
+  const partial = rd < hd;
+  if (partial && rd > hd / 2) throw new Error('WebGPU rope: partial rotary dims must be <= head_dim / 2');
+  const rot = partial ? /* wgsl */ `
+  tmp[li] = y0;
+  tmp[li + H2] = y1;
+  workgroupBarrier();
+  var r0 = y0;
+  let r1 = y1;
+  if (li < R2) { r0 = y0 * rope[pos * RD + li] - tmp[li + R2] * rope[pos * RD + R2 + li]; }
+  else if (li < RD) { let i = li - R2; r0 = tmp[i] * rope[pos * RD + R2 + i] + y0 * rope[pos * RD + i]; }
+  workgroupBarrier();` : /* wgsl */ `
+  let c = rope[pos * HD + li];
+  let s = rope[pos * HD + H2 + li];
+  let r0 = y0 * c - y1 * s;
+  let r1 = y0 * s + y1 * c;`;
+  return /* wgsl */ `
 ${ST}
 struct PR { nh: u32, nkv: u32, stride: u32, ctx: u32, eps: f32, p5: u32, p6: u32, p7: u32 }
 const HD = ${hd}u;
 const H2 = ${hd / 2}u;
+const QS = ${qs}u;
+${partial ? `const RD = ${rd}u;\nconst R2 = ${rd / 2}u;` : ''}
 @group(0) @binding(0) var<uniform> p: PR;
 @group(0) @binding(1) var<storage, read> QKV: array<f32>;
 @group(0) @binding(2) var<storage, read> qn: array<f32>;
@@ -520,7 +571,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   let head = wid.x;
   let t = wid.y;
   let pos = st.pos0 + t;
-  let qd = p.nh * HD;
+  let qd = p.nh * QS;
   let row = t * p.stride;
   if (head >= p.nh + p.nkv) {
     let vh = head - p.nh - p.nkv;
@@ -529,7 +580,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
     return;
   }
   let isq = head < p.nh;
-  let b = select(row + qd + (head - p.nh) * HD, row + head * HD, isq);
+  let b = select(row + qd + (head - p.nh) * HD, row + head * QS, isq);
   let x0 = QKV[b + li];
   let x1 = QKV[b + li + H2];
   let inv = 1.0 / sqrt(red_all(x0 * x0 + x1 * x1, li) / f32(HD) + p.eps);
@@ -537,11 +588,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   var w1 = 0.0;
   if (isq) { w0 = qn[li]; w1 = qn[li + H2]; } else { w0 = kn[li]; w1 = kn[li + H2]; }
   let y0 = x0 * inv * w0;
-  let y1 = x1 * inv * w1;
-  let c = rope[pos * HD + li];
-  let s = rope[pos * HD + H2 + li];
-  let r0 = y0 * c - y1 * s;
-  let r1 = y0 * s + y1 * c;
+  let y1 = x1 * inv * w1;${rot}
   if (isq) {
     Q[(t * p.nh + head) * HD + li] = r0;
     Q[(t * p.nh + head) * HD + li + H2] = r1;
@@ -551,6 +598,176 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   tmp[li + H2] = r1;
   workgroupBarrier();
   Kc[((head - p.nh) * p.ctx + pos) * H2 + li] = pack2x16float(vec2<f32>(tmp[2u * li], tmp[2u * li + 1u]));
+}`;
+};
+
+/** Attention output gate (Qwen3.5): ATT[t][h*hd + i] *= sigmoid(gate), the gate following q head h in the qkv row. */
+export const attnGate = (hd, qs) => /* wgsl */ `
+${ST}
+struct PG { nh: u32, stride: u32, p2: u32, p3: u32 }
+@group(0) @binding(0) var<uniform> p: PG;
+@group(0) @binding(1) var<storage, read> QKV: array<f32>;
+@group(0) @binding(3) var<storage, read_write> ATT: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  let t = gid.y;
+  if (i >= p.nh * ${hd}u || t >= st.ntok) { return; }
+  let h = i / ${hd}u;
+  let g = QKV[t * p.stride + h * ${qs}u + ${hd}u + i % ${hd}u];
+  ATT[t * p.nh * ${hd}u + i] *= 1.0 / (1.0 + exp(-g));
+}`;
+
+// ------------------------------------------------------------------ Gated DeltaNet (Qwen3.5)
+// In-proj rows X[t] (ldx floats each) = [conv channels: q (nK*dk) | k (nK*dk) | v (nV*dv) | z (nV*dv) | beta (nV) | alpha (nV)].
+// States in one buffer S, two slots (state after an even / odd number of tokens): a forward of T tokens at
+// pos0 reads slot pos0 & 1 (zeros at pos0 = 0) and writes slot (pos0 + T) & 1, so a discarded speculative
+// decode step (webgpu.js) never overwrites the state it started from.
+
+/** Causal depthwise conv (kernel 4) + SiLU, one thread per channel over all tokens, in place in X. */
+export const dnConv = () => /* wgsl */ `
+${ST}
+struct PC { cd: u32, ldx: u32, cw: u32, st0: u32, st1: u32, p5: u32, p6: u32, p7: u32 }
+@group(0) @binding(0) var<uniform> p: PC;
+@group(0) @binding(1) var<storage, read_write> X: array<f32>;
+@group(0) @binding(2) var<storage, read> SP: array<f32>;
+@group(0) @binding(3) var<storage, read_write> S: array<f32>;
+@group(0) @binding(4) var<uniform> st: St;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let c = gid.x;
+  if (c >= p.cd) { return; }
+  let rs = select(p.st0, p.st1, (st.pos0 & 1u) == 1u);
+  let ws = select(p.st0, p.st1, ((st.pos0 + st.ntok) & 1u) == 1u);
+  var s0 = 0.0;
+  var s1 = 0.0;
+  var s2 = 0.0;
+  if (st.pos0 > 0u) { s0 = S[rs + c]; s1 = S[rs + p.cd + c]; s2 = S[rs + 2u * p.cd + c]; }
+  let w = vec4<f32>(SP[p.cw + 4u * c], SP[p.cw + 4u * c + 1u], SP[p.cw + 4u * c + 2u], SP[p.cw + 4u * c + 3u]);
+  for (var t = 0u; t < st.ntok; t++) {
+    let i = t * p.ldx + c;
+    let x = X[i];
+    let y = s0 * w.x + s1 * w.y + s2 * w.z + x * w.w;
+    X[i] = y / (1.0 + exp(-y));
+    s0 = s1;
+    s1 = s2;
+    s2 = x;
+  }
+  S[ws + c] = s0;
+  S[ws + p.cd + c] = s1;
+  S[ws + 2u * p.cd + c] = s2;
+}`;
+
+/** L2-normalize the q and k heads (2*nK heads of dk floats) of every token in place: x / sqrt(sum x^2 + eps). */
+export const dnNorm = (dk) => /* wgsl */ `
+${ST}
+struct PN { ldx: u32, p1: u32, eps: f32, p3: u32 }
+@group(0) @binding(0) var<uniform> p: PN;
+@group(0) @binding(1) var<storage, read_write> X: array<f32>;
+${RED('red', dk, (a, b) => `${a} + ${b}`)}
+@compute @workgroup_size(${dk})
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
+  let o = wid.y * p.ldx + wid.x * ${dk}u + li;
+  let v = X[o];
+  let ss = red_all(v * v, li);
+  X[o] = v / sqrt(ss + p.eps);
+}`;
+
+/**
+ * Delta rule, tokens in order: one workgroup per (value head h, block of RB state rows); each row j of the
+ * head's [dv][dk] state is held by TPR threads (32 floats each, in registers) for the whole batch:
+ * per token S_j *= decay; delta = (v_j - S_j.k) * beta; S_j += delta * k; O[t][h*dv + j] = scale * S_j.q,
+ * with decay = exp(ssm_a * softplus(alpha + dt_bias)), beta = sigmoid(beta); value head h uses key head h % nK.
+ */
+export const dnRecur = (dk) => {
+  const TPR = dk / 32, RB = 128 / TPR;
+  return /* wgsl */ `
+${ST}
+struct PD { nk: u32, nv: u32, dv: u32, ldx: u32, cd: u32, inner: u32, ao: u32, dto: u32, s0: u32, s1: u32, scale: f32, p11: u32 }
+const DK = ${dk}u;
+const TPR = ${TPR}u;
+const RB = ${RB}u;
+@group(0) @binding(0) var<uniform> p: PD;
+@group(0) @binding(1) var<storage, read> X: array<f32>;
+@group(0) @binding(2) var<storage, read> SP: array<f32>;
+@group(0) @binding(3) var<storage, read_write> S: array<vec4<f32>>;
+@group(0) @binding(4) var<uniform> st: St;
+@group(0) @binding(5) var<storage, read_write> O: array<f32>;
+var<workgroup> qs: array<vec4<f32>, ${dk / 4}>;
+var<workgroup> ks: array<vec4<f32>, ${dk / 4}>;
+var<workgroup> red: array<f32, 128>;
+@compute @workgroup_size(128)
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
+  let h = wid.x;
+  let kh = h % p.nk;
+  let r = li / TPR;
+  let part = li % TPR;
+  let j = wid.y * RB + r;
+  let rs = select(p.s0, p.s1, (st.pos0 & 1u) == 1u);
+  let ws = select(p.s0, p.s1, ((st.pos0 + st.ntok) & 1u) == 1u);
+  let base = ((h * p.dv + j) * DK + part * 32u) >> 2u;
+  var s: array<vec4<f32>, 8>;
+  for (var e = 0u; e < 8u; e++) { s[e] = select(vec4<f32>(0.0), S[rs + base + e], st.pos0 > 0u); }
+  let a = SP[p.ao + h];
+  let dtb = SP[p.dto + h];
+  for (var t = 0u; t < st.ntok; t++) {
+    let row = t * p.ldx;
+    if (li < ${dk / 4}u) {
+      let qo = row + kh * DK + 4u * li;
+      qs[li] = vec4<f32>(X[qo], X[qo + 1u], X[qo + 2u], X[qo + 3u]);
+    } else if (li < ${dk / 2}u) {
+      let ko = row + (p.nk + kh) * DK + 4u * (li - ${dk / 4}u);
+      ks[li - ${dk / 4}u] = vec4<f32>(X[ko], X[ko + 1u], X[ko + 2u], X[ko + 3u]);
+    }
+    workgroupBarrier();
+    let beta = 1.0 / (1.0 + exp(-X[row + p.cd + p.inner + h]));
+    let u = X[row + p.cd + p.inner + p.nv + h] + dtb;
+    let decay = exp(a * select(log(1.0 + exp(u)), u, u > 20.0));
+    var acc = 0.0;
+    for (var e = 0u; e < 8u; e++) { acc += dot(s[e], ks[part * 8u + e]); }
+    red[li] = acc;
+    workgroupBarrier();
+    var kv = 0.0;
+    for (var q = 0u; q < TPR; q++) { kv += red[r * TPR + q]; }
+    let dl = (X[row + 2u * p.nk * DK + h * p.dv + j] - kv * decay) * beta;
+    var o = 0.0;
+    for (var e = 0u; e < 8u; e++) {
+      s[e] = s[e] * decay + ks[part * 8u + e] * dl;
+      o += dot(s[e], qs[part * 8u + e]);
+    }
+    workgroupBarrier();
+    red[li] = o;
+    workgroupBarrier();
+    if (part == 0u) {
+      var ov = 0.0;
+      for (var q = 0u; q < TPR; q++) { ov += red[r * TPR + q]; }
+      O[t * p.inner + h * p.dv + j] = ov * p.scale;
+    }
+    workgroupBarrier();
+  }
+  for (var e = 0u; e < 8u; e++) { S[ws + base + e] = s[e]; }
+}`;
+};
+
+/** Gated RMSNorm per (value head, token), in place in O: norm(o) * ssm_norm * silu(z). */
+export const dnGated = (dv) => /* wgsl */ `
+${ST}
+struct PG { ldx: u32, zo: u32, inner: u32, no: u32, eps: f32, p5: u32, p6: u32, p7: u32 }
+@group(0) @binding(0) var<uniform> p: PG;
+@group(0) @binding(1) var<storage, read> X: array<f32>;
+@group(0) @binding(2) var<storage, read> SP: array<f32>;
+@group(0) @binding(5) var<storage, read_write> O: array<f32>;
+${RED('red', dv, (a, b) => `${a} + ${b}`)}
+@compute @workgroup_size(${dv})
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
+  let h = wid.x;
+  let t = wid.y;
+  let i = t * p.inner + h * ${dv}u + li;
+  let o = O[i];
+  let inv = 1.0 / sqrt(red_all(o * o, li) / ${dv}.0 + p.eps);
+  let z = X[t * p.ldx + p.zo + h * ${dv}u + li];
+  O[i] = o * inv * SP[p.no + li] * (z / (1.0 + exp(-z)));
 }`;
 
 /**

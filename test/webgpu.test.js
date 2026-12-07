@@ -217,3 +217,94 @@ for (const file of ['Qwen3-1.7B-Q8_0.gguf', 'Qwen3-1.7B-Q4_K_M.gguf']) {
     } finally { await page.close(); }
   });
 }
+
+// ------------------------------------------------------------------ Qwen3.5 (Gated DeltaNet + gated attention)
+const fixture35 = (quant) => JSON.parse(readFileSync(join(root, 'test', 'fixtures', `reference-logits-qwen35-${quant}.json`), 'utf8'));
+const Q35 = [
+  { quant: 'Q8_0', file: 'Qwen3.5-0.8B-Q8_0.gguf', weights: ['q8_0'], greedy: ' Paris.\nThe capital of France is Paris.' },
+  { quant: 'Q4_K_M', file: 'Qwen3.5-0.8B-Q4_K_M.gguf', weights: ['q4_k', 'q5_k', 'q6_k', 'q8_0'], greedy: ' the capital of the country.\nThe capital' },
+];
+for (const { quant, file, weights, greedy } of Q35) {
+  const missing = existsSync(model(file)) ? false : `models/${file} not downloaded`;
+  describe(`WebGPU Qwen3.5-0.8B-${quant}`, { skip: missing }, () => {
+    let page, info;
+    const fx = fixture35(quant);
+    const ids = fx.positions.map((p) => p.top5.map((e) => e.id));
+    before(async () => {
+      if (skip) return;
+      page = await openPage(model(file));
+      info = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 2048 }));
+      assert.equal(info.backend, 'webgpu');
+      assert.deepEqual([...info.gpu.kernels.weights].sort(), [...weights].sort());
+      assert.equal(info.stateBytes, info.gpu.stateBytes);
+      console.log(`Qwen3.5 ${quant}: loaded in ${info.loadMs.toFixed(0)} ms, ${(info.weightBytes / 2 ** 20).toFixed(0)} MiB weights, KV ${(info.kvBytes / 2 ** 20).toFixed(1)} MiB, state ${(info.stateBytes / 2 ** 20).toFixed(1)} MiB x 2 slots`);
+    });
+    after(async () => { await page?.evaluate(() => window.unload('gpu')); await page?.close(); });
+
+    test('logits match the JS reference forward; batched prefill matches token-by-token; greedy as llama.cpp', { timeout: 120e3 }, async (t) => {
+      if (skip) return t.skip(skip);
+      const got = await page.evaluate(([tok, at]) => window.seq('gpu', tok, at), [fx.tokens, ids]);
+      const worst = checkFixture(fx, got, { tol: 0.05, tol0: 0.05 });
+      const last = fx.positions.at(-1);
+      const pf = await page.evaluate(([tok, at]) => window.prefill('gpu', tok, at), [fx.tokens.slice(0, last.pos + 1), ids[last.pos]]);
+      const dp = Math.max(...pf.at.map((v, i) => Math.abs(v - got[last.pos].at[i])));
+      const mm = info.gpu.tuning?.matmul ?? {}, tol = mm.i8 ? 0.35 : mm.f16 ? 0.1 : 0.02;
+      assert.ok(dp < tol, `prefill vs token-by-token: top-5 delta ${dp}`);
+      console.log(`Qwen3.5 ${quant}: max |delta| top-5 logits vs reference: ${worst.toFixed(4)}; prefill vs sequential ${dp.toFixed(3)}`);
+      const r = await page.evaluate(() => window.gen('gpu', 'The capital of France is', { raw: true, temperature: 0, maxTokens: 10, ignoreEos: true }));
+      assert.ok(r.text.startsWith(greedy), JSON.stringify(r.text));
+    });
+
+    test('chat: recurrent-state checkpoints with speculative greedy decoding (regenerate, next turn, edit)', { timeout: 120e3 }, async (t) => {
+      if (skip) return t.skip(skip);
+      const r = await page.evaluate(async () => {
+        const e = window.engines.gpu;
+        const run = async (input) => {
+          const ids = [];
+          let stats;
+          for await (const ev of e.generate(input, { temperature: 0, maxTokens: 20 })) { if (ev.type === 'token') { if (ev.id >= 0) ids.push(ev.id); } else stats = ev.stats; }
+          return { ids, stats };
+        };
+        const fresh = async (input) => { e.reset(); return run(input); };
+        const m1 = [{ role: 'user', content: 'What is the capital of France?' }];
+        e.reset();
+        const a = await run(m1), a2 = await run(m1);
+        const text = e.tokenizer.decode(a.ids);
+        const m2 = [...m1, { role: 'assistant', content: text }, { role: 'user', content: 'And of Germany?' }];
+        const m2e = [...m1, { role: 'assistant', content: text }, { role: 'user', content: 'And of Italy?' }];
+        const b = await run(m2), c = await run(m2e);
+        return { a, a2, b, c, bf: await fresh(m2), cf: await fresh(m2e) };
+      });
+      assert.deepEqual(r.a2.ids, r.a.ids, 'regenerate');
+      assert.equal(r.a2.stats.cachedTokens, r.a.stats.promptTokens - 1);
+      assert.deepEqual(r.b.ids, r.bf.ids, 'next turn == fresh');
+      assert.ok(r.b.stats.cachedTokens > 0);
+      assert.deepEqual(r.c.ids, r.cf.ids, 'edited message == fresh');
+      assert.ok(r.c.stats.cachedTokens > 0);
+    });
+  });
+}
+
+describe('WebGPU Qwen3.5-0.8B-Q8_0 vs the wasm engine', { skip: existsSync(model('Qwen3.5-0.8B-Q8_0.gguf')) ? false : 'model not downloaded' }, () => {
+  test('long prompt: GPU and wasm greedy agree; on-device argmax == read-back logits', { timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const page = await openPage(model('Qwen3.5-0.8B-Q8_0.gguf'));
+    try {
+      await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 2048 }));
+      await page.evaluate(() => window.load('cpu', { backend: 'wasm', ctx: 2048 }));
+      const text = readFileSync(join(root, 'bench', 'ppl', 'alice-ch1-2.txt'), 'utf8').slice(0, 4000);
+      const prompt = await page.evaluate((s) => window.encode('gpu', s), text);
+      const opts = { temperature: 0, maxTokens: 24, ignoreEos: true };
+      const g1 = await page.evaluate(([p, o]) => window.gen('gpu', p, o), [prompt, opts]);
+      const g2 = await page.evaluate(([p, o]) => window.gen('gpu', p, o, 'noop'), [prompt, opts]);
+      const c = await page.evaluate(([p, o]) => window.gen('cpu', p, o), [prompt, opts]);
+      assert.deepEqual(g1.ids, g2.ids, 'on-device greedy == read-back logits + sampler');
+      let same = 0;
+      while (same < g1.ids.length && g1.ids[same] === c.ids[same]) same++;
+      console.log(`Qwen3.5 long context: ${prompt.length}-token prompt, GPU and wasm greedy agree for ${same}/24 tokens; GPU prefill ${g1.stats.prefillTokS.toFixed(0)} tok/s, decode ${g1.stats.decodeTokS.toFixed(1)} tok/s`);
+      assert.ok(same >= 8, `GPU vs wasm greedy diverge at token ${same}`);
+      await page.evaluate(() => window.unload('gpu'));
+      await page.evaluate(() => window.unload('cpu'));
+    } finally { await page.close(); }
+  });
+});

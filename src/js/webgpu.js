@@ -37,9 +37,12 @@ export function gpuLayout(kind, rows, cols) {
     case KIND.Q4_1: return { q: (rows * cols) / 2, s: rows * nb * 4 };
     case KIND.Q4_K: return { q: rows * ns * 144, s: 0 };
     case KIND.Q6_K: return { q: rows * ns * 208, s: rows * ns * 2 };
+    case KIND.Q5_K: return { q: rows * ns * 176, s: 0 };
   }
   throw new Error(`WebGPU: no layout for kind ${kind}`);
 }
+const RAW_KINDS = new Set([KIND.Q4_K, KIND.Q5_K]); // super-blocks uploaded unchanged (16-byte multiples)
+const rawBlockBytes = (kind) => (kind === KIND.Q4_K ? 144 : 176);
 
 /**
  * Request an adapter. Returns { adapter } or { reason } (no navigator.gpu, no adapter, or a
@@ -112,7 +115,13 @@ export async function createWebGPUBackend({
   async function setup() {
     // ------------------------------------------------------------ model plan
     const { nLayers, dim, nHeads, nKvHeads, headDim: HD, hiddenDim: hid, vocabSize: V } = cfg;
-    const qdim = nHeads * HD, kvdim = nKvHeads * HD, qkvRows = qdim + 2 * kvdim;
+    // Qwen3.5: q heads followed by their output gates (qstride 2*HD), partial RoPE, Gated DeltaNet layers
+    const types = cfg.layerTypes ?? Array(nLayers).fill('attn');
+    const QS = cfg.attnGate ? 2 * HD : HD, RD = cfg.ropeDims ?? HD, SS = cfg.ssm;
+    const inner = SS ? SS.nV * SS.headV : 0, inprojRows = SS ? SS.convDim + inner + 2 * SS.nV : 0;
+    const qdim = nHeads * HD, kvdim = nKvHeads * HD, qkvRows = nHeads * QS + 2 * kvdim;
+    if (SS && (SS.convKernel !== 4 || SS.headK % 32 || SS.headK > 128 || (SS.headK & (SS.headK - 1)) || SS.headV > 256 || (SS.headV & (SS.headV - 1))
+      || SS.headV % (128 / (SS.headK / 32)))) throw new Error(`WebGPU: Gated DeltaNet shape ${JSON.stringify(SS)} not supported`);
     ctx = Math.min(ctx, cfg.ctxLen || ctx);
     const tmax = Math.max(1, batch | 0);
     if (HD % 8 || HD > 256 || HD < 32 || (HD & (HD - 1))) throw new Error(`WebGPU: head dim ${HD} not supported`);
@@ -138,7 +147,7 @@ export async function createWebGPUBackend({
         const t = tensor(name), kind = kindOfType(t.type);
         if (kind < 0) throw new Error(`${name}: ${GGML_TYPES[t.type]?.name ?? t.type} weights are not supported (supported: ${SUPPORTED_TYPES.join(', ')})`);
         if (t.dims[0] !== cols || (t.dims[1] ?? 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
-        if (cols % 256 && (kind === KIND.Q4_K || kind === KIND.Q6_K)) throw new Error(`${name}: ${cols} columns`);
+        if (cols % 256 && (kind === KIND.Q4_K || kind === KIND.Q6_K || kind === KIND.Q5_K)) throw new Error(`${name}: ${cols} columns`);
         if (cols % 64 || rows % 2) throw new Error(`${name}: WebGPU kernels need columns % 64 == 0 and an even row count`);
         kindsUsed.add(kind);
         const last = segs.at(-1);
@@ -160,14 +169,24 @@ export async function createWebGPUBackend({
     const tok = mat(dim, [['token_embd.weight', V]]);
     const out = header.tensorMap.has('output.weight') ? mat(dim, [['output.weight', V]]) : tok;
     const layers = [];
+    let nAttn = 0;
     for (let l = 0; l < nLayers; l++) {
       const b = `blk.${l}.`;
-      layers.push({
-        qkv: mat(dim, [[b + 'attn_q.weight', qdim], [b + 'attn_k.weight', kvdim], [b + 'attn_v.weight', kvdim]]),
-        o: mat(qdim, [[b + 'attn_output.weight', dim]]),
+      const ffn = {
         gate: mat(dim, [[b + 'ffn_gate.weight', hid]]), up: mat(dim, [[b + 'ffn_up.weight', hid]]),
         down: mat(hid, [[b + 'ffn_down.weight', dim]]),
-      });
+      };
+      if (types[l] === 'deltanet') {
+        layers.push({
+          type: 1, ...ffn, o: mat(inner, [[b + 'ssm_out.weight', dim]]),
+          qkv: mat(dim, [[b + 'attn_qkv.weight', SS.convDim], [b + 'attn_gate.weight', inner], [b + 'ssm_beta.weight', SS.nV], [b + 'ssm_alpha.weight', SS.nV]]),
+        });
+      } else {
+        layers.push({
+          type: 0, kvl: nAttn++, ...ffn, o: mat(qdim, [[b + 'attn_output.weight', dim]]),
+          qkv: mat(dim, [[b + 'attn_q.weight', nHeads * QS], [b + 'attn_k.weight', kvdim], [b + 'attn_v.weight', kvdim]]),
+        });
+      }
     }
     const mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap((L) => [L.qkv, L.o, L.gate, L.up, L.down])];
     let weightBytes = 0;
@@ -194,14 +213,17 @@ export async function createWebGPUBackend({
       ...[...kinds].flatMap((k) => modes.map((mode) => compile(mmKey(k, mode, c), () => (c.i8 ? WG.matmulI8(k, { ...c, mode }) : WG.matmul(k, { ...c, mode })))))]);
     let mvCfg = { wg: mvOpt.wg ?? 256, tpr: mvOpt.tpr ?? 64 };
     const jobs = [
-      compile('rmsnorm', WG.rmsnorm), compile('rope', () => WG.rope(HD)), compile('attn', () => WG.attnDecode(HD, AG, ACH)), compile('attnp', () => WG.attnPrefill(HD)),
+      compile('rmsnorm', WG.rmsnorm), compile('rope', () => WG.rope(HD, RD, QS)), compile('attn', () => WG.attnDecode(HD, AG, ACH)), compile('attnp', () => WG.attnPrefill(HD)),
       compile('combine', () => WG.attnCombine(HD)), compile('swiglu', WG.swiglu), compile('argmax1', WG.argmax1), compile('argmax2', WG.argmax2),
       mvPipes(mvCfg), mmPipes(mmCfg),
+      ...(cfg.attnGate ? [compile('gate', () => WG.attnGate(HD, QS))] : []),
+      ...(SS ? [compile('dnConv', WG.dnConv), compile('dnNorm', () => WG.dnNorm(SS.headK)), compile('dnRecur', () => WG.dnRecur(SS.headK)),
+        compile('dnGated', () => WG.dnGated(SS.headV))] : []),
     ];
     const tokKinds = new Set([...tok.chunks].map((c) => c.kind));
     for (const k of kindsUsed) {
       const n = WG.KIND_NAMES[k];
-      if (k !== KIND.Q4_K) jobs.push(compile(`repack_${n}`, () => WG.repack(k)));
+      if (!RAW_KINDS.has(k)) jobs.push(compile(`repack_${n}`, () => WG.repack(k)));
       if (tokKinds.has(k)) jobs.push(compile(`embed_${n}`, () => WG.embed(k)));
     }
     await Promise.all(jobs);
@@ -250,31 +272,47 @@ export async function createWebGPUBackend({
     const outNormAt = nLayers * normStride;
     const kvLayer = nKvHeads * ctx * HD * 2;
     const KC = [], VC = [];
-    for (let l = 0; l < nLayers; l++) { KC.push(buf(kvLayer, B.STORAGE, 'k')); VC.push(buf(kvLayer, B.STORAGE, 'v')); }
+    for (let l = 0; l < nAttn; l++) { KC.push(buf(kvLayer, B.STORAGE, 'k')); VC.push(buf(kvLayer, B.STORAGE, 'v')); }
+    // Gated DeltaNet: f32 parameters (conv taps [cd][4], ssm_a, dt_bias, ssm_norm) and the recurrent states:
+    // STATE = 2 slots (even / odd token count, see webgpu-kernels.js) of [layer][conv 3*cd | ssm nV*dv*dk] f32
+    const a64 = (n) => alignUp(n, 64);
+    let spWords = 0, slotWords = 0;
+    for (const L of layers) {
+      if (L.type !== 1) continue;
+      L.sp = { cw: spWords, ao: spWords + a64(4 * SS.convDim) };
+      L.sp.dto = L.sp.ao + a64(SS.nV); L.sp.no = L.sp.dto + a64(SS.nV); spWords = L.sp.no + a64(SS.headV);
+      L.st = { conv: slotWords, ssm: slotWords + a64(3 * SS.convDim) };
+      slotWords = L.st.ssm + a64(SS.nV * SS.headV * SS.headK);
+    }
+    const stateBytes = slotWords * 4;
+    const SP = SS ? buf(spWords * 4, B.STORAGE | B.COPY_DST, 'ssm-params') : null;
+    const STATE = SS ? buf(2 * stateBytes, B.STORAGE | B.COPY_SRC | B.COPY_DST, 'ssm-state') : null;
+    if (SS && 2 * stateBytes > maxChunk) throw new Error(`WebGPU: recurrent state ${2 * stateBytes} B exceeds the binding limit`);
     const maxSplit = Math.max(Math.ceil(ctx / ACH), Math.min(Math.ceil(ctx / 64), Math.floor((ATT_WG * AG) / nHeads)));
     const S = B.STORAGE, SD = B.STORAGE | B.COPY_DST;
-    const X = buf(tmax * dim * 4, S, 'x'), XB = buf(tmax * dim * 4, SD, 'xb'), QKV = buf(tmax * qkvRows * 4, S, 'qkv');
-    const Q = buf(tmax * qdim * 4, S, 'q'), ATT = buf(tmax * qdim * 4, S, 'att'), GU = buf(tmax * 2 * hid * 4, S, 'gu');
-    const maxCols = Math.max(dim, qdim, hid);
+    const qkvW = Math.max(qkvRows, inprojRows), attW = Math.max(qdim, inner);
+    const X = buf(tmax * dim * 4, S, 'x'), XB = buf(tmax * dim * 4, SD, 'xb'), QKV = buf(tmax * qkvW * 4, S, 'qkv');
+    const Q = buf(tmax * qdim * 4, S, 'q'), ATT = buf(tmax * attW * 4, S, 'att'), GU = buf(tmax * 2 * hid * 4, S, 'gu');
+    const maxCols = Math.max(dim, qdim, hid, inner);
     const XQ = buf(tmax * maxCols, S, 'xq'), XSB = buf(tmax * (maxCols / 32) * 16, S, 'xs'); // int8 activations (dot4I8Packed prefill)
     const H = buf(tmax * hid * 4, SD, 'h'), LOGITS = buf(V * 4, S | B.COPY_SRC, 'logits');
     const TOK = buf(tmax * 4, SD, 'tok'), RES = buf(16, S | B.COPY_SRC, 'res'), AM = buf(8 * Math.ceil(V / 1024), S, 'argmax');
-    const PART = buf(nHeads * maxSplit * (HD + 2) * 4, S, 'part'), ROPE = buf(ctx * HD * 4, SD, 'rope');
+    const PART = buf(nHeads * maxSplit * (HD + 2) * 4, S, 'part'), ROPE = buf(ctx * RD * 4, SD, 'rope');
     const STEP = buf(16, B.UNIFORM | B.COPY_DST, 'step');
     const LOGRB = buf(V * 4, B.MAP_READ | B.COPY_DST, 'logits-rb'), RESRB = buf(16, B.MAP_READ | B.COPY_DST, 'res-rb');
-    const kvBytes = 2 * nLayers * kvLayer;
-    const actBytes = (2 * tmax * dim + tmax * qkvRows + 2 * tmax * qdim + 3 * tmax * hid + 2 * V) * 4 + ctx * HD * 4;
+    const kvBytes = 2 * nAttn * kvLayer;
+    const actBytes = (2 * tmax * dim + tmax * qkvW + tmax * qdim + tmax * attW + 3 * tmax * hid + 2 * V) * 4 + ctx * RD * 4 + 2 * stateBytes;
 
     // ------------------------------------------------------------ weights
     t = now();
     const up = await uploadWeights();
     timings.uploadMs = now() - t;
     Object.assign(timings, up.timings);
-    // RoPE table: row pos = [cos(pos*f_i) | sin(pos*f_i)], f_i = theta^(-2i/hd) (as model.js)
-    const half = HD / 2, rope = new Float32Array(ctx * HD);
-    const freq = Float64Array.from({ length: half }, (_, i) => Math.pow(cfg.ropeTheta, (-2 * i) / HD));
+    // RoPE table: row pos = [cos(pos*f_i) | sin(pos*f_i)], f_i = theta^(-2i/rd) (as model.js; rd = rotary dims)
+    const half = RD / 2, rope = new Float32Array(ctx * RD);
+    const freq = Float64Array.from({ length: half }, (_, i) => Math.pow(cfg.ropeTheta, (-2 * i) / RD));
     for (let pos = 0; pos < ctx; pos++) {
-      for (let i = 0; i < half; i++) { const a = pos * freq[i]; rope[pos * HD + i] = Math.cos(a); rope[pos * HD + half + i] = Math.sin(a); }
+      for (let i = 0; i < half; i++) { const a = pos * freq[i]; rope[pos * RD + i] = Math.cos(a); rope[pos * RD + half + i] = Math.sin(a); }
     }
     queue.writeBuffer(ROPE, 0, rope);
 
@@ -316,6 +354,7 @@ export async function createWebGPUBackend({
     });
     const pAttn = P.slot([nHeads, nKvHeads, ctx, maxSplit, f2u(1 / Math.sqrt(HD)), 0, 0, 0]);
     const pRope = P.slot([nHeads, nKvHeads, qkvRows, ctx, f2u(cfg.rmsEps), 0, 0, 0]);
+    const pGate = cfg.attnGate ? P.slot([nHeads, qkvRows, 0, 0]) : null;
     const pSwi = P.slot([hid, 0, 0, 0]);
     const pArg = P.slot([V, 0, 0, 0]);
     const embedRecs = tok.chunks.map((c) => ({
@@ -324,20 +363,39 @@ export async function createWebGPUBackend({
     }));
     const fusedSwiglu = (L) => L.gate.chunks.length === 1 && L.up.chunks.length === 1 && L.gate.chunks[0].kind === L.up.chunks[0].kind;
     const ifOut = (recs) => recs.map((r) => { const s = r.size; return { ...r, size: (T, ns, want) => (want === 'none' ? null : s(T, ns)) }; });
+    // Gated DeltaNet layer: in-proj -> conv + SiLU -> L2 norm of q / k -> delta rule -> gated RMSNorm (-> ssm_out)
+    const dnRecs = (L) => {
+      const rb = 128 / (SS.headK / 32), cd = SS.convDim, sv = (k) => (k * slotWords + L.st.ssm) / 4;
+      return [
+        { name: 'deltanet', pipe: pipes.dnConv, bg: bg(pipes.dnConv, { 0: P.slot([cd, inprojRows, L.sp.cw, L.st.conv, slotWords + L.st.conv, 0, 0, 0]), 1: QKV, 2: SP, 3: STATE, 4: STEP }), size: () => [Math.ceil(cd / 256), 1, 1] },
+        { name: 'deltanet', pipe: pipes.dnNorm, bg: bg(pipes.dnNorm, { 0: P.slot([inprojRows, 0, f2u(cfg.rmsEps), 0]), 1: QKV }), size: (T) => [2 * SS.nK, T, 1] },
+        {
+          name: 'deltanet', pipe: pipes.dnRecur,
+          bg: bg(pipes.dnRecur, { 0: P.slot([SS.nK, SS.nV, SS.headV, inprojRows, cd, inner, L.sp.ao, L.sp.dto, sv(0), sv(1), f2u(1 / Math.sqrt(SS.headV)), 0]), 1: QKV, 2: SP, 3: STATE, 4: STEP, 5: ATT }),
+          size: () => [SS.nV, SS.headV / rb, 1],
+        },
+        { name: 'deltanet', pipe: pipes.dnGated, bg: bg(pipes.dnGated, { 0: P.slot([inprojRows, cd, inner, L.sp.no, f2u(cfg.rmsEps), 0, 0, 0]), 1: QKV, 2: SP, 5: ATT }), size: (T) => [SS.nV, T, 1] },
+      ];
+    };
     function program(decode) {
       const recs = [...embedRecs];
       layers.forEach((L, l) => {
         recs.push(norm('rmsnorm', normAt(l, 0), X, XB));
-        recs.push(...(decode ? mvRecs('qkv', L.qkv, XB, QKV, 'set') : [...quant(XB, dim), ...mmRecs('qkv', L.qkv, XB, QKV, 'set', qkvRows)]));
-        recs.push({
-          name: 'rope', pipe: pipes.rope,
-          bg: bg(pipes.rope, { 0: pRope, 1: QKV, 2: { buffer: NORM, offset: normAt(l, 2), size: HD * 4 }, 3: { buffer: NORM, offset: normAt(l, 3), size: HD * 4 }, 4: ROPE, 5: Q, 6: KC[l], 7: VC[l], 8: STEP }),
-          size: (T) => [nHeads + 2 * nKvHeads, T, 1],
-        });
-        if (decode) recs.push({ name: 'attn', pipe: pipes.attn, bg: bg(pipes.attn, { 0: pAttn, 1: STEP, 2: Q, 3: KC[l], 4: VC[l], 5: ATT, 6: PART }), size: (T, ns) => [nHeads / AG, ns, 1] });
-        else recs.push({ name: 'attn', pipe: pipes.attnp, bg: bg(pipes.attnp, { 0: pAttn, 1: STEP, 2: Q, 3: KC[l], 4: VC[l], 5: ATT }), size: (T) => [nHeads, Math.ceil(T / 16), 1] });
-        if (decode) recs.push({ name: 'attn', pipe: pipes.combine, bg: bg(pipes.combine, { 0: pAttn, 1: STEP, 5: ATT, 6: PART }), size: (T, ns) => (ns > 1 ? [nHeads, 1, 1] : null) });
-        recs.push(...(decode ? mvRecs('o', L.o, ATT, X, 'add') : [...quant(ATT, qdim), ...mmRecs('o', L.o, ATT, X, 'add', dim)]));
+        const rows = L.type === 1 ? inprojRows : qkvRows, ocols = L.type === 1 ? inner : qdim;
+        recs.push(...(decode ? mvRecs('qkv', L.qkv, XB, QKV, 'set') : [...quant(XB, dim), ...mmRecs('qkv', L.qkv, XB, QKV, 'set', rows)]));
+        if (L.type === 1) recs.push(...dnRecs(L));
+        else {
+          recs.push({
+            name: 'rope', pipe: pipes.rope,
+            bg: bg(pipes.rope, { 0: pRope, 1: QKV, 2: { buffer: NORM, offset: normAt(l, 2), size: HD * 4 }, 3: { buffer: NORM, offset: normAt(l, 3), size: HD * 4 }, 4: ROPE, 5: Q, 6: KC[L.kvl], 7: VC[L.kvl], 8: STEP }),
+            size: (T) => [nHeads + 2 * nKvHeads, T, 1],
+          });
+          if (decode) recs.push({ name: 'attn', pipe: pipes.attn, bg: bg(pipes.attn, { 0: pAttn, 1: STEP, 2: Q, 3: KC[L.kvl], 4: VC[L.kvl], 5: ATT, 6: PART }), size: (T, ns) => [nHeads / AG, ns, 1] });
+          else recs.push({ name: 'attn', pipe: pipes.attnp, bg: bg(pipes.attnp, { 0: pAttn, 1: STEP, 2: Q, 3: KC[L.kvl], 4: VC[L.kvl], 5: ATT }), size: (T) => [nHeads, Math.ceil(T / 16), 1] });
+          if (decode) recs.push({ name: 'attn', pipe: pipes.combine, bg: bg(pipes.combine, { 0: pAttn, 1: STEP, 5: ATT, 6: PART }), size: (T, ns) => (ns > 1 ? [nHeads, 1, 1] : null) });
+          if (pGate) recs.push({ name: 'attn', pipe: pipes.gate, bg: bg(pipes.gate, { 0: pGate, 1: QKV, 3: ATT, 4: STEP }), size: (T) => [Math.ceil(qdim / 256), T, 1] });
+        }
+        recs.push(...(decode ? mvRecs('o', L.o, ATT, X, 'add') : [...quant(ATT, ocols), ...mmRecs('o', L.o, ATT, X, 'add', dim)]));
         recs.push(norm('rmsnorm', normAt(l, 1), X, XB));
         if (decode && fusedSwiglu(L)) {
           const c = L.gate.chunks[0], p = pipes[mvKey(c.kind, 'swiglu', mvCfg)];
@@ -478,12 +536,27 @@ export async function createWebGPUBackend({
         kv: 'f16 (packed)', attention: `decode: ${AG} q heads per workgroup, split-K over up to ${maxSplit} chunks of <= ${ACH} keys; prefill: 16-query tiles, online softmax`,
         greedy: 'on-device argmax, speculative next step',
       },
-      ctx, batch: tmax, weightBytes, kvBytes, activationBytes: actBytes, maxBindingBytes: maxChunk,
+      ctx, batch: tmax, weightBytes, kvBytes, stateBytes, activationBytes: actBytes, maxBindingBytes: maxChunk,
       chunks: mats.reduce((a, M) => a + M.chunks.length, 0), bytesRead: up.bytesRead, timings, tuning,
     };
+    if (SS) info.kernels.deltanet = 'conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots';
     timings.totalMs = now() - t0;
+    // Recurrent-state checkpoints (engine.js): copies of the state slot of position `pos` in GPU buffers.
+    // A pending speculative step is dropped first (its result was computed from the state being replaced).
+    const CK = [];
+    const copyState = async (from, fromOff, to, toOff) => {
+      await drop();
+      const enc = device.createCommandEncoder();
+      enc.copyBufferToBuffer(from, fromOff, to, toOff, stateBytes);
+      queue.submit([enc.finish()]);
+    };
+    const stateApi = SS ? {
+      saveState: (slot, pos) => copyState(STATE, (pos & 1) * stateBytes, CK[slot] ??= buf(stateBytes, B.STORAGE | B.COPY_SRC | B.COPY_DST, 'state-checkpoint'), 0),
+      loadState: (slot, pos) => copyState(CK[slot], 0, STATE, (pos & 1) * stateBytes),
+    } : {};
     return {
       info,
+      ...stateApi,
       forward: (token, pos, want = 'logits') => step([token], pos, want),
       async prefill(tokens, pos0 = 0, sig, want = 'logits') {
         for (let i = 0; i < tokens.length; i += tmax) {
@@ -525,15 +598,19 @@ export async function createWebGPUBackend({
           }
         }
       }
-      const f32 = (name, off, n) => {
+      const f32 = (name, off, n, dst = NORM) => {
         const t = tensor(name);
         if (t.type !== GGML_TYPE.F32 || t.nelements !== n) throw new Error(`${name}: expected F32[${n}], got ${t.typeName}[${t.nelements}]`);
-        pieces.push({ off: t.offset, len: n * 4, dst: NORM, dstOff: off });
+        pieces.push({ off: t.offset, len: n * 4, dst, dstOff: off });
       };
       for (let l = 0; l < nLayers; l++) {
-        const b = `blk.${l}.`;
-        f32(b + 'attn_norm.weight', normAt(l, 0), dim); f32(b + 'ffn_norm.weight', normAt(l, 1), dim);
-        f32(b + 'attn_q_norm.weight', normAt(l, 2), HD); f32(b + 'attn_k_norm.weight', normAt(l, 3), HD);
+        const b = `blk.${l}.`, L = layers[l];
+        f32(b + 'attn_norm.weight', normAt(l, 0), dim);
+        f32(b + (cfg.arch === 'qwen35' ? 'post_attention_norm.weight' : 'ffn_norm.weight'), normAt(l, 1), dim);
+        if (L.type === 1) {
+          f32(b + 'ssm_conv1d.weight', L.sp.cw * 4, 4 * SS.convDim, SP); f32(b + 'ssm_a', L.sp.ao * 4, SS.nV, SP);
+          f32(b + 'ssm_dt.bias', L.sp.dto * 4, SS.nV, SP); f32(b + 'ssm_norm.weight', L.sp.no * 4, SS.headV, SP);
+        } else { f32(b + 'attn_q_norm.weight', normAt(l, 2), HD); f32(b + 'attn_k_norm.weight', normAt(l, 3), HD); }
       }
       f32('output_norm.weight', outNormAt, dim);
       for (const pc of pieces) {
@@ -580,7 +657,7 @@ export async function createWebGPUBackend({
             const at = pc.off - s.off;
             if (pc.dst) { enc.copyBufferToBuffer(up, at, pc.dst, pc.dstOff, pc.len); continue; }
             const c = pc.chunk, kind = pc.kind, nb = pc.cols / 32, ns = pc.cols / 256;
-            if (kind === KIND.Q4_K) { enc.copyBufferToBuffer(up, at, c.buf, pc.crow * ns * 144, pc.len); continue; }
+            if (RAW_KINDS.has(kind)) { enc.copyBufferToBuffer(up, at, c.buf, pc.crow * ns * rawBlockBytes(kind), pc.len); continue; }
             if (!staged) { enc.copyBufferToBuffer(up, 0, staging[slot], 0, len4); staged = true; }
             const [blocks, dq, ds] = kind === KIND.Q8_0 ? [pc.rows * nb, (pc.crow * pc.cols) / 4, c.soff + (pc.crow * nb) / 2]
               : kind === KIND.Q4_0 ? [pc.rows * nb, (pc.crow * pc.cols) / 8, c.soff + (pc.crow * nb) / 2]
@@ -766,7 +843,7 @@ export async function createWebGPUBackend({
     // matmul pipelines; results must match a JS dot product over llama.cpp's dequantization.
     async function kernelSelfTest(kinds) {
       const { randomRows, dequantRow } = await import('./quants-ref.js');
-      const KT = [GGML_TYPE.Q8_0, GGML_TYPE.Q4_0, 3, GGML_TYPE.Q4_K, GGML_TYPE.Q6_K];
+      const KT = [GGML_TYPE.Q8_0, GGML_TYPE.Q4_0, 3, GGML_TYPE.Q4_K, GGML_TYPE.Q6_K, 13];
       const rows = 24, cols = 512, T = 3;
       let seed = 0x9e3779b9;
       const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 2 ** 32; };
@@ -784,7 +861,7 @@ export async function createWebGPUBackend({
           const Y2 = buf(T * rows * 4, B.STORAGE | B.COPY_SRC, 'test-y2'), RB = buf(T * rows * 4 + rows * 4, B.MAP_READ | B.COPY_DST, 'test-rb');
           made.push(W, Y1, Y2, RB);
           const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
-          if (kind === KIND.Q4_K) queue.writeBuffer(W, 0, raw);
+          if (RAW_KINDS.has(kind)) queue.writeBuffer(W, 0, raw);
           else {
             const SB = buf(raw.length + 16, B.STORAGE | B.COPY_DST, 'test-s');
             made.push(SB);
