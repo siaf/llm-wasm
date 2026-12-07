@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — Q8_0 matvec bench</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 70rem; padding: 0 1rem; color: #222; }
+  h1 { font-size: 1.3rem; margin: 0 0 .25rem; }
+  .muted { color: #777; }
+  table { border-collapse: collapse; margin: .5rem 0 1rem; }
+  td, th { padding: .15rem .6rem; border-bottom: 1px solid #eee; text-align: right; font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  pre { background: #f6f6f6; padding: .75rem; overflow-x: auto; font-size: 12px; }
+  button { font-size: 1rem; padding: .3rem 1rem; }
+  .ok { color: #080; } .bad { color: #b00; }
+</style>
+</head>
+<body>
+<h1>llm.wasm — Q8_0 matvec bench</h1>
+<p class="muted">Qwen3-0.6B shapes, hand-written WAT kernels, weights streamed from DRAM (matrices are cycled through a 160&nbsp;MB arena).</p>
+<table id="features"></table>
+<p>
+  <button id="run">Run</button>
+  <label><input type="checkbox" id="quick"> quick</label>
+  <span id="status" class="muted"></span>
+</p>
+<pre id="log"></pre>
+<div id="results"></div>
+<pre id="summary"></pre>
+<script type="module">
+import { createRuntime } from '../src/js/runtime.js';
+import { runBench, formatResults, SHAPES } from '../src/js/bench.js';
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const log = (m) => { $('log').textContent += m + '\n'; console.log(m); };
+window.benchDone = false;
+
+let rt;
+try {
+  rt = await createRuntime({ initialMB: 256 });
+} catch (e) {
+  log('init failed: ' + (e.stack || e));
+  window.benchError = String(e); window.benchDone = true;
+  throw e;
+}
+const f = rt.features;
+const rows = [
+  ['crossOriginIsolated', f.crossOriginIsolated], ['threads (SAB + shared wasm memory)', f.threads],
+  ['hardwareConcurrency', f.hardwareConcurrency], ['SIMD128', f.simd], ['relaxed SIMD', f.relaxedSimd],
+  ['relaxed dot semantics', f.relaxedDot], ['multi-memory', f.multiMemory], ['WebGPU (navigator.gpu)', f.webgpu],
+  ['wasm build', `dist/${rt.buildName}.wasm`], ['chosen kernel', rt.variant],
+  ['relaxed_signed', `${rt.signed.ok ? 'enabled' : 'rejected'} (${rt.signed.reason})`], ['user agent', f.env],
+];
+$('features').innerHTML = rows.map(([k, v]) =>
+  `<tr><th>${k}</th><td class="${v === true ? 'ok' : v === false ? 'bad' : ''}">${v}</td></tr>`).join('');
+
+const table = document.createElement('table');
+table.innerHTML = '<tr><th>shape</th><th>variant</th><th>threads</th><th>mode</th><th>ms</th><th>GB/s</th></tr>';
+
+async function run() {
+  $('run').disabled = true;
+  $('log').textContent = ''; $('summary').textContent = '';
+  table.querySelectorAll('tr:not(:first-child)').forEach((r) => r.remove());
+  $('results').replaceChildren(table);
+  const t0 = performance.now();
+  try {
+    const res = await runBench(rt, {
+      quick: $('quick').checked, log,
+      shapes: params.get('shapes') ? SHAPES.filter((s) => params.get('shapes').split(',').includes(s.name)) : SHAPES,
+      variants: params.get('variants')?.split(','),
+      onResult: (r) => {
+        $('status').textContent = `${((performance.now() - t0) / 1000).toFixed(0)} s: ${r.variant} ${r.threads}t ${r.mode} ${r.shape}`;
+        const tr = table.insertRow();
+        for (const v of [`${r.shape} ${r.rows}×${r.cols}`, r.variant, r.threads + (r.auto ? ' (auto)' : ''), r.mode, r.ms.toFixed(4), r.gbps.toFixed(1)]) tr.insertCell().textContent = v;
+      },
+    });
+    $('summary').textContent = formatResults(res);
+    $('status').textContent = `done in ${res.seconds.toFixed(0)} s`;
+    window.benchResults = res;
+  } catch (e) {
+    log('bench failed: ' + (e.stack || e));
+    window.benchError = String(e.stack || e);
+  }
+  window.benchDone = true;
+  $('run').disabled = false;
+}
+$('run').onclick = run;
+if (params.has('quick')) $('quick').checked = true;
+if (params.has('auto')) run();
+</script>
+</body>
+</html>

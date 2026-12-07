@@ -3,9 +3,11 @@
   "version": "1.0.0",
   "description": "Hand-written WAT kernels for Q8_0 LLM inference (Qwen3-0.6B) in the browser",
   "scripts": {
-    "test": "node scripts/build.mjs && node --test test/",
+    "test": "node scripts/build.mjs && node --test \"test/*.test.js\"",
     "build": "node scripts/build.mjs",
-    "serve": "node scripts/serve.mjs"
+    "serve": "node scripts/serve.mjs",
+    "bench": "node scripts/build.mjs && node scripts/bench.mjs",
+    "bench:node": "node scripts/build.mjs && node scripts/bench-node.mjs"
   },
   "license": "MIT",
   "devDependencies": {

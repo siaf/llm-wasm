@@ -1,6 +1,14 @@
 // Assemble every src/wat/*.wat into dist/*.wasm with the wabt CLI.
+//
+// Files may contain line directives `;;#if FLAG` / `;;#else` / `;;#endif` (nestable).
+// Such files are built once per entry in VARIANTS, with the listed FLAGS defined:
+//   llm.wasm            simd + relaxed + shared   (default, fastest)
+//   llm-simd.wasm       simd + shared             (engines without relaxed SIMD)
+//   llm-scalar.wasm     shared                    (engines without SIMD128)
+//   llm-st.wasm, llm-simd-st.wasm, llm-scalar-st.wasm
+//                       same, non-shared memory   (single thread, page not crossOriginIsolated)
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -8,12 +16,52 @@ import { createRequire } from 'node:module';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = join(root, 'src', 'wat');
 const outDir = join(root, 'dist');
+const genDir = join(outDir, 'wat');
 const wat2wasm = join(dirname(createRequire(import.meta.url).resolve('wabt')), 'bin', 'wat2wasm');
 const flags = ['--enable-threads', '--enable-relaxed-simd', '--enable-multi-memory'];
 
-mkdirSync(outDir, { recursive: true });
+const VARIANTS = [
+  { suffix: '', defs: ['simd', 'relaxed', 'shared'] },
+  { suffix: '-simd', defs: ['simd', 'shared'] },
+  { suffix: '-scalar', defs: ['shared'] },
+  { suffix: '-st', defs: ['simd', 'relaxed'] },
+  { suffix: '-simd-st', defs: ['simd'] },
+  { suffix: '-scalar-st', defs: [] },
+];
+
+// Keep/drop lines according to ;;#if/;;#else/;;#endif. Dropped lines become blank so
+// wat2wasm error line numbers still match the source.
+function preprocess(text, defs) {
+  const stack = []; // each entry: { active, taken }
+  const out = [];
+  const lines = text.split(/\r?\n/);
+  const live = () => stack.every((e) => e.active);
+  lines.forEach((line, i) => {
+    const m = /^\s*;;#(if|else|endif)\b\s*(\S*)/.exec(line);
+    if (m) {
+      if (m[1] === 'if') stack.push({ active: defs.includes(m[2]) });
+      else if (m[1] === 'else') { if (!stack.length) throw new Error(`line ${i + 1}: #else without #if`); stack.at(-1).active = !stack.at(-1).active; }
+      else { if (!stack.pop()) throw new Error(`line ${i + 1}: #endif without #if`); }
+      out.push('');
+    } else out.push(live() ? line : '');
+  });
+  if (stack.length) throw new Error('unterminated #if');
+  return out.join('\n');
+}
+
+function assemble(src, out) {
+  execFileSync(process.execPath, [wat2wasm, ...flags, src, '-o', out], { stdio: 'inherit' });
+  console.log(`${basename(src)} -> dist/${basename(out)} (${statSync(out).size} bytes)`);
+}
+
+mkdirSync(genDir, { recursive: true });
 for (const f of readdirSync(srcDir).filter((f) => f.endsWith('.wat'))) {
-  const out = join(outDir, basename(f, '.wat') + '.wasm');
-  execFileSync(process.execPath, [wat2wasm, ...flags, join(srcDir, f), '-o', out], { stdio: 'inherit' });
-  console.log(`${f} -> dist/${basename(out)} (${statSync(out).size} bytes)`);
+  const name = basename(f, '.wat');
+  const text = readFileSync(join(srcDir, f), 'utf8');
+  if (!/^\s*;;#if\b/m.test(text)) { assemble(join(srcDir, f), join(outDir, name + '.wasm')); continue; }
+  for (const v of VARIANTS) {
+    const gen = join(genDir, name + v.suffix + '.wat');
+    writeFileSync(gen, preprocess(text, v.defs));
+    assemble(gen, join(outDir, name + v.suffix + '.wasm'));
+  }
 }
