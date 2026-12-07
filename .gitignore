@@ -3,7 +3,7 @@ models/
 *.gguf
 dist/
 
-tools/
+/tools/
 test-results/*
 !results/compare-*.json
 !results/compare-*.md
