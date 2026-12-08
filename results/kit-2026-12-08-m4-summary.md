@@ -1,5 +1,7 @@
 # M4 Max benchmark summary: llm.wasm vs wllama vs llama.cpp
 
+> **Qwen4 update** (main `df05d0c`: QSA, MTP, image input; MTP on and off; same-session llama.cpp): [kit-2026-12-08-m4-qwen4-summary.md](kit-2026-12-08-m4-qwen4-summary.md).
+
 Run 2026-12-08 on main `ee78aac`, using the packed bench kit, profile `m4`, GPU budget "No limit". All tok/s values are medians:
 - browser engines: of 3 runs (Qwen4: 2);
 - llama.cpp: llama-bench pp128/tg128, 3 reps.
