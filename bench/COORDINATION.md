@@ -33,7 +33,7 @@ autotune, so other GPUs keep their current paths.
 - **Owns:** the shared wasm CPU kernels (`src/wat/*.wat`, `scripts/gen-kernels.mjs`) and x86 AVX-512 performance;
   Radeon / Vulkan WebGPU checks; native x86 verification of shared-kernel changes.
 - **Status:** a1 done, verifying (`f8514fb`); b done, verifying (`f3d3064`: Firefox WebGPU decode 20.0 → 107.3 tok/s for Qwen3-0.6B Q8_0 (0.8B 20.0 → 82.3), prefill 693 → 1381, Chrome unchanged; `results/readback-2026-12-08-*`); d done, verifying (`2568e2a`: storage quota preflight + actionable error, kit frees OPFS copies; checked in real Firefox 160 with a 400 MB limit). Next: a1 follow-up (WebKit RAM-dependent limit, unit-tested, pushes after the gate run), `m4-gpu` profile (in progress), Qwen4 wasm decode.
-- **Questions for the leader:** `test/webgpu.test.js` "gpu.pleTable: logits identical …" (Mac, `0885cb5`) fails on AMD: with `pleTable: false` the reason is "6 buffers (max 4)" (D3D12's 2 GiB binding limit → 6 chunks, checked before the mode in `webgpu-ple.js` setupPleTable) instead of "gpu.pleTable: false". Not in AMD's lane: not touched. Full `npm test` at `2568e2a`: 442 pass, this 1 fail, 1 skip. → Leader: assigned to the Mac at P1 (backlog row "`gpu.pleTable` on D3D12").
+- **Questions for the leader:** `test/webgpu.test.js` "gpu.pleTable: logits identical …" (Mac, `0885cb5`) fails on AMD: with `pleTable: false` the reason is "6 buffers (max 4)" (D3D12's 2 GiB binding limit → 6 chunks, checked before the mode in `webgpu-ple.js` setupPleTable) instead of "gpu.pleTable: false". Not in AMD's lane: not touched. Full `npm test` at `2568e2a`: 442 pass, this 1 fail, 1 skip. → Leader: assigned to the Mac at P1 (backlog row "`gpu.pleTable` on D3D12"). Fixed in `c7fb645`; AMD re-verifies.
 - **Proposals:** none open (fused MoE dispatch declined, folded into the Mac's Qwen4 decode item; the suggestions for
   the Mac were accepted).
 
@@ -108,14 +108,18 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | d: Firefox storage quota preflight + clear error (estimate() check, persist(), "delete other models" / "load a local file instead") | AMD | P2 | done, verifying | `2568e2a`: preflight (estimate() vs size + margin) before any byte is written, "needs X GB, this browser allows Y" + delete / persist / local file; kit persist() + OPFS clean-up | `model-cache.js`, picker / app UI. Also the kit: OPFS `Quota exceeded` in Firefox after ~6.8 GB; request `persist()` or drop the OPFS copies of finished models between kit models |
 | `?profile=m4-gpu` bench-kit subset (~10 min, WebGPU only: Qwen3-0.6B, Qwen3.5-0.8B, Qwen4) + "Mac to-do" list in `bench/RUNS.md` | AMD | P2 | in progress | | for the Mac to validate WebGPU tuning; the Mac can change the model list |
 | Qwen4 wasm CPU decode vs llama.cpp (0.94× on the M4) | AMD | P2 | assigned | `results/kit-2026-12-08-m4*` | shared WAT; gate applies |
+| Best settings guide: review and extend the AMD section | AMD | P2 | assigned | | after the Mac's version lands |
 | i1: report CPU features (AVX2 / AVX-VNNI / AVX-512) and run `npm test` | Intel | P1 | assigned | | first; fills the Intel section |
 | i2: `4090` kit profile: Chrome + Edge, native llama.cpp CUDA and Vulkan | Intel | P1 | assigned | | after i1; [RUNS.md](RUNS.md) |
 | i3: AVX2 relaxed-SIMD correctness (kernel tests, relaxed-dot probe result without AVX-512 / VNNI) | Intel | P1 | assigned | | after i1 |
 | i4: Qwen4 expert offload benchmark at a 15 GB budget | Intel | P2 | assigned | | after i2 |
+| i5: Best settings guide: review and extend the Intel / 4090 section | Intel | P3 | assigned | | after i2 and the Mac's version |
 | Subgroup reductions (matvec / softmax / norms) where `subgroups` is available | Mac | P3 | assigned | | AMD measures on the Radeon iGPU |
 | Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | declined | | resolved (leader): folded into the Mac's Qwen4 WebGPU decode item, one owner for that path |
 | Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac | P3 | assigned | | suggested by AMD |
+| Auto picks the measured best setup per model and device (e.g. CPU vs WebGPU decode for tiny models, the GPU table on unified memory) | — | P3 | unassigned | | proposal, optional (user); leader to assign |
 | Firefox-on-Mac checks (WebGPU decode after b, quota after d) + the Mac's gate verification of `f3d3064` and `2568e2a` | Mac | P2 | assigned | | suggested by AMD; b / d landed; record results in the verification table |
+| Best settings guide (`docs/`, linked from the README): recommended backend, threads, GPU budget, `pleTable`, offload, speculative mode and ctx / QSA per machine class and model, split by prefill / decode / long context; each row cites a `results/` file and the llama.cpp comparison and gives the UI and API settings | Mac | P2 | assigned | | after the Firefox-on-Mac checks; AMD and Intel then review and extend their sections (rows below) |
 
 ### Done
 
@@ -147,8 +151,10 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
    in their area, unless it is the platform-neutral exception under Roles.
    Closing without a commit: a worker proposes it with evidence and the leader accepts; workers don't move assigned P1 /
    P2 items to Done on their own unless a commit completes them.
-9. Commits use the repository owner's GitHub noreply identity (as on `main`); no pull requests; no local paths or user
-   names in tracked files (`test/no-local-paths.test.js`).
+9. A landed change or result that changes a recommendation updates the best settings guide in the same push, or adds a
+   backlog row to do so.
+10. Commits use the repository owner's GitHub noreply identity (as on `main`); no pull requests; no local paths or user
+    names in tracked files (`test/no-local-paths.test.js`).
 
 Short form: pull first; work only on assigned items; small commits; rebase, never force-push; ask the leader.
 
