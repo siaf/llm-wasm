@@ -56,8 +56,9 @@ Use **Compute Auto (WebGPU)** for everything except the smallest model's decode;
 
 ## AMD laptop — Ryzen AI 7 PRO 350 (8 cores / 16 threads, AVX-512) + Radeon 860M iGPU, 56 GB, Windows, Chrome
 
-Use **WebGPU** for every model (it beats the CPU on decode and prefill here). On the CPU backend: **4 threads** decode
-best, **Auto** prefill best.
+Use **WebGPU** for every model (it beats the CPU on decode and prefill here), in Chrome / Edge or Firefox. On the CPU
+backend: **4 threads** decode best, **Auto** prefill best. For Qwen4 set **GPU memory budget: No limit** (the iGPU shares
+the 56 GB of RAM; Auto can't tell its size).
 
 | model | workload | best setting | llm.wasm tok/s | llama.cpp best on this laptop | source | status |
 |---|---|---|---:|---:|---|---|
@@ -69,13 +70,23 @@ best, **Auto** prefill best.
 | Qwen3.5-0.8B Q8_0 | all | WebGPU | **86.5** / 1204 | Vulkan 75.7 / 1884 | `results/compare-2026-12-07-qwen35.md` | M |
 | Qwen3.5-2B Q4_K_M | all | WebGPU | **41.8** / 559 | Vulkan 47.6 / 653 | `results/compare-2026-12-07-qwen35-2b4b.md` | M |
 | Qwen3.5-4B Q4_K_M | all | WebGPU | **20.1** / 230 | Vulkan 20.7 / 330 | same | M |
-| Qwen4-35B-A3B UD-Q4_K_M | decode | WebGPU, everything resident: **budget No limit** or ≥ 24 GB (expert offload costs 24–73 %: 16 GiB → 9.7, 8 GiB → 3.4 tok/s) | **12.7** (prefill 117) | Vulkan 11.8 / 152, CPU 11.6 | `results/kit-2026-12-08-amd-ple-reads.md`, `results/offload-2026-12-07.md`, `results/compare-2026-12-07-qwen4-summary.md` | MD |
+| Qwen4-35B-A3B UD-Q4_K_M | decode | WebGPU, everything resident: **budget No limit** (the n-gram table goes on the GPU too: +24 s load); not a smaller budget (expert offload costs 24–73 %: 16 GiB → 9.7, 8 GiB → 3.4 tok/s) | **16.0** with the table on the GPU (13.2 with it off / budget Auto), prefill 114 | Vulkan 11.8 / 152, CPU 11.6 | `results/kit-2026-12-08-amd-ple-table.md`, `results/offload-2026-12-07.md`, `results/compare-2026-12-07-qwen4-summary.md` | MD |
+| Qwen4-35B-A3B UD-Q4_K_M | CPU only | CPU (6 wasm memories), threads Auto | **12.5** MTP off (prefill 83) | CPU 11.4 / 68 | `results/kit-2026-12-08-amd-ple-reads.md`, `results/compare-2026-12-07-qwen4-summary.md` | MD |
 | Qwen4-35B-A3B UD-Q4_K_M | prefill, long prompts | CPU, threads Auto (batched MoE prefill) | **86** pp128, 70 pp512 | CPU 66 / 79 | `results/prefill-2026-12-08-qwen4.md` | M |
 | Qwen4-35B-A3B UD-Q4_K_M | long context | default ctx 16K with **QSA on** | 16K depth: WebGPU **11.0** (dense 9.6), CPU **10.7** (dense 5.7) | Vulkan 12.4, CPU 10.2 | `results/qsa-depth-2026-12-08.json` | M |
 
-- **Qwen4 n-gram table on the GPU** (`gpu.pleTable`): `'auto'` stays off here, because the GPU memory size is
-  unknown. With **No limit** it turns on (6 buffers at D3D12's 2 GiB binding limit, ~35 GB of GPU memory in total).
-  The gain on the 860M is not measured (E).
+- **Qwen4 n-gram table on the GPU** (`gpu.pleTable`): `'auto'` stays off with the Auto budget, because the iGPU's memory
+  size is unknown. With **No limit** it turns on (6 buffers at D3D12's 2 GiB binding limit, ~35 GB of GPU memory in
+  total): decode 13.2 → **16.0** tok/s (1.22×), load 45 → 68–71 s, prefill −4 %, same greedy tokens in all 21 runs
+  (`results/kit-2026-12-08-amd-ple-table.md`, M).
+- **Firefox** (160 here) is as fast as Chrome on WebGPU since the readback fix: 0.6B Q8_0 **107.3** tok/s, Qwen3.5-0.8B
+  **82.3** (before: timer-bound at 20.0), prefill pp128 1381 (`results/readback-2026-12-08-firefox-auto.md`, M; Chrome in
+  the same session 107.5 / 85.8). Leave `gpu.mapPoll` and `gpu.steps` at Auto. Qwen4 didn't load in Firefox on this
+  iGPU (`Mapping WebGPU buffer failed`): use Chrome / Edge for it. A new Firefox profile allows a site ~10 % of the disk:
+  grant persistent storage when the download preflight asks.
+- **Same-day WebGPU baseline** (bench kit `?profile=m4-gpu`, Chrome 158, budget No limit, `results/kit-browser-amd-m4gpu-*`,
+  M): 0.6B Q8_0 102.2 / 1622, Qwen3.5-0.8B Q8_0 84.5 / 1242, Qwen4 16.0 / 118 tok/s (decode / prefill); GPU time per decoded
+  token 10.7 / 12.0 / 61.5 ms, led by the FFN gate·up (0.6B), the lm_head (0.8B) and the MoE experts (Qwen4).
 - **Speculative decoding (Qwen4 MTP):** keep the adaptive default. It drafts only while drafting beats plain decoding
   on the machine (E for this laptop).
 

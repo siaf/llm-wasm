@@ -2,7 +2,7 @@
 
 > Three machines work on `main` at the same time under a leader: roles, lanes, backlog and protocol in [COORDINATION.md](COORDINATION.md).
 
-Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefill; Qwen4 QSA sparse attention).
+Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefill; Qwen4 QSA sparse attention; M4 follow-ups: Safari fit state, Firefox readbacks + quota, m4-gpu profile).
 
 ## Done (committed)
 - Harness: `scripts/compare.mjs` (`bench:compare`), `scripts/lifecycle.mjs` (`bench:lifecycle`), engine
@@ -191,3 +191,14 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
    Newspaper (300 image tokens): encode 1.36 s / TTFT 3.9 s WebGPU, 6.8 / 15.6 s wasm, llama.cpp CPU TTFT 9.3 s, Vulkan
    3.0 s. `results/vision-qwen4-2026-12-08.json`, fixture `test/fixtures/vision-qwen4.json` (both backends in `npm test`);
    docs/technical-notes.md "Vision (image input)". **Next**: wasm encoder speed at this size (2× libmtmd CPU).
+15. ~~M4 follow-ups on the AMD laptop (user request, 2026-12-08; board items a1 / b / d / `m4-gpu`)~~ — a1 Safari fit
+   state (`f8514fb`): WebKit per-tab memory budget (6 GB default, `src/js/tab-memory.js`), picker "Doesn't fit in
+   Safari" + override, engine refusal (`tabMemory`), Auto GPU budget capped, `web/safari-memory-probe.html`. b WebGPU
+   readbacks: map poller (Firefox polled the device every 100 ms: decode 20.0 -> 107.3 tok/s for 0.6B, Chrome unchanged),
+   opt-in multi-step decode (measured slower than 1 + 1 in flight once readbacks are fast), kit timer-bound flag;
+   `results/readback-2026-12-08-*` (the Mac's Firefox 161: 0.6B 20.2 -> 315 tok/s). d storage quota preflight + actionable
+   error + kit OPFS clean-up (`2568e2a`; the kit's `persist()` raced against 2 s). Safari limit text ~8-16 GB depending on
+   RAM (budget stays 6 GB). P-amd-1: results name machines by the kit label, never the host name. `m4-gpu` kit profile
+   (WebGPU subset + autotune picks + per-kernel profile; AMD baseline `results/kit-browser-amd-m4gpu-*`). docs/technical-notes.md "Safari (WebKit): per-tab memory
+   limit", "Readbacks: polled devices (Firefox) and multi-step decode", "Storage quota (Firefox)". Mac checks: RUNS.md
+   "Mac to-do". **Next**: Qwen4 wasm CPU decode vs llama.cpp (board, P2).

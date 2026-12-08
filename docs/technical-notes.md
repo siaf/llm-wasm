@@ -129,7 +129,7 @@ Node 18+ on the target machine. The model set and settings live in one place, `w
    every step: after a crash or reload press Start again and it **resumes** (an engine whose step was running when the
    page died is skipped for that model and recorded). Recorded: browser UA, cores, `deviceMemory`, multi-memory,
    WebGPU adapter (+ memory heaps when exposed), the GPU budget used, the machine (`/api/machine`: CPU, RAM, GPUs, OS,
-   power), per run the engine info and, for Qwen4 under a budget, the offload plan and decode-only cache stats (hit rate,
+   power; named by the kit's machine label, never the host name), per run the engine info and, for Qwen4 under a budget, the offload plan and decode-only cache stats (hit rate,
    expert uploads / MB / stops per token). URL parameters: `profile`, `machine`, `label`, `budget`, `models`, `runs`,
    `threads`, `regimes=0`, `vision=0`, `resume=0`, `auto=1`. **Windows laptops with two GPUs** (Intel + RTX 4090):
    Chrome ignores `powerPreference` on Windows and may hand WebGPU the integrated GPU; set Chrome and Edge to "High
@@ -1488,7 +1488,10 @@ prompt, 128 greedy tokens, `results/readback-2026-12-08-*.md|json`), decode tok/
 
 Greedy ids identical in every variant. Firefox prefill pp128 693 → 1381 and TTFT 187 → 94 ms (0.6B), a cold load
 35.7 → 23.0 s (of which 16 s are Firefox's first-load autotune with its slow pipeline compiles; cached later: 6 s).
-Firefox's WebGPU now matches Chrome here. Qwen4 couldn't be loaded in Firefox on this iGPU (`Mapping WebGPU buffer
+Firefox's WebGPU now matches Chrome here. On the M4 Max (the Mac's gate check, Firefox 161,
+`results/kit-2026-12-08-m4-firefox-checks.md`): 0.6B 20.2 → 315–318 tok/s, 0.8B 20.2 → 281–310, Qwen4 10.0 → 56–61 (Chrome:
+308 / 350–364 / 48–50), no run flagged timer-bound; the kit's d clean-up let the `m4` profile's six OPFS models finish in a
+fresh Firefox profile with `persist()` denied. Qwen4 couldn't be loaded in Firefox on this iGPU (`Mapping WebGPU buffer
 failed: Invalid buffer` while loading); its before / after is on the Mac to-do list.
 
 **Benchmark kit:** `web/compare-common.js` flags a run `timerBound` when its tokens arrive in bursts on a fixed interval
@@ -2522,18 +2525,19 @@ segments may suit fast GPUs (`segLayers`, `window`), to be tuned on the 4090. On
 ### Safari (WebKit): per-tab memory limit
 
 On the M4 Max (128 GB) Safari 27.2 closed the tab three times while loading Qwen4 on WebGPU, once the WebContent
-process passed a ~8 GB footprint (`WebProcessProxy::didExceedActiveMemoryLimit … reason=ExceededMemoryLimit`): WebKit
-counts GPU buffers against a per-tab limit, whatever the machine's RAM. Expert offload doesn't help there (its RAM
+process grew past its limit (`WebProcessProxy::didExceedActiveMemoryLimit … reason=ExceededMemoryLimit`): WebKit
+counts GPU buffers against a per-tab limit of ~8–16 GB depending on RAM (15 + 1 GB per page with more than 16 GB of RAM,
+else 7 + 1 GB; the Mac's probe measured ~16 GB on the 128 GB M4 Max: `results/kit-2026-12-08-m4-safari-memprobe.md`). Expert offload doesn't help there (its RAM
 copies of all ~20 GB of experts are in the same tab), and Safari has no multi-memory for the wasm engine. So:
 
 - **Detection** (`src/js/tab-memory.js` `isWebKit` / `tabMemoryLimit`; lazily imported, only where the UA says AppleWebKit): the UA (Safari, and every iOS / iPadOS browser,
   all WebKit) — Chrome, Edge, Opera and Firefox UAs are never WebKit — else feature signals (no multi-memory + an
-  `apple` adapter vendor outside Chrome / Firefox). The budget is `SAFARI_BUDGET_GB` = **6 GB** (the ~8 GB limit minus
-  headroom for the page, JS heap and the browser's own share) or the value measured by the memory probe (below,
+  `apple` adapter vendor outside Chrome / Firefox). The budget is `SAFARI_BUDGET_GB` = **6 GB** (the low end, 8 GB, minus
+  headroom for the page, JS heap and the browser's own share: Safari doesn't tell the page its RAM size) or the value measured by the memory probe (below,
   `localStorage['llmwasm.safariBudgetGB']`).
 - **Picker** (`web/models.js` `fitState` / `tabFit`): a model whose footprint (Qwen4: the smaller of its GPU (24.7 GB) and
   CPU footprints; dense models: the wasm plan / ≈ the GPU buffers) is over the budget shows **"Doesn't fit in Safari"**:
-  "Doesn't fit in Safari (per-tab memory limit ~8 GB) — use Chrome or Firefox. Needs ~X GB in this tab, over the ~6.44 GB
+  "Doesn't fit in Safari (per-tab memory limit ~8–16 GB depending on RAM) — use Chrome or Firefox. Needs ~X GB in this tab, over the ~6.44 GB
   Safari budget."; above 75 % of the budget **Tight fit** ("Close to Safari's per-tab memory limit … Safari may close
   the tab"). Its button is **Try anyway** → a second press ("Download / Load anyway — may crash this tab") loads it.
 - **Engine** (`createEngine({ tabMemory })`, default `'auto'`): before allocating anything the tensor bytes (minus
@@ -2980,7 +2984,8 @@ there. Now (`src/js/storage-quota.js`, imported only when a download starts):
 - **Chat page:** the load error shows that message with three buttons: **Delete other downloaded models** (opens the
   picker at "Downloaded in this browser"), **Grant persistent storage** (`navigator.storage.persist()`; says whether
   the model fits now — Firefox asks in a prompt), **Load from a local file instead** (the picker's "Other sources").
-- **Benchmark kit:** asks for persistent storage at Start and deletes llm.wasm's OPFS copy of each model when its runs
+- **Benchmark kit:** asks for persistent storage at Start (raced against 2 s: Firefox answers with a permission prompt, which
+  stalled unattended `auto=1` runs in fresh profiles; the run goes on without it) and deletes llm.wasm's OPFS copy of each model when its runs
   are done (`&keep=1` keeps them); the log shows the storage use after each model.
 
 Tests: `test/model-cache.test.js` (the verdict / message in Node; in Chromium a mocked 50 MB quota refuses the download

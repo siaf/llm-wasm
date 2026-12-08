@@ -2,7 +2,8 @@
 
 What to run on each machine, in order. Everything writes into `results/` of the kit folder; at the end send back
 **all `results/kit-*.json` files** (browser + native). Machine info (CPU, cores, RAM, GPU, OS, power, browser UA,
-WebGPU adapter, GPU memory budget, expert-offload stats) is recorded automatically.
+WebGPU adapter, GPU memory budget, expert-offload stats) is recorded automatically; the files name the machine by its
+machine label (`machine=` / `--label`), never by its host name.
 
 Every machine: Node 18+ (22 recommended), plugged in, power mode "Best performance", other apps closed, the bench tab
 in the foreground (a background tab is throttled). The browser page saves each model's results after every step:
@@ -15,6 +16,7 @@ with `&models=<model id>&resume=0`.
 | `minimal` (any machine) | Qwen3-0.6B Q8_0, Qwen3.5-0.8B Q8_0 (+ vision, mmproj F16) | 1.66 GB | ~10–15 min | ~10 min |
 | `4090` (Intel + RTX 4090 laptop, 16 GB VRAM) | minimal + Qwen3-1.7B Q4_K_M, Qwen3.5-2B / 4B Q4_K_M, Qwen3.5-4B Q8_0, **Qwen4-35B-A3B UD-Q4_K_M** | 46.45 GB | ~40–50 min | ~20–30 min |
 | `m4` (Apple M4, ~128 GB) | same as 4090 | 46.45 GB | ~40–50 min (Safari less: no multi-memory) | ~15–25 min |
+| `m4-gpu` (any GPU; for the M4's WebGPU tuning) | Qwen3-0.6B Q8_0, Qwen3.5-0.8B Q8_0, Qwen4-35B-A3B — **llm.wasm WebGPU only**, + autotune picks + per-kernel GPU profile | 36.64 GB (subset of `m4`) | ~10 min | – |
 
 Model ids: `qwen3-0.6b-q8_0`, `qwen3.5-0.8b-q8_0`, `qwen3-1.7b-q4_k_m`, `qwen3.5-2b-q4_k_m`, `qwen3.5-4b-q4_k_m`,
 `qwen3.5-4b-q8_0`, `qwen4-35b-a3b-ud-q4_k_m`. Per model and browser the page runs llm.wasm on the **wasm CPU** engine
@@ -77,30 +79,22 @@ prefill sweep 32–2048, decode at depth 2K / 8K, in-cache kernels); Qwen3.5-0.8
 
 Same kit folder, `./start-bench.sh` running; send back the new `results/kit-*.json` files.
 
-1. **Safari per-tab memory limit (~1 h, mostly waiting for crashes).** Open
-   <http://localhost:8080/web/safari-memory-probe.html> in **Safari** (normal window, nothing else open). For each mode —
-   *GPU buffers only*, *WebAssembly memory only*, *mixed* — press **Start** (step 256 MB) and wait until Safari closes /
-   reloads the tab ("This webpage was reloaded because it was using significant memory"); reload the page: the table
-   shows the maximum that mode reached (saved before every step). Then press **Use as the Safari budget** and send back
-   `results/kit-browser-safari-memprobe-*.json` (one per mode). The smallest maximum × 0.75 becomes the default
-   Safari budget (`SAFARI_BUDGET_GB` in `src/js/tab-memory.js`, now 6 GB from the ~8 GB crash of the M4 run). Optional:
-   the same page in Chrome (GPU only up to the 32 GB cap) to confirm Chrome has no such limit.
-2. **Firefox WebGPU readbacks (~20 min).** Firefox resolved WebGPU readbacks on a 100 ms device poll (decode exactly
-   20.2 tok/s); the engine now pokes the device while a readback is pending (`mapPoller`, on when a readback takes
-   over 15 ms). In Firefox: `http://localhost:8080/web/bench-kit.html?profile=m4&models=qwen3-0.6b-q8_0,qwen3.5-0.8b-q8_0,qwen4-35b-a3b-ud-q4_k_m&engines=llmwasm-webgpu&regimes=0&vision=0&label=m4-firefox-poll`,
-   Start. Expect decode near Chrome's (M4 Chrome: 309 / 352 / 49 tok/s; AMD Firefox here: 20 → 107 tok/s for 0.6B), the
-   log line `wall … tok/s` without `TIMER-BOUND`, and `mapPoll: {"enabled":true,"probeMs":~100,"pokedMs":~1}` in the
-   JSON's `engines.llmwasm-webgpu.gpu` / runs' `info.gpu`. Qwen4 couldn't be loaded in Firefox on the AMD iGPU: its
-   before (10.0 tok/s) / after is only measurable on the Mac. Optionally also Safari (does it poll on a timer too? the log
-   shows `mapPoll` and the flag).
-
-3. **Firefox storage quota (~15 min).** In a **fresh** Firefox profile (`about:profiles` → Create a New Profile, or
-   `firefox -P`): (a) open <http://localhost:8080/?autoload=0>, model picker → Other sources → paste
-   `https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf`
-   → Download. Expected within a second, nothing downloaded: *"Not enough storage: this model needs 24 GB, this browser
-   allows this site Y GB …"* with **Delete other downloaded models** / **Grant persistent storage** / **Load from a local
-   file instead**; press Grant (Firefox's prompt: Allow) and note what the message says then (and Y before / after). (b) the kit asks for persistent storage at Start (Allow) and deletes each model's OPFS copy when it's done
-   (log: `storage: … GB used of … GB`): the `m4` profile's Qwen3.5-4B Q8_0 should no longer hit `Quota exceeded`.
+1. ~~**Safari per-tab memory limit**~~ — done 2026-12-08 by the Mac: ~16 GB on the 128 GB M4 Max (WebKit: 15 + 1 GB per page
+   above 16 GB of RAM, else 7 + 1 GB), `results/kit-2026-12-08-m4-safari-memprobe.md`. The default Safari budget stays 6 GB
+   (Safari doesn't tell the page its RAM size). To re-measure: the probe's slow setting (128 MB steps, 1 s pause),
+   `?mode=gpu|wasm|mixed&start=1`.
+2. ~~**Firefox WebGPU readbacks**~~ — done 2026-12-08 by the Mac (`results/kit-2026-12-08-m4-firefox-checks.md`): Firefox 161
+   decode 20.2 → 315–318 tok/s (0.6B), 281–310 (0.8B), Qwen4 10.0 → 56–61; no run flagged timer-bound.
+3. ~~**Firefox storage quota**~~ — done 2026-12-08 by the Mac (same file): the `m4` profile's six OPFS models finish in a
+   fresh profile with `persist()` denied; the app's preflight refuses Qwen4 (36 GB vs 11 GB) at once, persistent storage →
+   998 GB. The kit's `persist()` is now raced against 2 s, so an unanswered prompt no longer stalls `auto=1` runs.
+4. **`m4-gpu` profile (~10 min per browser).** After a WebGPU tuning change (or to get a baseline):
+   <http://localhost:8080/web/bench-kit.html?profile=m4-gpu> in Chrome (label `m4gpu-chrome-<sha>`), optionally Safari
+   / Firefox. Per model: decode / prefill (3 runs; Qwen4 2), Qwen3-0.6B's prefill sweep and decode at depth, the
+   autotune's picks (`engines.llmwasm-webgpu.gpu.tuning`: matvec wg × threads per row, matmul tile) and a per-kernel GPU
+   time breakdown (`gpuProfile`: prefill of 128 tokens and 32 decode steps, ms per kernel group; needs `timestamp-query`
+   — Safari may not have it). Send back `results/kit-browser-m4gpu-*.json`; compare two SHAs with
+   `node scripts/kit-report.mjs results/kit-browser-m4gpu-*.json`.
 
 ## Any other machine — profile `minimal`
 

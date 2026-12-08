@@ -98,8 +98,10 @@ curl -L -C - -o models/Qwen3.5-0.8B-Q8_0.gguf \
 
 Browsers:
 - **Threads**: need cross-origin isolation, provided by `scripts/serve.mjs`; without it the engine falls back to one thread.
-- **Relaxed SIMD and multi-memory**: Chrome/Edge and Firefox have both. Safari 26 has relaxed SIMD but no multi-memory, so models over 4 GiB need WebGPU there.
-- **WebGPU**: Chrome/Edge, Safari 26, and Firefox on Windows and macOS.
+- **Relaxed SIMD and multi-memory**: Chrome/Edge and Firefox have both. Safari 27.2 has neither (the wasm engine runs its SIMD128 kernels), so models over 4 GiB need WebGPU there.
+- **WebGPU**: Chrome/Edge, Safari 26, and Firefox on Windows and macOS. Firefox resolves GPU readbacks on a 100 ms device poll; the engine pokes the device while it waits, so its decode speed matches Chrome's.
+- **Safari's per-tab memory limit** (~8–16 GB depending on RAM; GPU buffers included) closes the tab: models over the Safari budget (6 GB: Safari doesn't report the RAM size) are marked "Doesn't fit in Safari" and refused unless you choose "Try anyway". Qwen4-35B-A3B needs Chrome or Firefox.
+- **Storage**: downloads are checked against the browser's storage quota first (Firefox allows a site ~10 % of the disk on a new profile); the error offers to delete other downloaded models, ask for persistent storage, or load a local file.
 
 ### Use the engine in your own page
 
