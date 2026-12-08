@@ -1,0 +1,126 @@
+{
+  "about": "Page corpus for the large-HTML browser use cases and the tokenizer microbenchmark. Pages with commit: true are openly licensed or public domain and stored next to this file (attribution in ATTRIBUTION.md); the rest are fetched into bench/pages/cache/ (git-ignored) by scripts/fetch-pages.mjs and checked against sha256. Wikipedia / Wikinews pages are pinned to a revision (oldid).",
+  "pages": [
+    {
+      "id": "wiki-wwii",
+      "kind": "encyclopedia (long)",
+      "url": "https://en.wikipedia.org/w/index.php?title=World_War_II&oldid=1390257334",
+      "license": "CC BY-SA 4.0",
+      "author": "Wikipedia contributors, \"World War II\"",
+      "commit": true,
+      "sha256": "6d9469cfd66598850031075bc4e04935e4b5c37ee0a5e36d5277f20bf9761c9c",
+      "bytes": 2097052
+    },
+    {
+      "id": "wiki-eiffel",
+      "kind": "encyclopedia (medium)",
+      "url": "https://en.wikipedia.org/w/index.php?title=Eiffel_Tower&oldid=1388342093",
+      "license": "CC BY-SA 4.0",
+      "author": "Wikipedia contributors, \"Eiffel Tower\"",
+      "commit": true,
+      "sha256": "f8300de49e1b75be818347c3be45acc10ab242cd0127ebe707727fa500ef8ad0",
+      "bytes": 906132
+    },
+    {
+      "id": "wiki-population",
+      "kind": "large table",
+      "url": "https://en.wikipedia.org/w/index.php?title=List_of_countries_and_dependencies_by_population&oldid=1390277414",
+      "license": "CC BY-SA 4.0",
+      "author": "Wikipedia contributors, \"List of countries and dependencies by population\"",
+      "commit": true,
+      "sha256": "a882d716135bf2798186e980b1418a9a8d5b3989e8ce72ff22dec79d8dfa21ba",
+      "bytes": 1409943
+    },
+    {
+      "id": "wiki-elements",
+      "kind": "large table",
+      "url": "https://en.wikipedia.org/w/index.php?title=List_of_chemical_elements&oldid=1384916014",
+      "license": "CC BY-SA 4.0",
+      "author": "Wikipedia contributors, \"List of chemical elements\"",
+      "commit": true,
+      "sha256": "c9405f2a8c830a6d1b5f9c2906a52c0be09ec126eaf41f415fd61006b659b0c0",
+      "bytes": 506449
+    },
+    {
+      "id": "wiki-vpt-archive",
+      "kind": "forum thread (discussion archive)",
+      "url": "https://en.wikipedia.org/w/index.php?title=Wikipedia:Village_pump_(technical)/Archive_220&oldid=1296536706",
+      "license": "CC BY-SA 4.0",
+      "author": "Wikipedia contributors, \"Wikipedia:Village pump (technical)/Archive 220\"",
+      "commit": true,
+      "sha256": "ab8d65243d2e1a978f99b5654f08fc4507a763d793ab4455339c6d93562c1a0a",
+      "bytes": 2501367
+    },
+    {
+      "id": "zhwiki-eiffel",
+      "kind": "encyclopedia (CJK)",
+      "url": "https://zh.wikipedia.org/w/index.php?title=%E8%89%BE%E8%8F%B2%E7%88%BE%E9%90%B5%E5%A1%94&oldid=95790004",
+      "license": "CC BY-SA 4.0",
+      "author": "Wikipedia contributors (zh), \"艾菲爾鐵塔\"",
+      "commit": true,
+      "sha256": "5595ec0729ae5c2447b242beb4a950498d08ac00e7f6815bb2a5181797050b63",
+      "bytes": 432232
+    },
+    {
+      "id": "wikinews-monta",
+      "kind": "news article",
+      "url": "https://en.wikinews.org/w/index.php?title=Monta_publishes_its_2025_EV_charger_ranking,_including_hardware_performance&oldid=5024651",
+      "license": "CC BY 4.0",
+      "author": "Wikinews contributors, \"Monta publishes its 2025 EV charger ranking, including hardware performance\"",
+      "commit": true,
+      "sha256": "cdd95a431a08898f8dd3152e26f8f770a1862565b24de75bcfc2efcb14dd314f",
+      "bytes": 100578
+    },
+    {
+      "id": "mdn-array",
+      "kind": "docs / reference",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array",
+      "license": "CC BY-SA 2.5 (prose), CC0 (code samples)",
+      "author": "Mozilla Contributors, \"Array\" (MDN Web Docs)",
+      "commit": true,
+      "sha256": "433cf1ad608b891b003492265d971ba444f19398837886cd1f671fbe79f5d8d6",
+      "bytes": 246650
+    },
+    {
+      "id": "mdn-fetch",
+      "kind": "docs / guide",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch",
+      "license": "CC BY-SA 2.5 (prose), CC0 (code samples)",
+      "author": "Mozilla Contributors, \"Using the Fetch API\" (MDN Web Docs)",
+      "commit": true,
+      "sha256": "091da0b18ede4334c9576c52af2113b2562e10ae341265cd0481e681fb49d60a",
+      "bytes": 184869
+    },
+    {
+      "id": "gutenberg-moby-dick",
+      "kind": "long-form book",
+      "url": "https://www.gutenberg.org/cache/epub/2701/pg2701-images.html",
+      "license": "Public domain in the USA (Project Gutenberg eBook #2701)",
+      "author": "Herman Melville, \"Moby Dick; Or, The Whale\" (Project Gutenberg)",
+      "commit": true,
+      "sha256": "0d0e2380d25f98987f955a232bb5b40e0ed303b92c7d6c8d2267e9f42aa43e23",
+      "bytes": 1472551
+    },
+    {
+      "id": "books-toscrape",
+      "kind": "product listing",
+      "url": "https://books.toscrape.com/catalogue/page-1.html",
+      "license": "not stated: fetch only (a scraping sandbox site)",
+      "author": "books.toscrape.com",
+      "commit": false,
+      "sha256": "badda4a626611ba216a36120a8a333e484031dbc4d3aa72599b1d9e75bd2cf64",
+      "bytes": 50469
+    },
+    {
+      "id": "gutenberg-hlm",
+      "kind": "CJK long text (tokenizer microbenchmark source only)",
+      "url": "https://www.gutenberg.org/cache/epub/24264/pg24264.txt",
+      "license": "Public domain in the USA (Project Gutenberg eBook #24264)",
+      "author": "Cao Xueqin, \"紅樓夢\" (Project Gutenberg)",
+      "commit": false,
+      "pageCorpus": false,
+      "sha256": "ff1526996bf4b81807651921a85e5c1c0f1d1d123c9fa4553057ba6a3ec72011",
+      "bytes": 2663455
+    }
+  ]
+}

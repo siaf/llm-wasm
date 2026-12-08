@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm tokenizer benchmark</title>
+<style>body { font: 13px/1.4 ui-monospace, monospace; margin: 1em; } pre { white-space: pre-wrap; }</style>
+</head>
+<body>
+<h1>Tokenizer benchmark</h1>
+<p>Driven by <code>scripts/tokenizer-bench.mjs --engines chrome|firefox|safari</code>. Query: <code>model</code> (GGUF URLs, comma-separated;
+the first one is used for the encode sweep), <code>sizes</code>, <code>cats</code>, <code>worker=1</code>, <code>id</code>, <code>label</code>; results are POSTed to <code>/api/bench-results</code>.</p>
+<pre id="log"></pre>
+<script type="module">
+import { parseGGUFHeader, NeedMoreDataError } from '../src/js/gguf.js';
+import { Tokenizer } from '../src/js/tokenizer.js';
+import { baseTexts, runSweep, benchBuild, sizedInput, SIZES, CATS } from './tokenizer-bench.js';
+
+const q = new URLSearchParams(location.search);
+const logEl = document.getElementById('log');
+const log = (s) => { logEl.textContent += s + '\n'; console.log(s); };
+const models = (q.get('model') ?? '/models/Qwen3.5-0.8B-Q8_0.gguf').split(',');
+const sizes = q.get('sizes') ? q.get('sizes').split(',').map(Number) : SIZES;
+const cats = q.get('cats') ? q.get('cats').split(',') : CATS;
+const ua = navigator.userAgent;
+const browser = /Firefox\//.test(ua) ? 'firefox' : /Edg\//.test(ua) ? 'edge' : /Chrome\//.test(ua) ? 'chrome' : /Safari\//.test(ua) ? 'safari' : 'unknown';
+const label = q.get('label') ?? `tokbench-${browser}`;
+const id = q.get('id') ?? String(Date.now());
+const result = { kind: 'llm-wasm-tokenizer-bench', label, browser, userAgent: ua, started: new Date().toISOString(), build: [], rows: [], worker: null, done: false };
+const post = () => fetch(`/api/bench-results?id=${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...result, model: { id: 'tokbench' } }) });
+
+async function header(url) {
+  let n = 8 << 20;
+  for (;;) {
+    const t0 = performance.now();
+    const buf = new Uint8Array(await (await fetch(url, { headers: { range: `bytes=0-${n - 1}` } })).arrayBuffer());
+    const fetchMs = performance.now() - t0;
+    try {
+      const t1 = performance.now();
+      const h = parseGGUFHeader(buf);
+      return { h, fetchMs, parseMs: performance.now() - t1, bytes: n };
+    } catch (e) { if (!(e instanceof NeedMoreDataError)) throw e; n = Math.max(n * 2, e.needed ?? 0); }
+  }
+}
+
+try {
+  let tok;
+  for (const m of models) {
+    const { h, parseMs } = await header(m);
+    const b = benchBuild(Tokenizer, h.metadata);
+    result.build.push({ model: m.split('/').pop(), parseMs: +parseMs.toFixed(1), ...b });
+    log(`build ${m.split('/').pop()}: header parse ${parseMs.toFixed(0)} ms, Tokenizer.fromGGUF ${b.buildMs} ms (vocab ${b.vocab}, merges ${b.merges}, pre ${b.pre})`);
+    tok ??= Tokenizer.fromGGUF(h.metadata);
+  }
+  result.sweepModel = models[0].split('/').pop();
+  const src = await (await fetch('/bench/pages/cache/tokbench-sources.json')).json();
+  const bases = baseTexts(src);
+  await post();
+  result.rows = await runSweep(tok, bases, {
+    sizes, cats,
+    onRow: (r) => log(`${r.cat.padEnd(12)} ${String(r.tokens).padStart(7)} tok  cold ${r.coldMs.toFixed(1).padStart(8)} ms (${r.tokPerS} tok/s)  warm ${r.warmMs.toFixed(1)} ms  nfc ${r.nfcMs.toFixed(1)} regex ${r.regexMs.toFixed(1)}  decode ${r.decodeMs.toFixed(1)} ms  stream ${r.streamUsPerTok} us/tok`),
+    yieldFn: async () => { await post(); await new Promise((r) => setTimeout(r, 0)); },
+  });
+  if (q.get('worker') === '1') {
+    // the same encode in a dedicated worker: build cost there, and round trip (text in, ids out) vs main-thread encode
+    const w = new Worker(new URL('./tokenizer-bench-worker.js', import.meta.url), { type: 'module' });
+    const call = (msg) => new Promise((res) => { w.onmessage = (e) => res(e.data); w.postMessage(msg); });
+    const ready = await call({ type: 'init', model: models[0] });
+    const rows = [];
+    for (const target of sizes.filter((s) => s >= 4096)) {
+      const { text } = sizedInput(tok, bases['html-raw'], target);
+      const t = [];
+      let r;
+      for (let i = 0; i < 3; i++) { const t0 = performance.now(); r = await call({ type: 'encode', text }); t.push(performance.now() - t0); }
+      t.sort((a, b) => a - b);
+      rows.push({ cat: 'html-raw', tokens: r.n, roundTripMs: +t[1].toFixed(2), workerEncodeMs: +r.ms.toFixed(2) });
+      log(`worker html-raw ${r.n} tok: round trip ${t[1].toFixed(1)} ms (encode in worker ${r.ms.toFixed(1)} ms)`);
+    }
+    result.worker = { buildMs: ready.buildMs, rows };
+    w.terminate();
+  }
+  result.done = true;
+  result.finished = new Date().toISOString();
+  await post();
+  log('done');
+} catch (e) {
+  result.error = String(e?.stack ?? e);
+  log('ERROR ' + result.error);
+  await post();
+}
+</script>
+</body>
+</html>

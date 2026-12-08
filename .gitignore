@@ -45,3 +45,8 @@ results/*
 !results/eval-*.md
 !results/agent-*.json
 !results/agent-*.md
+!results/tokenizer-*.json
+!results/tokenizer-*.md
+!results/html-*.json
+!results/html-*.md
+bench/pages/cache/
