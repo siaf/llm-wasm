@@ -1380,6 +1380,9 @@ test('run_js sandbox in the page (COOP/COEP): results, limits, escape attempts f
 // A memory bomb fills the sandbox worker's heap within the 2 s timeout. Chrome runs sandboxed (opaque-origin)
 // iframes in their own renderer process, so the page stays responsive and the run times out; the
 // headless shell (and browsers without that isolation) share one process, where it can freeze the tab.
+// On fast machines the sandbox renderer hits V8's OOM limit before the timeout and crashes. Playwright reports
+// any crashed frame target as a page crash and rejects page.evaluate from then on, so the page is checked over
+// its own CDP session, which reflects the real page.
 test('run_js memory bomb in installed Chrome: terminated, page stays responsive', { timeout: 60000 }, async (t) => {
   if (skip) return t.skip(skip);
   const { chromium } = await import('playwright');
@@ -1389,18 +1392,28 @@ test('run_js memory bomb in installed Chrome: terminated, page stays responsive'
     const page = await chrome.newPage();
     await page.goto(`${base}/?mock=1`);
     await page.waitForSelector('body[data-ready="1"]');
+    const cdp = await page.context().newCDPSession(page);
+    const evaluate = async (expression, ms = 5000) => {
+      let timer;
+      const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`page did not answer ${expression.slice(0, 40)} within ${ms} ms`)), ms); });
+      try {
+        const { result, exceptionDetails } = await Promise.race([cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }), timeout]);
+        if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+        return result.value;
+      } finally { clearTimeout(timer); }
+    };
     const t0 = Date.now();
-    const bomb = page.evaluate(async () => {
-      const { runSandboxed } = await import('/src/js/tools/run-js.js');
-      return runSandboxed('const a = []; while (true) a.push(new Array(1e6).fill(1.5));', { timeoutMs: 1500 });
-    });
+    const bomb = evaluate(`import('/src/js/tools/run-js.js').then(({ runSandboxed }) =>
+      runSandboxed('const a = []; while (true) a.push(new Array(1e6).fill(1.5));', { timeoutMs: 1500 }))`, 10000);
+    bomb.catch(() => {});
     await new Promise((r) => setTimeout(r, 800));
-    assert.equal(await page.evaluate(() => 1 + 1), 2, 'page responsive during the bomb');
+    assert.equal(await evaluate('1 + 1'), 2, 'page responsive during the bomb');
     const r = await bomb;
     assert.equal(r.ok, false);
     assert.match(r.error, /timed out|crashed|memory/);
     assert.ok(Date.now() - t0 < 10000);
-    assert.equal(await page.evaluate(() => document.querySelectorAll('iframe').length), 0);
+    assert.equal(await evaluate('document.querySelectorAll("iframe").length'), 0);
+    assert.equal(await evaluate('document.body.dataset.ready'), '1', 'the page survived');
   } finally {
     await chrome.close();
   }
