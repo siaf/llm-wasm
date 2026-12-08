@@ -32,7 +32,7 @@ autotune, so other GPUs keep their current paths.
 - **Hardware:** Ryzen AI 7 PRO 350, x86-64 with AVX-512; Radeon 860M iGPU (Vulkan / D3D12 WebGPU); Windows + WSL2.
 - **Owns:** the shared wasm CPU kernels (`src/wat/*.wat`, `scripts/gen-kernels.mjs`) and x86 AVX-512 performance;
   Radeon / Vulkan WebGPU checks; native x86 verification of shared-kernel changes.
-- **Status:** a1 in progress; b, d and the `m4-gpu` profile claimed; gate verification of the Mac fixes assigned (see backlog).
+- **Status:** a1 in progress (committed locally, `npm test` before push); gate verification of the Mac fixes done. Next, in order: b, d, `m4-gpu` profile, Qwen4 wasm CPU decode (all P2) unless the leader reorders.
 - **Questions for the leader:** none.
 - **Proposals:** none open (fused MoE dispatch declined, folded into the Mac's Qwen4 decode item; the suggestions for
   the Mac were accepted).
@@ -78,8 +78,8 @@ allow-list).
 
 | change | SHA | Mac (ARM + Rosetta) | AMD (AVX-512) | Intel (AVX2 + NVIDIA) |
 |---|---|---|---|---|
-| ARM correctness: descriptor, layer records, qualification scratch (`model.js`, `features.js`) | `3d234fe`, `778d2f2`, `182a6e5` | author | pending | pending (after join) |
-| WebGPU Qwen4 without the MTP block (`webgpu.js`) | `df05d0c` | author | pending | pending (after join; expert offload) |
+| ARM correctness: descriptor, layer records, qualification scratch (`model.js`, `features.js`) | `3d234fe`, `778d2f2`, `182a6e5` | author | ✓ at `ee78aac`: `npm test` 425 / 0 fail; relaxed-dot `unsigned-b`; CPU + WebGPU A/B within noise | pending (after join) |
+| WebGPU Qwen4 without the MTP block (`webgpu.js`) | `df05d0c` | author | ✓ at `22ffb0f`: `npm test` 430 / 0 fail | pending (after join; expert offload) |
 
 ## Backlog
 
@@ -93,8 +93,8 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | Qwen4 WebGPU decode on Metal (50 vs 73 tok/s), including the fused MoE decode dispatch | Mac | P2 | claimed | | single owner of the Qwen4 WebGPU decode path; profile first, and if dispatch overhead dominates, fuse the 8 experts + shared expert into one dispatch per layer, vendor-neutral; gate: AMD verifies Radeon / Vulkan, Intel NVIDIA |
 | MTP adaptive / auto-off at low acceptance | Mac | P2 | claimed | | 68 % acceptance on the kit prompt is slower than plain decoding |
 | Safari automatic thread choice | Mac | P3 | claimed | | |
-| Verify the two pending gate rows (`3d234fe` / `778d2f2` / `182a6e5`, `df05d0c`) on native x86 AVX-512 | AMD | P1 | assigned | | record the tested SHA in the verification table |
-| AMD in-flight items not yet on the board | AMD | — | to fill in | | AMD adds a row per item |
+| Verify the two pending gate rows (`3d234fe` / `778d2f2` / `182a6e5`, `df05d0c`) on native x86 AVX-512 | AMD | P1 | done | `ee78aac`, `22ffb0f` | recorded in the verification table |
+| AMD in-flight items not yet on the board | AMD | — | done | | rows a1, b, d, `m4-gpu`; nothing else in flight |
 | a1: Safari fit state + Auto cap (models whose GPU + wasm footprint exceeds Safari's per-tab limit marked "Doesn't fit in Safari"; Auto budget capped; `web/safari-memory-probe.html`) | AMD | P1 | in progress | | picker / `gpu-memory.js` / `models.js`; the Mac measures the real limit with the probe page |
 | b: Firefox WebGPU decode per readback (20.2 tok/s timer-bound): cheap wait-pattern check, then N greedy steps per readback (token id kept on the GPU), GPU sampler later | AMD | P2 | claimed | | shared WebGPU decode loop (`webgpu.js` generate path); vendor-neutral, keeps per-token readback for constrained decoding; states Mac impact in the commit; gate applies. Also the kit: record wall-clock decode alongside, so timer-bound numbers (exactly 20.2 / 10.0 tok/s in Firefox) are flagged |
 | d: Firefox storage quota preflight + clear error (estimate() check, persist(), "delete other models" / "load a local file instead") | AMD | P2 | claimed | | `model-cache.js`, picker / app UI. Also the kit: OPFS `Quota exceeded` in Firefox after ~6.8 GB; request `persist()` or drop the OPFS copies of finished models between kit models |
