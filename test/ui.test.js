@@ -753,6 +753,8 @@ test('model picker: catalog, local models, HF search with header checks, cached 
   const hits = await stubHF(page);
   await page.click('#choose-model');
   await page.waitForSelector('#picker[open]');
+  // the lists fill in once the picker's refresh (models/ listing, OPFS cache) is done: the cached note is set last
+  await page.waitForFunction(() => document.querySelector('#pk-start .start-card') && document.querySelector('#pk-cached-note').textContent);
   // "Start here" (the default, Qwen3.5-0.8B Q8_0), then the catalog grouped by family with a smaller-vs-better choice
   assert.match(await page.textContent('#pk-start'), /Start here — best for most devices.*Qwen3\.5-0\.8B.*Q8_0.*Images.*Tools.*Runs here/);
   assert.deepEqual(await page.$$eval('#pk-catalog .family-title', (h) => h.map((x) => x.textContent)), ['Qwen3.5 (text + images)', 'Qwen4 (large MoE, GPU)', 'Qwen3 (text)']);
@@ -821,6 +823,9 @@ test('model picker: catalog, local models, HF search with header checks, cached 
     await page.locator('#pk-catalog button[aria-label="Load Qwen3-0.6B Q4_K_M"]').click();
     await page.waitForSelector('#empty:not([hidden])', { timeout: 20000 });
     assert.equal(await page.evaluate(() => window.llmUI.source.url), local);
+  } else {
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#picker').open);
   }
 
   // local file: header check rejects other architectures; the picker shows the reason in view
