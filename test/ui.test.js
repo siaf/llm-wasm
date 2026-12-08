@@ -478,9 +478,18 @@ test('default model Qwen3.5-0.8B: onboarding names it, image add-on asked on att
   assert.equal(await page.$eval('#suggestions button', (b) => b.firstChild.textContent), 'Describe an image');
   await page.click('#tools-toggle');
   await page.waitForFunction(() => [...document.querySelectorAll('#suggestions button')].some((b) => /23 × 47/.test(b.textContent)));
-  // attach: the one-time add-on is offered right away (not downloaded silently on Enter)
+  // attach: the one-time add-on is offered right away (not downloaded silently on Enter). Its size is the projector
+  // the app pairs with this model: a local one next to it in models/ (copied from this machine), else the catalog's.
+  const proj = await page.evaluate(async () => {
+    const m = await import('/web/models.js');
+    const local = await m.fetchLocalModels() ?? [];
+    const p = m.projectorFor(window.llmUI.source, local);
+    return { size: p.size, local: local.some((x) => x.url === p.url), catalog: m.CATALOG.find((e) => e.file === 'Qwen3.5-0.8B-Q8_0.gguf').mmproj.size };
+  });
+  if (!proj.local) assert.equal(proj.size, proj.catalog, 'without a local projector the catalog one is offered');
+  const projMB = `${Math.round(proj.size / 1e6)} MB`;
   await page.setInputFiles('#image-input', { name: 'shapes.png', mimeType: 'image/png', buffer: png });
-  await page.waitForSelector('#notice:not([hidden]) >> text=/one-time 116 MB add-on/');
+  await page.waitForSelector(`#notice:not([hidden]) >> text=/one-time ${projMB} add-on \\(the vision projector\\)${proj.local ? ', copied from this machine' : '\\.'}/`);
   assert.equal(await page.getAttribute('#tools-toggle', 'aria-disabled'), 'true');
   assert.match(await page.getAttribute('#tools-toggle', 'title'), /aren't available in chats with images/);
   await page.screenshot({ path: join(shots, 'ui-default-addon-prompt.png') });
@@ -489,7 +498,7 @@ test('default model Qwen3.5-0.8B: onboarding names it, image add-on asked on att
   await page.press('#prompt', 'Enter');
   await page.waitForSelector('.msg.user .images img');
   assert.equal(await page.inputValue('#prompt'), '', 'posted right away');
-  await page.waitForFunction(() => /Downloading the image add-on \d+% of 116 MB|Loading the image add-on|Reading image/.test(document.querySelector('.msg.assistant .pending:not([hidden])')?.textContent || ''));
+  await page.waitForFunction((mb) => new RegExp(`Downloading the image add-on \\d+% of ${mb}|Loading the image add-on|Reading image`).test(document.querySelector('.msg.assistant .pending:not([hidden])')?.textContent || ''), projMB);
   await page.screenshot({ path: join(shots, 'ui-default-image-pending.png') });
   await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 30000 });
   assert.match(await lastAssistant(page).locator('.body').innerText(), /1 image/);
