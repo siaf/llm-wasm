@@ -1006,9 +1006,12 @@ test('model picker screenshots: dark desktop, mobile search', { timeout: 90000, 
   }
 });
 
-test('HF search filters: metadata pre-filter, supported-only and fits-in-memory toggles, trusted first, reasons', { timeout: 90000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {
+test('HF search filters: metadata pre-filter, supported-only and fits-in-memory toggles, trusted first, reasons', { timeout: 240000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {
   if (skip) return t.skip(skip);
+  // everything is stubbed (search, trees, Range reads): the outcome is fixed, only the time to get there varies - the
+  // header checks run one at a time through page.route, slow under full-suite load (it hit Playwright's 30 s default)
   const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
+  page.setDefaultTimeout(120000);
   await page.evaluate(() => localStorage.removeItem('llmwasm.compat.v1'));
   const hits = await stubHF(page);
   await page.click('#choose-model');
