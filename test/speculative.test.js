@@ -1,11 +1,13 @@
 // MTP speculative decoding loop (src/js/speculative.js) on a mock backend: the adaptive mode keeps the trunk's greedy
 // tokens, drafts while a cycle is worth it, and stops drafting for good once a cycle costs 2 plain steps or more.
+// The mock's costs advance an injected clock (c.clock): the decisions don't depend on the machine's load.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { specDecode } from '../src/js/speculative.js';
 
 const V = 16, next = (t) => (t * 5 + 3) % V; // the trunk's greedy successor
-const spin = (ms) => { const t0 = performance.now(); while (performance.now() - t0 < ms) { /* busy: exact costs */ } };
+let t = 0;
+const clock = () => t, spin = (ms) => { t += ms; }; // virtual time: each mock call costs exactly ms
 const oneHot = (id) => { const l = new Float32Array(V).fill(-10); l[id] = 10; return l; };
 
 // costs in ms: plain step, draft, verification; the draft is wrong at every `miss`-th position
@@ -23,7 +25,7 @@ function mockBackend({ plain, draft, verify, miss = 3, stallEvery = 0, stall = 4
 async function decode(be, adaptive, maxTokens = 200) {
   const stats = { genTokens: 0, decodeMs: 0 }, generated = [];
   const c = { be, stats, decoder: { push: () => '' }, generated, stops: new Set(), maxTokens, ctxLen: 4096, signal: null, rng: () => 0.5,
-    onDevice: false, kvTokens: [], pos: 10, sampling: { temperature: 0 }, adaptive };
+    onDevice: false, kvTokens: [], pos: 10, sampling: { temperature: 0 }, adaptive, clock };
   for await (const ev of specDecode(c)) void ev;
   return { ids: generated, spec: stats.spec };
 }

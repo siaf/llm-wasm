@@ -2,7 +2,7 @@
 // when a generation uses it.
 import { distribution, argmax } from './sampler.js';
 
-const now = () => performance.now();
+const clock = () => performance.now();
 
 // One cycle: the draft block proposes d after the pending token x (MTP rows: the accepted tokens of the last cycle,
 // then x), the trunk verifies [x, d] in one forward; greedy: d is kept when it is the trunk's argmax after x (then the
@@ -21,6 +21,7 @@ const now = () => performance.now();
 // sampling stays exact.
 const PROBE = 8, MTP_WINDOW = 8, REPROBE = 64, RING = 15;
 export async function* specDecode(c) {
+  const now = c.clock ?? clock; // c.clock: an injected ms clock (tests: deterministic adaptive decisions)
   const { be, stats, decoder, generated, stops, maxTokens, ctxLen, signal, rng, onDevice, kvTokens } = c;
   const { temperature, topK, topP, minP } = c.sampling;
   let { pos } = c;
