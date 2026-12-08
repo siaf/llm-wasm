@@ -3,11 +3,12 @@
 const isNode = typeof process !== 'undefined' && !!process.versions?.node;
 
 // WebKit (Safari; every iOS / iPadOS browser) closes a tab whose WebContent process passes a per-tab memory limit,
-// and GPU buffers count against it: Safari 27.2 on a 128 GB M4 Max killed the tab at a ~8 GB footprint
+// and GPU buffers count against it: ~8–16 GB depending on RAM (WebKit: 15 + 1 GB per page above 16 GB of RAM, else 7 + 1 GB;
+// ~16 GB measured on a 128 GB M4 Max, results/kit-2026-12-08-m4-safari-memprobe.md; Safari doesn't tell the page its RAM)
 // (WebProcessProxy::didExceedActiveMemoryLimit). Models whose footprint (GPU buffers + JS / wasm memory) exceeds
 // SAFARI_BUDGET_GB are not loaded there unless overridden. web/safari-memory-probe.html measures the real limit;
 // a value it saved (localStorage SAFARI_BUDGET_KEY, GB) replaces the default.
-export const SAFARI_TAB_LIMIT_GB = 8;
+export const SAFARI_TAB_LIMIT = '~8–16 GB depending on RAM';
 export const SAFARI_BUDGET_GB = 6;
 export const SAFARI_BUDGET_KEY = 'llmwasm.safariBudgetGB';
 /** Is this a WebKit browser? UA (Safari, iOS browsers) or feature signals (no multi-memory + an Apple GPU outside Chrome / Firefox). */
@@ -18,7 +19,7 @@ export function isWebKit({ ua = globalThis.navigator?.userAgent ?? '', multiMemo
   return multiMemory === false && /apple/i.test(gpuVendor) && !isNode;
 }
 /**
- * The per-tab memory budget of this browser: { bytes, browser, limitGB, source: 'default' | 'measured' | 'option' } or
+ * The per-tab memory budget of this browser: { bytes, browser, limit (text), source: 'default' | 'measured' | 'option' } or
  * null (no known limit). bytes > 0: that budget (in any browser); webkit: override the detection (tests).
  */
 export function tabMemoryLimit({ bytes, webkit, ...signals } = {}) {
@@ -27,10 +28,10 @@ export function tabMemoryLimit({ bytes, webkit, ...signals } = {}) {
   let gb = SAFARI_BUDGET_GB, source = 'default';
   try { const v = Number(globalThis.localStorage?.getItem(SAFARI_BUDGET_KEY)); if (v > 0) { gb = v; source = 'measured'; } } catch { /* no storage */ }
   if (bytes > 0) { gb = bytes / 2 ** 30; source = 'option'; }
-  return { bytes: gb * 2 ** 30, browser: wk ? 'Safari' : 'this browser', limitGB: wk ? SAFARI_TAB_LIMIT_GB : +gb.toFixed(1), source };
+  return { bytes: gb * 2 ** 30, browser: wk ? 'Safari' : 'this browser', limit: wk ? SAFARI_TAB_LIMIT : `~${+gb.toFixed(1)} GB`, source };
 }
 /** The user-facing "doesn't fit" sentence for a tab-limit browser. */
-export const tabLimitText = (t) => `Doesn't fit in ${t.browser} (per-tab memory limit ~${t.limitGB} GB)${t.browser === 'Safari' ? ' — use Chrome or Firefox' : ''}`;
+export const tabLimitText = (t) => `Doesn't fit in ${t.browser} (per-tab memory limit ${t.limit})${t.browser === 'Safari' ? ' — use Chrome or Firefox' : ''}`;
 
 /**
  * engine.js: throw (error.code 'tab-memory') when a model's tensors (minus Qwen4's n-gram table, read from the file) +

@@ -103,7 +103,7 @@ export async function createEngine({
     const slots = stateCheckpoints ?? defaultStateSlots(cfg); // recurrent-state checkpoints (Qwen3.5)
     const planSlots = slots + (cfg.mtpOn ? 1 : 0); // + the speculative-decoding rollback slot
     timings.headerMs = now() - t; // read + parse the GGUF header, build the tokenizer
-    // a browser with a per-tab memory limit (Safari ~8 GB, GPU buffers included) would kill the tab: refuse instead
+    // a browser with a per-tab memory limit (Safari ~8–16 GB depending on RAM, GPU buffers included) would kill the tab: refuse instead
     if (tabMemory !== false && (+tabMemory > 0 || /AppleWebKit/.test(features.env))) (await import('./tab-memory.js')).checkTabMemory(header, +tabMemory, features);
     let gpuFallback = null;
     if (backend === 'webgpu' || backend === 'auto') {

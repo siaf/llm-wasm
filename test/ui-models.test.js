@@ -214,12 +214,12 @@ test('Safari / WebKit: detection, per-tab budget, fit states and the Auto GPU bu
   assert.equal(isWebKit({ ua: 'Node.js/22' }), false);
   assert.equal(tabMemoryLimit({ ua: CHROME_MAC }), null);
   const tab = tabMemoryLimit({ ua: SAFARI });
-  assert.deepEqual(tab, { bytes: 6 * GiB, browser: 'Safari', limitGB: 8, source: 'default' });
-  assert.equal(tabLimitText(tab), 'Doesn\'t fit in Safari (per-tab memory limit ~8 GB) — use Chrome or Firefox');
+  assert.deepEqual(tab, { bytes: 6 * GiB, browser: 'Safari', limit: '~8–16 GB depending on RAM', source: 'default' });
+  assert.equal(tabLimitText(tab), 'Doesn\'t fit in Safari (per-tab memory limit ~8–16 GB depending on RAM) — use Chrome or Firefox');
   assert.equal(tabMemoryLimit({ bytes: 3 * GiB, ua: CHROME_MAC }).bytes, 3 * GiB, 'an explicit budget applies anywhere');
   // the measured budget (web/safari-memory-probe.html) replaces the default
   globalThis.localStorage = { getItem: (k) => (k === 'llmwasm.safariBudgetGB' ? '5' : null) };
-  try { assert.deepEqual(tabMemoryLimit({ ua: SAFARI }), { bytes: 5 * GiB, browser: 'Safari', limitGB: 8, source: 'measured' }); } finally { delete globalThis.localStorage; }
+  try { assert.deepEqual(tabMemoryLimit({ ua: SAFARI }), { bytes: 5 * GiB, browser: 'Safari', limit: '~8–16 GB depending on RAM', source: 'measured' }); } finally { delete globalThis.localStorage; }
 
   // Qwen4: over the budget whether on the GPU, with expert offload or on the CPU -> doesn't fit, overridable
   const q4 = CATALOG.find((e) => e.cfg.arch === 'qwen4exp').cfg;
@@ -228,7 +228,7 @@ test('Safari / WebKit: detection, per-tab budget, fit states and the Auto GPU bu
     assert.equal(f.kind, 'bad');
     assert.equal(f.tab, true);
     assert.equal(f.overridable, true);
-    assert.match(f.reason, /^Doesn't fit in Safari \(per-tab memory limit ~8 GB\) — use Chrome or Firefox\. Needs ~\d+\.\d+ GB in this tab, over the ~6\.44 GB Safari budget\.$/);
+    assert.match(f.reason, /^Doesn't fit in Safari \(per-tab memory limit ~8–16 GB depending on RAM\) — use Chrome or Firefox\. Needs ~\d+\.\d+ GB in this tab, over the ~6\.44 GB Safari budget\.$/);
   }
   assert.equal(fitState(q4, undefined, { webgpu: true, deviceMemory: 8, tab: null }).kind, 'tight', 'Chrome: unchanged');
   // dense models: well under -> unchanged; near the budget -> tight; over -> doesn't fit
@@ -236,7 +236,7 @@ test('Safari / WebKit: detection, per-tab budget, fit states and the Auto GPU bu
   assert.deepEqual(fitState(small, undefined, { tab }), fitState(small, undefined, { tab: null }));
   assert.equal(tabFit(4 * GiB, tab), null);
   assert.equal(tabFit(5 * GiB, tab).kind, 'tight');
-  assert.match(tabFit(5 * GiB, tab).reason, /^Close to Safari's per-tab memory limit \(~8 GB\): needs ~5\.37 GB of the ~6\.44 GB Safari budget; Safari may close the tab/);
+  assert.match(tabFit(5 * GiB, tab).reason, /^Close to Safari's per-tab memory limit \(~8–16 GB depending on RAM\): needs ~5\.37 GB of the ~6\.44 GB Safari budget; Safari may close the tab/);
   assert.equal(tabFit(7 * GiB, tab).kind, 'bad');
   // Settings -> GPU memory budget Auto: capped at the tab budget on Safari (unified-memory Apple GPU otherwise uncapped)
   assert.deepEqual(estimateGpuMemory({ vendor: 'apple', architecture: 'metal-3' }), { bytes: null, unified: true, source: 'unified', note: 'integrated GPU / unified memory: shares system RAM' });

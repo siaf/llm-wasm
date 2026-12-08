@@ -402,7 +402,7 @@ test('Safari: Qwen4 doesn\'t fit (per-tab memory limit), Auto GPU budget capped,
   await page.waitForSelector('body[data-ready="1"]');
   await page.click('#choose-model');
   await page.waitForSelector('#picker[open]');
-  await rowMatches(page, /Doesn't fit in Safari.*Doesn't fit in Safari \(per-tab memory limit ~8 GB\) — use Chrome or Firefox\. Needs ~\d+\.\d+ GB in this tab, over the ~6\.44 GB Safari budget\./);
+  await rowMatches(page, /Doesn't fit in Safari.*Doesn't fit in Safari \(per-tab memory limit ~8–16 GB depending on RAM\) — use Chrome or Firefox\. Needs ~\d+\.\d+ GB in this tab, over the ~6\.44 GB Safari budget\./);
   // small models are unaffected
   assert.doesNotMatch(await page.textContent('#pk-start'), /Safari/);
   const btn = page.locator(`${q4} button`);
@@ -425,7 +425,7 @@ test('Safari: Qwen4 doesn\'t fit (per-tab memory limit), Auto GPU budget capped,
   await page.waitForSelector('body[data-ready="1"]');
   await page.click('#load-btn');
   await page.waitForSelector('#load-error:not([hidden])', { timeout: 20000 });
-  assert.match(await page.textContent('#error-text'), /^Doesn't fit in Safari \(per-tab memory limit ~8 GB\) — use Chrome or Firefox\. Loading it anyway may crash this tab\.$/);
+  assert.match(await page.textContent('#error-text'), /^Doesn't fit in Safari \(per-tab memory limit ~8–16 GB depending on RAM\) — use Chrome or Firefox\. Loading it anyway may crash this tab\.$/);
   assert.equal(await page.isVisible('#retry-btn'), false);
   await page.click('#override-btn');
   await page.waitForSelector('#empty:not([hidden])', { timeout: 30000 });

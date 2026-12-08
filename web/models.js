@@ -53,7 +53,7 @@ let gpuMemory = null;
 export const setGpuMemory = (m) => { gpuMemory = m || null; };
 // per-tab memory budget of this browser (Safari / WebKit: tab-memory.js tabMemoryLimit) or null
 let tabLimit = tabMemoryLimit({ multiMemory });
-/** Override the per-tab memory budget (tests; app.js once the adapter vendor is known): { bytes, browser, limitGB } | null. */
+/** Override the per-tab memory budget (tests; app.js once the adapter vendor is known): { bytes, browser, limit } | null. */
 export const setTabLimit = (t) => { tabLimit = t || null; };
 export const getTabLimit = () => tabLimit;
 const TAB_TIGHT = 0.75; // "Tight fit" above this share of the tab budget
@@ -183,7 +183,7 @@ export function tabFit(bytes, tab = tabLimit) {
   if (!tab?.bytes) return null;
   const budget = `the ~${fmtSize(tab.bytes)} ${tab.browser} budget${tab.source === 'measured' ? ' (measured)' : ''}`;
   if (bytes > tab.bytes) return { kind: 'bad', tab: true, overridable: true, reason: `${tabLimitText(tab)}. Needs ~${fmtSize(bytes)} in this tab, over ${budget}.` };
-  if (bytes > TAB_TIGHT * tab.bytes) return { kind: 'tight', tab: true, reason: `Close to ${tab.browser}'s per-tab memory limit (~${tab.limitGB} GB): needs ~${fmtSize(bytes)} of ${budget}; ${tab.browser} may close the tab. Chrome or Firefox have more room.` };
+  if (bytes > TAB_TIGHT * tab.bytes) return { kind: 'tight', tab: true, reason: `Close to ${tab.browser}'s per-tab memory limit (${tab.limit}): needs ~${fmtSize(bytes)} of ${budget}; ${tab.browser} may close the tab. Chrome or Firefox have more room.` };
   return null;
 }
 

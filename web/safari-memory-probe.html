@@ -20,7 +20,7 @@
 <body>
 <h1>Per-tab memory probe</h1>
 <p>Safari (WebKit) closes a tab whose memory footprint passes a per-tab limit — GPU buffers included (Safari 27.2 on an
-M4 Max: ~8 GB, <code>WebProcessProxy::didExceedActiveMemoryLimit</code>). This page allocates memory in steps and
+M4 Max: ~16 GB; ~8–16 GB depending on RAM, <code>WebProcessProxy::didExceedActiveMemoryLimit</code>). This page allocates memory in steps and
 <b>saves the last step that succeeded before it tries the next one</b>, so when Safari kills the tab, reload it: it shows
 the maximum reached. llm.wasm refuses models over the Safari budget (default 6 GB); the result here sets it.</p>
 <ol class="muted">
