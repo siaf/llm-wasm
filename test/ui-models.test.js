@@ -174,3 +174,25 @@ test('Qwen4 MoE (GPU first): catalog entry, fit states with / without WebGPU and
     assert.doesNotMatch(fitState(e.cfg, undefined, { webgpu: true }).reason, /CPU/);
   } finally { setMultiMemory(true); }
 });
+
+test('fitState: Qwen4 MoE on a GPU smaller than its weights -> expert offload (RAM shown), too little RAM -> not supported', async () => {
+  const { fitState, setMultiMemory, setGpuMemory } = await import('../web/models.js');
+  const cfg = CATALOG.find((e) => e.cfg.arch === 'qwen4exp').cfg, GiB = 2 ** 30;
+  setMultiMemory(true);
+  const at = (bytes, deviceMemory = 8) => fitState(cfg, undefined, { webgpu: true, deviceMemory, gpu: bytes == null ? null : { bytes, note: 'test' } });
+  assert.equal(at(null).kind, 'tight'); // unknown size: runs on the GPU (all resident) as before
+  assert.equal(at(null).offload, undefined);
+  assert.equal(at(32 * GiB).offload, undefined);
+  const o = at(16 * GiB);
+  assert.equal(o.kind, 'tight');
+  assert.equal(o.offload, true);
+  assert.match(o.reason, /^GPU \+ offload: hottest experts on GPU, rest in RAM\. .* ~6\d% of the experts; needs ~21\.80 GB of free RAM/);
+  assert.equal(at(16 * GiB, 4).kind, 'bad');
+  assert.match(at(16 * GiB, 4).reason, /Not enough memory/);
+  const cpu = at(3 * GiB); // too small even for offload: the CPU engine (multi-memory)
+  assert.equal(cpu.memories, 6);
+  assert.match(cpu.reason, /too small even for expert offload/);
+  setGpuMemory({ bytes: 12 * GiB, note: 'set' }); // the default for the picker's calls
+  assert.equal(fitState(cfg, undefined, { webgpu: true, deviceMemory: 8 }).offload, true);
+  setGpuMemory(null);
+});

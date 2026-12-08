@@ -37,7 +37,15 @@ export async function listCachedModels() {
 export async function storageInfo() { return { usage: Object.values(cache()).reduce((n, m) => n + m.size, 1.2e6), quota: 120e9, persisted: false }; }
 export async function requestPersistence() { return true; }
 
-export async function createEngine({ model, backend = 'auto', threads = 'auto', ctx, onProgress = () => {} } = {}) {
+/** GPU memory estimate (app.js: Settings -> GPU memory budget 'Auto'): mockgpumem=<GB> (a discrete GPU of that size) | unified. */
+export async function gpuMemory() {
+  const m = params.get('mockgpumem');
+  if (!m) return null;
+  if (m === 'unified') return { bytes: null, unified: true, source: 'unified', note: 'unified memory' };
+  return { bytes: Number(m) * 2 ** 30, unified: false, source: 'assumed', note: `mock GPU, ${m} GB` };
+}
+
+export async function createEngine({ model, backend = 'auto', threads = 'auto', ctx, onProgress = () => {}, gpu: gpuOpt = {} } = {}) {
   const features = await detectFeatures();
   const noAdapter = params.get('mockgpu') === 'none';
   const gpu = !noAdapter && (backend === 'webgpu' || (backend === 'auto' && params.get('mockgpu') === '1'));
@@ -110,6 +118,14 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
         deviceFeatures: ['timestamp-query'], kernels: { weights: ['q8_0'], kv: 'f16 (packed)' },
       },
     });
+    // a MoE model over the GPU memory budget: expert offload (src/js/webgpu-offload.js)
+    const budget = gpuOpt.budgetBytes === 'auto' ? (await gpuMemory())?.bytes ?? Infinity : Number(gpuOpt.budgetBytes ?? Infinity);
+    if (entry?.cfg?.arch === 'qwen4exp' && budget < entry.cfg.gpuBytes) {
+      const slots = Math.max(16, Math.min(255, Math.floor(((budget - 3.7e9) / 20.3e9) * 256)));
+      info.offload = info.gpu.offload = { active: true, budgetBytes: budget, slotsPerLayer: slots, expertsResident: slots * 40, expertsTotal: 10240, hostBytes: 20.3e9,
+        policy: 'lfu', decode: 'resume', stats: { hits: 9700, misses: 300, hitRate: 0.97, uploadBytes: 6.1e8 } };
+      info.gpuBytes = budget - 0.3e9;
+    }
   } else if (backend === 'auto' && noAdapter) info.gpuFallback = 'no WebGPU adapter';
 
   function* tokenize(text) {

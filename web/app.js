@@ -22,6 +22,7 @@ const DEFAULTS = {
   seed: '',
   backend: 'auto', // 'auto' | 'wasm' | 'webgpu' (engine.js createEngine({ backend }))
   threads: 'auto',
+  gpuMemory: 'auto', // GPU memory budget: 'auto' | GB (string) | 'none' (createEngine({ gpu: { budgetBytes } }); MoE expert offload)
   ctxByModel: {}, // { [model key]: '1024' | ... }; missing = Auto (the engine fits it to memory)
   // tool calling (M3.5); the modules load only when used (web/tools-ui.js)
   tools: { enabled: false, builtin: { calculator: true, current_time: true, fetch_page_text: false }, constrained: true, maxSteps: 4, servers: [] },
@@ -147,6 +148,11 @@ async function loadBackend() {
         mock: false, createEngine: eng.createEngine, detectFeatures: feat.detectFeatures,
         getCachedModel: cache.getCachedModel, deleteCachedModel: cache.deleteCachedModel, listCachedModels: cache.listCachedModels,
         storageInfo: cache.storageInfo, requestPersistence: cache.requestPersistence,
+        // GPU memory estimate of the adapter (src/js/gpu-memory.js): Settings -> GPU memory budget 'Auto' and the picker's fit
+        async gpuMemory() {
+          const a = await navigator.gpu?.requestAdapter?.().catch(() => null);
+          return a ? (await import('../src/js/gpu-memory.js')).estimateGpuMemory(a.info) : null;
+        },
       };
     } catch (e) {
       console.warn('Real engine unavailable, falling back to the mock engine:', e);
@@ -493,11 +499,11 @@ async function loadModel(src = source) {
   $('onboard').scrollIntoView({ block: 'start' });
   try {
     if (engine) { const old = engine; engine = null; await old.dispose?.(); }
-    const opts = { model: src.kind === 'file' ? src.file : src.url, backend: settings.backend, threads: settings.threads === 'auto' ? 'auto' : Number(settings.threads), onProgress };
+    const opts = { model: src.kind === 'file' ? src.file : src.url, backend: settings.backend, threads: settings.threads === 'auto' ? 'auto' : Number(settings.threads), onProgress, gpu: { budgetBytes: gpuBudget() } };
     if (effectiveCtx()) opts.ctx = effectiveCtx();
     if (src.kind === 'url') backend.requestPersistence?.().catch?.(() => {});
     engine = await backend.createEngine(opts);
-    loadedWith = { backend: settings.backend, threads: settings.threads, ctx: ctxSetting(src), source: src };
+    loadedWith = { backend: settings.backend, threads: settings.threads, gpuMemory: settings.gpuMemory, ctx: ctxSetting(src), source: src };
     const toSettings = ['Change in Settings', () => openSettingsAt('ctx')];
     if (engine.info?.ctxClamped) {
       showNotice(`Context reduced to ${nf(engine.info.ctx)} tokens (from ${nf(engine.info.requestedCtx)}) so ${shortName(src)} fits in memory.`, { actions: [toSettings] });
@@ -1372,6 +1378,7 @@ function fillSettings() {
   $('threads').value = String(settings.threads);
   $('backend').value = settings.backend;
   updateBackendHint();
+  buildGpuMemOptions();
   buildCtxOptions();
   const cat = source.kind === 'url' ? models?.catalogEntry(source.url, source.size) : null;
   const quant = cat?.quant || source.quant || (models ? models.quantFromName(source.kind === 'file' ? source.file.name : models.fileName(source.url)) : '') || '';
@@ -1410,6 +1417,30 @@ function updateBackendHint() {
 }
 const gpuName = (a) => [a?.vendor, a?.architecture].filter(Boolean).join(' ') || a?.description || 'WebGPU adapter';
 
+// GPU memory budget (Settings): MoE models whose weights exceed it keep the experts that don't fit in RAM and cache the
+// most used ones on the GPU (expert offload). Chrome reports no GPU memory size: Auto = the adapter estimate.
+let gpuEst = null; // src/js/gpu-memory.js estimate of the adapter
+const GPU_MEM_CHOICES = [4, 6, 8, 10, 12, 14, 16, 20, 24, 32, 48];
+const gpuBudget = () => (settings.gpuMemory === 'auto' ? 'auto' : settings.gpuMemory === 'none' ? Infinity : Number(settings.gpuMemory) * 2 ** 30);
+function gpuMemoryFit() {
+  if (settings.gpuMemory === 'none') return null;
+  if (settings.gpuMemory !== 'auto') return { bytes: Number(settings.gpuMemory) * 2 ** 30, source: 'setting', note: 'set in Settings' };
+  return gpuEst?.bytes ? gpuEst : null;
+}
+const applyGpuMemory = () => models?.setGpuMemory?.(gpuMemoryFit());
+function buildGpuMemOptions() {
+  const sel = $('gpuMemory');
+  const auto = !gpuEst ? 'no limit' : gpuEst.bytes ? `${nf(gpuEst.bytes / 2 ** 30)} GB${gpuEst.source === 'assumed' ? ', assumed' : ''}` : gpuEst.unified ? 'shared with RAM' : 'unknown: no limit';
+  sel.replaceChildren(el('option', { value: 'auto', text: `Auto (${auto})` }), ...GPU_MEM_CHOICES.map((g) => el('option', { value: String(g), text: `${g} GB` })),
+    el('option', { value: 'none', text: 'No limit' }));
+  sel.value = [...sel.options].some((o) => o.value === String(settings.gpuMemory)) ? String(settings.gpuMemory) : 'auto';
+  const o = engine?.info?.offload;
+  $('gpuMemory-hint').textContent = 'For large MoE models (Qwen4): the experts that don\'t fit stay in RAM and the most used ones are cached on the GPU. '
+    + 'Browsers can\'t report GPU memory; pick your GPU\'s size minus ~1 GB (the desktop uses some).'
+    + (o?.active ? ` Now: ${nf(o.slotsPerLayer)} of 256 experts per layer on the GPU${o.stats?.hitRate != null ? `, ${nf(o.stats.hitRate * 100, 1)}% hit rate` : ''}.` : '');
+  $('gpumem-field').hidden = settings.backend === 'wasm';
+}
+
 /** Context options for the selected model with their memory use; options that can't fit are disabled. */
 function buildCtxOptions() {
   const sel = $('ctx');
@@ -1437,7 +1468,7 @@ function buildCtxOptions() {
 function updateReloadNote() {
   const same = loadedWith && modelKey(loadedWith.source) === modelKey(source);
   const need = !!engine && same && (String(loadedWith.threads) !== String(settings.threads) || String(loadedWith.ctx) !== String(ctxSetting())
-    || String(loadedWith.backend ?? 'auto') !== String(settings.backend));
+    || String(loadedWith.backend ?? 'auto') !== String(settings.backend) || (engine.info?.config?.arch === 'qwen4exp' && String(loadedWith.gpuMemory ?? 'auto') !== String(settings.gpuMemory)));
   $('reload-note').hidden = !need;
 }
 
@@ -1459,7 +1490,14 @@ $('seed').addEventListener('change', () => {
   saveSettings();
 });
 $('systemPrompt').addEventListener('input', () => { settings.systemPrompt = $('systemPrompt').value; saveSettings(); });
-$('backend').addEventListener('change', () => { settings.backend = $('backend').value; saveSettings(); updateBackendHint(); updateReloadNote(); updateLead(); });
+$('backend').addEventListener('change', () => { settings.backend = $('backend').value; saveSettings(); updateBackendHint(); buildGpuMemOptions(); updateReloadNote(); updateLead(); });
+$('gpuMemory').addEventListener('change', () => {
+  settings.gpuMemory = $('gpuMemory').value;
+  saveSettings();
+  applyGpuMemory();
+  updateReloadNote();
+  updateRequirements();
+});
 $('threads').addEventListener('change', () => { settings.threads = $('threads').value; saveSettings(); updateReloadNote(); updateRequirements(); });
 $('ctx').addEventListener('change', () => {
   const v = $('ctx').value;
@@ -1527,6 +1565,12 @@ function openSystem() {
       ['Context length', info.ctx ? `${nf(info.ctx)} tokens` : '—'],
       ['GPU memory', fmtBytes(info.gpuBytes) + (info.weightBytes ? ` (weights ${fmtBytes(info.weightBytes)}, KV cache ${fmtBytes(info.kvBytes)})` : '')],
     );
+    const o = info.offload;
+    if (o?.active) {
+      rows.push(['Expert offload', `GPU + offload: hottest experts on GPU, rest in RAM — ${nf(o.slotsPerLayer)}+ of 256 experts per layer on the GPU (${nf(o.expertsResident)} of ${nf(o.expertsTotal)}), `
+        + `${fmtBytes(o.hostBytes)} of expert copies in RAM, budget ${fmtBytes(o.budgetBytes)}`
+        + (o.stats?.hitRate != null ? `; hit rate ${nf(o.stats.hitRate * 100, 1)}% (${nf(o.stats.hits + o.stats.misses)} expert uses), ${fmtBytes(o.stats.uploadBytes)} uploaded` : '')]);
+    }
   } else if (info) {
     if (info.gpuFallback) rows.push(['Compute', `CPU (WebAssembly) — WebGPU not used: ${info.gpuFallback}`]);
     rows.push(
@@ -1571,6 +1615,8 @@ async function boot() {
   if (typeof features.crossOriginIsolated !== 'boolean') features.crossOriginIsolated = globalThis.crossOriginIsolated === true;
   try {
     models = await import('./models.js');
+    gpuEst = features.webgpu ? await backend.gpuMemory?.().catch(() => null) ?? null : null;
+    applyGpuMemory();
     const { createPicker } = await import('./picker.js');
     picker = createPicker({
       el, icon, fmtBytes, announce, backend,

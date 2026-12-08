@@ -36,6 +36,13 @@ const QWEN4_GPU_BYTES = 23.7e9, QWEN4_WASM_BYTES = 23.8e9;
 const QWEN4_35B = { arch: 'qwen4exp', nLayers: 40, dim: 2048, nHeads: 16, nKvHeads: 2, headDim: 256, valueDim: 256, hiddenDim: 512, vocabSize: 248320, ctxLen: 1048576, tiedEmbeddings: false, gpuBytes: QWEN4_GPU_BYTES };
 /** Architectures that run on the GPU by default and need ~24 GB either way (see fitState). */
 export const GPU_ARCHS = ['qwen4exp'];
+// Expert offload (src/js/webgpu-offload.js) for GPUs smaller than that: ~3.4 GB of non-expert weights, KV cache and
+// activations stay on the GPU, 20.3 GB of experts (GPU layout) are cached by use; every expert is copied to RAM
+const QWEN4_EXPERT_BYTES = 20.3e9, QWEN4_FIXED_BYTES = 3.4e9 + 0.27e9, QWEN4_OFFLOAD_MIN = QWEN4_FIXED_BYTES + 1.3e9, QWEN4_HOST_BYTES = 20.3e9 + 1.5e9;
+// GPU memory for those fits: { bytes (null = no cap / unknown), source, note } - app.js sets it from Settings -> GPU memory
+// budget or the adapter estimate (src/js/gpu-memory.js)
+let gpuMemory = null;
+export const setGpuMemory = (m) => { gpuMemory = m || null; };
 
 /** Weight files this engine runs (file-name tags; the header check is authoritative). */
 export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q5_K_S', 'Q4_K_M', 'Q4_K_S', 'Q4_0', 'Q4_1', 'IQ4_XS', 'IQ4_NL',
@@ -107,18 +114,31 @@ export const catalogEntry = (name, size) => CATALOG.find((e) => e.file === fileN
  * { kind: 'ok' | 'tight' | 'bad', bytes, ctx, capped, reason }. tight = over the ~2 GB target, Auto had to
  * shorten the context to fit, or it needs more than half the RAM the device reports; bad = over the 4 GiB limit.
  */
-export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.deviceMemory, webgpu = !!globalThis.navigator?.gpu } = {}) {
+export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.deviceMemory, webgpu = !!globalThis.navigator?.gpu, gpu = gpuMemory } = {}) {
   if (GPU_ARCHS.includes(cfg.arch)) {
-    // GPU-first models: WebGPU can't report the GPU's memory, so this is at best a "tight" fit; without WebGPU (or when
-    // the GPU can't hold it) the CPU engine runs it with the weights split across WebAssembly memories
+    // GPU-first models: WebGPU can't report the GPU's memory, so this is at best a "tight" fit; a GPU known (Settings,
+    // adapter heaps) or assumed (discrete GPUs) to be smaller runs it with expert offload; without WebGPU (or when the
+    // GPU is too small even for that) the CPU engine runs it with the weights split across WebAssembly memories
     const bytes = cfg.gpuBytes ?? QWEN4_GPU_BYTES, c = Math.min(ctx || 2048, cfg.ctxLen || 2048);
     const cpu = `the CPU (WebAssembly) engine with the weights split across 6 memories (multi-memory) and ~${fmtSize(QWEN4_WASM_BYTES)} of free RAM`;
-    if (webgpu) {
-      return { kind: 'tight', bytes, ctx: c, capped: false, memories: 0, gpu: true,
-        reason: `Runs on the GPU: needs ~${fmtSize(bytes)} of GPU memory (a 24 GB+ GPU, or an integrated GPU / Apple Silicon with 32 GB+ of RAM)${multiMemory ? `; otherwise ${cpu} (slower prompt processing)` : ''}.` };
+    const small = webgpu && gpu?.bytes > 0 && gpu.bytes < bytes;
+    if (small && gpu.bytes >= QWEN4_OFFLOAD_MIN) {
+      const ram = QWEN4_HOST_BYTES, gpuText = `${fmtSize(gpu.bytes)} of GPU memory${gpu.note ? ` (${gpu.note})` : ''}`;
+      // navigator.deviceMemory is a power of two capped at 8: only "less than 8 GB" is conclusive
+      if (deviceMemory > 0 && deviceMemory < 8 && ram > deviceMemory * 2 ** 30 * 2) {
+        return { kind: 'bad', bytes, ctx: c, capped: false, memories: 0, gpu: true, offload: true,
+          reason: `Not enough memory: ${gpuText} holds only part of this MoE model and the rest needs ~${fmtSize(ram)} of free RAM; this device reports ${deviceMemory} GB.` };
+      }
+      const pct = Math.max(1, Math.min(99, Math.round((100 * (gpu.bytes - QWEN4_FIXED_BYTES)) / QWEN4_EXPERT_BYTES)));
+      return { kind: 'tight', bytes: gpu.bytes, ram, ctx: c, capped: false, memories: 0, gpu: true, offload: true,
+        reason: `GPU + offload: hottest experts on GPU, rest in RAM. ${gpuText} hold the attention and shared weights and ~${pct}% of the experts; needs ~${fmtSize(ram)} of free RAM for the expert copies (slower than all on the GPU; set the real size in Settings → GPU memory).` };
     }
-    if (!multiMemory) return { kind: 'bad', bytes, ctx: c, capped: false, memories: 0, reason: `Needs WebGPU (~${fmtSize(bytes)} of GPU memory) or WebAssembly multi-memory; this browser has neither.` };
-    return { kind: 'tight', bytes: QWEN4_WASM_BYTES, ctx: c, capped: false, memories: 6, reason: `No WebGPU here: runs on ${cpu}.` };
+    if (webgpu && !small) {
+      return { kind: 'tight', bytes, ctx: c, capped: false, memories: 0, gpu: true,
+        reason: `Runs on the GPU: needs ~${fmtSize(bytes)} of GPU memory (a 24 GB+ GPU, or an integrated GPU / Apple Silicon with 32 GB+ of RAM; smaller GPUs keep part of the experts in RAM)${multiMemory ? `; otherwise ${cpu} (slower prompt processing)` : ''}.` };
+    }
+    if (!multiMemory) return { kind: 'bad', bytes, ctx: c, capped: false, memories: 0, reason: `Needs WebGPU (~${fmtSize(bytes)} of GPU memory, or ${fmtSize(QWEN4_OFFLOAD_MIN)}+ with expert offload) or WebAssembly multi-memory; ${webgpu ? 'the GPU is too small and this browser lacks multi-memory' : 'this browser has neither'}.` };
+    return { kind: 'tight', bytes: QWEN4_WASM_BYTES, ctx: c, capped: false, memories: 6, reason: `${webgpu ? `The GPU (${fmtSize(gpu.bytes)}) is too small even for expert offload` : 'No WebGPU here'}: runs on ${cpu}.` };
   }
   const est = estimateMemory(cfg, ctx);
   const target = Math.min(4096, cfg.ctxLen || 4096);

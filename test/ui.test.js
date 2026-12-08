@@ -302,6 +302,66 @@ test('compute backend: Settings select, GPU chip, System panel adapter', { timeo
   await ctx.close();
 });
 
+test('GPU memory budget: Auto picks expert offload for a MoE model over the GPU size; Settings; Not supported without RAM', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  // an adapter-less navigator.gpu where the bundled Chromium has none; the mock reports an 8 GB discrete GPU (mockgpumem)
+  const gpuStub = () => { if (!navigator.gpu) Object.defineProperty(Navigator.prototype, 'gpu', { get: () => ({ requestAdapter: async () => null, wgslLanguageFeatures: new Set() }) }); };
+  const q4 = '#pk-catalog .family-row:has-text("Qwen4-35B-A3B") .variant';
+  // the picker re-renders its catalog after opening: poll until the row says it
+  const rowMatches = async (pg, re) => { for (let i = 0; i < 50 && !re.test(await pg.textContent(q4)); i++) await pg.waitForTimeout(100); assert.match(await pg.textContent(q4), re); };
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4&mockgpu=1&mockgpumem=8');
+  await ctx.addInitScript(gpuStub);
+  await page.reload();
+  await page.waitForSelector('body[data-ready="1"]');
+  await page.click('#choose-model');
+  await page.waitForSelector('#picker[open]');
+  await rowMatches(page, /GPU \+ offload.*GPU \+ offload: hottest experts on GPU, rest in RAM\. 8\.\d+ GB of GPU memory \(mock GPU, 8 GB\).*~\d+% of the experts; needs ~21\.80 GB of free RAM/);
+  await page.screenshot({ path: join(shots, 'ui-picker-offload.png') });
+  await page.keyboard.press('Escape');
+  // Settings: Auto shows the estimate; a large budget = the model fits the GPU; 16 GB = offload with more experts on it
+  await page.click('#open-settings');
+  assert.equal(await page.inputValue('#gpuMemory'), 'auto');
+  assert.match(await page.textContent('#gpuMemory option[value=auto]'), /^Auto \(8 GB, assumed\)$/);
+  assert.match(await page.textContent('#gpuMemory-hint'), /experts that don't fit stay in RAM/);
+  await page.selectOption('#gpuMemory', '32');
+  assert.equal((await page.evaluate(() => JSON.parse(localStorage.getItem('llmwasm.settings.v1')))).gpuMemory, '32');
+  await page.selectOption('#backend', 'wasm');
+  assert.equal(await page.isVisible('#gpuMemory'), false, 'the budget only matters on the GPU');
+  await page.selectOption('#backend', 'auto');
+  await page.keyboard.press('Escape');
+  await page.click('#choose-model');
+  await page.waitForSelector('#picker[open]');
+  await rowMatches(page, /Tight fit.*Runs on the GPU: needs ~23\.70 GB of GPU memory/);
+  await page.keyboard.press('Escape');
+  await page.click('#open-settings');
+  await page.selectOption('#gpuMemory', '16');
+  await page.keyboard.press('Escape');
+  await page.click('#choose-model');
+  await page.waitForSelector('#picker[open]');
+  await rowMatches(page, /GPU \+ offload.*17\.\d+ GB of GPU memory \(set in Settings\).*~6\d% of the experts/);
+  // load it (mock): the System panel reports the residency and the live hit rate
+  await page.click(`${q4} button`);
+  await page.waitForSelector('#empty:not([hidden])', { timeout: 30000 });
+  assert.equal(await page.evaluate(() => window.llmUI.engine.info.offload?.active), true);
+  await page.click('#open-system');
+  await page.waitForSelector('#system[open]');
+  assert.match(await page.textContent('#system'), /Expert offload.*GPU \+ offload: hottest experts on GPU, rest in RAM — \d+\+ of 256 experts per layer on the GPU.*20\.30 GB of expert copies in RAM.*hit rate 97\.0%/);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+  // a device reporting 4 GB of RAM: no room for the expert copies -> Not supported
+  const c2 = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  await c2.addInitScript(gpuStub);
+  await c2.addInitScript(() => Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => 4 }));
+  const p2 = await c2.newPage();
+  await p2.goto(`${base}/?mock=1&mockspeed=4&mockgpu=1&mockgpumem=8`);
+  await p2.waitForSelector('body[data-ready="1"]');
+  await p2.click('#choose-model');
+  await p2.waitForSelector('#picker[open]');
+  await rowMatches(p2, /Not supported.*Not enough memory: 8\.\d+ GB of GPU memory.*~21\.80 GB of free RAM; this device reports 4 GB/);
+  await c2.close();
+});
+
 test('not cross-origin isolated: warning banner, threads disabled', { timeout: 60000 }, async (t) => {
   if (skip) return t.skip(skip);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });

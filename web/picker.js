@@ -60,7 +60,7 @@ export function createPicker(ui) {
     if (!st) return el('span', { class: 'badge muted', text: 'Not checked' });
     if (st.checking) return el('span', { class: 'badge muted checking', text: 'Checking…' });
     if (st.vision) return el('span', { class: 'badge muted vision', text: 'Vision projector' });
-    if (st.ok && st.fit?.kind === 'tight') return el('span', { class: 'badge warn', text: 'Tight fit', title: st.fit.reason });
+    if (st.ok && st.fit?.kind === 'tight') return el('span', { class: 'badge warn', text: st.fit.offload ? 'GPU + offload' : 'Tight fit', title: st.fit.reason });
     if (st.ok && st.fit?.kind === 'bad') return el('span', { class: 'badge bad', text: 'Not supported', title: st.fit.reason });
     return st.ok ? el('span', { class: 'badge ok', text: 'Runs here' }) : el('span', { class: 'badge bad', text: st.error ? 'Couldn\'t check' : 'Not supported' });
   };
