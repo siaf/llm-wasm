@@ -189,6 +189,21 @@ export async function createEngine({
   }
 }
 
+/**
+ * Thread counts the load-time autotune measures for a pool of poolSize workers. Decode is memory-bound: a few threads
+ * saturate DRAM and SMT siblings only add barrier cost, so a large pool tries up to half of it. A small pool (<= 8)
+ * tries all of it: browsers that cap hardwareConcurrency (Safari: 8 on a 16-core M4 Max) or lack relaxed SIMD
+ * (compute-bound kernels) decode fastest on more threads (Safari M4: 8 -> ~200 vs 4 -> ~122 tok/s). Prefill is
+ * compute-bound: half .. all of the pool.
+ */
+export function tuneCandidates(poolSize) {
+  const decMax = poolSize <= 8 ? poolSize : Math.ceil(poolSize / 2);
+  return {
+    decode: [1, 2, 3, 4, 6, 8].filter((n) => n <= Math.max(2, decMax)),
+    prefill: [...new Set([Math.max(2, poolSize >> 1), (3 * poolSize) >> 2, poolSize])].filter((n) => n >= 2 && n <= poolSize).sort((a, b) => a - b),
+  };
+}
+
 async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode = 'cache', warmupTokens = 16, stateSlots = 4, ple = null, src = null }) {
   const V = cfg.vocabSize, poolSize = rt.pool?.size ?? 1;
   let mtp = null; // Qwen4 MTP draft block (speculative decoding), set below when loaded
@@ -242,7 +257,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   thr.prefill = Math.min(poolSize, prefillThreads ?? fixed ?? poolSize);
   let tuning = null;
   if (poolSize > 1 && threads === 'auto' && (decodeThreads == null || prefillThreads == null)) {
-    const key = `llm-wasm:tune:v2:${features.hardwareConcurrency}:${poolSize}:${rt.buildName}:${cfg.nLayers}x${cfg.dim}x${cfg.hiddenDim}x${cfg.vocabSize}`;
+    const key = `llm-wasm:tune:v3:${features.hardwareConcurrency}:${poolSize}:${rt.buildName}:${cfg.nLayers}x${cfg.dim}x${cfg.hiddenDim}x${cfg.vocabSize}`;
     const cached = autotuneMode === 'cache' ? readTune(key) : null;
     if (cached && cached.decode <= poolSize && cached.prefill <= poolSize) {
       // no JIT warm-up needed here: TTFT of the first generation after load was measured equal
@@ -267,10 +282,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       return best;
     };
     const t0 = now();
-    // decode is memory-bound: a few threads saturate DRAM and SMT siblings only add barrier cost
-    const decCands = [1, 2, 3, 4, 6, 8].filter((n) => n <= Math.max(2, Math.min(poolSize, Math.ceil(poolSize / 2))));
-    // prefill is compute-bound: try a quarter .. all of the pool
-    const preCands = [...new Set([Math.max(2, poolSize >> 1), (3 * poolSize) >> 2, poolSize])].filter((n) => n >= 2 && n <= poolSize).sort((a, b) => a - b);
+    const { decode: decCands, prefill: preCands } = tuneCandidates(poolSize);
     const warm = await warmup();
     onProgress({ phase: 'tune', loaded: 0, total: 2 });
     if (decodeThreads == null) {

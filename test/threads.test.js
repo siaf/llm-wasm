@@ -98,3 +98,15 @@ test('single-thread fallback build (non-shared memory, no workers) runs the same
     st.close();
   }
 });
+
+// Safari caps navigator.hardwareConcurrency (8 on a 16-core M4 Max) and has no relaxed SIMD: its decode was fastest on
+// 8 threads, but the autotune only tried up to half the pool (4)
+test('thread autotune candidates: a small pool tries all of it for decode, a large one up to half', async () => {
+  const { tuneCandidates } = await import('../src/js/engine.js');
+  assert.deepEqual(tuneCandidates(8).decode, [1, 2, 3, 4, 6, 8]);
+  assert.deepEqual(tuneCandidates(4).decode, [1, 2, 3, 4]);
+  assert.deepEqual(tuneCandidates(16).decode, [1, 2, 3, 4, 6, 8]);
+  assert.deepEqual(tuneCandidates(12).decode, [1, 2, 3, 4, 6]);
+  assert.deepEqual(tuneCandidates(16).prefill, [8, 12, 16]);
+  assert.deepEqual(tuneCandidates(8).prefill, [4, 6, 8]);
+});
