@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import { basename } from 'node:path';
 import { runSandboxed, createRunJs, formatRun } from '../src/js/tools/run-js.js';
 import { runInSandboxProcessRealm } from '../src/js/tools/run-js-node.js';
 
@@ -155,7 +157,9 @@ test('run_js (Node): regression — overridden built-ins + caller / prepareStack
   ]) results.push(await run(attack(tail)));
   assert.equal(existsSync(mark), false, 'the sandboxed code wrote a file on the host');
   rmSync(mark, { force: true });
-  for (const r of results) assert.doesNotMatch(JSON.stringify(r), /pwned|siavash|USERNAME/i, JSON.stringify(r));
+  const user = basename(homedir()).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const leak = new RegExp(`pwned|USERNAME${user.length >= 4 ? `|\\b${user}\\b` : ''}`, 'i');
+  for (const r of results) assert.doesNotMatch(JSON.stringify(r), leak, JSON.stringify(r));
 });
 
 test('run_js (Node): the sandbox process itself has no file system, processes, workers or environment', async () => {
