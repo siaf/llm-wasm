@@ -1,8 +1,9 @@
 // Build a self-contained zip for testing on another machine (e.g. an Apple Silicon Mac):
 // built wasm + web pages + JS runtime + the tiny COOP/COEP server. No model, no node_modules.
 // Usage: npm run pack         ->  results/llm-wasm-<version>-<sha>.zip
-//        npm run pack:bench   ->  results/llm-wasm-bench-<version>-<sha>.zip: + the benchmark kit (web/bench-kit.html,
-//        vendored wllama wasm/JS, scripts/native-bench.mjs, scripts/kit-report.mjs, bench/prompts)
+//        npm run pack:bench   ->  results/llm-wasm-bench-<version>-<sha>.zip: + the benchmark kit (web/bench-kit.html +
+//        machine profiles, vendored wllama wasm/JS, scripts/get-models.mjs, native-bench.mjs, kit-report.mjs,
+//        bench/prompts, RUNS.md (the run list per machine), bench/kit-reference.json (this machine's results))
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname, relative, sep } from 'node:path';
@@ -15,7 +16,7 @@ execFileSync(process.execPath, [join(root, 'scripts', 'build.mjs')], { stdio: 'i
 const benchKit = process.argv.includes('--bench');
 const include = ['dist', 'src/js', 'web', 'scripts/serve.mjs', 'scripts/lib/machine.mjs', 'README.md', 'LICENSE'];
 if (benchKit) {
-  include.push('bench/prompts', 'scripts/native-bench.mjs', 'scripts/kit-report.mjs',
+  include.push('bench/prompts', 'scripts/get-models.mjs', 'scripts/native-bench.mjs', 'scripts/kit-report.mjs',
     // wllama, vendored at the path web/compare-wllama.html imports it from (MIT, see its LICENCE)
     'node_modules/@wllama/wllama/esm/index.js', 'node_modules/@wllama/wllama/esm/wasm/wllama.wasm',
     'node_modules/@wllama/wllama/LICENCE', 'node_modules/@wllama/wllama/package.json');
@@ -37,21 +38,34 @@ try { sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root })
 const top = `llm-wasm-${benchKit ? 'bench-' : ''}${version}-${sha}`;
 
 const extra = {
+  // the scripts import web/*.js as ES modules (Node 18 / 20 need the package type)
+  'package.json': JSON.stringify({ name: 'llm-wasm-kit', version, private: true, type: 'module' }, null, 1) + '\n',
   'start.sh': '#!/bin/sh\ncd "$(dirname "$0")" && exec node scripts/serve.mjs "${1:-8080}"\n',
   'start.cmd': '@echo off\r\ncd /d "%~dp0"\r\nnode scripts\\serve.mjs %1\r\n',
-  'models/README.txt':
-    'Put Qwen3-0.6B-Q8_0.gguf here, e.g.:\n' +
-    '  curl -L -C - -o models/Qwen3-0.6B-Q8_0.gguf https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf\n' +
-    'or paste that Hugging Face URL into the chat page\'s model URL field.\n' +
-    'Optional (bench kit "model URL" field, e.g. /models/Qwen3-1.7B-Q4_K_M.gguf; the WebGPU backend shines on bigger models):\n' +
-    '  curl -L -C - -o models/Qwen3-0.6B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf\n' +
-    '  curl -L -C - -o models/Qwen3-1.7B-Q8_0.gguf https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q8_0.gguf\n' +
-    '  curl -L -C - -o models/Qwen3-1.7B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf\n',
+  'models/README.txt': benchKit
+    ? 'Benchmark models go here. Download a machine profile\'s set (resumable, sizes + GGUF magic checked):\n' +
+      '  node scripts/get-models.mjs --machine minimal|4090|m4 [--dry-run] [--curl]\n' +
+      'See RUNS.md. Split models go to a folder (models/Qwen4-35B-A3B/...-0000N-of-00002.gguf).\n'
+    : 'Put Qwen3-0.6B-Q8_0.gguf here, e.g.:\n' +
+      '  curl -L -C - -o models/Qwen3-0.6B-Q8_0.gguf https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf\n' +
+      'or paste that Hugging Face URL into the chat page\'s model URL field.\n' +
+      'Optional: Qwen3.5 (the chat page\'s default; text + images) and 4-bit files:\n' +
+      '  curl -L -C - -o models/Qwen3.5-0.8B-Q8_0.gguf https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q8_0.gguf\n' +
+      '  curl -L -C - -o models/Qwen3-1.7B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf\n',
 };
 if (benchKit) {
   extra['version.json'] = JSON.stringify({ version, sha, packed: new Date().toISOString() });
-  extra['start-bench.sh'] = '#!/bin/sh\ncd "$(dirname "$0")" && echo "open http://localhost:${1:-8080}/web/bench-kit.html" && exec node scripts/serve.mjs "${1:-8080}"\n';
-  extra['start-bench.cmd'] = '@echo off\r\ncd /d "%~dp0"\r\necho open http://localhost:8080/web/bench-kit.html\r\nnode scripts\\serve.mjs %1\r\n';
+  extra['RUNS.md'] = readFileSync(join(root, 'bench', 'RUNS.md'), 'utf8');
+  // the reference column of kit-report.mjs: this machine's comparison / offload results, summarized
+  const refFile = join(root, 'results', 'scratch', 'kit-reference.json');
+  mkdirSync(dirname(refFile), { recursive: true });
+  try {
+    execFileSync(process.execPath, [join(root, 'scripts', 'kit-report.mjs'), '--write-reference', refFile], { stdio: 'inherit' });
+    extra['bench/kit-reference.json'] = readFileSync(refFile, 'utf8');
+  } catch { console.warn('no reference results (results/compare-*.json): the kit report has no reference column'); }
+  const open = 'open http://localhost:PORT/web/bench-kit.html?profile=minimal|4090|m4  (run list: RUNS.md)';
+  extra['start-bench.sh'] = `#!/bin/sh\n# usage: ./start-bench.sh [port] [--models-dir dir]\ncd "$(dirname "$0")" && PORT="\${1:-8080}" && echo "${open.replace('PORT', '$PORT')}" && exec node scripts/serve.mjs "$@"\n`;
+  extra['start-bench.cmd'] = `@echo off\r\nrem usage: start-bench.cmd [port] [--models-dir dir]\r\ncd /d "%~dp0"\r\nset PORT=%1\r\nif "%PORT%"=="" set PORT=8080\r\necho ${open.replace('PORT', '%PORT%').replace(/\|/g, '^|')}\r\nnode scripts\\serve.mjs %*\r\n`;
 }
 
 // Minimal zip writer (deflate, no zip64; total size is a few hundred KB).
@@ -90,5 +104,5 @@ const out = join(root, 'results', `${top}.zip`);
 writeFileSync(out, Buffer.concat([...local, cd, end]));
 console.log(`${relative(root, out)}: ${files.length + Object.keys(extra).length} files, ${(statSync(out).size / 1024).toFixed(0)} KB`);
 console.log(benchKit
-  ? `On the target machine: unzip, add the model (see models/README.txt), run ./start-bench.sh, open http://localhost:8080/web/bench-kit.html; native: node scripts/native-bench.mjs`
+  ? `On the target machine: unzip, follow RUNS.md (node scripts/get-models.mjs --machine <profile>, start-bench, /web/bench-kit.html?profile=<profile>, node scripts/native-bench.mjs --machine <profile>)`
   : `On the target machine: unzip, add the model (see models/README.txt), run ./start.sh, open http://localhost:8080/`);

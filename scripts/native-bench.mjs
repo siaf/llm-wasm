@@ -1,23 +1,31 @@
-// Benchmark kit, native side: download the matching prebuilt llama.cpp release for this machine and
-// run llama-bench / llama-batched-bench on the same GGUF as the browser kit. Zero dependencies
-// (Node 18+, uses the system `tar`, which also unpacks .zip on Windows 10+ and macOS).
+// Benchmark kit, native side: download the matching prebuilt llama.cpp release for this machine and run
+// llama-bench / llama-batched-bench on the same GGUF files as the browser kit. Zero dependencies (Node 18+, uses the
+// system `tar`, which also unpacks .zip on Windows 10+ and macOS).
 //
-//   node scripts/native-bench.mjs [--backend cpu|cuda|vulkan|metal] [--build b13041] [--model models/Qwen3-0.6B-Q8_0.gguf]
-//     [--threads 1,4,8,auto] [--reps 3] [--quick] [--label name] [--dir tools/llama.cpp-<build>-<backend>] [--n-cpu-moe n]
+//   node scripts/native-bench.mjs --machine minimal|4090|m4 [--backend cpu|cuda|cuda13|vulkan|metal] [--label name]
+//     [--models id,id] [--n-cpu-moe 16,20,30] [--quick] [--reps 3] [--models-dir dir] [--build b13041] [--dir tools/...]
+//   node scripts/native-bench.mjs --model models/Qwen3-0.6B-Q8_0.gguf [--backend ...] [--threads 1,4,8,auto]   (one file)
 //
-// Backends: Windows x64: cpu (default), cuda (CUDA 12.4 build + runtime DLLs, ~770 MB download),
-// vulkan; macOS arm64: metal (default; the same build also runs CPU-only with -ngl 0); Linux x64: cpu, vulkan.
-// GPU backends are measured twice: all layers on the GPU (-ngl 99) and CPU only (-ngl 0). --n-cpu-moe n keeps the MoE
-// experts of the first n layers in CPU memory on the GPU runs (llama.cpp -ncmoe; MoE models larger than the VRAM, e.g.
-// Qwen4-35B-A3B on a 16 GB GPU).
-// Output: results/kit-native-<label>-<date>.json (machine info + every llama-bench row).
+// Backends (release b13041): Windows x64: cpu, cuda (CUDA 12.4 build + runtime DLLs, ~770 MB), cuda13 (CUDA 13.5),
+// vulkan; macOS arm64: metal (the same build also runs CPU-only with -ngl 0); Linux x64: cpu, vulkan. With --machine
+// the default backend is the profile's (4090: cuda, m4: metal, minimal: the platform's CPU build / Metal on a Mac).
+//
+// Per model: CPU (-ngl 0) and, on GPU backends, all layers on the GPU (-ngl 99): pp128 / tg128, --reps (3) repetitions.
+// The baseline model (Qwen3-0.6B Q8_0, or the single --model) also gets threads 1/4/8/auto, a prefill sweep
+// (32-2048), decode at depth 2K/8K/16K and llama-batched-bench (unless --quick). MoE models on a GPU backend are run once
+// per --n-cpu-moe value (llama.cpp -ncmoe n: the experts of the first n layers stay in RAM; profile 4090: 16, 20, 30 —
+// Qwen4-35B-A3B needs ~23 GB with every layer on the GPU; 0 = all on the GPU), each in its own llama-bench process so a
+// configuration that doesn't fit doesn't stop the others.
+// Output: results/kit-native-<label>-<backend>-<time>.json (machine info + every llama-bench row), rewritten after
+// every model.
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, dirname, basename } from 'node:path';
+import { join, dirname, basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { describeMachine } from './lib/machine.mjs';
+import { MODELS, PROFILES } from '../web/bench-kit-profiles.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -25,24 +33,45 @@ const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 && argv[
 const flag = (k) => argv.includes(`--${k}`);
 const plat = `${process.platform}-${process.arch}`;
 const defaults = { 'win32-x64': 'cpu', 'darwin-arm64': 'metal', 'linux-x64': 'cpu', 'darwin-x64': 'cpu' };
+const profile = arg('machine', null);
+if (profile && !PROFILES[profile]) { console.error(`unknown --machine ${profile} (${Object.keys(PROFILES).join(', ')})`); process.exit(1); }
 const build = arg('build', 'b13041');
-const backend = arg('backend', defaults[plat] ?? 'cpu');
-const model = join(root, arg('model', 'models/Qwen3-0.6B-Q8_0.gguf'));
+const backend = arg('backend', PROFILES[profile]?.native?.backend?.[process.platform] ?? defaults[plat] ?? 'cpu');
+const modelsDir = resolve(root, arg('models-dir', process.env.LLM_WASM_MODELS || 'models'));
 const quick = flag('quick');
 const reps = Number(arg('reps', quick ? 1 : 3));
 const threads = arg('threads', '1,4,8,auto').split(',').map((s) => (s === 'auto' ? 'auto' : Number(s)));
-const dir = join(root, arg('dir', `tools/llama.cpp-${build}-${backend}`));
-const ncmoe = arg('n-cpu-moe', null), moeArgs = ncmoe ? ['-ncmoe', String(Number(ncmoe))] : [];
+const dir = resolve(root, arg('dir', `tools/llama.cpp-${build}-${backend}`));
+const ncmoeList = (arg('n-cpu-moe', null)?.split(',').map(Number)) ?? PROFILES[profile]?.native?.nCpuMoe ?? [0];
 
 const ASSETS = {
-  'win32-x64': { cpu: ['bin-win-cpu-x64.zip'], cuda: ['bin-win-cuda-12.4-x64.zip', 'cudart:cudart-llama-bin-win-cuda-12.4-x64.zip'], vulkan: ['bin-win-vulkan-x64.zip'] },
+  'win32-x64': {
+    cpu: ['bin-win-cpu-x64.zip'], cuda: ['bin-win-cuda-12.4-x64.zip', 'cudart:cudart-llama-bin-win-cuda-12.4-x64.zip'],
+    cuda13: ['bin-win-cuda-13.5-x64.zip', 'cudart:cudart-llama-bin-win-cuda-13.5-x64.zip'], vulkan: ['bin-win-vulkan-x64.zip'],
+  },
   'darwin-arm64': { metal: ['bin-macos-arm64.tar.gz'], cpu: ['bin-macos-arm64.tar.gz'] },
   'darwin-x64': { cpu: ['bin-macos-x64.tar.gz'] },
-  'linux-x64': { cpu: ['bin-ubuntu-x64.tar.gz'], vulkan: ['bin-ubuntu-vulkan-x64.tar.gz'] },
+  'linux-x64': { cpu: ['bin-ubuntu-x64.tar.gz'], vulkan: ['bin-ubuntu-vulkan-x64.tar.gz'], cuda: ['bin-ubuntu-cuda-12.8-x64.tar.gz', `cudart:cudart-llama-${build}-bin-ubuntu-cuda-12.8-x64.tar.gz`] },
 };
 const assets = ASSETS[plat]?.[backend];
-if (!assets) { console.error(`no prebuilt llama.cpp for ${plat} / ${backend} (known: ${JSON.stringify(Object.keys(ASSETS[plat] ?? {}))})`); process.exit(1); }
-if (!existsSync(model)) { console.error(`model not found: ${model} (see models/README.txt)`); process.exit(1); }
+if (!assets && !arg('dir')) { console.error(`no prebuilt llama.cpp for ${plat} / ${backend} (known: ${JSON.stringify(Object.keys(ASSETS[plat] ?? {}))})`); process.exit(1); }
+
+// models: { id, path, moe, baseline }
+let models;
+if (profile && !arg('model')) {
+  const only = arg('models')?.split(',');
+  models = PROFILES[profile].downloads.filter((id) => !MODELS[id].projector && (!only || only.includes(id)))
+    .map((id) => ({ id, path: join(modelsDir, ...MODELS[id].files[0].local.split('/')), moe: !!MODELS[id].moe, baseline: id === 'qwen3-0.6b-q8_0' }));
+} else {
+  const m = arg('model', 'models/Qwen3-0.6B-Q8_0.gguf');
+  const path = existsSync(resolve(root, m)) ? resolve(root, m) : join(modelsDir, m.replace(/^models[\\/]/, ''));
+  const id = Object.keys(MODELS).find((k) => MODELS[k].files[0].local.split('/').pop() === basename(path));
+  models = [{ id: id ?? basename(path), path, moe: !!MODELS[id]?.moe, baseline: true }];
+}
+const missing = models.filter((m) => !existsSync(m.path));
+for (const m of missing) console.log(`skipping ${m.id}: ${m.path} not found (node scripts/get-models.mjs --machine ${profile ?? 'minimal'})`);
+models = models.filter((m) => existsSync(m.path));
+if (!models.length) { console.error('no model files found (see models/README.txt)'); process.exit(1); }
 
 function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
@@ -65,6 +94,7 @@ function find(d, name) {
 // 1. download + unpack (once)
 const exe = (n) => (process.platform === 'win32' ? `${n}.exe` : n);
 if (!existsSync(dir) || !find(dir, exe('llama-bench'))) {
+  if (!assets) { console.error(`${dir}: no llama-bench`); process.exit(1); }
   mkdirSync(dir, { recursive: true });
   for (const a of assets) {
     const file = a.startsWith('cudart:') ? a.slice(7) : `llama-${build}-${a}`;
@@ -84,42 +114,66 @@ const binDir = dirname(bench);
 const env = { ...process.env, LD_LIBRARY_PATH: `${binDir}:${process.env.LD_LIBRARY_PATH ?? ''}`, DYLD_LIBRARY_PATH: `${binDir}:${process.env.DYLD_LIBRARY_PATH ?? ''}` };
 const ver = await run(find(dir, exe('llama-cli')) ?? bench, ['--version'], { env, cwd: binDir });
 const version = `${/version:\s*(.+)/.exec(ver.stdout + ver.stderr)?.[1] ?? build} ${/built with (.+)/.exec(ver.stdout + ver.stderr)?.[1] ?? ''}`.trim();
+const gpu = backend !== 'cpu';
 console.log(`llama.cpp ${version} (${backend}) in ${binDir}`);
+console.log(`models: ${models.map((m) => m.id).join(', ')}; ${reps} reps${gpu && models.some((m) => m.moe) ? `; MoE --n-cpu-moe ${ncmoeList.join(', ')}` : ''}`);
 
 // 2. benchmarks
-const out = { kind: 'llm-wasm-bench-kit-native', version: 1, date: new Date().toISOString(), label: arg('label', null), machine: describeMachine(), llamacpp: { build, backend, version, nCpuMoe: ncmoe ? Number(ncmoe) : null }, model: basename(model), rows: [], batched: [], logs: [] };
-const gpu = backend !== 'cpu';
-const lb = async (name, args) => {
-  console.log(`llama-bench ${name}: ${args.join(' ')}`);
-  const r = await run(bench, ['-m', model, '-o', 'json', '-r', String(reps), ...args], { env, cwd: binDir });
-  out.logs.push({ name, backendLine: /loaded \w+ backend from .*/g.exec(r.stderr)?.[0] ?? null, stderrTail: r.stderr.slice(-600) });
+const label = arg('label', profile ?? null);
+const out = {
+  kind: 'llm-wasm-bench-kit-native', version: 2, date: new Date().toISOString(), label, profile, machine: describeMachine(),
+  llamacpp: { build, backend, version }, models: models.map((m) => m.id), model: basename(models[0].path), rows: [], batched: [], logs: [],
+};
+mkdirSync(join(root, 'results'), { recursive: true });
+const name = `kit-native-${String(out.label || out.machine.hostname).replace(/[^\w.-]+/g, '_')}-${backend}-${out.date.replace(/[:.]/g, '-')}.json`;
+const write = () => writeFileSync(join(root, 'results', name), JSON.stringify(out, null, 1));
+const lb = async (m, suite, args, extra = {}) => {
+  console.log(`[${m.id}] llama-bench ${suite}: ${args.join(' ')}`);
+  const t0 = Date.now();
+  const r = await run(bench, ['-m', m.path, '-o', 'json', '-r', String(reps), ...args], { env, cwd: binDir });
+  out.logs.push({ model: m.id, suite, args, code: r.code, seconds: (Date.now() - t0) / 1000, backendLine: /loaded \w+ backend from .*/g.exec(r.stderr)?.[0] ?? null, stderrTail: r.stderr.slice(-800) });
   try {
     const rows = JSON.parse(r.stdout.slice(r.stdout.indexOf('[')));
     for (const x of rows) {
-      out.rows.push({ suite: name, ngl: x.n_gpu_layers, threads: x.n_threads, nPrompt: x.n_prompt, nGen: x.n_gen, depth: x.n_depth ?? 0, tokS: x.avg_ts, samples: x.samples_ts, backends: x.backends, gpu: x.gpu_info, cpu: x.cpu_info });
+      out.rows.push({ model: m.id, file: basename(m.path), suite, ngl: x.n_gpu_layers, threads: x.n_threads, nPrompt: x.n_prompt, nGen: x.n_gen, depth: x.n_depth ?? 0, tokS: x.avg_ts, samples: x.samples_ts, backends: x.backends, gpu: x.gpu_info, cpu: x.cpu_info, ...extra });
       console.log(`  ${x.n_prompt ? `pp${x.n_prompt}` : `tg${x.n_gen}`}${x.n_depth ? ` @ d${x.n_depth}` : ''} ngl=${x.n_gpu_layers} t=${x.n_threads}: ${x.avg_ts.toFixed(1)} tok/s`);
     }
-  } catch (e) { console.error(`  failed: ${e.message}\n${r.stderr.slice(-800)}`); }
+  } catch (e) {
+    console.error(`  failed (exit ${r.code}): ${e.message}\n${r.stderr.slice(-800)}`);
+    out.rows.push({ model: m.id, file: basename(m.path), suite, error: `exit ${r.code}: ${r.stderr.slice(-300).trim()}`, ...extra });
+  }
+  write();
 };
-for (const t of threads) await lb(`cpu t=${t}`, ['-ngl', '0', '-p', '128', '-n', '128', ...(t === 'auto' ? [] : ['-t', String(t)])]);
-await lb('cpu prefill sweep', ['-ngl', '0', '-p', '32,128,512,2048', '-n', '0']);
-if (!quick) await lb('cpu depth', ['-ngl', '0', '-p', '0', '-n', '32', '-d', '2048,8192,16384']);
-if (gpu) {
-  await lb('gpu', ['-ngl', '99', ...moeArgs, '-p', '32,128,512,2048', '-n', '128']);
-  if (!quick) await lb('gpu depth', ['-ngl', '99', ...moeArgs, '-p', '0', '-n', '32', '-d', '2048,8192,16384']);
-}
-if (bbench && !quick) {
-  for (const ngl of gpu ? [0, 99] : [0]) {
-    console.log(`llama-batched-bench ngl=${ngl}`);
-    const r = await run(bbench, ['-m', model, '-c', '8192', '-b', '2048', '-ub', '512', '-npp', '128', '-ntg', '128', '-npl', '1,2,4,8,16', '-ngl', String(ngl), ...(ngl ? moeArgs : []), '--output-format', 'jsonl'], { env, cwd: binDir });
-    for (const l of r.stdout.split(/\r?\n/).filter((x) => x.startsWith('{'))) {
-      const x = JSON.parse(l);
-      out.batched.push({ ngl, sequences: x.pl, tgTokS: x.speed_tg, ppTokS: x.speed_pp });
-      console.log(`  ${x.pl} sequences: decode ${x.speed_tg.toFixed(1)} tok/s total`);
+for (const m of models) {
+  const full = m.baseline && !quick;
+  if (full) {
+    for (const t of threads) await lb(m, `cpu t=${t}`, ['-ngl', '0', '-p', '128', '-n', '128', ...(t === 'auto' ? [] : ['-t', String(t)])]);
+    await lb(m, 'cpu prefill sweep', ['-ngl', '0', '-p', '32,128,512,2048', '-n', '0']);
+    await lb(m, 'cpu depth', ['-ngl', '0', '-p', '0', '-n', '32', '-d', '2048,8192,16384']);
+  } else {
+    await lb(m, 'cpu', ['-ngl', '0', '-p', '128', '-n', '128']);
+  }
+  if (gpu) {
+    for (const n of m.moe ? ncmoeList : [0]) {
+      const moe = n ? ['-ncmoe', String(n)] : [];
+      const sfx = m.moe ? ` ncmoe=${n}` : '';
+      await lb(m, `gpu${sfx}`, ['-ngl', '99', ...moe, '-p', full ? '32,128,512,2048' : '128', '-n', '128'], m.moe ? { nCpuMoe: n } : {});
+      if (full) await lb(m, 'gpu depth', ['-ngl', '99', '-p', '0', '-n', '32', '-d', '2048,8192,16384']);
+    }
+  }
+  if (full && bbench) {
+    for (const ngl of gpu ? [0, 99] : [0]) {
+      console.log(`[${m.id}] llama-batched-bench ngl=${ngl}`);
+      const r = await run(bbench, ['-m', m.path, '-c', '8192', '-b', '2048', '-ub', '512', '-npp', '128', '-ntg', '128', '-npl', '1,2,4,8,16', '-ngl', String(ngl), '--output-format', 'jsonl'], { env, cwd: binDir });
+      for (const l of r.stdout.split(/\r?\n/).filter((x) => x.startsWith('{'))) {
+        const x = JSON.parse(l);
+        out.batched.push({ model: m.id, ngl, sequences: x.pl, tgTokS: x.speed_tg, ppTokS: x.speed_pp });
+        console.log(`  ${x.pl} sequences: decode ${x.speed_tg.toFixed(1)} tok/s total`);
+      }
+      write();
     }
   }
 }
-mkdirSync(join(root, 'results'), { recursive: true });
-const name = `kit-native-${String(out.label || out.machine.hostname).replace(/[^\w.-]+/g, '_')}-${backend}-${out.date.replace(/[:.]/g, '-')}.json`;
-writeFileSync(join(root, 'results', name), JSON.stringify(out, null, 1));
+out.done = new Date().toISOString();
+write();
 console.log(`wrote results/${name}`);

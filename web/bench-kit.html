@@ -5,28 +5,59 @@
 <title>llm.wasm — benchmark kit</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  body { font: 14px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 64rem; padding: 0 1rem; }
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 72rem; padding: 0 1rem; }
   label { display: inline-block; margin: .25rem 1rem .25rem 0; }
   input[type=text] { width: 22rem; }
-  pre { background: #f6f6f6; padding: .75rem; white-space: pre-wrap; font-size: 12px; max-height: 60vh; overflow: auto; }
+  pre { background: #f6f6f6; padding: .75rem; white-space: pre-wrap; font-size: 12px; max-height: 50vh; overflow: auto; }
+  table { border-collapse: collapse; font-size: 13px; margin: .5rem 0; }
+  th, td { border-bottom: 1px solid #ddd; padding: .25rem .5rem; text-align: left; vertical-align: top; }
+  td.num { text-align: right; white-space: nowrap; }
+  .muted { color: #666; font-size: 12px; }
+  .warn { background: #fff4d6; border: 1px solid #e8c25a; padding: .5rem .75rem; margin: .5rem 0; }
+  .st-done { color: #15803d; } .st-running { color: #1d4ed8; font-weight: 600; } .st-error { color: #b91c1c; } .st-skip { color: #92400e; }
   #status { font-weight: 600; margin-left: 1rem; }
+  progress { width: 24rem; vertical-align: middle; }
+  fieldset { border: 1px solid #ddd; margin: .5rem 0; }
 </style>
 </head>
 <body>
 <h1>llm.wasm — benchmark kit</h1>
-<p>Runs <b>llm.wasm</b> and <b>wllama</b> (llama.cpp compiled to wasm) in <i>this</i> browser on the same GGUF, 128-token
-raw prompt, 128 greedy tokens, interleaved runs; then a prefill sweep, decode at depth, and an in-cache kernel test.
-Results are saved by the kit server to <code>results/kit-browser-*.json</code> (and can be downloaded).
-Close other apps and keep the laptop on AC. A full run takes ~15–30 min.</p>
+<p>Runs <b>llm.wasm</b> (CPU / wasm and WebGPU) and <b>wllama</b> (llama.cpp compiled to wasm) in <i>this</i> browser on the
+models of a machine profile, one after the other: same 128-token raw prompt, 128 greedy tokens, interleaved runs. Each
+model's results are saved by the kit server to <code>results/kit-browser-&lt;label&gt;-&lt;model&gt;-*.json</code> after every
+step, so a crash or reload loses at most the current step: reload the page and press Start again (resume skips what is
+saved). Close other apps, keep the laptop on AC and this tab in the foreground. Run list per machine:
+<a href="/RUNS.md" target="_blank">RUNS.md</a>; model downloads: <code>node scripts/get-models.mjs --machine &lt;profile&gt;</code>.</p>
+<div id="warnings"></div>
 <div>
+  <label>machine profile <select id="profile">
+    <option value="minimal">minimal (any machine)</option>
+    <option value="4090">4090 (Intel + RTX 4090 laptop, Windows)</option>
+    <option value="m4">m4 (Apple M4, ~128 GB, macOS)</option>
+    <option value="custom">custom</option>
+  </select></label>
+  <label>machine label <input type="text" id="machine" placeholder="e.g. 4090" style="width:9rem"></label>
+  <label>run label <input type="text" id="label" style="width:14rem" title="machine label + browser: one result file per model and label"></label>
+  <label>GPU memory budget <select id="budget">
+    <option value="auto">Auto (estimate)</option>
+    <option value="none">No limit</option>
+    <option value="8">8 GB</option><option value="12">12 GB</option><option value="14">14 GB</option><option value="15">15 GB</option>
+    <option value="16">16 GB</option><option value="22">22 GB</option><option value="24">24 GB</option><option value="32">32 GB</option><option value="48">48 GB</option>
+  </select></label>
+  <label><input type="checkbox" id="resume" checked> resume (skip steps already saved for this label)</label>
+</div>
+<fieldset id="customBox" hidden>
+  <legend>custom</legend>
   <label>model URL <input type="text" id="model" value="/models/Qwen3-0.6B-Q8_0.gguf"></label>
-  <label>label <input type="text" id="label" placeholder="e.g. m4-max-chrome" style="width:12rem"></label><br>
   <label>engines <input type="text" id="engines" value="llmwasm,llmwasm-webgpu,wllama" style="width:15rem"></label>
   <label>threads <input type="text" id="threads" value="1,4,8,auto" style="width:8rem"></label>
   <label>runs <input type="number" id="runs" value="3" min="1" max="10" style="width:3rem"></label>
+  <label>ctx <input type="number" id="ctx" value="4096" min="256" max="32768" style="width:5rem"></label>
   <label><input type="checkbox" id="regimes" checked> prefill sweep / depth / kernel</label>
-</div>
-<p><button id="start">Start</button><span id="status"></span> <a id="download" hidden>download results JSON</a></p>
+</fieldset>
+<div id="plan"></div>
+<p><button id="start">Start</button> <progress id="progress" value="0" max="1"></progress><span id="status"></span>
+  <a id="download" hidden>download results JSON</a></p>
 <pre id="log"></pre>
 <script type="module" src="bench-kit.js"></script>
 </body>

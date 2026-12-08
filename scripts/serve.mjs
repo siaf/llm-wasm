@@ -1,20 +1,25 @@
 // Zero-dependency static server with cross-origin isolation (needed for SharedArrayBuffer).
-// Usage: node scripts/serve.mjs [port]   (env PORT and HOST also honoured; binds 127.0.0.1 by default)
+// Usage: node scripts/serve.mjs [port] [--models-dir dir]   (env PORT, HOST and LLM_WASM_MODELS also honoured;
+// binds 127.0.0.1 by default). /models/* is served from the models directory (default: models/).
 // GET /api/models lists the .gguf files in models/ for the chat UI's model picker.
-// GET /api/machine and POST /api/bench-results serve the benchmark kit (web/bench-kit.html).
+// GET /api/machine, POST /api/bench-results (?id=: overwrite that result file) and GET /api/bench-results?label=
+// (saved results of a label, for resuming) serve the benchmark kit (web/bench-kit.html).
 import { createServer } from 'node:http';
-import { createReadStream, statSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join, extname, normalize, dirname, sep } from 'node:path';
+import { createReadStream, statSync, readdirSync, readFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
+import { join, extname, normalize, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const port = Number(process.argv[2] || process.env.PORT || 8080);
+const argv = process.argv.slice(2);
+const mi = argv.indexOf('--models-dir');
+const modelsDir = resolve(root, (mi >= 0 && argv[mi + 1]) || process.env.LLM_WASM_MODELS || 'models');
+const port = Number(argv.find((x, i) => /^\d+$/.test(x) && (mi < 0 || i !== mi + 1)) || process.env.PORT || 8080);
 const host = process.env.HOST || '127.0.0.1';
 let machineInfo = null;
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.gguf': 'application/octet-stream',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.gguf': 'application/octet-stream', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
 };
 
 createServer((req, res) => {
@@ -33,18 +38,18 @@ createServer((req, res) => {
       // .gguf files in models/ and one directory level below (e.g. models/Qwen4-35B-A3B/); a split GGUF
       // (name-00001-of-0000N.gguf + its parts) is listed once, as its first part with the total size
       const entries = [];
-      for (const d of readdirSync(join(root, 'models'), { withFileTypes: true })) {
+      for (const d of readdirSync(modelsDir, { withFileTypes: true })) {
         if (d.isFile()) entries.push(d.name);
-        else if (d.isDirectory()) for (const f of readdirSync(join(root, 'models', d.name))) entries.push(`${d.name}/${f}`);
+        else if (d.isDirectory()) for (const f of readdirSync(join(modelsDir, d.name))) entries.push(`${d.name}/${f}`);
       }
       models = entries
         .filter((n) => n.toLowerCase().endsWith('.gguf') && !/-(?!00001-)\d{5}-of-\d{5}\.gguf$/i.test(n))
         .map((name) => {
-          const st = statSync(join(root, 'models', name));
+          const st = statSync(join(modelsDir, name));
           const m = /^(.*)-00001-of-(\d{5})\.gguf$/i.exec(name);
           let size = st.size;
           const parts = m ? +m[2] : 1;
-          for (let i = 2; i <= parts; i++) { try { size += statSync(join(root, 'models', `${m[1]}-${String(i).padStart(5, '0')}-of-${m[2]}.gguf`)).size; } catch { /* part missing */ } }
+          for (let i = 2; i <= parts; i++) { try { size += statSync(join(modelsDir, `${m[1]}-${String(i).padStart(5, '0')}-of-${m[2]}.gguf`)).size; } catch { /* part missing */ } }
           return { name, size, mtime: Math.floor(st.mtimeMs), url: '/models/' + name.split('/').map(encodeURIComponent).join('/'), ...(parts > 1 ? { parts } : {}) };
         })
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -63,22 +68,45 @@ createServer((req, res) => {
       };
       machineInfo ??= describeMachine();
       if (path === '/api/machine') { send(200, machineInfo); return; }
-      if (req.method !== 'POST') { send(405, { error: 'POST only' }); return; }
+      const slug = (s) => String(s).replace(/[^\w.-]+/g, '_').slice(0, 60);
+      if (req.method === 'GET') {
+        // saved kit results of one label (resume after a crash / reload)
+        const label = new URL(req.url, 'http://x').searchParams.get('label');
+        const results = [];
+        let names = [];
+        try { names = readdirSync(join(root, 'results')).filter((f) => /^kit-browser-.*\.json$/.test(f)); } catch { /* no results yet */ }
+        for (const f of names) {
+          try {
+            const d = JSON.parse(readFileSync(join(root, 'results', f), 'utf8'));
+            if (d.kind === 'llm-wasm-bench-kit' && (!label || d.label === label)) results.push({ file: `results/${f}`, ...d, machine: undefined });
+          } catch { /* partial write / not ours */ }
+        }
+        send(200, { results });
+        return;
+      }
+      if (req.method !== 'POST') { send(405, { error: 'GET or POST only' }); return; }
       const chunks = [];
       let size = 0;
       for await (const c of req) { size += c.length; if (size > 32 << 20) { send(413, { error: 'too large' }); return; } chunks.push(c); }
       let data;
       try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { send(400, { error: 'invalid JSON' }); return; }
-      const name = `kit-browser-${String(data.label || machineInfo.hostname).replace(/[^\w.-]+/g, '_').slice(0, 60)}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+      // ?id=<run id>: one file per (label, model, run), rewritten after every step (a crash keeps the finished steps)
+      const id = new URL(req.url, 'http://x').searchParams.get('id');
+      if (id != null && !/^[\w-]{1,40}$/.test(id)) { send(400, { error: 'bad id' }); return; }
+      const name = id
+        ? `kit-browser-${slug(data.label || machineInfo.hostname)}-${slug(data.model?.id ?? 'model')}-${id}.json`
+        : `kit-browser-${slug(data.label || machineInfo.hostname)}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
       mkdirSync(join(root, 'results'), { recursive: true });
-      writeFileSync(join(root, 'results', name), JSON.stringify({ ...data, machine: machineInfo }, null, 1));
+      writeFileSync(join(root, 'results', name + '.tmp'), JSON.stringify({ ...data, machine: machineInfo }, null, 1));
+      renameSync(join(root, 'results', name + '.tmp'), join(root, 'results', name));
       send(200, { file: `results/${name}` });
     }).catch((e) => { res.writeHead(500, headers).end(String(e)); });
     return;
   }
   if (path === '/') path = '/web/index.html';
-  const file = normalize(join(root, path));
-  if (file !== root && !file.startsWith(root + sep)) { res.writeHead(403, headers).end(); return; }
+  const base = path.startsWith('/models/') ? modelsDir : root;
+  const file = normalize(join(base, base === root ? path : path.slice('/models/'.length)));
+  if (file !== base && !file.startsWith(base + sep)) { res.writeHead(403, headers).end(); return; }
   let st;
   try { st = statSync(file); } catch { res.writeHead(404, headers).end('not found'); return; }
   if (st.isDirectory()) { res.writeHead(404, headers).end('not found'); return; }
@@ -113,4 +141,4 @@ createServer((req, res) => {
   res.writeHead(200, { ...headers, 'Content-Length': st.size });
   if (req.method === 'HEAD') { res.end(); return; }
   createReadStream(file).pipe(res);
-}).listen(port, host, () => console.log(`llm.wasm dev server: http://localhost:${port}/  (COOP/COEP on)`));
+}).listen(port, host, () => console.log(`llm.wasm dev server: http://localhost:${port}/  (COOP/COEP on)${modelsDir !== join(root, 'models') ? `, models from ${modelsDir}` : ''}`));

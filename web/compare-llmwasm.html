@@ -25,24 +25,27 @@ installHarness({
   name: 'llm.wasm',
   version: 'workspace',
   // o: {threads: number|'auto', ctx, backend: 'wasm' (default: the CPU engine, even where a GPU exists) | 'webgpu' | 'auto',
-  //     memories: 'auto' (default) | n (force n wasm memories, multi-memory)}
+  //     memories: 'auto' (default) | n (force n wasm memories, multi-memory), gpu: createEngine's gpu options (budgetBytes)}
   async load(source, o = {}) {
     if (engine) throw new Error('already loaded');
     const phases = {};
     engine = await createEngine({
-      model: source, backend: o.backend ?? 'wasm', threads: o.threads ?? 'auto', ctx: o.ctx, memories: o.memories,
+      model: source, backend: o.backend ?? 'wasm', threads: o.threads ?? 'auto', ctx: o.ctx, memories: o.memories, ...(o.gpu ? { gpu: o.gpu } : {}),
       onProgress: (p) => { phases[p.phase] ??= p.elapsedMs; },
     });
     return { phaseStartMs: phases };
   },
   async generate(prompt, { maxTokens, chat }, onToken) {
     engine.reset();
-    let stats = null;
+    let stats = null, first = null;
+    // expert offload counters at the first token and at the end: decode-only cache stats (benchmark kit)
+    const off = () => (engine.info.offload?.stats ? { ...engine.info.offload.stats } : null);
     const input = chat ? [{ role: 'user', content: prompt }] : prompt;
     for await (const ev of engine.generate(input, { raw: !chat, temperature: 0, maxTokens, ignoreEos: !chat, enableThinking: false })) {
-      if (ev.type === 'token') { if (ev.id >= 0) onToken(ev.text, ev.id); } else stats = ev.stats;
+      if (ev.type === 'token') { first ??= off(); if (ev.id >= 0) onToken(ev.text, ev.id); } else stats = ev.stats;
     }
-    return { ...stats, raw: stats };
+    const end = off();
+    return { ...stats, raw: end ? { ...stats, offload: { first, end } } : stats };
   },
   async unload() { await engine?.dispose(); engine = null; },
   async prefillIds(ids) {
@@ -107,8 +110,10 @@ installHarness({
     if (!engine) return null;
     const i = engine.info;
     return {
-      backend: i.backend, gpu: i.gpu ? { adapter: i.gpu.adapter, deviceFeatures: i.gpu.deviceFeatures, kernels: i.gpu.kernels, chunks: i.gpu.chunks } : undefined,
+      backend: i.backend, gpu: i.gpu ? { adapter: i.gpu.adapter, deviceFeatures: i.gpu.deviceFeatures, kernels: i.gpu.kernels, chunks: i.gpu.chunks, gpuMemory: i.gpu.gpuMemory } : undefined,
       gpuBytes: i.gpuBytes, gpuFallback: i.gpuFallback,
+      // MoE expert offload (WebGPU, over the GPU memory budget): plan + live counters (stats: hits, misses, uploads, ...)
+      offload: i.offload ? JSON.parse(JSON.stringify({ ...i.offload, slots: undefined })) : i.offload,
       build: i.build, variant: i.variant, threads: i.threads, prefillThreads: i.prefillThreads, poolSize: i.poolSize, ctx: i.ctx, batch: i.batch,
       memoryBytes: i.memoryBytes, weightBytes: i.weightBytes, kvBytes: i.kvBytes, scratchBytes: i.scratchBytes, wasmBytes: i.wasmBytes,
       memories: i.memories, memorySizes: i.memorySizes,
@@ -116,6 +121,41 @@ installHarness({
     };
   },
 });
+
+// Vision (benchmark kit): load the projector, then image encode time and time to first token for a chat with one
+// synthetic 768x768 image (576 image tokens; red disc, blue square, green triangle on white), one warm-up + `runs`.
+window.benchVision = async ({ mmproj, runs = 3, size = 768, question = 'Describe this image.' } = {}) => {
+  if (!engine) throw new Error('load a model first');
+  const t0 = performance.now();
+  const vi = await engine.loadVision(mmproj);
+  const loadMs = performance.now() - t0;
+  const W = size, H = size, data = new Uint8Array(W * H * 3).fill(255), u = Math.min(W / 3, H) * 0.4, cy = H / 2;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const c = (x - W / 6) ** 2 + (y - cy) ** 2 <= u * u ? [220, 30, 30] : null;
+      const s = Math.abs(x - W / 2) <= u && Math.abs(y - cy) <= u ? [30, 60, 220] : null;
+      const tx = x - (5 * W) / 6, ty = y - (cy - u), t = ty >= 0 && ty <= 2 * u && Math.abs(tx) <= ty / 2 + 0.5 ? [30, 170, 60] : null;
+      const px = t ?? s ?? c;
+      if (px) data.set(px, (y * W + x) * 3);
+    }
+  }
+  await engine.encodeImage({ width: W, height: H, data });
+  const out = [];
+  for (let i = 0; i < runs; i++) {
+    const img = { width: W, height: H, data: Uint8Array.from(data) };
+    img.data[0] ^= i + 1; // a different image per run: generate() encodes it instead of reusing its embeddings
+    const enc = await engine.encodeImage(img);
+    engine.reset();
+    const t1 = performance.now();
+    let ttftMs = null, stats = null;
+    for await (const ev of engine.generate([{ role: 'user', content: [{ type: 'image', image: img }, { type: 'text', text: question }] }], { temperature: 0, maxTokens: 1, enableThinking: false })) {
+      if (ev.type === 'token' && ttftMs == null) ttftMs = performance.now() - t1;
+      if (ev.type === 'done') stats = ev.stats;
+    }
+    out.push({ encodeMs: enc.ms, tokens: enc.nTokens, ttftMs, promptTokens: stats?.promptTokens ?? null, prefillMs: stats?.prefillMs ?? null });
+  }
+  return { loadMs, vision: { threads: vi?.threads ?? null, backend: vi?.backend ?? null }, width: W, height: H, runs: out };
+};
 
 document.getElementById('run').onclick = async () => {
   try {
