@@ -1,0 +1,329 @@
+{
+ "date": "2026-12-08",
+ "machine": {
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "ramBytes": 59749613568,
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 build 26300",
+  "node": "v22.23.5",
+  "batteryStatus": "2",
+  "date": "2026-12-08T23:08:14.759Z"
+ },
+ "opts": {
+  "models": [
+   "Qwen3.5-4B-Q4_K_M.gguf",
+   "Qwen3.5-4B-Q8_0.gguf"
+  ],
+  "threads": [
+   1,
+   8
+  ],
+  "tokens": [
+   128
+  ],
+  "runs": 2,
+  "reps": 1,
+  "engines": [
+   "llmwasm",
+   "llamacpp"
+  ],
+  "roots": [
+   {
+    "name": "cur",
+    "dir": "."
+   }
+  ],
+  "ctx": 2048,
+  "idle": 0.15,
+  "build": null,
+  "decode": 0
+ },
+ "rows": [
+  {
+   "model": "Qwen3.5-4B-Q4_K_M.gguf",
+   "threads": 1,
+   "tokens": 128,
+   "llmwasm": {
+    "median": 19.251645964722265,
+    "min": 13.634267174096273,
+    "max": 24.86902475534826,
+    "n": 2
+   },
+   "llamacpp": {
+    "median": 34.0706585,
+    "min": 32.950907,
+    "max": 35.19041,
+    "n": 2
+   }
+  },
+  {
+   "model": "Qwen3.5-4B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "llmwasm": {
+    "median": 85.00662603279339,
+    "min": 54.23901183341414,
+    "max": 115.77424023217264,
+    "n": 2
+   },
+   "llamacpp": {
+    "median": 144.1411165,
+    "min": 122.988324,
+    "max": 165.293909,
+    "n": 2
+   }
+  },
+  {
+   "model": "Qwen3.5-4B-Q8_0.gguf",
+   "threads": 1,
+   "tokens": 128,
+   "llmwasm": {
+    "median": 17.4319618567471,
+    "min": 16.79179615813153,
+    "max": 18.072127555362677,
+    "n": 2
+   },
+   "llamacpp": {
+    "median": 19.9489805,
+    "min": 19.879497,
+    "max": 20.018464,
+    "n": 2
+   }
+  },
+  {
+   "model": "Qwen3.5-4B-Q8_0.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "llmwasm": {
+    "median": 63.975384820746235,
+    "min": 55.962400262323754,
+    "max": 71.98836937916872,
+    "n": 2
+   },
+   "llamacpp": {
+    "median": 62.593627999999995,
+    "min": 49.863155,
+    "max": 75.324101,
+    "n": 2
+   }
+  }
+ ],
+ "samples": [
+  {
+   "run": 0,
+   "engine": "llmwasm",
+   "model": "Qwen3.5-4B-Q4_K_M.gguf",
+   "threads": 1,
+   "tokens": 128,
+   "tokS": 24.86902475534826,
+   "meta": {
+    "threads": 1,
+    "prefillThreads": 1,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-4B-Q4_K_M.gguf",
+   "threads": 1,
+   "tokens": 128,
+   "tokS": 35.19041,
+   "meta": {
+    "threads": 1,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm",
+   "model": "Qwen3.5-4B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 115.77424023217264,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-4B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 165.293909,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm",
+   "model": "Qwen3.5-4B-Q8_0.gguf",
+   "threads": 1,
+   "tokens": 128,
+   "tokS": 18.072127555362677,
+   "meta": {
+    "threads": 1,
+    "prefillThreads": 1,
+    "build": "llm-qwen35-q8",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-4B-Q8_0.gguf",
+   "threads": 1,
+   "tokens": 128,
+   "tokS": 20.018464,
+   "meta": {
+    "threads": 1,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm",
+   "model": "Qwen3.5-4B-Q8_0.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 71.98836937916872,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q8",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-4B-Q8_0.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 75.324101,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-4B-Q4_K_M.gguf",
+   "threads": 1,
+   "tokens": 128,
+   "tokS": 32.950907,
+   "meta": {
+    "threads": 1,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm",
+   "model": "Qwen3.5-4B-Q4_K_M.gguf",
+   "threads": 1,
+   "tokens": 128,
+   "tokS": 13.634267174096273,
+   "meta": {
+    "threads": 1,
+    "prefillThreads": 1,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-4B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 122.988324,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm",
+   "model": "Qwen3.5-4B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 54.23901183341414,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-4B-Q8_0.gguf",
+   "threads": 1,
+   "tokens": 128,
+   "tokS": 19.879497,
+   "meta": {
+    "threads": 1,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm",
+   "model": "Qwen3.5-4B-Q8_0.gguf",
+   "threads": 1,
+   "tokens": 128,
+   "tokS": 16.79179615813153,
+   "meta": {
+    "threads": 1,
+    "prefillThreads": 1,
+    "build": "llm-qwen35-q8",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-4B-Q8_0.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 49.863155,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm",
+   "model": "Qwen3.5-4B-Q8_0.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 55.962400262323754,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q8",
+    "variant": "relaxed"
+   }
+  }
+ ]
+}
