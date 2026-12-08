@@ -78,6 +78,11 @@ without it the engine falls back to a single thread (`-st` builds), and the UI s
 
 ## Benchmarking on other machines (Intel + NVIDIA laptop, Apple Silicon Mac, …)
 
+**Results so far:** Apple M4 Max (Chrome 158 / Safari 27.2 / Firefox 161, native llama.cpp CPU + Metal, all 7 kit
+models incl. Qwen4-35B-A3B): [summary](../results/kit-2026-12-08-m4-summary.md) ·
+[full tables](../results/kit-2026-12-08-m4.md). On ARM the `relaxed_signed` (SDOT) kernel qualified and ran in Chrome and
+Firefox; Safari has no relaxed SIMD / multi-memory (SIMD128 tier, models > 4 GiB skipped).
+
 The same `.wasm` modules run everywhere; the differences are detected at load and shown in the chat UI's
 **System** panel and on `/web/bench.html`:
 - **Relaxed SIMD dot semantics.** x86 lowers `i32x4.relaxed_dot_i8x16_i7x16_add_s` to
