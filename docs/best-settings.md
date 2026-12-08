@@ -123,4 +123,7 @@ Expected (E) until the `4090` bench-kit profile runs (`bench/RUNS.md`):
 - **WebGPU prefill vs llama.cpp Metal (0.46–0.66×)** comes from matrix hardware: default WebGPU can't use it. Chrome's
   experimental subgroup matrices could close part of the gap once shipped (est. ~0.75–0.8× on Qwen3 0.6B / 1.7B;
   `results/subgroup-matrix-2026-12-08-m4.md`). No setting enables it today.
+- **CPU (wasm) K-quant prefill vs llama.cpp CPU (0.72–0.79× on x86)** is the SIMD width: WebAssembly has 128-bit
+  SIMD, llama.cpp's Q4_K GEMM uses 512-bit VNNI on AVX-512 machines (~88 vs ~120 GMAC/s per thread). CPU decode is at
+  parity on x86 (0.96–1.16×). `results/kit-2026-12-08-amd-cpu-gap.md`. On machines with WebGPU, prefill there instead.
 - Numbers move a few % between sessions. Within a row, compare engines from the same file.
