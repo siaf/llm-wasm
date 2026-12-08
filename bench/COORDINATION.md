@@ -117,6 +117,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | declined | | resolved (leader): folded into the Mac's Qwen4 WebGPU decode item, one owner for that path |
 | Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac | P3 | assigned | | suggested by AMD; Mac order 6 (leader) |
 | Optional: measure `exp/subgroup-matvec` on the Radeon (wave32 / 64) and NVIDIA, same-session A/B; propose landing only if autotune picks it with a clear gain on that GPU | AMD, Intel | P3 | assigned | | Intel after i2; from the Mac's subgroup reductions (done, no code change on Metal) |
+| Optional: run `scripts/gpu-sgmat-bench.mjs` (Chrome `--enable-unsafe-webgpu`) on Vulkan / D3D12: does the adapter offer mixed f16→f32 subgroup-matrix, and what does it gain over the autotuned prefill matmul; measurement only | AMD, Intel | P3 | assigned | | Intel after i2; once the Mac pushes the script (from the Mac's subgroup-matrix experiment) |
 | Auto picks the measured best setup per model and device (e.g. CPU vs WebGPU decode for tiny models, the GPU table on unified memory) | — | P3 | unassigned | | proposal, optional (user); leader to assign |
 
 ### Done
