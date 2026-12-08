@@ -1,7 +1,8 @@
 // Mock of src/js/engine.js (same contract) + model-cache helpers, for UI development and tests.
 // URL params: mockspeed=<multiplier> (default 1), mockfail=1 (first load fails), mocktps=<tok/s>,
 // mockgpu=1 (backend 'auto' picks the mock WebGPU backend; 'webgpu' always does), mockgpu=none (no WebGPU adapter:
-// 'webgpu' fails, 'auto' falls back to the CPU), mockarch=qwen3|qwen35 (default: from the model file name).
+// 'webgpu' fails, 'auto' falls back to the CPU), mockarch=qwen3|qwen35 (default: from the model file name),
+// mockreadfail=<n> (the first n generations fail like a failed model-file read while generating).
 
 const params = new URLSearchParams(globalThis.location?.search || '');
 const SPEED = Number(params.get('mockspeed')) || 1;
@@ -9,6 +10,7 @@ const TPS = Number(params.get('mocktps')) || 40;
 const CACHE_KEY = 'llmwasm.mock.cached';
 const SIZE = 639446688;
 let failNext = params.get('mockfail') === '1';
+let readFails = Number(params.get('mockreadfail')) || 0;
 
 const sleep = (ms, signal) => new Promise((resolve) => {
   const t = setTimeout(resolve, ms / SPEED);
@@ -121,6 +123,12 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
 
   async function* generate(messages, opts = {}) {
     if (disposed) throw new Error('engine disposed');
+    if (readFails > 0) {
+      readFails--;
+      const e = new Error("Couldn't read bytes 1000-1071 of the model file mock.gguf from 127.0.0.1:8080 (Failed to fetch)");
+      e.code = 'model-read';
+      throw e;
+    }
     const { maxTokens = 512, enableThinking = false, signal, raw = false } = opts;
     const conv = typeof messages === 'string' ? [{ role: 'user', content: messages }] : messages;
     const lastMsg = [...conv].reverse().find((m) => m.role === 'user');

@@ -702,6 +702,16 @@ function finishEntry(entry, stats, error) {
   let notice = null;
   if (error) {
     notice = el('p', { class: 'notice err', role: 'alert' }, `Generation failed: ${error.message || error}`);
+    const msg = String(error.message || error);
+    if (error.code === 'model-read' || /failed to fetch|networkerror|network error|load failed/i.test(msg)) {
+      // weights read from the model file while generating (e.g. Qwen4's n-gram table over HTTP) couldn't be read
+      const detail = error.code === 'model-read' ? msg : `a request to the server failed (${msg})`;
+      notice = el('p', { class: 'notice err', role: 'alert' },
+        `Generation stopped: part of the model is read from the model file while generating, and ${error.code === 'model-read' ? 'that read failed' : 'a read failed'}. `,
+        el('details', {}, el('summary', { text: 'Technical details' }), el('span', { text: detail })),
+        isLast ? el('button', { type: 'button', class: 'btn', text: 'Retry', onclick: regenerate }) : null,
+        source.kind === 'url' ? el('button', { type: 'button', class: 'btn ghost', text: 'Load from local files instead', onclick: () => openPicker('pk-other') }) : null);
+    }
     if (entry.badImages?.length) {
       const n = entry.badImages.length;
       notice = el('p', { class: 'notice err', role: 'alert' },

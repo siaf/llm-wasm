@@ -103,22 +103,53 @@ async function openOne(model) {
 /**
  * A model file read in place over HTTP Range requests (no OPFS copy): for files on the page's own server (the dev
  * server's models/ folder), e.g. split models of tens of GB, whose OPFS copy would double the disk use.
+ * Reads are capped at `concurrency` in flight (browsers reject large bursts of requests with a bare "Failed to
+ * fetch"), network errors and 5xx/429 responses are retried with backoff, and errors name the file and byte range.
  */
-export async function httpSource(url, { fetch = globalThis.fetch } = {}) {
-  const head = await fetch(url, { method: 'HEAD' });
+export async function httpSource(url, { fetch = globalThis.fetch, concurrency = 6, retries = 3, backoffMs = 250 } = {}) {
+  const name = decodeURIComponent(String(url).split(/[?#]/)[0].split('/').pop());
+  let head;
+  try { head = await fetch(url, { method: 'HEAD' }); } catch (e) { throw readError(name, url, null, e); }
   const size = Number(head.headers.get('Content-Length') || 0);
   if (!head.ok || !size || head.headers.get('Accept-Ranges') !== 'bytes') throw new Error(`${url}: the server does not serve byte ranges (HTTP ${head.status})`);
+  let active = 0;
+  const waiting = [];
+  const acquire = () => (active < concurrency ? (active++, Promise.resolve()) : new Promise((r) => waiting.push(r)));
+  const release = () => { const next = waiting.shift(); if (next) next(); else active--; };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   return {
-    size, name: decodeURIComponent(String(url).split(/[?#]/)[0].split('/').pop()),
+    size, name,
     async readInto(offset, dst) {
-      const r = await fetch(url, { headers: { Range: `bytes=${offset}-${offset + dst.length - 1}` } });
-      if (r.status !== 206) throw new Error(`${url}: range read failed (HTTP ${r.status})`);
-      const b = new Uint8Array(await r.arrayBuffer());
-      if (b.length !== dst.length) throw new Error(`${url}: short range read at ${offset}: ${b.length}/${dst.length}`);
-      dst.set(b);
+      const range = `bytes=${offset}-${offset + dst.length - 1}`;
+      await acquire();
+      try {
+        for (let attempt = 0; ; attempt++) {
+          let r;
+          try {
+            r = await fetch(url, { headers: { Range: range } });
+          } catch (e) { // network-level failure (e.g. net::ERR_INSUFFICIENT_RESOURCES, connection reset)
+            if (attempt < retries) { await sleep(backoffMs * 3 ** attempt); continue; }
+            throw readError(name, url, range, e);
+          }
+          if ((r.status >= 500 || r.status === 429) && attempt < retries) { await sleep(backoffMs * 3 ** attempt); continue; }
+          if (r.status !== 206) throw readError(name, url, range, new Error(`HTTP ${r.status}`));
+          const b = new Uint8Array(await r.arrayBuffer());
+          if (b.length !== dst.length) throw readError(name, url, range, new Error(`short read: ${b.length}/${dst.length} bytes`));
+          dst.set(b);
+          return;
+        }
+      } finally { release(); }
     },
     close() {},
   };
+}
+
+/** Error for a failed model-file read: names the file and byte range; err.code 'model-read' lets the UI offer recovery. */
+function readError(name, url, range, cause) {
+  const e = new Error(`Couldn't read ${range ? `bytes ${range.slice(6)} of ` : ''}the model file ${name} from ${new URL(url, globalThis.location?.href).host || 'the server'} (${cause?.message || cause})`);
+  e.code = 'model-read';
+  e.cause = cause;
+  return e;
 }
 
 /** Parse the GGUF header from a prefix of the source (8 MB, more if needed); split sources: every part's header, merged. */

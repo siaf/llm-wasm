@@ -1,0 +1,94 @@
+// Regression: Qwen4's per-token PLE row reads used to fire 16 x prompt-length reads at once (one HTTP Range request
+// each on a URL source); browsers reject such bursts with a bare "Failed to fetch". Reads must stay bounded, be
+// retried when transient, and fail with an error that names the file and range.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createPleReader } from '../src/js/ple.js';
+import { httpSource } from '../src/js/model.js';
+import { GGML_TYPE, pleRows } from '../src/js/gguf.js';
+import { ggufRowBytes, dequantRow } from '../src/js/quants-ref.js';
+
+const HEADS = 16, HD = 128, VOCAB = 1000;
+const ple = {
+  layer: 0, nGram: 3, perGram: 8, heads: HEADS, headDim: HD, conv: 4, eos: 7, image: 7,
+  mult: [0x9e3779b97f4a7c15n, 0xc2b2ae3d27d4eb4fn, 0x165667b19e3779f9n],
+  offsets: Array.from({ length: HEADS }, (_, h) => BigInt(h * VOCAB)), vocabs: Array(HEADS).fill(BigInt(VOCAB)),
+};
+const rb = ggufRowBytes(GGML_TYPE.Q8_0, HD), rows = HEADS * VOCAB, base = 4096;
+const file = new Uint8Array(base + rows * rb);
+for (let r = 0; r < rows; r++) {
+  for (let b = 0; b < HD / 32; b++) {
+    const o = base + r * rb + b * 34;
+    file[o] = 0x00; file[o + 1] = 0x2c; // f16 scale 0.0625
+    for (let i = 0; i < 32; i++) file[o + 2 + i] = (r * 31 + b * 7 + i * 13) & 0xff;
+  }
+}
+const header = { tensorMap: new Map([['per_layer_token_embd.weight', { type: GGML_TYPE.Q8_0, offset: base }]]) };
+const cfg = { ple };
+
+test('PLE prefill reads are bounded, deduplicated and correct', async () => {
+  let inFlight = 0, peak = 0, calls = 0;
+  const src = {
+    size: file.length,
+    async readInto(offset, dst) {
+      calls++; inFlight++; peak = Math.max(peak, inFlight);
+      try {
+        if (inFlight > 6) throw new TypeError('Failed to fetch'); // what a browser does with a request burst
+        await new Promise((r) => setTimeout(r, 1));
+        dst.set(file.subarray(offset, offset + dst.length));
+      } finally { inFlight--; }
+    },
+  };
+  const reader = createPleReader(src, header, cfg, 2048);
+  const tokens = Array.from({ length: 700 }, (_, i) => (i * 7919) % 5000 + 10);
+  const E = await reader.embed(tokens, 0);
+  assert.ok(peak <= 6, `peak concurrent reads ${peak}`);
+  assert.ok(calls < tokens.length * HEADS, `${calls} reads for ${tokens.length * HEADS} rows`);
+  // spot-check against direct dequantization
+  for (const i of [0, 1, 2, 350, 699]) {
+    const prev = [i - 1, i - 2].map((p) => (p >= 0 ? tokens[p] : -1));
+    pleRows(ple, tokens[i], prev).forEach((r, h) => {
+      const want = dequantRow(GGML_TYPE.Q8_0, file, base + r * rb, HD);
+      assert.deepEqual(E.subarray(i * HEADS * HD + h * HD, i * HEADS * HD + (h + 1) * HD), want);
+    });
+  }
+  // a second turn with the same prefix is served from the cache
+  const before = calls;
+  await reader.embed(tokens.slice(0, 50), 0);
+  assert.equal(calls, before);
+});
+
+function mockServer({ failFirst = 0, alwaysFail = false } = {}) {
+  let inFlight = 0, peak = 0, failures = failFirst;
+  const fetch = async (url, opts = {}) => {
+    if (opts.method === 'HEAD') return new Response(null, { status: 200, headers: { 'Content-Length': String(file.length), 'Accept-Ranges': 'bytes' } });
+    inFlight++; peak = Math.max(peak, inFlight);
+    try {
+      await new Promise((r) => setTimeout(r, 1));
+      if (alwaysFail || inFlight > 6 || failures-- > 0) throw new TypeError('Failed to fetch');
+      const [, a, b] = /bytes=(\d+)-(\d+)/.exec(opts.headers.Range);
+      return new Response(file.slice(Number(a), Number(b) + 1), { status: 206 });
+    } finally { inFlight--; }
+  };
+  return { fetch, peak: () => peak };
+}
+
+test('httpSource caps concurrency and retries transient failures', async () => {
+  const srv = mockServer({ failFirst: 3 });
+  const src = await httpSource('http://127.0.0.1:1/models/x/model.gguf', { fetch: srv.fetch, backoffMs: 1 });
+  const bufs = Array.from({ length: 40 }, () => new Uint8Array(rb));
+  await Promise.all(bufs.map((b, i) => src.readInto(base + i * 97 * rb, b)));
+  assert.ok(srv.peak() <= 6, `peak ${srv.peak()}`);
+  bufs.forEach((b, i) => assert.deepEqual(b, file.subarray(base + i * 97 * rb, base + i * 97 * rb + rb)));
+});
+
+test('httpSource read errors name the file and range (no bare "Failed to fetch")', async () => {
+  const srv = mockServer({ alwaysFail: true });
+  const src = await httpSource('http://127.0.0.1:1/models/x/model.gguf', { fetch: srv.fetch, backoffMs: 1, retries: 1 });
+  await assert.rejects(src.readInto(base, new Uint8Array(rb)), (e) => {
+    assert.equal(e.code, 'model-read');
+    assert.match(e.message, /model\.gguf/);
+    assert.match(e.message, new RegExp(`bytes ${base}-${base + rb - 1}`));
+    return true;
+  });
+});

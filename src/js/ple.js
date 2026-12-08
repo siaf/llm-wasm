@@ -8,31 +8,49 @@ import { dequantRow, ggufRowBytes } from './quants-ref.js';
  * @returns { embed(tokens, pos0) -> Float32Array [tokens.length][heads * headDim] }  (positions in order; prefix reuse
  *   may rewind pos0: the tokens before it, needed as n-gram predecessors, are kept by position)
  */
-export function createPleReader(src, header, cfg, ctx, { cacheRows = 65536 } = {}) {
+export function createPleReader(src, header, cfg, ctx, { cacheRows = 65536, concurrency = 6, gap = 64 * 1024 } = {}) {
   const P = cfg.ple, t = header.tensorMap.get('per_layer_token_embd.weight');
   if (!t) throw new Error('missing tensor per_layer_token_embd.weight');
   const rb = ggufRowBytes(t.type, P.headDim), width = P.heads * P.headDim;
   const tokAt = new Int32Array(ctx).fill(-1), cache = new Map();
-  const row = async (r) => {
-    let v = cache.get(r);
-    if (v) { cache.delete(r); cache.set(r, v); return v; }
-    const raw = new Uint8Array(rb);
-    await src.readInto(t.offset + r * rb, raw);
-    v = dequantRow(t.type, raw, 0, P.headDim);
-    cache.set(r, v);
-    if (cache.size > cacheRows) cache.delete(cache.keys().next().value);
-    return v;
-  };
+  // Every prompt token needs 16 hashed rows, so a prefill would otherwise issue thousands of reads at once (one HTTP
+  // Range request each on a URL source: browsers reject such bursts, "Failed to fetch"). Rows missing from the cache
+  // are deduplicated, sorted, merged into ranges when they lie within `gap` bytes, and read `concurrency` at a time.
+  async function load(rows) {
+    const ranges = [], got = new Map();
+    for (const r of rows) {
+      const last = ranges.at(-1);
+      if (last && (r - last.end) * rb <= gap) { last.end = r; last.rows.push(r); } else ranges.push({ start: r, end: r, rows: [r] });
+    }
+    let next = 0;
+    const worker = async () => {
+      while (next < ranges.length) {
+        const g = ranges[next++], raw = new Uint8Array((g.end - g.start + 1) * rb);
+        await src.readInto(t.offset + g.start * rb, raw);
+        for (const r of g.rows) got.set(r, dequantRow(t.type, raw, (r - g.start) * rb, P.headDim));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, ranges.length) }, worker));
+    return got;
+  }
   return {
     width,
     async embed(tokens, pos0) {
-      const E = new Float32Array(tokens.length * width), jobs = [];
+      const E = new Float32Array(tokens.length * width), want = [];
       tokens.forEach((id, i) => { tokAt[pos0 + i] = id < 0 ? P.image : id; }); // image tokens hash as the image token id
       for (let i = 0; i < tokens.length; i++) {
         const p = pos0 + i, prev = Array.from({ length: P.nGram - 1 }, (_, s) => (p - s - 1 >= 0 ? tokAt[p - s - 1] : -1));
-        pleRows(P, tokAt[p], prev).forEach((r, h) => jobs.push(row(r).then((v) => E.set(v, i * width + h * P.headDim))));
+        pleRows(P, tokAt[p], prev).forEach((r, h) => want.push([r, i * width + h * P.headDim]));
       }
-      await Promise.all(jobs);
+      const missing = [...new Set(want.map(([r]) => r).filter((r) => !cache.has(r)))].sort((a, b) => a - b);
+      const got = missing.length ? await load(missing) : new Map();
+      for (const [r, off] of want) {
+        const v = got.get(r) ?? cache.get(r);
+        E.set(v, off);
+        cache.delete(r); // LRU touch / insert
+        cache.set(r, v);
+      }
+      while (cache.size > cacheRows) cache.delete(cache.keys().next().value);
       return E;
     },
   };

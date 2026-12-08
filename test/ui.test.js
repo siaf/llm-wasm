@@ -249,6 +249,25 @@ test('load error shows retry; markdown output is not interpreted as HTML', { tim
   await ctx.close();
 });
 
+test('a model-file read failing while generating: readable notice with Retry and "Load from local files instead"', { timeout: 60000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4&mockreadfail=1');
+  await loadMock(page);
+  await sendAndWait(page, 'can you calculate pi?');
+  const notice = lastAssistant(page).locator('.notice.err');
+  const text = await notice.textContent();
+  assert.match(text, /part of the model is read from the model file while generating/);
+  assert.doesNotMatch(text, /^Generation failed: Failed to fetch$/);
+  assert.match(await notice.locator('details').textContent(), /bytes 1000-1071 of the model file mock\.gguf/);
+  assert.equal(await notice.locator('button', { hasText: 'Load from local files instead' }).count(), 1);
+  await notice.locator('button', { hasText: 'Retry' }).click();
+  await page.waitForSelector('.msg.assistant:last-child:not([aria-busy])', { timeout: 20000 });
+  assert.equal(await lastAssistant(page).locator('.notice.err').count(), 0);
+  assert.ok((await lastAssistant(page).locator('.body').textContent()).trim().length > 0);
+  assert.deepEqual(errors.filter((e) => !/Couldn't read bytes 1000-1071/.test(e)), []); // the failure itself is logged
+  await ctx.close();
+});
+
 test('compute backend: Settings select, GPU chip, System panel adapter', { timeout: 60000 }, async (t) => {
   if (skip) return t.skip(skip);
   const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
