@@ -108,4 +108,7 @@ Expected (E) until the `4090` bench-kit profile runs (`bench/RUNS.md`):
   Auto can't tell, and keeps the Qwen4 n-gram table on the CPU (see `engine.info.gpu.pleTable.reason`).
 - **Speculative modes:** `'always'` drafts every step, which is slower on the M4's WebGPU at any acceptance (a cycle
   costs ~2.2 plain steps). `false` skips it; load with `speculative: false` to save its 0.6 GB.
+- **WebGPU prefill vs llama.cpp Metal (0.46–0.66×)** comes from matrix hardware: default WebGPU can't use it. Chrome's
+  experimental subgroup matrices could close part of the gap once shipped (est. ~0.75–0.8× on Qwen3 0.6B / 1.7B;
+  `results/subgroup-matrix-2026-12-08-m4.md`). No setting enables it today.
 - Numbers move a few % between sessions. Within a row, compare engines from the same file.

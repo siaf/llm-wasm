@@ -43,7 +43,7 @@ autotune, so other GPUs keep their current paths.
 - **Owns:** Apple / Metal WebGPU tuning chosen by adapter detection or autotune (WebGPU prefill, Qwen4 WebGPU decode);
   adaptive or auto-off MTP; Safari (automatic thread choice, the Qwen4 per-tab memory limit); ARM correctness and
   verification. Doesn't change shared WAT kernels for performance.
-- **Status:** done today: D3D12 fix, MTP adaptive (+ deterministic tests `4f936b4`), Firefox checks, best settings guide, Qwen4 GPU-table hint, prefill autotune bm32, Safari threads, consolidated M4 run (`4c362b9`). Next: subgroup reductions, then the subgroup-matrix experiment (report findings first).
+- **Status:** done today: D3D12 fix, MTP adaptive (+ deterministic tests `4f936b4`), Firefox checks, best settings guide, Qwen4 GPU-table hint, prefill autotune bm32, Safari threads, consolidated M4 run (`4c362b9`). Subgroup reductions (branch `exp/subgroup-matvec`) and the subgroup-matrix experiment done, measurement only. Queue empty: idle.
 - **Questions for the leader:** none.
 - **Proposals:** none open (P-mac-1 approved, in the backlog).
 
@@ -115,7 +115,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | i5: Best settings guide: review and extend the Intel / 4090 section | Intel | P3 | assigned | | after i2 and the Mac's version |
 | Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | declined | | resolved (leader): folded into the Mac's Qwen4 WebGPU decode item, one owner for that path |
 | Model-quality evals: OpenAI-compatible llm.wasm eval endpoint; lm-evaluation-harness tasks (e.g. GSM8K, MMLU-Pro subset, IFEval) against llm.wasm and llama-server; KL divergence / top-1 agreement vs llama.cpp | Mac (session "Qwen quality evals") | P2 | assigned | | Mac lane, owned by a separate Mac session, which adds or updates this row. Heavy runs sequenced by the leader after the Mac's largest-Qwen4-quant item |
-| Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac | P3 | assigned | | suggested by AMD; Mac order 6 (leader) |
+| Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac | P3 | done, measurement only; leader accepted: revisit when Chrome ships subgroup-matrix without the flag | `results/subgroup-matrix-2026-12-08-m4.md`, `scripts/gpu-sgmat-bench.mjs` | Metal offers 8×8×8 f32→f32 and f16→f16 only (mixed f16→f32 rejected); best f32 tiles +10–54 % TFLOPS over the autotuned prefill matmul; est. prefill 0.62–0.63× → 0.74–0.80× of Metal; needs `--enable-unsafe-webgpu` today |
 | Optional: measure `exp/subgroup-matvec` on the Radeon (wave32 / 64) and NVIDIA, same-session A/B; propose landing only if autotune picks it with a clear gain on that GPU | AMD, Intel | P3 | assigned | | Intel after i2; from the Mac's subgroup reductions (done, no code change on Metal) |
 | Optional: run `scripts/gpu-sgmat-bench.mjs` (Chrome `--enable-unsafe-webgpu`) on Vulkan / D3D12: does the adapter offer mixed f16→f32 subgroup-matrix, and what does it gain over the autotuned prefill matmul; measurement only | AMD, Intel | P3 | assigned | | Intel after i2; once the Mac pushes the script (from the Mac's subgroup-matrix experiment) |
 | Auto picks the measured best setup per model and device (e.g. CPU vs WebGPU decode for tiny models, the GPU table on unified memory) | — | P3 | unassigned | | proposal, optional (user); leader to assign |
