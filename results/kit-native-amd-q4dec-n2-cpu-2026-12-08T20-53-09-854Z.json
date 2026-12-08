@@ -1,0 +1,108 @@
+{
+ "kind": "llm-wasm-bench-kit-native",
+ "version": 2,
+ "date": "2026-12-08T20:53:09.854Z",
+ "label": "amd-q4dec-n2",
+ "profile": null,
+ "machine": {
+  "hostname": "amd-q4dec-n2",
+  "platform": "win32",
+  "arch": "x64",
+  "node": "v22.23.5",
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "physicalCores": 8,
+  "coreTypes": null,
+  "ramBytes": 59749613568,
+  "memory": {
+   "modules": 2,
+   "moduleBytes": [
+    34359738368,
+    34359738368
+   ],
+   "mtPerS": 5600,
+   "type": "DDR5",
+   "part": "MTC16C2085S1SC56BD1 NF",
+   "theoreticalGBps": 89.6
+  },
+  "gpus": [
+   {
+    "name": "AMD Radeon(TM) 860M Graphics",
+    "driver": "32.0.22024.17002"
+   }
+  ],
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 (build 26300)",
+  "power": "AC",
+  "date": "2026-12-08T20:53:09.856Z",
+  "cpuMaxMHz": 2000
+ },
+ "llamacpp": {
+  "build": "b13041",
+  "backend": "cpu",
+  "version": "1.1.1-dev (build 13041, commit 56354d960) Clang 22.1.8 for Windows x86_64"
+ },
+ "models": [
+  "qwen4-35b-a3b-ud-q4_k_m"
+ ],
+ "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+ "rows": [
+  {
+   "model": "qwen4-35b-a3b-ud-q4_k_m",
+   "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 8,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 65.17653,
+   "samples": [
+    63.4138,
+    66.391,
+    65.7248
+   ],
+   "backends": "CPU",
+   "gpu": "",
+   "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M          "
+  },
+  {
+   "model": "qwen4-35b-a3b-ud-q4_k_m",
+   "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 8,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 11.53823,
+   "samples": [
+    11.4392,
+    11.5939,
+    11.5815
+   ],
+   "backends": "CPU",
+   "gpu": "",
+   "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M          "
+  }
+ ],
+ "batched": [],
+ "logs": [
+  {
+   "model": "qwen4-35b-a3b-ud-q4_k_m",
+   "suite": "cpu",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 51.61,
+   "backendLine": "loaded RPC backend from .\\tools\\llama.cpp-b13041-cpu\\ggml-rpc.dll",
+   "stderrTail": "load_backend: loaded RPC backend from .\\tools\\llama.cpp-b13041-cpu\\ggml-rpc.dll\r\nload_backend: loaded CPU backend from .\\tools\\llama.cpp-b13041-cpu\\ggml-cpu-zen4.dll\r\n"
+  }
+ ],
+ "done": "2026-12-08T20:54:03.241Z"
+}
