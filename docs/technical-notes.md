@@ -2085,6 +2085,11 @@ compares ours position by position on the same token ids (`scripts/lib/kl-base.m
 - *Batch vs one token at a time*: llama.cpp itself gives different numbers for one prompt evaluated as one batch or token by
   token at top_k 16 (PPL 1.0273 vs 1.0353 with `-ub 1`): the selection flips on tiny numeric differences. Our engines are
   each deterministic and their batched prefill equals their decode up to float rounding (wasm: bit for bit).
+- *CPU vs GPU arithmetic* (Apple M4 Max, llama.cpp b13041): on the top_k 16 fixture llama.cpp's own Metal backend lands
+  at PPL 1.0560 and mean |delta log p| 0.028 from its CPU result (1.0273; the M4 CPU build: 1.0367, 0.010), because the
+  near-tied block scores flip with the activation arithmetic. Our WebGPU engine on Metal is 0.004 from llama.cpp Metal
+  (PPL 1.0527) and 0.025 from llama.cpp CPU, so the WebGPU test compares against both (`test/fixtures/qsa-k16-llama-metal.json`)
+  and requires one of them within the original bounds.
 
 **Decode at depth** (`scripts/depth-bench.mjs`, `results/qsa-depth-2026-12-08.json`; prompt = the first D token ids of the
 Beagle text, then 32 greedy tokens; WebGPU in Chrome, wasm in Node (8 cores, auto threads), one engine per backend × mode,

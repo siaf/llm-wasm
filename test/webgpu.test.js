@@ -451,11 +451,17 @@ describe('WebGPU Qwen4-35B-A3B (MoE)', { skip: Q4_PARTS.every((p) => existsSync(
     const qi = await page.evaluate(([c, k]) => window.load('gpu', { backend: 'webgpu', ctx: c, qsa: { topK: k } }), [q.nCtx, q.topK]);
     assert.deepEqual(qi.gpu.qsa, { topK: 16, ratio: 4, heads: 4, keyLen: 128 });
     const got = await page.evaluate(([tok, f]) => window.logpNext('gpu', tok, f), [q.tokens, q.first]);
-    const d = got.map((v, i) => Math.abs(v - q.logpNext[i])), mean = d.reduce((a, b) => a + b, 0) / d.length;
+    // At top_k 16 a token keeps only its 4 best of up to 31 blocks, and near-tied block scores flip with the activation
+    // arithmetic: llama.cpp's own CPU (Q8_K activations) and Metal (f32 / f16) backends differ by mean |delta log p| 0.028
+    // (PPL 1.0273 / 1.0560) on this fixture. A GPU engine is compared with both llama.cpp realizations and has to match
+    // one of them within the same bounds (llama.cpp CPU matches itself across machines / batch sizes at 0.010-0.013).
+    // Dense attention fails against both (M4 Metal: 0.014 / PPL off by 0.010 vs CPU, 0.040 / 0.039 vs Metal).
+    const metal = JSON.parse(readFileSync(join(root, 'test', 'fixtures', 'qsa-k16-llama-metal.json'), 'utf8'));
     const ppl = (a) => Math.exp(-a.reduce((x, y) => x + y, 0) / a.length);
-    // sparse: mean |delta log p| 0.006-0.011, PPL within 0.002 (dense attention: 0.017, PPL off by 0.013)
-    assert.ok(mean < 0.014, `mean |delta log p(next)| ${mean}`);
-    assert.ok(Math.abs(ppl(got) - ppl(q.logpNext)) < 0.005, `PPL ${ppl(got)} vs llama.cpp ${ppl(q.logpNext)}`);
-    console.log(`Qwen4 QSA (top_k 16): mean |delta log p| ${mean.toFixed(4)}, PPL ${ppl(got).toFixed(4)} (llama.cpp ${ppl(q.logpNext).toFixed(4)})`);
+    const cmp = (r) => ({ mean: got.reduce((a, v, i) => a + Math.abs(v - r.logpNext[i]), 0) / got.length, dPpl: Math.abs(ppl(got) - ppl(r.logpNext)) });
+    const vs = { cpu: cmp(q), metal: cmp(metal) };
+    const fmt = (k) => `${k}: mean |delta log p| ${vs[k].mean.toFixed(4)}, PPL ${ppl(got).toFixed(4)} vs ${ppl((k === 'cpu' ? q : metal).logpNext).toFixed(4)}`;
+    assert.ok(Object.values(vs).some((v) => v.mean < 0.014 && v.dPpl < 0.005), `no llama.cpp realization within bounds: ${fmt('cpu')}; ${fmt('metal')}`);
+    console.log(`Qwen4 QSA (top_k 16) vs llama.cpp ${fmt('cpu')}; ${fmt('metal')}`);
   });
 });
