@@ -219,6 +219,7 @@ async function runModel(p, i, prev, ctx) {
   }
   if (p.regimes) for (const e of engines) steps.push({ key: `regimes:${e}`, kind: 'regimes', e });
   if (p.vision) for (const e of engines.filter((x) => OURS.has(x))) steps.push({ key: `vision:${e}`, kind: 'vision', e });
+  if (p.gpuProfile) for (const e of engines.filter((x) => x === 'llmwasm-webgpu')) steps.push({ key: `gpuprofile:${e}`, kind: 'gpuprofile', e });
 
   const todo = steps.filter((s) => !doc.doneSteps.includes(s.key));
   if (prev && todo.length < steps.length) log(`${p.name}: resuming, ${steps.length - todo.length} of ${steps.length} steps already saved`);
@@ -264,6 +265,13 @@ async function runModel(p, i, prev, ctx) {
         for (const d of ctx.depths) { const x = await pg.w.benchDepthDecode({ ids: longIds.slice(0, d), steps: 32 }); row.depth.push({ depth: d, tokS: x.tokS }); }
         doc.regimes.push(row);
         log(`${p.name} regimes ${e} t=${t}: prefill ${row.prefill.map((x) => `${x.tokens}:${x.tokS.toFixed(0)}`).join(' ')} | depth ${row.depth.map((x) => `${x.depth}:${x.tokS.toFixed(1)}`).join(' ')}`);
+      } else if (s.kind === 'gpuprofile') {
+        // per-kernel GPU time (timestamp queries): prefill of 128 tokens + 32 greedy decode steps; + the autotune's picks
+        const l = await pg.w.benchLoad({ source: p.url, threads: 'auto', ctx: p.ctx, ...loadOpts(e) });
+        const g = await pg.w.benchGpuProfile({ ids: longIds.slice(0, 128), steps: 32 });
+        doc.gpuProfile = { engine: e, tuning: l.info?.gpu?.tuning ?? null, kernels: l.info?.gpu?.kernels ?? null, mapPoll: l.info?.gpu?.mapPoll ?? null, ...(g ?? { error: 'no timestamp-query' }) };
+        const top = (o) => Object.entries(o ?? {}).slice(0, 6).map(([k, v]) => `${k} ${v}`).join(', ');
+        log(g ? `${p.name} GPU profile: prefill 128 tok ${g.prefillGpuMs} ms GPU / ${g.prefillWallMs} ms wall (${top(g.prefill)}); decode ${g.decodeGpuMsPerTok} ms GPU / ${g.decodeWallMsPerTok} ms wall per token (${top(g.decode)})` : `${p.name} GPU profile: no timestamp-query in this browser`);
       } else if (s.kind === 'vision') {
         await pg.w.benchLoad({ source: p.url, threads: 'auto', ctx: 4096, ...loadOpts(e) });
         const v = await pg.w.benchVision({ mmproj: p.mmprojUrl, runs: 3 });
@@ -276,6 +284,7 @@ async function runModel(p, i, prev, ctx) {
       if (s.kind === 'first') doc.engines[e] = { ...doc.engines[e], error: msg };
       else if (s.kind === 'run') doc.runs.push({ engine: e, threads: s.t, run: s.r, error: msg });
       else if (s.kind === 'regimes') doc.regimes.push({ engine: e, error: msg });
+      else if (s.kind === 'gpuprofile') doc.gpuProfile = { engine: e, error: msg };
       else doc.vision.push({ engine: e, error: msg });
       log(`${p.name} ${s.key}: ERROR ${msg}`);
     }
@@ -337,10 +346,11 @@ async function main() {
   }
   // storage: each engine copies a model into this browser's OPFS on its first visit; Firefox gives a fresh profile's site
   // ~10 % of the disk (Quota exceeded after ~6.8 GB on the M4 run). Ask for persistent storage (Firefox: a prompt - Allow)
-  // and drop llm.wasm's copy of every finished model (keep=1 keeps them)
-  const persisted = await navigator.storage?.persist?.().catch(() => false);
+  // and drop llm.wasm's copy of every finished model (keep=1 keeps them). The prompt waits for a click: an unattended run
+  // (auto=1, fresh profile) goes on without persistence after 2 s (results/kit-2026-12-08-m4-firefox-checks.md)
+  const persisted = await Promise.race([navigator.storage?.persist?.().catch(() => false), new Promise((r) => setTimeout(() => r('no answer in 2 s'), 2000))]);
   const st0 = await storageInfo();
-  log(`storage: ${st0?.quota ? `${(st0.usage / 1e9).toFixed(1)} GB used of ${(st0.quota / 1e9).toFixed(1)} GB` : 'unknown'}, persistent: ${persisted ? 'yes' : 'no'}${q.get('keep') === '1' ? ', keeping model copies' : ''}`);
+  log(`storage: ${st0?.quota ? `${(st0.usage / 1e9).toFixed(1)} GB used of ${(st0.quota / 1e9).toFixed(1)} GB` : 'unknown'}, persistent: ${persisted === true ? 'yes' : persisted || 'no'}${q.get('keep') === '1' ? ', keeping model copies' : ''}`);
   const runnable = plan.filter((p) => p.present);
   const t0 = performance.now();
   let stepsDone = 0;
@@ -405,7 +415,7 @@ async function init() {
     $('customBox').hidden = p !== 'custom';
     if (fromProfile) {
       $('budget').value = q.get('budget') ?? profileBudget(p);
-      $('machine').value = q.get('machine') ?? (p === 'custom' ? (machine?.hostname ?? 'machine') : p);
+      $('machine').value = q.get('machine') ?? (p === 'custom' ? 'machine' : p);
     }
     $('label').value = q.get('label') ?? `${$('machine').value.trim() || p}-${browser.browser.toLowerCase()}`;
     warnings(p);

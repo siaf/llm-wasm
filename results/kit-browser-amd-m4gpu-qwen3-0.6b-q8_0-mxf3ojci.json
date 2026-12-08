@@ -1,0 +1,1364 @@
+{
+ "kind": "llm-wasm-bench-kit",
+ "version": 2,
+ "id": "mxf3ojci",
+ "date": "2026-12-08T19:36:43.506Z",
+ "label": "amd-m4gpu",
+ "machineLabel": "amd",
+ "profile": "m4-gpu",
+ "browserName": "Chrome",
+ "model": {
+  "id": "qwen3-0.6b-q8_0",
+  "name": "Qwen3-0.6B Q8_0",
+  "url": "/models/Qwen3-0.6B-Q8_0.gguf",
+  "bytes": 639446688,
+  "file": "Qwen3-0.6B-Q8_0.gguf"
+ },
+ "cfg": {
+  "engines": [
+   "llmwasm-webgpu"
+  ],
+  "threads": [
+   "auto"
+  ],
+  "runs": 3,
+  "gen": 128,
+  "ctx": 4096,
+  "regimes": true,
+  "vision": false,
+  "prefill": [
+   32,
+   128,
+   512,
+   2048
+  ],
+  "depths": [
+   2048,
+   8192
+  ],
+  "gpuBudget": {
+   "setting": "none",
+   "bytes": null,
+   "text": "No limit"
+  }
+ },
+ "browser": {
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "browser": "Chrome",
+  "hardwareConcurrency": 16,
+  "deviceMemoryGB": 32,
+  "crossOriginIsolated": true,
+  "platform": "Win32",
+  "multiMemory": true,
+  "uaData": {
+   "architecture": "x86",
+   "bitness": "64",
+   "brands": [
+    {
+     "brand": "Chromium",
+     "version": "158"
+    },
+    {
+     "brand": "Not.A/Brand",
+     "version": "24"
+    },
+    {
+     "brand": "Google Chrome",
+     "version": "158"
+    }
+   ],
+   "fullVersionList": [
+    {
+     "brand": "Chromium",
+     "version": "158.0.8127.108"
+    },
+    {
+     "brand": "Not.A/Brand",
+     "version": "24.0.0.0"
+    },
+    {
+     "brand": "Google Chrome",
+     "version": "158.0.8127.108"
+    }
+   ],
+   "mobile": false,
+   "model": "",
+   "platform": "Windows",
+   "platformVersion": "19.0.0"
+  },
+  "webgpu": {
+   "vendor": "amd",
+   "architecture": "rdna-3",
+   "device": "",
+   "description": "",
+   "isFallbackAdapter": false,
+   "subgroupMinSize": 32,
+   "subgroupMaxSize": 64,
+   "features": [
+    "atomic-vec2u-min-max",
+    "bgra8unorm-storage",
+    "clip-distances",
+    "core-features-and-limits",
+    "depth-clip-control",
+    "depth32float-stencil8",
+    "dual-source-blending",
+    "float32-blendable",
+    "float32-filterable",
+    "indirect-first-instance",
+    "primitive-index",
+    "rg11b10ufloat-renderable",
+    "shader-f16",
+    "subgroup-size-control",
+    "subgroups",
+    "texture-component-swizzle",
+    "texture-compression-bc",
+    "texture-compression-bc-sliced-3d",
+    "texture-compression-unaligned",
+    "texture-formats-tier1",
+    "texture-formats-tier2",
+    "timestamp-query"
+   ],
+   "memoryHeaps": null,
+   "wgslLanguageFeatures": [
+    "buffer_view",
+    "immediate_address_space",
+    "linear_indexing",
+    "packed_4x8_integer_dot_product",
+    "pointer_composite_access",
+    "readonly_and_readwrite_storage_textures",
+    "subgroup_id",
+    "subgroup_uniformity",
+    "swizzle_assignment",
+    "texture_and_sampler_let",
+    "texture_formats_tier1",
+    "uniform_buffer_standard_layout",
+    "unrestricted_pointer_parameters"
+   ],
+   "limits": {
+    "maxBufferSize": 2147483648,
+    "maxStorageBufferBindingSize": 2147483644,
+    "maxComputeWorkgroupStorageSize": 32768
+   }
+  },
+  "gpuMemoryEstimate": {
+   "bytes": null,
+   "unified": false,
+   "source": "unknown",
+   "note": "GPU memory size unknown (no cap)"
+  }
+ },
+ "build": null,
+ "engines": {
+  "llmwasm-webgpu": {
+   "version": "workspace",
+   "firstVisitMs": 4114.104999989271,
+   "gpu": {
+    "adapter": {
+     "vendor": "amd",
+     "architecture": "rdna-3",
+     "device": "",
+     "description": "",
+     "isFallbackAdapter": false,
+     "subgroupMinSize": 32,
+     "subgroupMaxSize": 64,
+     "features": [
+      "atomic-vec2u-min-max",
+      "bgra8unorm-storage",
+      "clip-distances",
+      "core-features-and-limits",
+      "depth-clip-control",
+      "depth32float-stencil8",
+      "dual-source-blending",
+      "float32-blendable",
+      "float32-filterable",
+      "indirect-first-instance",
+      "primitive-index",
+      "rg11b10ufloat-renderable",
+      "shader-f16",
+      "subgroup-size-control",
+      "subgroups",
+      "texture-component-swizzle",
+      "texture-compression-bc",
+      "texture-compression-bc-sliced-3d",
+      "texture-compression-unaligned",
+      "texture-formats-tier1",
+      "texture-formats-tier2",
+      "timestamp-query"
+     ],
+     "wgslLanguageFeatures": [
+      "buffer_view",
+      "immediate_address_space",
+      "linear_indexing",
+      "packed_4x8_integer_dot_product",
+      "pointer_composite_access",
+      "readonly_and_readwrite_storage_textures",
+      "subgroup_id",
+      "subgroup_uniformity",
+      "swizzle_assignment",
+      "texture_and_sampler_let",
+      "texture_formats_tier1",
+      "uniform_buffer_standard_layout",
+      "unrestricted_pointer_parameters"
+     ],
+     "limits": {
+      "maxBufferSize": 2147483648,
+      "maxStorageBufferBindingSize": 2147483644,
+      "maxComputeWorkgroupStorageSize": 32768,
+      "maxComputeInvocationsPerWorkgroup": 1024,
+      "maxStorageBuffersPerShaderStage": 16
+     }
+    },
+    "deviceFeatures": [
+     "core-features-and-limits",
+     "shader-f16",
+     "timestamp-query"
+    ],
+    "kernels": {
+     "weights": [
+      "q8_0"
+     ],
+     "matvec": "f32 dequant, 256 threads, 64 per row, workgroup-memory reduction",
+     "matmul": "int8 activations x int8 weight codes, dot4I8Packed, 64x128x32 tiles, f32 block scales",
+     "wgsl": {
+      "packed4x8Dot": true
+     },
+     "kv": "f16 (packed)",
+     "attention": "decode: 2 q heads per workgroup, split-K over up to 8 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+     "greedy": "on-device argmax, speculative next step"
+    },
+    "chunks": 141,
+    "gpuMemory": null,
+    "mapPoll": {
+     "enabled": false,
+     "probeMs": 4.3,
+     "pokedMs": null
+    },
+    "tuning": {
+     "cached": false,
+     "matvec": {
+      "wg": 256,
+      "tpr": 64
+     },
+     "matmul": {
+      "bm": 64,
+      "bn": 128,
+      "bk": 32,
+      "f16": false,
+      "i8": true
+     },
+     "candidates": {
+      "matvec": [
+       {
+        "wg": 256,
+        "tpr": 64,
+        "ms": 1.6384
+       },
+       {
+        "wg": 256,
+        "tpr": 32,
+        "ms": 1.900544,
+        "slower": true
+       },
+       {
+        "wg": 128,
+        "tpr": 32,
+        "ms": 1.900544,
+        "slower": true
+       },
+       {
+        "wg": 64,
+        "tpr": 64,
+        "ms": 1.703936,
+        "slower": true
+       },
+       {
+        "wg": 128,
+        "tpr": 16,
+        "ms": 2.490368,
+        "slower": true
+       },
+       {
+        "wg": 64,
+        "tpr": 16,
+        "ms": 2.555904,
+        "slower": true
+       }
+      ],
+      "matmul": [
+       {
+        "bm": 64,
+        "bn": 64,
+        "bk": 32,
+        "f16": false,
+        "i8": false,
+        "ms": 1.6384
+       },
+       {
+        "bm": 64,
+        "bn": 128,
+        "bk": 32,
+        "f16": false,
+        "i8": false,
+        "ms": 1.507328
+       },
+       {
+        "bm": 64,
+        "bn": 64,
+        "bk": 32,
+        "f16": true,
+        "i8": false,
+        "ms": 1.769472,
+        "slower": true
+       },
+       {
+        "bm": 64,
+        "bn": 128,
+        "bk": 32,
+        "f16": true,
+        "i8": false,
+        "ms": 1.31072
+       },
+       {
+        "bm": 32,
+        "bn": 64,
+        "bk": 32,
+        "f16": true,
+        "i8": false,
+        "ms": 1.572864
+       },
+       {
+        "bm": 64,
+        "bn": 64,
+        "bk": 32,
+        "i8": true,
+        "f16": false,
+        "ms": 0.917504
+       },
+       {
+        "bm": 64,
+        "bn": 128,
+        "bk": 32,
+        "i8": true,
+        "f16": false,
+        "ms": 0.65536
+       },
+       {
+        "bm": 32,
+        "bn": 64,
+        "bk": 32,
+        "i8": true,
+        "f16": false,
+        "ms": 0.851968
+       }
+      ]
+     },
+     "timer": "timestamp-query"
+    }
+   }
+  }
+ },
+ "runs": [
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "run": 0,
+   "loadMs": 978.2699999809265,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "amd",
+      "architecture": "rdna-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 64,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 2147483648,
+       "maxStorageBufferBindingSize": 2147483644,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 16
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 256 threads, 64 per row, workgroup-memory reduction",
+      "matmul": "int8 activations x int8 weight codes, dot4I8Packed, 64x128x32 tiles, f32 block scales",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 2 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step"
+     },
+     "chunks": 141,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 3.5,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": true,
+      "matvec": {
+       "wg": 256,
+       "tpr": 64
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 128,
+       "bk": 32,
+       "f16": false,
+       "i8": true
+      },
+      "date": 1796758607684
+     }
+    },
+    "gpuBytes": 1126231040,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 633233408,
+    "kvBytes": 469762048,
+    "scratchBytes": 23235584,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 13.189999997615814,
+     "headerMs": 118.3299999833107,
+     "deviceMs": 16.854999989271164,
+     "compileMs": 90.49500000476837,
+     "selfTestMs": 9.189999997615814,
+     "uploadMs": 530.5749999880791,
+     "readMs": 846.085000038147,
+     "tuneMs": 159.20999997854233,
+     "totalMs": 978.2100000083447
+    },
+    "wasmMemoryBytes": null
+   },
+   "ttftMs": 77.02500000596046,
+   "prefillTokS": 1670.8001569754958,
+   "decodeTokS": 101.91634834487371,
+   "decodeTokSWall": 101.20247667192223,
+   "burstGapMs": 9.9,
+   "timerBound": false,
+   "promptTokens": 128,
+   "genTokens": 128,
+   "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe evolution of computing has led to the development of the Internet and the Internet of Things (IoT) through several key technological advancements and shifts in how computing is used and integrated into daily life.\n\n1. **The Rise of the Personal Computer (1980s)**:\n   - The 1980s saw the introduction of personal computers, which were more affordable and accessible than earlier machines. These computers were used for various tasks, including word processing, gaming, and data analysis.\n\n2. **The Emer",
+   "ids": [
+    279,
+    15379,
+    315,
+    24231,
+    702,
+    6069,
+    311,
+    279,
+    4401,
+    315,
+    279,
+    8031,
+    323,
+    279,
+    8031,
+    315,
+    20093,
+    320,
+    42799,
+    51,
+    4292,
+    16141,
+    1447,
+    785,
+    15379,
+    315,
+    24231,
+    702,
+    6069,
+    311,
+    279,
+    4401,
+    315,
+    279,
+    8031,
+    323,
+    279,
+    8031,
+    315,
+    20093,
+    320,
+    42799,
+    51,
+    8,
+    1526,
+    3807,
+    1376,
+    29016,
+    82687,
+    323,
+    28635,
+    304,
+    1246,
+    24231,
+    374,
+    1483,
+    323,
+    18250,
+    1119,
+    7298,
+    2272,
+    382,
+    16,
+    13,
+    3070,
+    785,
+    42677,
+    315,
+    279,
+    19207,
+    17407,
+    320,
+    16,
+    24,
+    23,
+    15,
+    82,
+    32295,
+    510,
+    256,
+    481,
+    576,
+    220,
+    16,
+    24,
+    23,
+    15,
+    82,
+    5485,
+    279,
+    16800,
+    315,
+    4345,
+    18495,
+    11,
+    892,
+    1033,
+    803,
+    16637,
+    323,
+    15614,
+    1091,
+    6788,
+    12645,
+    13,
+    4220,
+    18495,
+    1033,
+    1483,
+    369,
+    5257,
+    9079,
+    11,
+    2670,
+    3409,
+    8692,
+    11,
+    15833,
+    11,
+    323,
+    821,
+    6358,
+    382,
+    17,
+    13,
+    3070,
+    785,
+    20543
+   ]
+  },
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "run": 1,
+   "loadMs": 1077.6299999952316,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "amd",
+      "architecture": "rdna-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 64,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 2147483648,
+       "maxStorageBufferBindingSize": 2147483644,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 16
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 256 threads, 64 per row, workgroup-memory reduction",
+      "matmul": "int8 activations x int8 weight codes, dot4I8Packed, 64x128x32 tiles, f32 block scales",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 2 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step"
+     },
+     "chunks": 141,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 2.9,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": true,
+      "matvec": {
+       "wg": 256,
+       "tpr": 64
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 128,
+       "bk": 32,
+       "f16": false,
+       "i8": true
+      },
+      "date": 1796758607684
+     }
+    },
+    "gpuBytes": 1126231040,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 633233408,
+    "kvBytes": 469762048,
+    "scratchBytes": 23235584,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 13.365000009536743,
+     "headerMs": 122.33500000834465,
+     "deviceMs": 15.23999997973442,
+     "compileMs": 114.34999999403954,
+     "selfTestMs": 8.839999973773956,
+     "uploadMs": 582.1649999916553,
+     "readMs": 877.5850000679493,
+     "tuneMs": 179.30999997258186,
+     "totalMs": 1077.6049999892712
+    },
+    "wasmMemoryBytes": null
+   },
+   "ttftMs": 79.2950000166893,
+   "prefillTokS": 1621.9983522168877,
+   "decodeTokS": 102.52435961247987,
+   "decodeTokSWall": 101.92370970191608,
+   "burstGapMs": 9.7,
+   "timerBound": false,
+   "promptTokens": 128,
+   "genTokens": 128,
+   "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe evolution of computing has led to the development of the Internet and the Internet of Things (IoT) through several key technological advancements and shifts in how computing is used and integrated into daily life.\n\n1. **The Rise of the Personal Computer (1980s)**:\n   - The 1980s saw the introduction of personal computers, which were more affordable and accessible than earlier machines. These computers were used for various tasks, including word processing, gaming, and data analysis.\n\n2. **The Emer",
+   "ids": [
+    279,
+    15379,
+    315,
+    24231,
+    702,
+    6069,
+    311,
+    279,
+    4401,
+    315,
+    279,
+    8031,
+    323,
+    279,
+    8031,
+    315,
+    20093,
+    320,
+    42799,
+    51,
+    4292,
+    16141,
+    1447,
+    785,
+    15379,
+    315,
+    24231,
+    702,
+    6069,
+    311,
+    279,
+    4401,
+    315,
+    279,
+    8031,
+    323,
+    279,
+    8031,
+    315,
+    20093,
+    320,
+    42799,
+    51,
+    8,
+    1526,
+    3807,
+    1376,
+    29016,
+    82687,
+    323,
+    28635,
+    304,
+    1246,
+    24231,
+    374,
+    1483,
+    323,
+    18250,
+    1119,
+    7298,
+    2272,
+    382,
+    16,
+    13,
+    3070,
+    785,
+    42677,
+    315,
+    279,
+    19207,
+    17407,
+    320,
+    16,
+    24,
+    23,
+    15,
+    82,
+    32295,
+    510,
+    256,
+    481,
+    576,
+    220,
+    16,
+    24,
+    23,
+    15,
+    82,
+    5485,
+    279,
+    16800,
+    315,
+    4345,
+    18495,
+    11,
+    892,
+    1033,
+    803,
+    16637,
+    323,
+    15614,
+    1091,
+    6788,
+    12645,
+    13,
+    4220,
+    18495,
+    1033,
+    1483,
+    369,
+    5257,
+    9079,
+    11,
+    2670,
+    3409,
+    8692,
+    11,
+    15833,
+    11,
+    323,
+    821,
+    6358,
+    382,
+    17,
+    13,
+    3070,
+    785,
+    20543
+   ]
+  },
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "run": 2,
+   "loadMs": 961.2650000154972,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "amd",
+      "architecture": "rdna-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 64,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 2147483648,
+       "maxStorageBufferBindingSize": 2147483644,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 16
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 256 threads, 64 per row, workgroup-memory reduction",
+      "matmul": "int8 activations x int8 weight codes, dot4I8Packed, 64x128x32 tiles, f32 block scales",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 2 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step"
+     },
+     "chunks": 141,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 3.4,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": true,
+      "matvec": {
+       "wg": 256,
+       "tpr": 64
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 128,
+       "bk": 32,
+       "f16": false,
+       "i8": true
+      },
+      "date": 1796758607684
+     }
+    },
+    "gpuBytes": 1126231040,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 633233408,
+    "kvBytes": 469762048,
+    "scratchBytes": 23235584,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 14.949999988079071,
+     "headerMs": 120.00499999523163,
+     "deviceMs": 17.38000002503395,
+     "compileMs": 91.73499998450279,
+     "selfTestMs": 11.209999978542328,
+     "uploadMs": 499.8799999952316,
+     "readMs": 813.7649999856949,
+     "tuneMs": 161.99000000953674,
+     "totalMs": 961.2399999797344
+    },
+    "wasmMemoryBytes": null
+   },
+   "ttftMs": 83.13000002503395,
+   "prefillTokS": 1547.8565815475074,
+   "decodeTokS": 102.17257509583138,
+   "decodeTokSWall": 101.658962200015,
+   "burstGapMs": 9.8,
+   "timerBound": false,
+   "promptTokens": 128,
+   "genTokens": 128,
+   "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe evolution of computing has led to the development of the Internet and the Internet of Things (IoT) through several key technological advancements and shifts in how computing is used and integrated into daily life.\n\n1. **The Rise of the Personal Computer (1980s)**:\n   - The 1980s saw the introduction of personal computers, which were more affordable and accessible than earlier machines. These computers were used for various tasks, including word processing, gaming, and data analysis.\n\n2. **The Emer",
+   "ids": [
+    279,
+    15379,
+    315,
+    24231,
+    702,
+    6069,
+    311,
+    279,
+    4401,
+    315,
+    279,
+    8031,
+    323,
+    279,
+    8031,
+    315,
+    20093,
+    320,
+    42799,
+    51,
+    4292,
+    16141,
+    1447,
+    785,
+    15379,
+    315,
+    24231,
+    702,
+    6069,
+    311,
+    279,
+    4401,
+    315,
+    279,
+    8031,
+    323,
+    279,
+    8031,
+    315,
+    20093,
+    320,
+    42799,
+    51,
+    8,
+    1526,
+    3807,
+    1376,
+    29016,
+    82687,
+    323,
+    28635,
+    304,
+    1246,
+    24231,
+    374,
+    1483,
+    323,
+    18250,
+    1119,
+    7298,
+    2272,
+    382,
+    16,
+    13,
+    3070,
+    785,
+    42677,
+    315,
+    279,
+    19207,
+    17407,
+    320,
+    16,
+    24,
+    23,
+    15,
+    82,
+    32295,
+    510,
+    256,
+    481,
+    576,
+    220,
+    16,
+    24,
+    23,
+    15,
+    82,
+    5485,
+    279,
+    16800,
+    315,
+    4345,
+    18495,
+    11,
+    892,
+    1033,
+    803,
+    16637,
+    323,
+    15614,
+    1091,
+    6788,
+    12645,
+    13,
+    4220,
+    18495,
+    1033,
+    1483,
+    369,
+    5257,
+    9079,
+    11,
+    2670,
+    3409,
+    8692,
+    11,
+    15833,
+    11,
+    323,
+    821,
+    6358,
+    382,
+    17,
+    13,
+    3070,
+    785,
+    20543
+   ]
+  }
+ ],
+ "regimes": [
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": 8,
+   "prefill": [
+    {
+     "tokens": 32,
+     "tokS": 864.8648648648649
+    },
+    {
+     "tokens": 128,
+     "tokS": 1764.5437002305555
+    },
+    {
+     "tokens": 512,
+     "tokS": 1603.5578939697184
+    },
+    {
+     "tokens": 2048,
+     "tokS": 1078.8685576738258
+    }
+   ],
+   "depth": [
+    {
+     "depth": 2048,
+     "tokS": 62.19932941420037
+    },
+    {
+     "depth": 8192,
+     "tokS": 33.65356806663307
+    }
+   ],
+   "kernel": null
+  }
+ ],
+ "vision": [],
+ "summary": [
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "n": 3,
+   "decodeTokS": {
+    "median": 102.17257509583138,
+    "min": 101.91634834487371,
+    "max": 102.52435961247987,
+    "n": 3
+   },
+   "prefillTokS": {
+    "median": 1621.9983522168877,
+    "min": 1547.8565815475074,
+    "max": 1670.8001569754958,
+    "n": 3
+   },
+   "ttftMs": {
+    "median": 79.2950000166893,
+    "min": 77.02500000596046,
+    "max": 83.13000002503395,
+    "n": 3
+   },
+   "loadMs": {
+    "median": 978.2699999809265,
+    "min": 961.2650000154972,
+    "max": 1077.6299999952316,
+    "n": 3
+   },
+   "decodeTokSWall": {
+    "median": 101.658962200015,
+    "min": 101.20247667192223,
+    "max": 101.92370970191608,
+    "n": 3
+   },
+   "timerBound": false,
+   "threadsUsed": "gpu",
+   "memories": null
+  }
+ ],
+ "doneSteps": [
+  "first:llmwasm-webgpu",
+  "run:0:auto:llmwasm-webgpu",
+  "run:1:auto:llmwasm-webgpu",
+  "run:2:auto:llmwasm-webgpu",
+  "regimes:llmwasm-webgpu",
+  "gpuprofile:llmwasm-webgpu"
+ ],
+ "crashed": [],
+ "inProgress": null,
+ "complete": true,
+ "file": "results/kit-browser-amd-m4gpu-qwen3-0.6b-q8_0-mxf3ojci.json",
+ "gpuProfile": {
+  "engine": "llmwasm-webgpu",
+  "tuning": {
+   "cached": true,
+   "matvec": {
+    "wg": 256,
+    "tpr": 64
+   },
+   "matmul": {
+    "bm": 64,
+    "bn": 128,
+    "bk": 32,
+    "f16": false,
+    "i8": true
+   },
+   "date": 1796758607684
+  },
+  "kernels": {
+   "weights": [
+    "q8_0"
+   ],
+   "matvec": "f32 dequant, 256 threads, 64 per row, workgroup-memory reduction",
+   "matmul": "int8 activations x int8 weight codes, dot4I8Packed, 64x128x32 tiles, f32 block scales",
+   "wgsl": {
+    "packed4x8Dot": true
+   },
+   "kv": "f16 (packed)",
+   "attention": "decode: 2 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+   "greedy": "on-device argmax, speculative next step"
+  },
+  "mapPoll": {
+   "enabled": false,
+   "probeMs": 2.5,
+   "pokedMs": null
+  },
+  "tokens": 128,
+  "steps": 32,
+  "prefill": {
+   "gate_up": 50.201,
+   "qkv": 42.336,
+   "down": 25.494,
+   "o": 19.923,
+   "attn": 13.042,
+   "rope": 5.767,
+   "quantx": 3.473,
+   "rmsnorm": 2.753,
+   "lm_head": 2.163,
+   "swiglu": 1.966,
+   "embed": 0.066,
+   "argmax": 0.066
+  },
+  "prefillGpuMs": 167.25,
+  "prefillWallMs": 187.65,
+  "decode": {
+   "gate_up": 2.732,
+   "lm_head": 2.165,
+   "qkv": 1.851,
+   "down": 1.438,
+   "attn": 1.083,
+   "o": 0.975,
+   "rmsnorm": 0.299,
+   "rope": 0.088,
+   "argmax": 0.016,
+   "embed": 0.01
+  },
+  "decodeGpuMsPerTok": 10.658,
+  "decodeWallMsPerTok": 14.488
+ },
+ "elapsedMs": 43505.60000002384,
+ "machine": {
+  "hostname": "amd",
+  "platform": "win32",
+  "arch": "x64",
+  "node": "v22.23.5",
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "physicalCores": 8,
+  "coreTypes": null,
+  "ramBytes": 59749613568,
+  "memory": {
+   "modules": 2,
+   "moduleBytes": [
+    34359738368,
+    34359738368
+   ],
+   "mtPerS": 5600,
+   "type": "DDR5",
+   "part": "MTC16C2085S1SC56BD1 NF",
+   "theoreticalGBps": 89.6
+  },
+  "gpus": [
+   {
+    "name": "AMD Radeon(TM) 860M Graphics",
+    "driver": "32.0.22024.17002"
+   }
+  ],
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 (build 26300)",
+  "power": "AC",
+  "date": "2026-12-08T19:36:41.741Z",
+  "cpuMaxMHz": 2000
+ }
+}

@@ -91,5 +91,18 @@ export const PROFILES = {
     models: [BASELINE, QWEN35_08, ...LARGER, { ...QWEN4, note: 'everything resident (unified memory, no offload); wasm: 6 memories (not in Safari: no multi-memory)' }],
     native: { backend: { darwin: 'metal' }, nCpuMoe: [0] },
   },
+  'm4-gpu': {
+    // ~10 min: llm.wasm WebGPU only, for validating Apple / Metal WebGPU tuning on the M4 (and any GPU): decode / prefill,
+    // the autotune's picks (matvec / matmul tiles) and a per-kernel GPU-time breakdown (timestamp queries) per model
+    title: 'GPU subset (~10 min): llm.wasm WebGPU on Qwen3-0.6B, Qwen3.5-0.8B, Qwen4-35B-A3B + autotune picks + per-kernel profile',
+    gpuBudget: Infinity, expectGpuVendor: 'apple',
+    downloads: ['qwen3-0.6b-q8_0', 'qwen3.5-0.8b-q8_0', 'qwen4-35b-a3b-ud-q4_k_m'],
+    models: [
+      { model: 'qwen3-0.6b-q8_0', engines: ['llmwasm-webgpu'], threads: ['auto'], runs: 3, regimes: true, gpuProfile: true, estMin: 2, note: '+ prefill sweep / depth, per-kernel profile' },
+      { model: 'qwen3.5-0.8b-q8_0', engines: ['llmwasm-webgpu'], threads: ['auto'], runs: 3, gpuProfile: true, estMin: 2, note: '+ per-kernel profile' },
+      { ...QWEN4, engines: ['llmwasm-webgpu'], gpuProfile: true, estMin: 5, note: 'WebGPU, everything resident; + per-kernel profile' },
+    ],
+    native: { backend: { darwin: 'metal' }, nCpuMoe: [0] },
+  },
 };
 export const profileDownloadBytes = (p) => PROFILES[p].downloads.reduce((a, id) => a + modelBytes(id), 0);

@@ -111,7 +111,7 @@ installHarness({
     if (!engine) return null;
     const i = engine.info;
     return {
-      backend: i.backend, gpu: i.gpu ? { adapter: i.gpu.adapter, deviceFeatures: i.gpu.deviceFeatures, kernels: i.gpu.kernels, chunks: i.gpu.chunks, gpuMemory: i.gpu.gpuMemory, pleTable: i.gpu.pleTable, mapPoll: i.gpu.mapPoll } : undefined,
+      backend: i.backend, gpu: i.gpu ? { adapter: i.gpu.adapter, deviceFeatures: i.gpu.deviceFeatures, kernels: i.gpu.kernels, chunks: i.gpu.chunks, gpuMemory: i.gpu.gpuMemory, pleTable: i.gpu.pleTable, mapPoll: i.gpu.mapPoll, tuning: i.gpu.tuning } : undefined,
       gpuBytes: i.gpuBytes, gpuFallback: i.gpuFallback,
       // MoE expert offload (WebGPU, over the GPU memory budget): plan + live counters (stats: hits, misses, uploads, ...)
       offload: i.offload ? JSON.parse(JSON.stringify({ ...i.offload, slots: undefined })) : i.offload,
@@ -124,7 +124,24 @@ installHarness({
 });
 
 // llm-prof builds: ms per phase (thread 0) since the last call
-window.benchProfile = () => engine?.raw.profile?.() ?? null;
+window.benchProfile = () => engine?.raw.profile?.() ?? null;// WebGPU per-kernel GPU time (timestamp queries; benchmark kit profile m4-gpu): a prefill of `ids`, then `steps` greedy
+// decode steps; ms per kernel group (name) for the prefill and per decoded token. null without timestamp-query.
+window.benchGpuProfile = async ({ ids, steps = 32 } = {}) => {
+  if (!engine?.raw.gpuProfile) return null;
+  const be = engine.raw.be;
+  engine.reset();
+  const t0 = performance.now();
+  const prefill = await engine.raw.gpuProfile(() => be.prefill(ids, 0, null, 'argmax'));
+  const prefillWallMs = performance.now() - t0;
+  const t1 = performance.now();
+  const decode = await engine.raw.gpuProfile(async () => { for (let p = ids.length; p < ids.length + steps; p++) await be.forward(be.argmax(), p, 'argmax'); });
+  const decodeWallMs = (performance.now() - t1) / steps;
+  if (!prefill || !decode) return null;
+  const r = (o, d = 1) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, +(v / d).toFixed(3)]));
+  const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+  return { tokens: ids.length, steps, prefill: r(prefill), prefillGpuMs: +sum(prefill).toFixed(2), prefillWallMs: +prefillWallMs.toFixed(2),
+    decode: r(decode, steps), decodeGpuMsPerTok: +(sum(decode) / steps).toFixed(3), decodeWallMsPerTok: +decodeWallMs.toFixed(3) };
+};
 // top-k logits after a raw prompt (backend agreement checks), with the token texts
 window.benchTopK = async (text, k = 5) => {
   engine.reset();
