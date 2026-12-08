@@ -1,0 +1,499 @@
+{
+ "kind": "llm-wasm-bench-kit",
+ "version": 2,
+ "id": "mxf2vb0y",
+ "date": "2026-12-08T19:13:59.698Z",
+ "label": "m4-firefox-quota-nopersist",
+ "machineLabel": "m4",
+ "profile": "m4",
+ "browserName": "Firefox",
+ "model": {
+  "id": "qwen3.5-0.8b-q8_0",
+  "name": "Qwen3.5-0.8B Q8_0",
+  "url": "/models/Qwen3.5-0.8B-Q8_0.gguf",
+  "bytes": 811843840,
+  "file": "Qwen3.5-0.8B-Q8_0.gguf"
+ },
+ "cfg": {
+  "engines": [
+   "llmwasm-webgpu"
+  ],
+  "threads": [
+   "auto"
+  ],
+  "runs": 1,
+  "gen": 128,
+  "ctx": 4096,
+  "regimes": false,
+  "vision": false,
+  "prefill": [
+   32,
+   128,
+   512,
+   2048
+  ],
+  "depths": [
+   2048,
+   8192
+  ],
+  "gpuBudget": {
+   "setting": "none",
+   "bytes": null,
+   "text": "No limit"
+  }
+ },
+ "browser": {
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0",
+  "browser": "Firefox",
+  "hardwareConcurrency": 16,
+  "deviceMemoryGB": null,
+  "crossOriginIsolated": true,
+  "platform": "MacIntel",
+  "multiMemory": true,
+  "webgpu": {
+   "vendor": "",
+   "architecture": "",
+   "device": "",
+   "description": "",
+   "isFallbackAdapter": false,
+   "subgroupMinSize": 4,
+   "subgroupMaxSize": 128,
+   "features": [
+    "bgra8unorm-storage",
+    "clip-distances",
+    "core-features-and-limits",
+    "depth-clip-control",
+    "depth32float-stencil8",
+    "dual-source-blending",
+    "float32-blendable",
+    "float32-filterable",
+    "indirect-first-instance",
+    "rg11b10ufloat-renderable",
+    "shader-f16",
+    "texture-compression-astc",
+    "texture-compression-astc-sliced-3d",
+    "texture-compression-bc",
+    "texture-compression-bc-sliced-3d",
+    "texture-compression-etc2",
+    "timestamp-query"
+   ],
+   "memoryHeaps": null,
+   "wgslLanguageFeatures": [
+    "packed_4x8_integer_dot_product",
+    "pointer_composite_access",
+    "readonly_and_readwrite_storage_textures"
+   ],
+   "limits": {
+    "maxBufferSize": 2147483644,
+    "maxStorageBufferBindingSize": 2147483644,
+    "maxComputeWorkgroupStorageSize": 32768
+   }
+  },
+  "gpuMemoryEstimate": {
+   "bytes": null,
+   "unified": false,
+   "source": "unknown",
+   "note": "GPU memory size unknown (no cap)"
+  }
+ },
+ "build": null,
+ "engines": {
+  "llmwasm-webgpu": {
+   "version": "workspace",
+   "firstVisitMs": 1437.04,
+   "gpu": {
+    "adapter": {
+     "vendor": "",
+     "architecture": "",
+     "device": "",
+     "description": "",
+     "isFallbackAdapter": false,
+     "subgroupMinSize": 4,
+     "subgroupMaxSize": 128,
+     "features": [
+      "bgra8unorm-storage",
+      "clip-distances",
+      "core-features-and-limits",
+      "depth-clip-control",
+      "depth32float-stencil8",
+      "dual-source-blending",
+      "float32-blendable",
+      "float32-filterable",
+      "indirect-first-instance",
+      "rg11b10ufloat-renderable",
+      "shader-f16",
+      "texture-compression-astc",
+      "texture-compression-astc-sliced-3d",
+      "texture-compression-bc",
+      "texture-compression-bc-sliced-3d",
+      "texture-compression-etc2",
+      "timestamp-query"
+     ],
+     "wgslLanguageFeatures": [
+      "packed_4x8_integer_dot_product",
+      "pointer_composite_access",
+      "readonly_and_readwrite_storage_textures"
+     ],
+     "limits": {
+      "maxBufferSize": 2147483644,
+      "maxStorageBufferBindingSize": 2147483644,
+      "maxComputeWorkgroupStorageSize": 32768,
+      "maxComputeInvocationsPerWorkgroup": 1024,
+      "maxStorageBuffersPerShaderStage": 9
+     }
+    },
+    "deviceFeatures": [
+     "core-features-and-limits",
+     "shader-f16",
+     "timestamp-query"
+    ],
+    "kernels": {
+     "weights": [
+      "q8_0"
+     ],
+     "matvec": "f32 dequant, 128 threads, 16 per row, workgroup-memory reduction",
+     "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+     "wgsl": {
+      "packed4x8Dot": true
+     },
+     "kv": "f16 (packed)",
+     "attention": "decode: 4 q heads per workgroup, split-K over up to 8 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+     "greedy": "on-device argmax, speculative next step",
+     "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+    },
+    "chunks": 121,
+    "gpuMemory": null,
+    "mapPoll": {
+     "enabled": true,
+     "probeMs": 100.1,
+     "pokedMs": 0.8
+    }
+   }
+  }
+ },
+ "runs": [
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "run": 0,
+   "loadMs": 795,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "",
+      "architecture": "",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 4,
+      "subgroupMaxSize": 128,
+      "features": [
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures"
+      ],
+      "limits": {
+       "maxBufferSize": 2147483644,
+       "maxStorageBufferBindingSize": 2147483644,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 9
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 128 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 4 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step",
+      "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+     },
+     "chunks": 121,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": true,
+      "probeMs": 92.4,
+      "pokedMs": 0.9
+     }
+    },
+    "gpuBytes": 999186432,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 798887936,
+    "kvBytes": 50331648,
+    "scratchBytes": 69160960,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 10.36,
+     "headerMs": 183.94,
+     "deviceMs": 94,
+     "compileMs": 11.71999999999997,
+     "selfTestMs": 5.939999999999998,
+     "uploadMs": 380.79999999999995,
+     "readMs": 1036.98,
+     "tuneMs": 10.220000000000027,
+     "totalMs": 794.98
+    },
+    "wasmMemoryBytes": null
+   },
+   "ttftMs": 44.360000000000014,
+   "prefillTokS": 2894.6178199909527,
+   "decodeTokS": 325.0575889429234,
+   "decodeTokSWall": 324.2277252999745,
+   "burstGapMs": 9.7,
+   "timerBound": false,
+   "promptTokens": 128,
+   "genTokens": 128,
+   "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is a narrative of technological evolution, moving from **manual, room-sized machines** to **automated, global networks**. This shift is driven by the fundamental change in how we think about computation: moving from a **human-centric model** (where the programmer and the machine are separate entities) to a **machine-centric model** (where the machine is the sole agent).\n\nHere is a step-by-step breakdown of how computing has changed from the 1940s to the present day:",
+   "ids": [
+    279,
+    3712,
+    314,
+    23470,
+    682,
+    5324,
+    494,
+    279,
+    220,
+    16,
+    24,
+    19,
+    15,
+    82,
+    310,
+    279,
+    2945,
+    1834,
+    13,
+    271,
+    248068,
+    271,
+    248069,
+    271,
+    760,
+    3712,
+    314,
+    23470,
+    369,
+    264,
+    18641,
+    314,
+    28069,
+    14931,
+    11,
+    6992,
+    494,
+    2972,
+    19128,
+    11,
+    2956,
+    26931,
+    12282,
+    332,
+    310,
+    2972,
+    26205,
+    639,
+    11,
+    3521,
+    13750,
+    159034,
+    1061,
+    6206,
+    369,
+    15749,
+    539,
+    279,
+    15346,
+    2222,
+    303,
+    1204,
+    567,
+    1683,
+    883,
+    33303,
+    25,
+    6992,
+    494,
+    264,
+    2972,
+    24509,
+    62248,
+    1558,
+    332,
+    318,
+    2777,
+    279,
+    46194,
+    321,
+    279,
+    5484,
+    513,
+    8387,
+    14318,
+    8,
+    310,
+    264,
+    2972,
+    31000,
+    62248,
+    1558,
+    332,
+    318,
+    2777,
+    279,
+    5484,
+    369,
+    279,
+    12924,
+    8057,
+    553,
+    271,
+    8160,
+    369,
+    264,
+    2923,
+    13909,
+    28253,
+    29006,
+    314,
+    1204,
+    23470,
+    682,
+    5324,
+    494,
+    279,
+    220,
+    16,
+    24,
+    19,
+    15,
+    82,
+    310,
+    279,
+    2945,
+    1834,
+    25
+   ]
+  }
+ ],
+ "regimes": [],
+ "vision": [],
+ "summary": [
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "n": 1,
+   "decodeTokS": {
+    "median": 325.0575889429234,
+    "min": 325.0575889429234,
+    "max": 325.0575889429234,
+    "n": 1
+   },
+   "prefillTokS": {
+    "median": 2894.6178199909527,
+    "min": 2894.6178199909527,
+    "max": 2894.6178199909527,
+    "n": 1
+   },
+   "ttftMs": {
+    "median": 44.360000000000014,
+    "min": 44.360000000000014,
+    "max": 44.360000000000014,
+    "n": 1
+   },
+   "loadMs": {
+    "median": 795,
+    "min": 795,
+    "max": 795,
+    "n": 1
+   },
+   "decodeTokSWall": {
+    "median": 324.2277252999745,
+    "min": 324.2277252999745,
+    "max": 324.2277252999745,
+    "n": 1
+   },
+   "timerBound": false,
+   "threadsUsed": "gpu",
+   "memories": null
+  }
+ ],
+ "doneSteps": [
+  "first:llmwasm-webgpu",
+  "run:0:auto:llmwasm-webgpu"
+ ],
+ "crashed": [],
+ "inProgress": null,
+ "complete": true,
+ "file": "results/kit-browser-m4-firefox-quota-nopersist-qwen3.5-0.8b-q8_0-mxf2vb0y.json",
+ "elapsedMs": 3962.62,
+ "machine": {
+  "hostname": "m4",
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v22.14.0",
+  "cpu": "Apple M4 Max",
+  "logicalCpus": 16,
+  "physicalCores": 16,
+  "coreTypes": {
+   "performance": 12,
+   "efficiency": 4
+  },
+  "ramBytes": 137438953472,
+  "memory": {
+   "type": "LPDDR5",
+   "size": "128 GB"
+  },
+  "gpus": [
+   {
+    "name": "Apple M4 Max",
+    "cores": "40",
+    "metal": "spdisplays_metal4"
+   }
+  ],
+  "os": "macOS 27.2.1 (26B131)",
+  "power": "AC",
+  "date": "2026-12-08T18:35:33.490Z",
+  "model": "MacBook Pro Mac16,6",
+  "chip": "Apple M4 Max"
+ }
+}

@@ -44,7 +44,7 @@ autotune, so other GPUs keep their current paths.
 - **Owns:** Apple / Metal WebGPU tuning chosen by adapter detection or autotune (WebGPU prefill, Qwen4 WebGPU decode);
   adaptive or auto-off MTP; Safari (automatic thread choice, the Qwen4 per-tab memory limit); ARM correctness and
   verification. Doesn't change shared WAT kernels for performance.
-- **Status:** P1 `gpu.pleTable` D3D12 fix done (`c7fb645`). MTP adaptive done (`6c9bf88`). Now: Firefox-on-Mac checks + gate verification of `f3d3064` / `2568e2a` (P2).
+- **Status:** P1 `gpu.pleTable` D3D12 fix done (`c7fb645`), MTP adaptive done (`6c9bf88`), Firefox-on-Mac checks + gate of `f3d3064` / `2568e2a` done. Now: the best settings guide (P2).
 - **Questions for the leader:** none.
 - **Proposals:** none open (P-mac-1 approved, in the backlog).
 
@@ -86,8 +86,8 @@ allow-list).
 | PLE rows: one multi-range HTTP request per decode token (`model.js` httpSource / multiSource `readMany`, `ple.js`, `scripts/serve.mjs`) | `e02977a` | author: ARM `npm test` 357 / 0 fail; Rosetta `ple-reads` 6 / 0; Chrome / Firefox / WebKit reads identical | ✓ at `89ef758`: `npm test` 435 / 0 fail (`ple-reads` incl.); Qwen4 kit A/B decode WebGPU (860M) 10.5 → 12.7 tok/s, wasm 11.0 → 12.5; prefill unchanged (`results/kit-2026-12-08-amd-ple-reads.md`) | pending (after join) |
 | WebGPU Qwen4 without the MTP block (`webgpu.js`) | `df05d0c` | author | ✓ at `22ffb0f`: `npm test` 430 / 0 fail | pending (after join; expert offload) |
 | a1: Safari fit state, load-time tab-memory check (`engine.js`, `tab-memory.js`, `gpu-memory.js`, `models.js`) | `f8514fb` | ✓ ARM `npm test` at `0d8e1ad` (357 / 0 fail); ✓ Safari 27.2: Qwen4 refused ("Doesn't fit in Safari", no tab crash), probe run (`results/kit-2026-12-08-m4-safari-memprobe.md`) | author | pending (after join) |
-| b: WebGPU readbacks poke polled devices (`mapPoller`, `gpu.mapPoll` auto), opt-in multi-step greedy decode (`webgpu.js`, `webgpu-offload.js`, `engine.js`), kit timer-bound flag | `f3d3064` | pending: `npm test`; Chrome / Safari on Metal keep their path (`info.gpu.mapPoll` off), Firefox on the Mac compute-bound (RUNS.md Mac to-do 2) | author | pending (after join): Chrome + Edge on NVIDIA unchanged, expert-offload maps |
-| d: storage quota preflight + quota error (`storage-quota.js`, `model-cache.js`, app UI, kit OPFS clean-up) | `2568e2a` | pending: `npm test`; Firefox prompt and kit on the Mac (RUNS.md Mac to-do 3) | author | pending (after join) |
+| b: WebGPU readbacks poke polled devices (`mapPoller`, `gpu.mapPoll` auto), opt-in multi-step greedy decode (`webgpu.js`, `webgpu-offload.js`, `engine.js`), kit timer-bound flag | `f3d3064` | ✓ ARM `npm test` at `c7fb645` (369 / 0 fail), Rosetta related unit tests 15 / 0; Firefox 161 on the Mac: decode 0.6B 20.2 → 315–318, 0.8B 20.2 → 281–310, Qwen4 10.0 → 56–61 tok/s, never timer-bound, `mapPoll` on (probe 40–100 ms, poked ~0.9 ms); Chrome on Metal unchanged (`results/kit-2026-12-08-m4-firefox-checks.md`) | author | pending (after join): Chrome + Edge on NVIDIA unchanged, expert-offload maps |
+| d: storage quota preflight + quota error (`storage-quota.js`, `model-cache.js`, app UI, kit OPFS clean-up) | `2568e2a` | ✓ ARM `npm test` at `c7fb645`, Rosetta `model-cache` tests; kit in Firefox 161 with `persist()` denied: the six OPFS models (~11 GB) complete, no `Quota exceeded`; app preflight (Gecko, Qwen4 from HF): "needs 36 GB, this browser allows this site 11 GB" in 71 ms, nothing written, Grant → fits (11 → 998 GB). Finding: the kit's `persist()` prompt blocks unattended `auto=1` runs in a fresh Firefox profile (suggest a timeout race) | author | pending (after join) |
 
 ## Backlog
 
@@ -118,7 +118,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | declined | | resolved (leader): folded into the Mac's Qwen4 WebGPU decode item, one owner for that path |
 | Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac | P3 | assigned | | suggested by AMD |
 | Auto picks the measured best setup per model and device (e.g. CPU vs WebGPU decode for tiny models, the GPU table on unified memory) | — | P3 | unassigned | | proposal, optional (user); leader to assign |
-| Firefox-on-Mac checks (WebGPU decode after b, quota after d) + the Mac's gate verification of `f3d3064` and `2568e2a` | Mac | P2 | assigned | | suggested by AMD; b / d landed; record results in the verification table |
+| Firefox-on-Mac checks (WebGPU decode after b, quota after d) + the Mac's gate verification of `f3d3064` and `2568e2a` | Mac | P2 | done | `results/kit-2026-12-08-m4-firefox-checks.md` | b: Firefox WebGPU decode 20.2 → ~316 tok/s (0.6B), Qwen4 10 → 56–61, not timer-bound. d: no quota error over ~11 GB of OPFS models with `persist()` denied; preflight correct. Finding for AMD (kit): `persist()` prompt blocks unattended runs in a fresh Firefox profile (also Firefox 161's first-run modal, a harness issue) |
 | Best settings guide (`docs/`, linked from the README): recommended backend, threads, GPU budget, `pleTable`, offload, speculative mode and ctx / QSA per machine class and model, split by prefill / decode / long context; each row cites a `results/` file and the llama.cpp comparison and gives the UI and API settings | Mac | P2 | assigned | | after the Firefox-on-Mac checks; AMD and Intel then review and extend their sections (rows below) |
 
 ### Done

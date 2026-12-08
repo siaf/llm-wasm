@@ -1,0 +1,505 @@
+{
+ "kind": "llm-wasm-bench-kit",
+ "version": 2,
+ "id": "mxf2vm2m",
+ "date": "2026-12-08T19:14:14.014Z",
+ "label": "m4-firefox-quota-nopersist",
+ "machineLabel": "m4",
+ "profile": "m4",
+ "browserName": "Firefox",
+ "model": {
+  "id": "qwen3.5-4b-q4_k_m",
+  "name": "Qwen3.5-4B Q4_K_M",
+  "url": "/models/Qwen3.5-4B-Q4_K_M.gguf",
+  "bytes": 2740937888,
+  "file": "Qwen3.5-4B-Q4_K_M.gguf"
+ },
+ "cfg": {
+  "engines": [
+   "llmwasm-webgpu"
+  ],
+  "threads": [
+   "auto"
+  ],
+  "runs": 1,
+  "gen": 128,
+  "ctx": 4096,
+  "regimes": false,
+  "vision": false,
+  "prefill": [
+   32,
+   128,
+   512,
+   2048
+  ],
+  "depths": [
+   2048,
+   8192
+  ],
+  "gpuBudget": {
+   "setting": "none",
+   "bytes": null,
+   "text": "No limit"
+  }
+ },
+ "browser": {
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0",
+  "browser": "Firefox",
+  "hardwareConcurrency": 16,
+  "deviceMemoryGB": null,
+  "crossOriginIsolated": true,
+  "platform": "MacIntel",
+  "multiMemory": true,
+  "webgpu": {
+   "vendor": "",
+   "architecture": "",
+   "device": "",
+   "description": "",
+   "isFallbackAdapter": false,
+   "subgroupMinSize": 4,
+   "subgroupMaxSize": 128,
+   "features": [
+    "bgra8unorm-storage",
+    "clip-distances",
+    "core-features-and-limits",
+    "depth-clip-control",
+    "depth32float-stencil8",
+    "dual-source-blending",
+    "float32-blendable",
+    "float32-filterable",
+    "indirect-first-instance",
+    "rg11b10ufloat-renderable",
+    "shader-f16",
+    "texture-compression-astc",
+    "texture-compression-astc-sliced-3d",
+    "texture-compression-bc",
+    "texture-compression-bc-sliced-3d",
+    "texture-compression-etc2",
+    "timestamp-query"
+   ],
+   "memoryHeaps": null,
+   "wgslLanguageFeatures": [
+    "packed_4x8_integer_dot_product",
+    "pointer_composite_access",
+    "readonly_and_readwrite_storage_textures"
+   ],
+   "limits": {
+    "maxBufferSize": 2147483644,
+    "maxStorageBufferBindingSize": 2147483644,
+    "maxComputeWorkgroupStorageSize": 32768
+   }
+  },
+  "gpuMemoryEstimate": {
+   "bytes": null,
+   "unified": false,
+   "source": "unknown",
+   "note": "GPU memory size unknown (no cap)"
+  }
+ },
+ "build": null,
+ "engines": {
+  "llmwasm-webgpu": {
+   "version": "workspace",
+   "firstVisitMs": 3755.2999999999997,
+   "gpu": {
+    "adapter": {
+     "vendor": "",
+     "architecture": "",
+     "device": "",
+     "description": "",
+     "isFallbackAdapter": false,
+     "subgroupMinSize": 4,
+     "subgroupMaxSize": 128,
+     "features": [
+      "bgra8unorm-storage",
+      "clip-distances",
+      "core-features-and-limits",
+      "depth-clip-control",
+      "depth32float-stencil8",
+      "dual-source-blending",
+      "float32-blendable",
+      "float32-filterable",
+      "indirect-first-instance",
+      "rg11b10ufloat-renderable",
+      "shader-f16",
+      "texture-compression-astc",
+      "texture-compression-astc-sliced-3d",
+      "texture-compression-bc",
+      "texture-compression-bc-sliced-3d",
+      "texture-compression-etc2",
+      "timestamp-query"
+     ],
+     "wgslLanguageFeatures": [
+      "packed_4x8_integer_dot_product",
+      "pointer_composite_access",
+      "readonly_and_readwrite_storage_textures"
+     ],
+     "limits": {
+      "maxBufferSize": 2147483644,
+      "maxStorageBufferBindingSize": 2147483644,
+      "maxComputeWorkgroupStorageSize": 32768,
+      "maxComputeInvocationsPerWorkgroup": 1024,
+      "maxStorageBuffersPerShaderStage": 9
+     }
+    },
+    "deviceFeatures": [
+     "core-features-and-limits",
+     "shader-f16",
+     "timestamp-query"
+    ],
+    "kernels": {
+     "weights": [
+      "q6_k",
+      "q4_k",
+      "q5_k",
+      "q8_0"
+     ],
+     "matvec": "f32 dequant, 64 threads, 16 per row, workgroup-memory reduction",
+     "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+     "wgsl": {
+      "packed4x8Dot": true
+     },
+     "kv": "f16 (packed)",
+     "attention": "decode: 4 q heads per workgroup, split-K over up to 8 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+     "greedy": "on-device argmax, speculative next step",
+     "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+    },
+    "chunks": 214,
+    "gpuMemory": null,
+    "mapPoll": {
+     "enabled": true,
+     "probeMs": 72.8,
+     "pokedMs": 0.8
+    }
+   }
+  }
+ },
+ "runs": [
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "run": 0,
+   "loadMs": 1496.52,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "",
+      "architecture": "",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 4,
+      "subgroupMaxSize": 128,
+      "features": [
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures"
+      ],
+      "limits": {
+       "maxBufferSize": 2147483644,
+       "maxStorageBufferBindingSize": 2147483644,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 9
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q6_k",
+       "q4_k",
+       "q5_k",
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 64 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 4 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step",
+      "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+     },
+     "chunks": 214,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": true,
+      "probeMs": 85.8,
+      "pokedMs": 0.6
+     }
+    },
+    "gpuBytes": 3181422592,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 2726123520,
+    "kvBytes": 134217728,
+    "scratchBytes": 163008512,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 21.320000000000007,
+     "headerMs": 179.07999999999998,
+     "deviceMs": 87.21999999999997,
+     "compileMs": 24.54000000000002,
+     "selfTestMs": 14.939999999999998,
+     "uploadMs": 1060.48,
+     "readMs": 3712.3199999999997,
+     "tuneMs": 24.919999999999845,
+     "totalMs": 1496.52
+    },
+    "wasmMemoryBytes": null
+   },
+   "ttftMs": 184.07999999999993,
+   "prefillTokS": 695.9547629404086,
+   "decodeTokS": 83.62194977415486,
+   "decodeTokSWall": 83.58012504113195,
+   "burstGapMs": 12,
+   "timerBound": false,
+   "promptTokens": 128,
+   "genTokens": 128,
+   "text": " the invention of the transistor and the integrated circuit led to the miniaturization of computers and the rise of personal computing.\n\n<think>\n\n</think>\n\nThe transition from massive, room-sized mainframes to the pocket-sized devices we use today is not merely a result of better engineering; it is a direct consequence of the fundamental shift in how we build electronic components. The journey from vacuum tubes to the transistor, and finally to the integrated circuit, created a cascade of effects that drove miniaturization and democratized computing.\n\nHere is the step-by-step explanation of how these inventions led to the rise of personal computing:\n\n### 1. The",
+   "ids": [
+    279,
+    26257,
+    314,
+    279,
+    94562,
+    321,
+    279,
+    17708,
+    15746,
+    5879,
+    310,
+    279,
+    13033,
+    2541,
+    1954,
+    314,
+    17943,
+    321,
+    279,
+    9704,
+    314,
+    4204,
+    23470,
+    13,
+    271,
+    248068,
+    271,
+    248069,
+    271,
+    760,
+    8869,
+    494,
+    10632,
+    11,
+    2956,
+    26931,
+    1822,
+    22977,
+    310,
+    279,
+    17291,
+    26931,
+    7370,
+    567,
+    958,
+    3242,
+    369,
+    524,
+    15756,
+    264,
+    1067,
+    314,
+    2577,
+    14246,
+    26,
+    424,
+    369,
+    264,
+    2050,
+    27735,
+    314,
+    279,
+    15346,
+    6206,
+    303,
+    1204,
+    567,
+    1870,
+    13934,
+    6599,
+    13,
+    561,
+    11285,
+    494,
+    27286,
+    31890,
+    310,
+    279,
+    94562,
+    11,
+    321,
+    5326,
+    310,
+    279,
+    17708,
+    15746,
+    11,
+    3354,
+    264,
+    40628,
+    314,
+    6043,
+    421,
+    22387,
+    13033,
+    2541,
+    1954,
+    321,
+    92745,
+    1452,
+    23470,
+    13,
+    271,
+    8160,
+    369,
+    279,
+    2923,
+    13909,
+    28253,
+    15673,
+    314,
+    1204,
+    1439,
+    81152,
+    5879,
+    310,
+    279,
+    9704,
+    314,
+    4204,
+    23470,
+    25,
+    271,
+    13962,
+    220,
+    16,
+    13,
+    561
+   ]
+  }
+ ],
+ "regimes": [],
+ "vision": [],
+ "summary": [
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "n": 1,
+   "decodeTokS": {
+    "median": 83.62194977415486,
+    "min": 83.62194977415486,
+    "max": 83.62194977415486,
+    "n": 1
+   },
+   "prefillTokS": {
+    "median": 695.9547629404086,
+    "min": 695.9547629404086,
+    "max": 695.9547629404086,
+    "n": 1
+   },
+   "ttftMs": {
+    "median": 184.07999999999993,
+    "min": 184.07999999999993,
+    "max": 184.07999999999993,
+    "n": 1
+   },
+   "loadMs": {
+    "median": 1496.52,
+    "min": 1496.52,
+    "max": 1496.52,
+    "n": 1
+   },
+   "decodeTokSWall": {
+    "median": 83.58012504113195,
+    "min": 83.58012504113195,
+    "max": 83.58012504113195,
+    "n": 1
+   },
+   "timerBound": false,
+   "threadsUsed": "gpu",
+   "memories": null
+  }
+ ],
+ "doneSteps": [
+  "first:llmwasm-webgpu",
+  "run:0:auto:llmwasm-webgpu"
+ ],
+ "crashed": [],
+ "inProgress": null,
+ "complete": true,
+ "file": "results/kit-browser-m4-firefox-quota-nopersist-qwen3.5-4b-q4_k_m-mxf2vm2m.json",
+ "elapsedMs": 8467.780000000002,
+ "machine": {
+  "hostname": "m4",
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v22.14.0",
+  "cpu": "Apple M4 Max",
+  "logicalCpus": 16,
+  "physicalCores": 16,
+  "coreTypes": {
+   "performance": 12,
+   "efficiency": 4
+  },
+  "ramBytes": 137438953472,
+  "memory": {
+   "type": "LPDDR5",
+   "size": "128 GB"
+  },
+  "gpus": [
+   {
+    "name": "Apple M4 Max",
+    "cores": "40",
+    "metal": "spdisplays_metal4"
+   }
+  ],
+  "os": "macOS 27.2.1 (26B131)",
+  "power": "AC",
+  "date": "2026-12-08T18:35:33.490Z",
+  "model": "MacBook Pro Mac16,6",
+  "chip": "Apple M4 Max"
+ }
+}
