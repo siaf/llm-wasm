@@ -46,7 +46,7 @@ autotune, so other GPUs keep their current paths.
 - **Owns:** Apple / Metal WebGPU tuning chosen by adapter detection or autotune (WebGPU prefill, Qwen4 WebGPU decode);
   adaptive or auto-off MTP; Safari (automatic thread choice, the Qwen4 per-tab memory limit); ARM correctness and
   verification. Doesn't change shared WAT kernels for performance.
-- **Status:** done today: D3D12 fix, MTP adaptive (+ deterministic tests `4f936b4`), Firefox checks, best settings guide, Qwen4 GPU-table hint, prefill autotune bm32, Safari threads, consolidated M4 run (`4c362b9`). Subgroup reductions (branch `exp/subgroup-matvec`) and the subgroup-matrix experiment done, measurement only. Queue empty: idle.
+- **Status:** done today: D3D12 fix, MTP adaptive (+ deterministic tests `4f936b4`), Firefox checks, best settings guide, Qwen4 GPU-table hint, prefill autotune bm32, Safari threads, consolidated M4 run (`4c362b9`). Subgroup reductions (branch `exp/subgroup-matvec`) and the subgroup-matrix experiment done, measurement only. Largest Qwen4 on 128 GB (`e687ed8`), n-gram table check + Q5_1 (`b4e420f`), P-amd-2 Safari gate (`254b68e`). ARM verification: main through `78aca53` (no WAT / WGSL changes since `89ef758`; AMD code commits covered by the full ARM `npm test` 357 / 0). Queue empty: idle.
 - **Questions for the leader:** none.
 - **Proposals:** none open (P-mac-1 approved, in the backlog).
 
