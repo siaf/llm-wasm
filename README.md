@@ -1,7 +1,7 @@
 # llm.wasm
 
 A WebAssembly port of the [llm.asm](https://github.com/alesha-pro/llm.asm) design: hand-written
-WAT for quantized LLM inference (Qwen3-0.6B / 1.7B, Qwen3.5-0.8B; Q8_0, Q6_K, Q4_K_M and Q4_0 weights) in the
+WAT for quantized LLM inference (Qwen3-0.6B / 1.7B, Qwen3.5-0.8B; Q8_0, Q6_K, Q5_K, Q4_K_M, Q4_0, IQ4, Q3_K and Q2_K weights) in the
 browser. No C, no Rust, no Emscripten: `src/wat/llm.wat` is the whole compute module — kernels
 **and** the complete forward pass. A page loads one per-model module: **22.9 KB** of wasm for
 Q8_0 files, **31.7 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 only).
@@ -19,7 +19,7 @@ Q8_0 files, **31.7 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 
 - M3.5: tool calling + MCP (schema-constrained decoding, agent loop, eval).
 - Step 2: **4-bit weights** (Q4_K_M = Q4_K + Q6_K, Q4_0 = Q4_0 + Q4_1 + Q6_K, Q6_K) with their own
   WAT kernels, per-tensor quant dispatch, per-model wasm modules and a quantization comparison
-  harness — see [4-bit weights](#4-bit-weights-q4_k_m-q4_0-q6_k).
+  harness — see [Low-bit weights](#low-bit-weights).
 - Step 3: **WebGPU backend** — the whole forward pass in WGSL compute shaders (all four quant
   files, f16 KV cache, int8 `dot4I8Packed` / f16 / f32 prefill tiles chosen by a load-time autotune),
   `createEngine({ backend: 'auto' | 'wasm' | 'webgpu' })`, loaded only when used — see
@@ -38,6 +38,10 @@ Q8_0 files, **31.7 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 
   n-gram embeddings, IQ4_XS / IQ4_NL weights, a 2-part 35 GB split GGUF) on **WebGPU** (GPU first) and on the
   **wasm CPU path with its 22 GiB of weights in 6 memories**; decode on par with native llama.cpp on this laptop,
   24/24 tool calls — see [Qwen4-35B-A3B (M6)](#qwen4-35b-a3b-m6).
+- Low-bit step: **Q2_K, Q3_K and IQ4_NL** kernels on every wasm tier and WebGPU, and the IQ4 / Q3_K / Q2_K / UD-Q4_K_XL
+  files of Qwen3 and Qwen3.5 on their own per-model modules — 10 more unsloth files checked (PPL within 1 % of
+  llama-perplexity, Q2_K −2 % vs its CPU build and = its Vulkan build; greedy = llama.cpp); UD-Q2_K_XL / UD-Q3_K_XL still need the IQ2 / IQ3 codebook quants (parked) —
+  see [Low-bit weights](#low-bit-weights).
 
 Parked ideas for later (not implemented): [docs/future-ideas.md](docs/future-ideas.md).
 
@@ -750,7 +754,14 @@ headless Chromium, wasm, 4 threads; the MCP test server added through the Tools 
 
 ![Qwen3.5-0.8B tool calls in the chat UI](docs/img/m5-qwen35-tools-chat.png)
 
-## 4-bit weights (Q4_K_M, Q4_0, Q6_K)
+## Low-bit weights
+
+Q8_0 down to Q2_K: every K-quant (Q2_K, Q3_K, Q4_K, Q5_K, Q6_K), Q4_0 / Q4_1 and IQ4_XS / IQ4_NL run on both backends;
+the IQ1 / IQ2 / IQ3 codebook quants don't (parked in [docs/future-ideas.md](docs/future-ideas.md)). Step 2 added the 4-bit
+kinds below; Q5_K came with Qwen3.5 (M5), IQ4_XS with Qwen4 (M6), Q2_K / Q3_K / IQ4_NL with the low-bit step —
+see [Q2_K, Q3_K and IQ4_NL](#q2_k-q3_k-and-iq4_nl-low-bit-step).
+
+### 4-bit weights (Q4_K_M, Q4_0, Q6_K)
 
 Step 2 of the roadmap: 4-bit (and 6-bit) GGUF files run with their own WAT kernels, chosen per
 tensor. GGUF quantizations mix types; the unsloth Qwen3 files contain:
@@ -906,8 +917,9 @@ SIMD128 and scalar builds, the per-model module; 1.7B Q4_K_M answers " Paris". Q
 bit-identical to before step 2.
 
 **Limitations / known issues**
-- Supported: Q8_0, Q6_K, Q4_K_M, Q4_0 (Q4_1) files. Q4_K_S (has Q5_K tensors), Q5_K_*, Q3_K_*,
-  Q2_K, IQ* and F16 / BF16 are rejected by the header check with the reason.
+- Supported (now): every K-quant, Q4_0 / Q4_1, IQ4_XS / IQ4_NL and Q8_0 matrices (F32 / F16 / BF16 matrices are
+  re-quantized to Q8_0 on wasm); IQ1 / IQ2 / IQ3 codebook quants and Q5_0 / Q5_1 are rejected by the header check with
+  the reason, F16 / BF16 files by their name (at step 2: Q8_0, Q6_K, Q4_K_M, Q4_0 only).
 - Greedy text of 4-bit files diverges from llama.cpp's earlier than for Q8_0 (0.6B Q4_K_M: at the
   first generated token of the compare prompt; 1.7B: token 17; Q8_0: identical for 64 tokens). Both
   are within int8-activation noise of the f32 reference (llama.cpp quantizes K-quant activations per
@@ -918,6 +930,163 @@ bit-identical to before step 2.
 - One decoding thread is compute-bound on 4-bit (58 vs 56 tok/s for Q8_0); ≥ 2 threads needed.
 - Q4_K's 6-bit scales are widened to bytes in memory (+2.8 % weight bytes vs the file).
 - `scripts/serve.mjs` now serves `.wasm.br`: an already running dev server needs a restart to use it.
+
+### Q2_K, Q3_K and IQ4_NL (low-bit step)
+
+Goal: more of unsloth's files load, in particular the dynamic "UD" quants. Three new kinds — **Q2_K**, **Q3_K**,
+**IQ4_NL** — on every wasm tier and on WebGPU; IQ4_XS (M6) now also serves Qwen3 / Qwen3.5 files through their own
+per-model modules. Weight types per backend after this step:
+
+| GGUF type | bits / weight (file → wasm memory) | wasm relaxed SIMD (decode + 4-token prefill) | wasm SIMD128 | wasm scalar | multi-memory (`wmem`) | WebGPU (matvec, f32 / f16 / int8 matmul) |
+|---|---|---|---|---|---|---|
+| Q8_0 | 8.5 → 8.5 | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Q6_K | 6.5625 → 6.5625 | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Q5_K | 5.5 → 5.625 | ✓ (M5) | ✓ | ✓ | ✓ | ✓ |
+| Q4_K, Q4_0, Q4_1 | 4.5 → 4.625, 4.5, 5.0 | ✓ (step 2) | ✓ | ✓ | ✓ | ✓ |
+| IQ4_XS | 4.25 → 4.3125 | ✓ (M6; Qwen3 / Qwen3.5 modules **new**) | ✓ | ✓ | ✓ | ✓ |
+| **IQ4_NL** | 4.5 → 4.5 | **new** | **new** | **new** | **new** | **new** |
+| **Q3_K** | 3.4375 → 3.5625 | **new** | **new** | **new** | **new** | **new** |
+| **Q2_K** | 2.625 → 2.625 | **new** | **new** | **new** | **new** | **new** |
+| F32 / F16 / BF16 matrices | | re-quantized to Q8_0 at load | | | | f32 rows |
+| IQ1_S/M, IQ2_XXS/XS/S/M, IQ3_XXS/S | | ✗ codebook quants, parked ([future ideas](docs/future-ideas.md)) | | | | ✗ |
+
+Before: IQ4_NL existed only as a JS row dequantizer (Qwen4's n-gram table); Qwen3 / Qwen3.5 IQ4_XS files fell back to
+`llm.wasm` and the picker rejected them by name; Qwen3.5 UD files failed the header check on their two F16 matrices.
+
+**Layouts** (spec in `src/js/quants.js`, JS repack in `quants-ref.js`, WAT `repack_*` checked byte for byte). Codes stay
+packed, as for the 4-bit kinds: one `v128` load + shift / and yields 16 lanes for the dot.
+- **Q2_Kx8**: per 8 rows × 32 columns, four 16-byte 2-bit planes (vector *k2* holds V[0][2k2] in bits 0–1, V[1][2k2]
+  2–3, V[0][2k2+1] 4–5, V[1][2k2+1] 6–7, as Q6_K's high planes); per 8 rows × 256 columns f16 *d*, *dmin*, then per
+  32-block the 4-bit scale / min pairs of its two 16-column halves **kept packed** (one byte per row each): 2.625 bits
+  per weight, exactly the file's.
+- **Q3_Kx8**: the same 2-bit planes + two 16-byte planes of the third bit (vector *k4*: bit 2i + h = V[h][4k4 + i], as
+  Q5_K's fifth bit), codes biased to 0..7 (llama.cpp's `q − (hmask ? 0 : 4)` = `(q | hbit << 2) − 4`); the 6-bit scales
+  widened to int8 per 16-column half (as Q6_K): 3.5625 bits per weight (+3.6 % vs the file).
+- **IQ4_NLx8**: Q4_0's layout (f16 *d* per 32-block), the codes index `kvalues_iq4nl`.
+
+**Kernels — no sign trick for Q2_K / Q3_K.** Q2_K codes (0..3) and biased Q3_K codes (0..7) are unsigned, so
+`i32x4.relaxed_dot_i8x16_i7x16_add_s(x, codes)` is exact on every engine. Per (row, 32-block), in integers:
+- Q2_K: *d*·*xs*·(sc₀·dot₀ + sc₁·dot₁) − *dmin*·*xs*·(m₀·S₁₆ₐ + m₁·S₁₆ᵦ) — the min term is one `i32x4.dot_i16x8_s` of the
+  rows' (m₀, m₁) pairs (an `i8x16.shuffle` of the unpacked nibbles) against the activation half sums splatted as an
+  (S₁₆ₐ, S₁₆ᵦ) pair (one `v128.load32_splat`).
+- Q3_K: *d*·*xs*·(sc₀·(dot₀ − 4·S₁₆ₐ) + sc₁·(dot₁ − 4·S₁₆ᵦ)), Q6_K's epilogue with the bias 4 instead of 32.
+- IQ4_NL: IQ4_XS's path (`i8x16.swizzle` through the 16-entry table, sign trick on |x|) with Q4_0's per-block scales.
+
+Same structure as the other kinds: unrolled decode (8 rows) and 4-token prefill kernels with the same per-token
+arithmetic (batched prefill bit-identical to decode), SIMD128 (i16 dots) and scalar tiers, embedding rows exactly as
+`dequantize_row_*`, and `wmem` copies for multi-memory. **WebGPU**: Q2_K super-blocks repacked to 80 B (qs + scales)
++ a `d | dmin` word, Q3_K to 112 B (hmask, qs, scales + 4 B padding) + f16 *d* pairs, IQ4_NL as Q4_0; `deq16` /
+`dot16` (decode matvec, f32 / f16 prefill tiles, embedding) and the int8 codes of the `dot4I8Packed` prefill path
+(Q3_K's bias as its min term, 4·scale).
+
+Kernel bench (`npm run bench:quants-kernels`, Chromium, 1 thread, random blocks; all kinds, this run):
+
+| kind | bits / weight | decode from DRAM, GB/s (Gweights/s) | decode in cache, Gweights/s | prefill GEMM (64 tokens), GMAC/s |
+|---|---:|---:|---:|---:|
+| Q8_0 | 8.5 | 42.3 (39.8) | 54.2 | 74.9 |
+| Q6_K | 6.5625 | 28.1 (34.2) | 36.6 | 70.6 |
+| Q5_K | 5.625 | 23.8 (33.8) | 36.2 | 79.7 |
+| Q4_K | 4.625 | 29.4 (50.9) | 54.4 | 89.6 |
+| Q4_0 | 4.5 | 33.2 (59.1) | 65.8 | 105.3 |
+| IQ4_NL | 4.5 | 18.7 (33.3) | 34.1 | 53.8 |
+| IQ4_XS | 4.3125 | 16.9 (31.3) | 33.0 | 52.4 |
+| Q3_K | 3.5625 | 15.4 (34.5) | 35.2 | 70.9 |
+| Q2_K | 2.625 | 15.3 (46.7) | 47.8 | 75.5 |
+
+One thread is compute-bound on unpacking (Q2_K 47 Gweights/s, Q3_K 35); at 4 threads every kind reaches the
+DRAM ceiling, so decode speed follows the bytes. The IQ4 kinds pay for the table lookup and the sign trick in prefill
+(~0.75× Q8_0's prefill on wasm; the GPU doesn't care).
+
+**Modules** (new per-model sets; the existing ones are unchanged; own budget `wasmLowRaw` in `npm run size`):
+
+| module | weight types | raw KB | brotli KB | `-simd` raw | `-scalar` raw |
+|---|---|---:|---:|---:|---:|
+| `llm-qwen3-q2k` | Q2_K, Q3_K, Q6_K (Q2_K, Q2_K_L, Q3_K_S files) | 42.2 | 8.3 | 27.4 | 12.4 |
+| `llm-qwen3-q3km` | Q3_K, Q4_K, Q5_K, Q6_K (Q3_K_M, Q3_K_L) | 50.3 | 8.5 | 30.8 | 13.6 |
+| `llm-qwen3-iq4` | IQ4_XS, Q4_K, Q5_K, Q6_K (IQ4_XS, UD-Q4_K_XL) | 49.4 | 8.5 | 29.6 | 12.8 |
+| `llm-qwen3-iq4nl` | IQ4_NL, Q6_K | 30.3 | 7.3 | 21.2 | 9.5 |
+| `llm-qwen35-q3km5` | Q3_K, Q4_K, Q5_K, Q6_K, Q8_0 + DeltaNet | 61.5 | 10.6 | 35.6 | 16.6 |
+| `llm-qwen35-iq45` | IQ4_XS, Q4_K, Q5_K, Q6_K, Q8_0 + DeltaNet (IQ4_XS, UD-Q4_K_XL) | 60.5 | 10.5 | 34.4 | 15.8 |
+| `llm-qwen35-iq4nl5` | IQ4_NL, Q5_K, Q6_K, Q8_0 + DeltaNet | 50.7 | 10.2 | 30.1 | 14.1 |
+| `llm` (fallback) | all nine kinds, every arch | 100.8 | 14.1 | 53.4 | 25.8 |
+| `wmem` (multi-memory) | all nine kinds' kernels + repack | 78.6 | 6.9 | 30.3 | 11.1 |
+
+**Files that load now** (unsloth repos; checked: header check, both backends, greedy, PPL): Qwen3-0.6B **Q2_K**,
+**Q3_K_M**, **IQ4_XS**, **IQ4_NL**, **UD-Q4_K_XL**; Qwen3.5-0.8B **Q3_K_M**, **IQ4_XS**, **IQ4_NL**, **UD-Q4_K_XL**;
+Qwen3.5-4B **Q3_K_M**. Same type recipes (from their headers): Q2_K_L, Q3_K_S, Q3_K_L and the IQ4 / Q3_K / Q2_K /
+UD-Q4_K_XL files of the 1.7B / 2B / 4B sizes. **Still rejected**: UD-Q2_K_XL and UD-Q3_K_XL (their attn_q / attn_k /
+ffn_gate / ffn_up in a few layers are IQ3_XXS / IQ3_S / IQ2_S / IQ2_XS) and UD-IQ1 / IQ2 / IQ3 files — the picker
+names the types and says codebook quants aren't supported yet.
+
+**Validation.**
+- Dequantization: llama.cpp's `dequantize_row_q2_K` / `q3_K` ported to `quants-ref.js`, bit-exact vs gguf-py on rows of
+  real Q2_K / Q3_K / IQ4_NL tensors (`scripts/oracle/dequant-oracle.py` → `test/fixtures/k23-dequant-oracle.json`).
+- Kernels (`test/quants.test.js`): every tier vs a reference from that dequantization on random and real tensors,
+  prefill == decode bit for bit, embeddings exact, `kinds()` of every module, module choice per file.
+- Forward (`test/forward-lowbit.test.js`, 9 files): top-5 logits vs the f32 JS reference within 0.13–0.44 at positions
+  1–9 (int8 activations), bit-identical logits across 1–8 threads, static / dynamic splits and batched prefill,
+  **24 greedy tokens = llama.cpp** (b13041 Vulkan build) on all 9 files; SIMD128 / scalar builds; multi-memory
+  bit-identity (Q2_K, IQ4_NL, UD-Q4_K_XL). WebGPU (`test/webgpu.test.js`, installed Chrome): top-5 logits within
+  **0.009** of the reference, greedy = llama.cpp.
+- Perplexity (Alice ch. I–II, n_ctx 512, 11 chunks; ours = wasm in Node):
+
+| model | quant | PPL ours | llama-perplexity CPU | Δ | llama-perplexity Vulkan | Δ |
+|---|---|---:|---:|---:|---:|---:|
+| Qwen3-0.6B | UD-Q4_K_XL | 23.573 | 23.775 | −0.85 % | 23.628 | −0.23 % |
+| Qwen3-0.6B | IQ4_XS | 25.226 | 25.442 | −0.85 % | 25.246 | −0.08 % |
+| Qwen3-0.6B | IQ4_NL | 25.511 | 25.523 | −0.05 % | 25.517 | −0.02 % |
+| Qwen3-0.6B | Q3_K_M | 27.094 | 27.196 | −0.38 % | 27.079 | +0.06 % |
+| Qwen3-0.6B | Q2_K | 42.729 | 43.634 | −2.07 % | 42.727 | +0.01 % |
+| Qwen3.5-0.8B | UD-Q4_K_XL | 15.254 | 15.261 | −0.05 % | 15.255 | −0.01 % |
+| Qwen3.5-0.8B | IQ4_XS | 15.850 | 15.912 | −0.39 % | 15.836 | +0.09 % |
+| Qwen3.5-0.8B | IQ4_NL | 15.827 | 15.840 | −0.08 % | 15.845 | −0.11 % |
+| Qwen3.5-0.8B | Q3_K_M | 17.473 | 17.585 | −0.64 % | 17.490 | −0.10 % |
+| Qwen3.5-4B | Q3_K_M | 2.947 | 2.974 | −0.89 % | 2.938 | +0.31 % |
+
+All within ~1 % of llama-perplexity except Q2_K (−2.1 %, lower = better): llama.cpp's CPU build quantizes the
+activations of K-quant matmuls per 256 (Q8_K), we per 32 — on the noisiest file that costs llama.cpp 2 %; its Vulkan
+build keeps f16 / f32 activations and lands within 0.01 % of ours (all files within 0.31 %). The same effect flips the
+CPU build's second greedy token on Q2_K (" the most" instead of " the city", a 0.9-logit gap in the f32 reference);
+the Vulkan build, the reference and both our backends agree.
+
+**Speed and memory** (`npm run bench:quant`, `results/quant-2026-12-07-lowbit.md|json`; Chromium for wasm, the
+installed Chrome for WebGPU (Radeon 860M), fresh browser per run, 128-token prompt, 128 greedy tokens, ctx 4096,
+median of 3 runs; Q8_0 / Q4_K_M rows re-measured in the same session):
+
+| model | quant | file MiB | renderer peak MiB (wasm) | decode tok/s wasm 4t / auto / WebGPU | prefill tok/s wasm 4t / auto / WebGPU | PPL (vs Q8_0) |
+|---|---|---:|---:|---:|---:|---:|
+| Qwen3-0.6B | Q8_0 | 610 | 1577 | 65.4 / 65.0 / 107.3 | 453 / 630 / 1760 | 23.07 |
+| Qwen3-0.6B | Q4_K_M | 378 | 1117 | 95.5 / 91.1 / 133.2 | 519 / 728 / 1730 | 24.60 (+6.6 %) |
+| Qwen3-0.6B | UD-Q4_K_XL | 387 | 1132 | 92.3 / 91.2 / 125.5 | 481 / 713 / 1789 | **23.57 (+2.2 %)** |
+| Qwen3-0.6B | IQ4_XS | 351 | 1062 | 94.0 / 94.1 / 133.4 | 339 / 490 / 1687 | 25.23 (+9.3 %) |
+| Qwen3-0.6B | IQ4_NL | 364 | 1082 | 94.6 / 91.4 / 128.3 | 349 / 516 / 1598 | 25.51 (+10.6 %) |
+| Qwen3-0.6B | Q3_K_M | 331 | 1023 | 99.6 / 99.8 / 121.8 | 476 / 650 / 1789 | 27.09 (+17.4 %) |
+| Qwen3-0.6B | Q2_K | 283 | 922 | **110.5 / 108.8 / 136.9** | 455 / 619 / 1792 | 42.73 (+85 %) |
+| Qwen3.5-0.8B | Q8_0 | 774 | 1918 | 52.4 / 55.2 / 84.8 | 357 / 531 / 1291 | 14.88 |
+| Qwen3.5-0.8B | Q4_K_M | 508 | 1392 | 75.5 / 74.6 / 95.4 | 409 / 562 / 1377 | 15.47 (+4.0 %) |
+| Qwen3.5-0.8B | UD-Q4_K_XL | 533 | 1445 | 70.3 / 71.6 / 95.6 | 374 / 530 / 1368 | **15.25 (+2.5 %)** |
+| Qwen3.5-0.8B | IQ4_XS | 470 | 1315 | 75.0 / 74.7 / 102.4 | 282 / 395 / 1270 | 15.85 (+6.5 %) |
+| Qwen3.5-0.8B | IQ4_NL | 483 | 1339 | 73.7 / 72.8 / 97.7 | 279 / 390 / 1278 | 15.83 (+6.4 %) |
+| Qwen3.5-0.8B | Q3_K_M | 448 | 1274 | 78.6 / 78.2 / 102.8 | 398 / 517 / 1318 | 17.47 (+17.4 %) |
+
+Qwen3.5-4B (`results/quant-2026-12-07-qwen35-4b-q3km.md`, ctx 2048, 3 runs, wasm 4 threads / WebGPU): **Q4_K_M** 2614 MiB,
+wasm memory 2945 MiB, decode 16.0 / 22.8 tok/s, prefill 72 / 258 tok/s, PPL 1.932; **Q3_K_M** 2187 MiB, 2524 MiB, decode
+18.0 / 23.6, prefill 67 / 256, PPL 2.947 (+53 %). Q3_K unpacking (third-bit plane) is compute-bound per thread (35 vs
+51 Gweights/s for Q4_K, kernel bench above), so at 4 threads the 16 % fewer bytes buy only 1.03–1.12× decode.
+
+Takeaways: decode follows the bytes on both backends (0.6B Q2_K: 1.69× Q8_0 on wasm, 1.28× on the GPU, where
+fixed per-token costs weigh more); prefill is flat (compute-bound; IQ4 0.75× on wasm). Quality per byte: **UD-Q4_K_XL
+is the best 4-bit file** (+2.2 % / +2.5 % PPL vs Q8_0 for 0.63× / 0.69× the size, better than Q4_K_M); IQ4_XS / IQ4_NL
+trade ~2–4 % PPL vs Q4_K_M for 4–8 % fewer bytes; Q3_K_M costs +17 %, Q2_K +85 % on the 0.6B model.
+
+**Picker.** File names: Q3_K_S / M / L, Q2_K, Q2_K_L, IQ4_XS, IQ4_NL are accepted; unsloth's `UD-…_XL` names go to the
+header check (which now accepts F32 / F16 / BF16 matrices, re-quantized); IQ1 / IQ2 / IQ3 names and headers get "codebook
+quants aren't supported yet". `guessTypes()` predicts the tensor types of Q2_K / Q3_K_M / IQ4_XS / IQ4_NL files exactly
+(tested on the 0.6B / 0.8B files) for header-less memory estimates. No new catalog entries:
+the candidate was Qwen3.5-4B Q3_K_M (the best tool-calling model, closer to the ~2 GB
+target), but it costs +53 % PPL on the bench text for 0.84× the file and 0.86× the wasm memory at about the same speed
+(the 4B model has largely memorized the text, which magnifies the loss); UD-Q4_K_XL beats Q4_K_M per byte only by
+1–4 % PPL at +2–5 % size. Both load from Hugging Face search or a local file.
 
 ## WebGPU backend
 
@@ -1728,7 +1897,7 @@ Portable Node lives in `tools/node` (prefix PowerShell commands with
 `$env:PATH="$PWD\tools\node;$env:PATH";`).
 
 ```
-npm run build        # src/wat/*.wat -> dist/*.wasm + .wasm.br (wabt CLI, 53 modules: arch x quant set x SIMD tier x threads, vision, wmem)
+npm run build        # src/wat/*.wat -> dist/*.wasm + .wasm.br (wabt CLI, 101 modules: arch x quant set x SIMD tier x threads, vision, wmem)
 npm test             # build + node:test (kernels, threads, races, forward pass, engine, browser smoke; WebGPU in the
                      #   installed Chrome - test/webgpu.test.js skips without Chrome or a hardware adapter; LLM_WASM_GPU_CHANNEL=msedge)
 npm run bench        # M1 matvec bench, headless Chromium via Playwright -> results/bench-chromium.json
@@ -1800,7 +1969,7 @@ micro-bench. On this x86 machine: probe = `unsigned-b` → rejected (and a test 
 emits one module per SIMD tier (relaxed / simd / scalar) × threads (shared / `-st`) × quant set:
 `llm-qwen3-q8`, `llm-qwen3-q4km` (Q4_K + Q6_K), `llm-qwen3-q40` (Q4_0 + Q4_1 + Q6_K),
 `llm-qwen3-q6k`, and `llm` (every type: the fallback for unusual files), 31 modules incl.
-`llm-prof.wasm` (per-phase timers) — sizes in [4-bit weights](#4-bit-weights-q4_k_m-q4_0-q6_k). The
+`llm-prof.wasm` (per-phase timers) — sizes in [Low-bit weights](#low-bit-weights). The
 engine reads the GGUF header first and loads the smallest set that covers the file's tensor types
 (`wasmBuildName(features, { set: quantSetFor(headerKinds(header)) })`); `createRuntime` falls back
 per-model → all-quants → the next tier if a module is missing or fails to compile. Every module is
@@ -2066,7 +2235,7 @@ same gzipped (23.0 vs 22.0 KB). Budgets were raised in 4cc2436 and e89f051 with 
 speed/size trade-off (rolled kernels are smaller but slower).
 
 **Step 2 (4-bit weights)** replaced the single `llm.wasm` by per-model modules
-(`results/size-2026-12-07-v3.json`, per-variant table in [4-bit weights](#4-bit-weights-q4_k_m-q4_0-q6_k)):
+(`results/size-2026-12-07-v3.json`, per-variant table in [Low-bit weights](#low-bit-weights)):
 a Q8_0 page loads `llm-qwen3-q8.wasm`, 22.7 KB raw / 5.9 KB brotli (+0.7 KB vs v2: segment
 records, activation sums, the bigger kernel table); a Q4_K_M page `llm-qwen3-q4km.wasm`, 31.5 KB /
 7.0 KB. The runtime JS grew to 44.2 KB raw / 16.4 KB brotli (quant kinds, module choice, file-type

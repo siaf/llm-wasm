@@ -1,6 +1,6 @@
 # M3 benchmark status (resume notes)
 
-Last updated: 2026-12-07 (after the WSL2 reboot).
+Last updated: 2026-12-07 (low-bit weights step).
 
 ## Done (committed)
 - Harness: `scripts/compare.mjs` (`bench:compare`), `scripts/lifecycle.mjs` (`bench:lifecycle`), engine
@@ -103,3 +103,15 @@ Last updated: 2026-12-07 (after the WSL2 reboot).
    wasm MoE prefill, expert offload for 16 GB GPUs (RTX 4090 laptop: 21.6 GiB doesn't fit; native-bench
    `--n-cpu-moe`), MTP speculative decoding, Qwen4 vision (mmproj 0.9 GB, ask before download); bench the 4090
    laptop and the M4 Max (128 GB) with the kit.
+7. ~~Low-bit weights (user request: more unsloth UD files)~~ — done (2ee86e0 wasm, 1966811 + aff585b WebGPU, 6c7bea9 + 871bc0e picker,
+   dd4011a bench, 8caf340 + 4e70922 run_js test robustness, + docs commit): **Q2_K and Q3_K** kinds (WAT relaxed / SIMD128 / scalar, 4-token prefill, repack, embedding, wmem; WGSL
+   matvec / f32 · f16 · int8 matmul / embedding / repack; codes kept packed: 2-bit planes + a third-bit plane,
+   2.625 / 3.5625 bits per weight in memory; unsigned (Q3_K: +4 biased) codes, no sign trick), **IQ4_NL** on both
+   backends, and IQ4_XS / IQ4_NL / Q3_K / Q2_K / UD-Q4_K_XL files of Qwen3 and Qwen3.5 on per-model modules (new sets
+   q2k / q3km / iq4 / iq4nl, q3km5 / iq45 / iq4nl5; own size budget). Dequant exact vs gguf-py; PPL within 0.0–0.9 %
+   of llama-perplexity (CPU; Q2_K −2.1 %: llama.cpp's per-256 Q8_K activations; ours = llama.cpp Vulkan within
+   0.25 %), greedy = llama.cpp Vulkan (24 tokens) on 9 files, WebGPU top-5 logits within 0.008 of the f32 reference.
+   Picker: Q3_K / Q2_K / IQ4 names, UD files decided by the header (UD-Q4_K_XL runs; UD-Q2_K_XL / UD-Q3_K_XL have IQ2 /
+   IQ3 codebook tensors -> rejected with that reason). IQ1 / IQ2 / IQ3 parked in docs/future-ideas.md. Results:
+   `results/quant-2026-12-07-lowbit.md`; README "Low-bit weights". **Next**: codebook quants (WebGPU first),
+   per-256 activation scales for K-quant prefill.
