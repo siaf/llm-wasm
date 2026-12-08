@@ -1,0 +1,1354 @@
+{
+ "kind": "llm-wasm-bench-kit-native",
+ "version": 2,
+ "date": "2026-12-08T07:50:49.161Z",
+ "label": "m4",
+ "profile": "m4",
+ "machine": {
+  "hostname": "m4",
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v22.14.0",
+  "cpu": "Apple M4 Max",
+  "logicalCpus": 16,
+  "physicalCores": 16,
+  "coreTypes": {
+   "performance": 12,
+   "efficiency": 4
+  },
+  "ramBytes": 137438953472,
+  "memory": {
+   "type": "LPDDR5",
+   "size": "128 GB"
+  },
+  "gpus": [
+   {
+    "name": "Apple M4 Max",
+    "cores": "40",
+    "metal": "spdisplays_metal4"
+   }
+  ],
+  "os": "macOS 27.2.1 (26B131)",
+  "power": "AC",
+  "date": "2026-12-08T07:50:49.162Z",
+  "model": "MacBook Pro Mac16,6",
+  "chip": "Apple M4 Max"
+ },
+ "llamacpp": {
+  "build": "b13041",
+  "backend": "metal",
+  "version": "1.1.1-dev (build 13041, commit 56354d960) AppleClang 21.0.0.21000101 for Darwin arm64"
+ },
+ "models": [
+  "qwen3-0.6b-q8_0",
+  "qwen3.5-0.8b-q8_0",
+  "qwen3-1.7b-q4_k_m",
+  "qwen3.5-2b-q4_k_m",
+  "qwen3.5-4b-q4_k_m",
+  "qwen3.5-4b-q8_0",
+  "qwen4-35b-a3b-ud-q4_k_m"
+ ],
+ "model": "Qwen3-0.6B-Q8_0.gguf",
+ "rows": [
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu t=1",
+   "ngl": 0,
+   "threads": 1,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 336.93448,
+   "samples": [
+    336.874,
+    337.135,
+    336.795
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu t=1",
+   "ngl": 0,
+   "threads": 1,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 108.862736,
+   "samples": [
+    109.143,
+    108.733,
+    108.712
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu t=4",
+   "ngl": 0,
+   "threads": 4,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 1267.872745,
+   "samples": [
+    1274.94,
+    1274.06,
+    1254.62
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu t=4",
+   "ngl": 0,
+   "threads": 4,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 271.550072,
+   "samples": [
+    270.377,
+    272.229,
+    272.044
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu t=8",
+   "ngl": 0,
+   "threads": 8,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 2330.128089,
+   "samples": [
+    2321.49,
+    2329.18,
+    2339.71
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu t=8",
+   "ngl": 0,
+   "threads": 8,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 290.285426,
+   "samples": [
+    289.964,
+    290.752,
+    290.141
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu t=auto",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 2768.559661,
+   "samples": [
+    2677.93,
+    2872.62,
+    2755.13
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu t=auto",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 262.614919,
+   "samples": [
+    258.623,
+    264.885,
+    264.336
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu prefill sweep",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 32,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 2650.83964,
+   "samples": [
+    2637.01,
+    2660.42,
+    2655.09
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu prefill sweep",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 2710.653036,
+   "samples": [
+    2761.43,
+    2711.18,
+    2659.35
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu prefill sweep",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 512,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 2365.963956,
+   "samples": [
+    2361.17,
+    2385.04,
+    2351.68
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu prefill sweep",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 2048,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 1391.259571,
+   "samples": [
+    1407.76,
+    1391.32,
+    1374.7
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu depth",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 32,
+   "depth": 2048,
+   "tokS": 126.095171,
+   "samples": [
+    119.363,
+    129.991,
+    128.931
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu depth",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 32,
+   "depth": 8192,
+   "tokS": 37.920225,
+   "samples": [
+    37.8952,
+    38.0451,
+    37.8204
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "cpu depth",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 32,
+   "depth": 16384,
+   "tokS": 18.388697,
+   "samples": [
+    18.359,
+    18.6588,
+    18.1483
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 32,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 3426.827591,
+   "samples": [
+    3422.54,
+    3432.65,
+    3425.3
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 8639.454375,
+   "samples": [
+    8604.56,
+    8624.03,
+    8689.77
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 512,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 10684.999446,
+   "samples": [
+    10742,
+    10706.5,
+    10606.5
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 2048,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 7147.002818,
+   "samples": [
+    7352.71,
+    7083.42,
+    7004.88
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 342.577721,
+   "samples": [
+    325.205,
+    348.241,
+    354.288
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "gpu depth",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 32,
+   "depth": 2048,
+   "tokS": 263.649312,
+   "samples": [
+    193.068,
+    298.053,
+    299.827
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "gpu depth",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 32,
+   "depth": 8192,
+   "tokS": 195.437514,
+   "samples": [
+    173.564,
+    206.988,
+    205.76
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "file": "Qwen3-0.6B-Q8_0.gguf",
+   "suite": "gpu depth",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 32,
+   "depth": 16384,
+   "tokS": 144.556049,
+   "samples": [
+    142.226,
+    145.393,
+    146.049
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-0.8b-q8_0",
+   "file": "Qwen3.5-0.8B-Q8_0.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 1334.353415,
+   "samples": [
+    920.956,
+    1431.49,
+    1650.61
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-0.8b-q8_0",
+   "file": "Qwen3.5-0.8B-Q8_0.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 198.971028,
+   "samples": [
+    201.507,
+    201.896,
+    193.511
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-0.8b-q8_0",
+   "file": "Qwen3.5-0.8B-Q8_0.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 6318.481682,
+   "samples": [
+    6392.22,
+    6321.27,
+    6241.95
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-0.8b-q8_0",
+   "file": "Qwen3.5-0.8B-Q8_0.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 275.160456,
+   "samples": [
+    275.8,
+    275.142,
+    274.539
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-1.7b-q4_k_m",
+   "file": "Qwen3-1.7B-Q4_K_M.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 676.069223,
+   "samples": [
+    680.687,
+    679.32,
+    668.201
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-1.7b-q4_k_m",
+   "file": "Qwen3-1.7B-Q4_K_M.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 159.854252,
+   "samples": [
+    162.316,
+    159.549,
+    157.698
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-1.7b-q4_k_m",
+   "file": "Qwen3-1.7B-Q4_K_M.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 3411.194264,
+   "samples": [
+    3389.51,
+    3428.87,
+    3415.2
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3-1.7b-q4_k_m",
+   "file": "Qwen3-1.7B-Q4_K_M.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 244.017516,
+   "samples": [
+    244.427,
+    243.953,
+    243.672
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-2b-q4_k_m",
+   "file": "Qwen3.5-2B-Q4_K_M.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 615.548198,
+   "samples": [
+    616.367,
+    614.193,
+    616.085
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-2b-q4_k_m",
+   "file": "Qwen3.5-2B-Q4_K_M.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 133.055299,
+   "samples": [
+    135.426,
+    132.785,
+    130.954
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-2b-q4_k_m",
+   "file": "Qwen3.5-2B-Q4_K_M.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 3075.433225,
+   "samples": [
+    3075.62,
+    3075.43,
+    3075.24
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-2b-q4_k_m",
+   "file": "Qwen3.5-2B-Q4_K_M.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 200.944777,
+   "samples": [
+    202.165,
+    200.198,
+    200.472
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-4b-q4_k_m",
+   "file": "Qwen3.5-4B-Q4_K_M.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 252.139138,
+   "samples": [
+    252.002,
+    252.775,
+    251.64
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-4b-q4_k_m",
+   "file": "Qwen3.5-4B-Q4_K_M.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 66.673889,
+   "samples": [
+    68.3525,
+    66.9731,
+    64.696
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-4b-q4_k_m",
+   "file": "Qwen3.5-4B-Q4_K_M.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 1297.075157,
+   "samples": [
+    1335.48,
+    1313.52,
+    1242.23
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-4b-q4_k_m",
+   "file": "Qwen3.5-4B-Q4_K_M.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 96.913534,
+   "samples": [
+    98.3147,
+    95.6778,
+    96.748
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-4b-q8_0",
+   "file": "Qwen3.5-4B-Q8_0.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 358.517055,
+   "samples": [
+    365.858,
+    349.82,
+    359.873
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-4b-q8_0",
+   "file": "Qwen3.5-4B-Q8_0.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 49.748773,
+   "samples": [
+    51.9245,
+    51.9224,
+    45.3994
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-4b-q8_0",
+   "file": "Qwen3.5-4B-Q8_0.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 1364.631092,
+   "samples": [
+    1416.99,
+    1375.14,
+    1301.76
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen3.5-4b-q8_0",
+   "file": "Qwen3.5-4B-Q8_0.gguf",
+   "suite": "gpu",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 77.411879,
+   "samples": [
+    79.1598,
+    76.3964,
+    76.6794
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen4-35b-a3b-ud-q4_k_m",
+   "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 173.027915,
+   "samples": [
+    176.742,
+    163.195,
+    179.146
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen4-35b-a3b-ud-q4_k_m",
+   "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "suite": "cpu",
+   "ngl": 0,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 40.851695,
+   "samples": [
+    43.4019,
+    38.2234,
+    40.9297
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max"
+  },
+  {
+   "model": "qwen4-35b-a3b-ud-q4_k_m",
+   "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "suite": "gpu ncmoe=0",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 128,
+   "nGen": 0,
+   "depth": 0,
+   "tokS": 851.765526,
+   "samples": [
+    866.934,
+    824.958,
+    863.405
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max",
+   "nCpuMoe": 0
+  },
+  {
+   "model": "qwen4-35b-a3b-ud-q4_k_m",
+   "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "suite": "gpu ncmoe=0",
+   "ngl": 99,
+   "threads": 12,
+   "nPrompt": 0,
+   "nGen": 128,
+   "depth": 0,
+   "tokS": 71.281665,
+   "samples": [
+    72.8568,
+    71.38,
+    69.6082
+   ],
+   "backends": "MTL,BLAS",
+   "gpu": "Apple M4 Max",
+   "cpu": "Accelerate, Apple M4 Max",
+   "nCpuMoe": 0
+  }
+ ],
+ "batched": [
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "ngl": 0,
+   "sequences": 1,
+   "tgTokS": 215.55571,
+   "ppTokS": 2651.640869
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "ngl": 0,
+   "sequences": 2,
+   "tgTokS": 275.977753,
+   "ppTokS": 2150.085938
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "ngl": 0,
+   "sequences": 4,
+   "tgTokS": 611.331604,
+   "ppTokS": 2301.971924
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "ngl": 0,
+   "sequences": 8,
+   "tgTokS": 851.785217,
+   "ppTokS": 2665.056396
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "ngl": 0,
+   "sequences": 16,
+   "tgTokS": 1025.946167,
+   "ppTokS": 2420.240234
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "ngl": 99,
+   "sequences": 1,
+   "tgTokS": 356.806366,
+   "ppTokS": 7884.201172
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "ngl": 99,
+   "sequences": 2,
+   "tgTokS": 568.768799,
+   "ppTokS": 4105.656738
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "ngl": 99,
+   "sequences": 4,
+   "tgTokS": 1172.083374,
+   "ppTokS": 11925.835938
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "ngl": 99,
+   "sequences": 8,
+   "tgTokS": 2118.788818,
+   "ppTokS": 11781.625977
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "ngl": 99,
+   "sequences": 16,
+   "tgTokS": 3077.491943,
+   "ppTokS": 11896.048828
+  }
+ ],
+ "logs": [
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "suite": "cpu t=1",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128",
+    "-t",
+    "1"
+   ],
+   "code": 0,
+   "seconds": 10.252,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 4.536 sec (max single = 4.536 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "suite": "cpu t=4",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128",
+    "-t",
+    "4"
+   ],
+   "code": 0,
+   "seconds": 2.327,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "suite": "cpu t=8",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128",
+    "-t",
+    "8"
+   ],
+   "code": 0,
+   "seconds": 2.054,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "suite": "cpu t=auto",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 2.159,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "suite": "cpu prefill sweep",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "32,128,512,2048",
+    "-n",
+    "0"
+   ],
+   "code": 0,
+   "seconds": 7.512,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "suite": "cpu depth",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "0",
+    "-n",
+    "32",
+    "-d",
+    "2048,8192,16384"
+   ],
+   "code": 0,
+   "seconds": 87.434,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.015 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "suite": "gpu",
+   "args": [
+    "-ngl",
+    "99",
+    "-p",
+    "32,128,512,2048",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 2.761,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.016 sec (max single = 0.016 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3-0.6b-q8_0",
+   "suite": "gpu depth",
+   "args": [
+    "-ngl",
+    "99",
+    "-p",
+    "0",
+    "-n",
+    "32",
+    "-d",
+    "2048,8192,16384"
+   ],
+   "code": 0,
+   "seconds": 9.937,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3.5-0.8b-q8_0",
+   "suite": "cpu",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 2.972,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3.5-0.8b-q8_0",
+   "suite": "gpu",
+   "args": [
+    "-ngl",
+    "99",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 2.039,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.015 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3-1.7b-q4_k_m",
+   "suite": "cpu",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 3.927,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3-1.7b-q4_k_m",
+   "suite": "gpu",
+   "args": [
+    "-ngl",
+    "99",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 2.003,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3.5-2b-q4_k_m",
+   "suite": "cpu",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 4.638,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3.5-2b-q4_k_m",
+   "suite": "gpu",
+   "args": [
+    "-ngl",
+    "99",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 2.408,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3.5-4b-q4_k_m",
+   "suite": "cpu",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 9.583,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3.5-4b-q4_k_m",
+   "suite": "gpu",
+   "args": [
+    "-ngl",
+    "99",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 4.888,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.018 sec (max single = 0.017 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3.5-4b-q8_0",
+   "suite": "cpu",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 12.031,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen3.5-4b-q8_0",
+   "suite": "gpu",
+   "args": [
+    "-ngl",
+    "99",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 5.747,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.018 sec (max single = 0.018 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen4-35b-a3b-ud-q4_k_m",
+   "suite": "cpu",
+   "args": [
+    "-ngl",
+    "0",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 26.154,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.014 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  },
+  {
+   "model": "qwen4-35b-a3b-ud-q4_k_m",
+   "suite": "gpu ncmoe=0",
+   "args": [
+    "-ngl",
+    "99",
+    "-p",
+    "128",
+    "-n",
+    "128"
+   ],
+   "code": 0,
+   "seconds": 7.812,
+   "backendLine": null,
+   "stderrTail": "ibrary_compile_all: loaded 39 libraries from embedded data in 0.015 sec (max single = 0.014 sec)\nggml_metal_rsets_init: creating a residency set collection (keep_alive = 180 s)\nggml_metal_device_init: GPU name:   MTL0 (Apple M4 Max)\nggml_metal_device_init: GPU family: MTLGPUFamilyApple9  (1009)\nggml_metal_device_init: GPU family: MTLGPUFamilyMetal4  (5002)\nggml_metal_device_init: simdgroup reduction   = true\nggml_metal_device_init: simdgroup matrix mul. = true\nggml_metal_device_init: has unified memory    = true\nggml_metal_device_init: has bfloat            = true\nggml_metal_device_init: has tensor            = false\nggml_metal_device_init: use residency sets    = true\nggml_metal_device_init: use shared buffers    = true\nggml_metal_device_init: recommendedMaxWorkingSetSize  = 115448.73 MB\n"
+  }
+ ],
+ "done": "2026-12-08T07:54:29.168Z"
+}

@@ -40,6 +40,7 @@ inference) to the web platform:
 One laptop: AMD Ryzen AI 7 PRO 350 (8 cores / 16 threads), DDR5-5600, Radeon 860M iGPU, Chromium 159 / Chrome 158.
 Medians of 3–5 interleaved runs, 128-token prompt, greedy.
 [Full methodology and raw data](docs/benchmark-report-v2.md).
+Apple M4 Max (Chrome / Safari / Firefox, native llama.cpp CPU / Metal, incl. Qwen4-35B-A3B): [bench kit results](results/kit-2026-12-08-m4-summary.md).
 
 | Qwen3-0.6B Q8_0 | decode tok/s | prefill tok/s |
 |---|---:|---:|

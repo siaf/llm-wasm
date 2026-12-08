@@ -34,3 +34,7 @@ results/*
 !results/qsa-depth-*.json
 !results/mtp-spec-*.json
 !results/vision-qwen4-2*.json
+!results/kit-browser-*.json
+!results/kit-native-*.json
+!results/kit-2*.md
+!results/kit-2*.svg

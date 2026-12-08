@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 970 402" width="970" height="402" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+<rect width="970" height="402" fill="#fff"/>
+<text x="12" y="24" font-size="16" font-weight="600" fill="#111">Qwen3.5-2B Q4_K_M: tok/s per backend and machine</text>
+<text x="12" y="42" font-size="11" fill="#555">128-token prompt, 128 greedy tokens; best thread count, median of runs. Grey: here: Ryzen AI 7 PRO 350 + Radeon 860M.</text>
+<text x="280" y="56" font-size="12" font-weight="600" fill="#333">decode tok/s</text>
+<line x1="280" x2="280" y1="62" y2="350" stroke="#eee"/>
+<text x="280" y="362" font-size="10" fill="#777" text-anchor="middle">0</text>
+<line x1="350" x2="350" y1="62" y2="350" stroke="#eee"/>
+<text x="350" y="362" font-size="10" fill="#777" text-anchor="middle">62.5</text>
+<line x1="420" x2="420" y1="62" y2="350" stroke="#eee"/>
+<text x="420" y="362" font-size="10" fill="#777" text-anchor="middle">125</text>
+<line x1="490" x2="490" y1="62" y2="350" stroke="#eee"/>
+<text x="490" y="362" font-size="10" fill="#777" text-anchor="middle">187.5</text>
+<line x1="560" x2="560" y1="62" y2="350" stroke="#eee"/>
+<text x="560" y="362" font-size="10" fill="#777" text-anchor="middle">250</text>
+<rect x="280" y="62" width="188.55093890619804" height="9" fill="#2563eb"/>
+<text x="471.55093890619804" y="70" font-size="9" fill="#333">168</text>
+<rect x="280" y="73" width="46.76970425392871" height="9" fill="#9ca3af"/>
+<text x="329.7697042539287" y="81" font-size="9" fill="#333">41.8</text>
+<rect x="280" y="94" width="22.581505518371298" height="9" fill="#2563eb"/>
+<text x="305.5815055183713" y="102" font-size="9" fill="#333">20.2</text>
+<rect x="280" y="126" width="183.55916892502268" height="9" fill="#2563eb"/>
+<text x="466.5591689250227" y="134" font-size="9" fill="#333">164</text>
+<rect x="280" y="158" width="145.82585786720585" height="9" fill="#2563eb"/>
+<text x="428.82585786720585" y="166" font-size="9" fill="#333">130</text>
+<rect x="280" y="169" width="32.705617253741124" height="9" fill="#9ca3af"/>
+<text x="315.70561725374114" y="177" font-size="9" fill="#333">29.2</text>
+<rect x="280" y="190" width="108.69133311937401" height="9" fill="#2563eb"/>
+<text x="391.691333119374" y="198" font-size="9" fill="#333">97.0</text>
+<rect x="280" y="222" width="34.20266715399379" height="9" fill="#2563eb"/>
+<text x="317.2026671539938" y="230" font-size="9" fill="#333">30.5</text>
+<rect x="280" y="254" width="149.02193487999998" height="9" fill="#2563eb"/>
+<text x="432.02193488" y="262" font-size="9" fill="#333">133</text>
+<rect x="280" y="265" width="32.52537792" height="9" fill="#9ca3af"/>
+<text x="315.52537792" y="273" font-size="9" fill="#333">29.0</text>
+<rect x="280" y="286" width="225.05815024" height="9" fill="#2563eb"/>
+<text x="508.05815024000003" y="294" font-size="9" fill="#333">201</text>
+<rect x="280" y="329" width="53.27374527999999" height="9" fill="#9ca3af"/>
+<text x="336.27374528" y="337" font-size="9" fill="#333">47.6</text>
+<text x="610" y="56" font-size="12" font-weight="600" fill="#333">prefill tok/s (pp128)</text>
+<line x1="610" x2="610" y1="62" y2="350" stroke="#eee"/>
+<text x="610" y="362" font-size="10" fill="#777" text-anchor="middle">0</text>
+<line x1="680" x2="680" y1="62" y2="350" stroke="#eee"/>
+<text x="680" y="362" font-size="10" fill="#777" text-anchor="middle">1000</text>
+<line x1="750" x2="750" y1="62" y2="350" stroke="#eee"/>
+<text x="750" y="362" font-size="10" fill="#777" text-anchor="middle">2000</text>
+<line x1="820" x2="820" y1="62" y2="350" stroke="#eee"/>
+<text x="820" y="362" font-size="10" fill="#777" text-anchor="middle">3000</text>
+<line x1="890" x2="890" y1="62" y2="350" stroke="#eee"/>
+<text x="890" y="362" font-size="10" fill="#777" text-anchor="middle">4000</text>
+<rect x="610" y="62" width="135.9945359535091" height="9" fill="#2563eb"/>
+<text x="748.9945359535091" y="70" font-size="9" fill="#333">1943</text>
+<rect x="610" y="73" width="39.09846616954444" height="9" fill="#9ca3af"/>
+<text x="652.0984661695444" y="81" font-size="9" fill="#333">559</text>
+<rect x="610" y="94" width="29.954533297673184" height="9" fill="#2563eb"/>
+<text x="642.9545332976732" y="102" font-size="9" fill="#333">428</text>
+<rect x="610" y="126" width="115.19670866546674" height="9" fill="#2563eb"/>
+<text x="728.1967086654668" y="134" font-size="9" fill="#333">1646</text>
+<rect x="610" y="158" width="40.28414709525476" height="9" fill="#2563eb"/>
+<text x="653.2841470952548" y="166" font-size="9" fill="#333">575</text>
+<rect x="610" y="169" width="13.7591081149939" height="9" fill="#9ca3af"/>
+<text x="626.7591081149939" y="177" font-size="9" fill="#333">197</text>
+<rect x="610" y="190" width="23.347925786950178" height="9" fill="#2563eb"/>
+<text x="636.3479257869502" y="198" font-size="9" fill="#333">334</text>
+<rect x="610" y="222" width="6.2523551002749365" height="9" fill="#2563eb"/>
+<text x="619.2523551002749" y="230" font-size="9" fill="#333">89.3</text>
+<rect x="610" y="254" width="43.08837386" height="9" fill="#2563eb"/>
+<text x="656.08837386" y="262" font-size="9" fill="#333">616</text>
+<rect x="610" y="265" width="22.86187841" height="9" fill="#9ca3af"/>
+<text x="635.86187841" y="273" font-size="9" fill="#333">327</text>
+<rect x="610" y="286" width="215.28032575000003" height="9" fill="#2563eb"/>
+<text x="828.28032575" y="294" font-size="9" fill="#333">3075</text>
+<rect x="610" y="329" width="45.73306647" height="9" fill="#9ca3af"/>
+<text x="658.73306647" y="337" font-size="9" fill="#333">653</text>
+<text x="270" y="76" font-size="11" fill="#222" text-anchor="end">llm.wasm WebGPU · Chrome</text>
+<text x="270" y="108" font-size="11" fill="#222" text-anchor="end">llm.wasm WebGPU · Firefox</text>
+<text x="270" y="140" font-size="11" fill="#222" text-anchor="end">llm.wasm WebGPU · Safari</text>
+<text x="270" y="172" font-size="11" fill="#222" text-anchor="end">llm.wasm (wasm) · Chrome</text>
+<text x="270" y="204" font-size="11" fill="#222" text-anchor="end">llm.wasm (wasm) · Firefox</text>
+<text x="270" y="236" font-size="11" fill="#222" text-anchor="end">llm.wasm (wasm) · Safari</text>
+<text x="270" y="268" font-size="11" fill="#222" text-anchor="end">llama.cpp CPU</text>
+<text x="270" y="300" font-size="11" fill="#222" text-anchor="end">llama.cpp Metal</text>
+<text x="270" y="332" font-size="11" fill="#222" text-anchor="end">llama.cpp Vulkan</text>
+<rect x="12" y="379" width="10" height="10" fill="#2563eb"/>
+<text x="26" y="388" font-size="11" fill="#222">m4</text>
+<rect x="48.4" y="379" width="10" height="10" fill="#9ca3af"/>
+<text x="62.4" y="388" font-size="11" fill="#222">here: Ryzen AI 7 PRO 350 + Radeon 860M</text>
+</svg>
