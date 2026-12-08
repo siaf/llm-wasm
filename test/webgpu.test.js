@@ -133,6 +133,61 @@ for (const { quant, file, weights, greedy } of QUANTS) {
   });
 }
 
+// gpu.pleTable (Qwen4): the PLE n-gram rows hashed + gathered on the GPU must equal the CPU reader (src/js/ple.js: gguf.js
+// pleRows + IQ4_NL dequantization) exactly - EOS cuts, image tokens, positions 0 / 1, predecessors from this step's
+// tokens and from earlier steps (HIST), 64-bit hashes, a table split over 4 buffers. No model needed.
+test('pleGather (PLE rows on the GPU) = the CPU PLE reader', { timeout: 60e3 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const page = await openPage();
+  try {
+    const r = await page.evaluate(async () => {
+      const { pleGather } = await import('/src/js/webgpu-ple.js'), { createPleReader } = await import('/src/js/ple.js');
+      const H = 16, HD = 128, VOC = 31, rb = 72, nRows = H * VOC, rpc = 128, nCh = Math.ceil(nRows / rpc), EOS = 7, IMG = 9;
+      const P = { layer: 0, nGram: 3, perGram: 8, heads: H, headDim: HD, conv: 4, eos: EOS, image: IMG,
+        mult: [0x9e3779b97f4a7c15n, 0xc2b2ae3d27d4eb4fn, 0xffffffff00000001n],
+        offsets: Array.from({ length: H }, (_, h) => BigInt(h * VOC)), vocabs: Array(H).fill(BigInt(VOC)) };
+      const table = new Uint8Array(nRows * rb);
+      let seed = 1;
+      const rnd = () => (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24;
+      for (let r = 0; r < nRows; r++) for (let b = 0; b < 4; b++) {
+        const o = r * rb + b * 18;
+        table[o] = rnd(); table[o + 1] = 0x30 + (rnd() & 7) | (rnd() & 0x80); // finite f16 scales of either sign
+        for (let j = 0; j < 16; j++) table[o + 2 + j] = rnd();
+      }
+      const base = 64, file = new Uint8Array(base + table.length);
+      file.set(table, base);
+      const header = { tensorMap: new Map([['per_layer_token_embd.weight', { type: 20, offset: base }]]) };
+      const cpu = createPleReader({ size: file.length, async readInto(o, d) { d.set(file.subarray(o, o + d.length)); } }, header, { ple: P }, 64);
+      const ad = await navigator.gpu.requestAdapter(), dev = await ad.requestDevice();
+      const B = GPUBufferUsage, mk = (size, u) => dev.createBuffer({ size: Math.max(16, size), usage: u });
+      const chunks = Array.from({ length: nCh }, (_, c) => { const n = Math.min(nRows, (c + 1) * rpc) - c * rpc, b = mk(n * rb, B.STORAGE | B.COPY_DST); dev.queue.writeBuffer(b, 0, table, c * rpc * rb, n * rb); return b; });
+      const TOK = mk(64, B.STORAGE | B.COPY_DST), HIST = mk(64 * 4, B.STORAGE), STEP = mk(48, B.UNIFORM | B.COPY_DST);
+      const PE = mk(8 * H * HD * 4, B.STORAGE | B.COPY_SRC), RB = mk(8 * H * HD * 4, B.MAP_READ | B.COPY_DST);
+      const pipe = await dev.createComputePipelineAsync({ layout: 'auto', compute: { module: dev.createShaderModule({ code: pleGather(P, rpc, nCh) }), entryPoint: 'main' } });
+      const bgr = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [TOK, HIST, PE, STEP, ...chunks].map((b, i) => ({ binding: i + 1, resource: { buffer: b } })) });
+      // steps: [pos0, tokens] (image tokens < 0; EOS = 7 cuts the n-gram context)
+      const steps = [[0, [5, 123456, EOS, 42, -3]], [5, [77]], [6, [EOS]], [7, [1, 2, -1]], [10, [300000, 31, 31, 999]], [14, [4]]];
+      let worst = 0, n = 0;
+      for (const [pos0, toks] of steps) {
+        dev.queue.writeBuffer(TOK, 0, Int32Array.from(toks));
+        dev.queue.writeBuffer(STEP, 0, Uint32Array.of(pos0, toks.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+        const enc = dev.createCommandEncoder(), pass = enc.beginComputePass();
+        pass.setPipeline(pipe); pass.setBindGroup(0, bgr); pass.dispatchWorkgroups(1, toks.length, 1); pass.end();
+        enc.copyBufferToBuffer(PE, 0, RB, 0, toks.length * H * HD * 4);
+        dev.queue.submit([enc.finish()]);
+        await RB.mapAsync(GPUMapMode.READ);
+        const got = new Float32Array(RB.getMappedRange(0, toks.length * H * HD * 4).slice(0));
+        RB.unmap();
+        const want = await cpu.embed(toks, pos0);
+        for (let i = 0; i < want.length; i++) { if (!Object.is(got[i], want[i])) worst++; n++; }
+      }
+      dev.destroy();
+      return { mismatches: worst, values: n };
+    });
+    assert.equal(r.mismatches, 0, `${r.mismatches} of ${r.values} PLE values differ`);
+  } finally { await page.close(); }
+});
+
 describe('WebGPU engine (Qwen3-0.6B-Q8_0)', { skip: existsSync(model('Qwen3-0.6B-Q8_0.gguf')) ? false : 'model not downloaded' }, () => {
   let page;
   before(async () => {
@@ -442,6 +497,23 @@ describe('WebGPU Qwen4-35B-A3B (MoE)', { skip: Q4_PARTS.every((p) => existsSync(
     assert.equal(i.speculative, false);
     const r = await page.evaluate(() => window.gen('gpu', 'def fibonacci(n):', { raw: true, temperature: 0, maxTokens: 24 }));
     assert.equal(r.text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)');
+  });
+
+  test('gpu.pleTable: logits identical to the CPU PLE row reads; speculative decode steps', { timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const ids = fx.positions.map((p) => p.top5.map((e) => e.id));
+    const cpu = await page.evaluate(([tok, at]) => window.seq('gpu', tok, at), [fx.tokens, ids]);
+    await page.evaluate(() => window.unload('gpu'));
+    const i = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 1024, speculative: false, gpu: { pleTable: true } }));
+    if (!i.gpu.pleTable?.chunks) return t.skip(`PLE table not on the GPU: ${i.gpu.pleTable?.reason}`);
+    const gpu = await page.evaluate(([tok, at]) => window.seq('gpu', tok, at), [fx.tokens, ids]);
+    assert.deepEqual(gpu, cpu);
+    const r = await page.evaluate(() => window.gen('gpu', 'def fibonacci(n):', { raw: true, temperature: 0, maxTokens: 24 }));
+    assert.equal(r.text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)');
+    const c = await page.evaluate(() => window.engines.gpu.raw.be.counters);
+    assert.ok(c.specHits > 0, `speculative hits ${c.specHits}`);
+    console.log(`Qwen4 pleTable: ${(i.gpu.pleTable.bytes / 2 ** 30).toFixed(1)} GiB in ${i.gpu.pleTable.chunks} buffers (${(i.gpu.timings.pleTableMs / 1000).toFixed(1)} s); decode ${r.stats.decodeTokS.toFixed(1)} tok/s, ${c.specHits} speculative hits`);
+    await page.evaluate(() => window.unload('gpu'));
   });
 
   test('QSA sparse attention (indexer top_k 16) = llama.cpp', { timeout: 300e3 }, async (t) => {

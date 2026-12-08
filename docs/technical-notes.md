@@ -1948,6 +1948,19 @@ default** (GPU first), the wasm CPU path holds the weights in **6 wasm memories*
   (`httpSource.readMany`, `multipart/byteranges`, served by `scripts/serve.mjs`) instead of 16 Range requests queued
   6 at a time by the browser. Servers that ignore multi-range requests get single ranges. On the M4 Max, cold rows
   per token took 4–7 ms → ~1 ms, and kit decode went 50 → 61 tok/s (WebGPU) and 34–45 → 52 tok/s (wasm).
+- **PLE table on the GPU** (WebGPU, opt-in `gpu: { pleTable: true }`, kit `pletable=1`): the reads still sit between
+  two steps, so the backend's speculative next step (encoded before the token is read back) stays off for Qwen4. That
+  leaves ~1.4 ms of readback + CPU per token next to 13.5 ms of GPU time. With `pleTable`, the 11.5 GB table is
+  uploaded into up to 4 buffers (`src/js/webgpu-ple.js`, lazy). One `pleGather` dispatch per step computes the
+  n-gram context: this step's tokens plus a per-position token history on the GPU. It then hashes each head's row
+  exactly as `pleRows` (64-bit multiply-xor as u32 pairs, bitwise mod) and dequantizes the IQ4_NL rows into PE, so
+  the speculative step chains on the device.
+  - Results equal the CPU path bit for bit (logits, greedy, MTP).
+  - Costs: +11.5 GB of GPU memory and ~5 s of load. It is off with expert offload, or when the table doesn't fit
+    the budget.
+  - Kit on the M4 Max, MTP off, median decode: 60.8 → 73.8 tok/s, now at llama.cpp Metal's 73.2; prefill 430 → 410.
+  - Kit, MTP on: 56.9 → 65.5 tok/s; prefill 418 → 422.
+  - Data: `results/kit-2026-12-08-m4-ple-table.md`.
 - **wasm** (`llm-qwen4exp-q4x.wasm`, 64 KB, behind `;;#if qwen4exp` so other modules don't grow): the layer program
   `$q4_token` — hyper-connection mix / combine, router + top 8 + per-expert gate|up / down matvecs over the selected
   rows only (one 16-segment record list per thread, threaded through the usual `$mv`), the gated shared expert,

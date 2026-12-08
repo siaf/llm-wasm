@@ -32,7 +32,9 @@ const now = () => performance.now();
  *   maxBinding: cap on bytes per weight buffer (tests; default: the device's binding / buffer limits),
  *   budgetBytes: GPU memory budget, 'auto' (default: src/js/gpu-memory.js estimate) | bytes | Infinity - MoE models whose weights
  *   exceed it keep the other weights + a cache of the most used experts on the GPU and the rest in RAM (expert offload),
- *   offload: { policy: 'lfu' | 'lru', decode: 'resume' | 'sync' } }
+ *   offload: { policy: 'lfu' | 'lru', decode: 'resume' | 'sync' },
+ *   pleTable: Qwen4 - true: the 11.5 GB n-gram (PLE) table on the GPU when it fits the budget (no CPU row reads between
+ *   decode steps, speculative next step on; info.gpu.pleTable) }
  * @param {number|'auto'} [o.threads='auto']  worker count; 'auto' = hardwareConcurrency and the
  *   decode / prefill thread counts are auto-tuned at load (override with decodeThreads / prefillThreads)
  * @param {number} [o.ctx]  context length (default 4096, or less if memory would exceed ~2 GiB; Qwen4: 16384). A requested ctx
@@ -406,14 +408,14 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
     const be = await mod.createWebGPUBackend({
       src, header, cfg, ctx: ctxLen, batch: gpu.batch ?? 256, onProgress, signal, adapter: r.adapter,
       selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache', stateSlots: stateSlots + (cfg.mtpOn ? 1 : 0), trace: gpu.trace,
-      offload: { ...gpu.offload, budgetBytes: gpu.budgetBytes ?? 'auto' }, qsa,
+      offload: { ...gpu.offload, budgetBytes: gpu.budgetBytes ?? 'auto' }, qsa, pleTable: gpu.pleTable,
     });
     const g = be.info;
     const info = {
       backend: 'webgpu', gpu: g, features, build: 'webgpu', variant: 'webgpu', threads: null, prefillThreads: null, poolSize: 0,
       ctx: g.ctx, batch: g.batch, config: cfg, memoryBytes: 0, weightBytes: g.weightBytes, kvBytes: g.kvBytes, stateBytes: g.stateBytes,
       stateSlots: g.stateSlots, checkpointBytes: g.checkpointBytes, scratchBytes: g.activationBytes, // activations incl. the 2 live state slots
-      gpuBytes: g.weightBytes + g.kvBytes + g.activationBytes + g.checkpointBytes, timings: { ...g.timings },
+      gpuBytes: g.weightBytes + g.kvBytes + g.activationBytes + g.checkpointBytes + (g.pleTable?.bytes ?? 0), timings: { ...g.timings },
       offload: g.offload, // MoE expert offload: slots, resident / host bytes, live hit rate (stats)
       speculative: be.verify ? 'mtp' : false, // MTP draft block loaded (speculative decoding)
     };

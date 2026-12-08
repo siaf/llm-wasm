@@ -85,7 +85,7 @@ export function adapterInfo(adapter) {
  */
 export async function createWebGPUBackend({
   src, header, cfg, ctx = 4096, batch = 256, onProgress = () => {}, signal, adapter, selfTest = true, stateSlots = 4,
-  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache', trace = false, offload = null, qsa = null,
+  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache', trace = false, offload = null, qsa = null, pleTable = false,
 } = {}) {
   const t0 = now(), timings = {};
   const userProgress = onProgress;
@@ -420,12 +420,18 @@ export async function createWebGPUBackend({
       }
     }
     for (const M of mats) for (const c of M.chunks) c.buf = buf(c.size, B.STORAGE | B.COPY_DST, 'w');
+    // Qwen4 PLE table on the GPU (gpu.pleTable): the IQ4_NL n-gram rows are hashed + gathered by pleGather, so the CPU
+    // doesn't read them between decode steps and the speculative next step stays on (+11.5 GB of GPU memory)
+    const PLT = PLE && pleTable ? (await import('./webgpu-ple.js')).setupPleTable({ header, P: PLE, maxChunk, budgetBytes, XO, ctx, buf,
+      fixedBytes: weightBytes + kvBytes + actBytes + checkpointBytes + qsaBytes }) : null;
+    if (PLT?.chunks) await compile('pleGather', PLT.code);
 
     // ------------------------------------------------------------ weights
     t = now();
     const up = await uploadWeights(XO ? offPlan.hostBytes : 0);
     if (XO) await XO.load((done) => onProgress({ phase: 'load', loaded: up.total - offPlan.hostBytes + done, total: up.total }), signal);
     timings.uploadMs = now() - t;
+    if (PLT?.chunks) { t = now(); await PLT.upload({ src, queue, signal, onProgress }); timings.pleTableMs = now() - t; }
     Object.assign(timings, up.timings);
     // RoPE table: row pos = [cos(pos*f_i) | sin(pos*f_i)], f_i = theta^(-2i/rd) (as model.js; rd = rotary dims)
     const half = RD / 2, rope = new Float32Array(ctx * RD);
@@ -584,6 +590,10 @@ export async function createWebGPUBackend({
       });
       const layer = (L, l) => {
         if (L.pk) {
+          if (PLT?.chunks) {
+            recs.push({ name: 'ple', pipe: pipes.pleGather, size: (T) => [1, T, 1],
+              bg: bg(pipes.pleGather, PLT.entries(TOK, Qb.PE, STEP)) });
+          }
           recs.push(...lin('ple', L.pk, Qb.PE, Qb.PK, dim, hcDim), ...lin('ple', L.pv, Qb.PE, Qb.PV, dim, dim));
           recs.push({ name: 'ple', pipe: pipes.pleGate, size: (T) => [HC, T, 1],
             bg: bg(pipes.pleGate, { 0: P.slot([dim, HC, f2u(cfg.rmsEps), qp.nk, qp.nq, qp.nc, 0, 0]), 1: Qb.PK, 2: Qb.HRES, 3: Qb.PV, 4: STEP, 5: SP, 6: Qb.PG, 7: Qb.PN }) });
@@ -813,13 +823,13 @@ export async function createWebGPUBackend({
         counters.specHits++;
       } else {
         await drop();
-        if (PLE && kind !== 'mtp') await pleWrite(tokens, pos0);
+        if (PLE && !PLT?.chunks && kind !== 'mtp') await pleWrite(tokens, pos0);
         r = submit(tokens.length, pos0, tokens, want, snaps, kind, catchUp);
       }
       if (kind) { const v = await r; counters.waitMs += now() - tw; return v; }
       // no speculation while profiling: two in-flight timed submits would share the query buffers; nor with PLE
-      // n-gram embeddings (the next token's rows are fetched on the CPU from the file)
-      if (want === 'argmax' && !prof && !PLE && !XO) speculate(pos0 + tokens.length);
+      // n-gram embeddings read by the CPU (the next token's rows are fetched from the file; not with gpu.pleTable)
+      if (want === 'argmax' && !prof && (!PLE || PLT?.chunks) && !XO) speculate(pos0 + tokens.length);
       const v = await r;
       if (want === 'argmax') lastArgmax = v;
       counters.waitMs += now() - tw;
@@ -848,6 +858,7 @@ export async function createWebGPUBackend({
       chunks: mats.reduce((a, M) => a + M.chunks.length, 0), bytesRead: up.bytesRead, timings, tuning,
       // expert offload: the live cache state (slots, hit rate, uploads) or, with a budget the model fits, { active: false }
       offload: XO ? XO.info : OFFM ? { active: false, budgetBytes, expertBytes: offPlan?.expertBytes } : null, gpuMemory: gpuMem,
+      pleTable: PLT?.info, // gpu.pleTable: { bytes, chunks } when the n-gram table is on the GPU, else { bytes: 0, reason }
     };
     if (SS) info.kernels.deltanet = 'conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots';
     if (QSA) {

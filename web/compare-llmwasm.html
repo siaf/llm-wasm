@@ -111,7 +111,7 @@ installHarness({
     if (!engine) return null;
     const i = engine.info;
     return {
-      backend: i.backend, gpu: i.gpu ? { adapter: i.gpu.adapter, deviceFeatures: i.gpu.deviceFeatures, kernels: i.gpu.kernels, chunks: i.gpu.chunks, gpuMemory: i.gpu.gpuMemory } : undefined,
+      backend: i.backend, gpu: i.gpu ? { adapter: i.gpu.adapter, deviceFeatures: i.gpu.deviceFeatures, kernels: i.gpu.kernels, chunks: i.gpu.chunks, gpuMemory: i.gpu.gpuMemory, pleTable: i.gpu.pleTable } : undefined,
       gpuBytes: i.gpuBytes, gpuFallback: i.gpuFallback,
       // MoE expert offload (WebGPU, over the GPU memory budget): plan + live counters (stats: hits, misses, uploads, ...)
       offload: i.offload ? JSON.parse(JSON.stringify({ ...i.offload, slots: undefined })) : i.offload,
