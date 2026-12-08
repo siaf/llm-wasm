@@ -579,8 +579,8 @@ const HF_SEARCH = [ // most downloaded first, like the real API
 ];
 const HF_TREES = {
   'random/Qwen3-0.6B-GGUF': [
-    { type: 'file', path: 'Qwen3-0.6B-Q3_K_M.gguf', size: 383200000 },
-    { type: 'file', path: 'Qwen3-0.6B-UD-IQ4_XS.gguf', size: 367804096 },
+    { type: 'file', path: 'Qwen3-0.6B-Q5_0.gguf', size: 420000000 },
+    { type: 'file', path: 'Qwen3-0.6B-UD-IQ2_M.gguf', size: 256000000 },
     { type: 'file', path: 'mmproj-F16.gguf', size: 120000000 },
     { type: 'file', path: 'imatrix_unsloth.gguf', size: 3000000 },
     { type: 'file', path: 'BF16/Qwen3-0.6B-BF16-00001-of-00002.gguf', size: 600000000 },
@@ -814,7 +814,7 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   assert.match(near, /3 Qwen3 repositories in formats not supported yet.*other quantizations/);
   await page.click('#pk-hf-near summary');
   const nearText = await page.textContent('#pk-hf-near');
-  assert.match(nearText, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q3_K_M, BF16 files \(this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0\)/);
+  assert.match(nearText, /random\/Qwen3-0\.6B-GGUF.*Only IQ2_M, Q5_0, BF16 files \(this engine runs Q8_0, Q6_K, Q5_K, Q4_K, Q4_0, IQ4_XS \/ IQ4_NL, Q3_K and Q2_K files\)/);
   assert.match(nearText, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
   assert.match(nearText, /mid\/Qwen3-4B-GGUF.*more than the ~2 GB memory budget/);
   // the opened repo lists its Q4_K_M and Q8_0 files, both header-checked
@@ -831,12 +831,12 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   assert.match(all, /random\/Qwen3-0\.6B-GGUFCommunity/, 'other publishers are tagged Community');
   assert.match(all, /someone\/Qwen3\.8-27B-GGUF.*qwen38 architecture isn't supported/);
   assert.match(all, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
-  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ4_XS, Q3_K_M, BF16 files/);
+  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ2_M, Q5_0, BF16 files/);
   assert.match(all, /mystery\/Some-GGUF.*llama architecture/);
   assert.equal(await page.isVisible('#pk-hf-near'), false, 'one list when the filter is off');
   await page.click('.repo-btn:has-text("random/Qwen3-0.6B-GGUF")');
   const files = await page.textContent('.repo:has-text("random/Qwen3-0.6B-GGUF") .files');
-  for (const re of [/Q3_K_M isn't supported yet/, /IQ4_XS isn't supported yet/, /Vision projector \(image input\)/, /Importance-matrix/, /BF16 isn't supported yet/]) assert.match(files, re);
+  for (const re of [/Q5_0 isn't supported yet/, /IQ2_M: IQ1 \/ IQ2 \/ IQ3 codebook quants aren't supported yet/, /Vision projector \(image input\)/, /Importance-matrix/, /BF16 isn't supported yet/]) assert.match(files, re);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(shots, 'ui-picker-search-all.png') });
   // fits-in-memory filter
@@ -918,7 +918,7 @@ const PAGED = [
 const PAGED_TREES = {
   ...HF_TREES,
   'Qwen/Qwen3-Embedding-0.6B-GGUF': [{ type: 'file', path: 'Qwen3-Embedding-0.6B-Q8_0.gguf', size: 639150592 }],
-  'quant/Qwen3-1.7B-Q4-only-GGUF': [{ type: 'file', path: 'Qwen3-1.7B-IQ4_XS.gguf', size: 1007409472 }],
+  'quant/Qwen3-1.7B-Q4-only-GGUF': [{ type: 'file', path: 'Qwen3-1.7B-UD-IQ2_XXS.gguf', size: 607409472 }],
 };
 
 test('HF search pages through results (Link cursor) to find compatible repos; embeddings excluded; near misses grouped', { timeout: 90000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {

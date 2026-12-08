@@ -40,7 +40,7 @@ export const GPU_ARCHS = ['qwen4exp'];
 /** Weight files this engine runs (file-name tags; the header check is authoritative). */
 export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q5_K_S', 'Q4_K_M', 'Q4_K_S', 'Q4_0', 'Q4_1', 'IQ4_XS', 'IQ4_NL',
   'Q3_K_L', 'Q3_K_M', 'Q3_K_S', 'Q2_K', 'Q2_K_L'];
-const RUNS = 'this engine runs Q8_0, Q6_K, Q5_K, Q4_K, Q4_0, IQ4_XS / IQ4_NL, Q3_K and Q2_K files';
+export const RUNS = 'this engine runs Q8_0, Q6_K, Q5_K, Q4_K, Q4_0, IQ4_XS / IQ4_NL, Q3_K and Q2_K files';
 /** Codebook quants (IQ1_* / IQ2_* / IQ3_*: 256-512-entry grids of 8-value vectors): not supported (docs/future-ideas.md). */
 export const CODEBOOK_TYPES = /^IQ[123]_/;
 const CODEBOOK_REASON = 'IQ1 / IQ2 / IQ3 codebook quants aren\'t supported yet';

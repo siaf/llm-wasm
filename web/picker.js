@@ -3,7 +3,7 @@
 // Every file is checked for compatibility (GGUF header) before it can be started.
 import {
   CATALOG, DEFAULT_ENTRY, FAMILIES, catalogEntry, fitState, hfFileUrl, fileName, sourceLabel, quickVerdict, checkModel, estimateMemory, slimCfg,
-  fetchLocalModels, searchHFPage, projectorFor, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, trustScore, fmtParams,
+  fetchLocalModels, searchHFPage, projectorFor, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, trustScore, fmtParams, RUNS,
 } from './models.js';
 
 const COMPAT_KEY = 'llmwasm.compat.v1';
@@ -370,7 +370,7 @@ export function createPicker(ui) {
     const quants = [...new Set(it.files.map((x) => x.v.quant).filter(Boolean))];
     const what = quants.length ? quants.slice(0, 4).join(', ') + (quants.length > 4 ? '…' : '') : 'other formats';
     return qwen3
-      ? { kind: 'near', reason: `Only ${what} files (this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0).` }
+      ? { kind: 'near', reason: `Only ${what} files (${RUNS}).` }
       : { kind: 'bad', reason: `No supported Qwen3 files (${what}).` };
   }
 
