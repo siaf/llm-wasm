@@ -142,7 +142,7 @@ Items the user may revisit later; not scheduled.
 | Low-end and mobile devices | — | measurement gap (5), roadmap; needs user hardware |
 | Quality per quantization (Qwen4 Q4 vs Q8 tasks) | — | measurement gap (6), roadmap, no owner yet |
 | ARM CPU decode gap: Qwen3.5-4B Q4_K_M CPU 0.81× llama.cpp CPU on the M4 (x86: 1.06–1.09×) | — | parked (leader): on Macs the recommended path is WebGPU (90.3 vs Metal 94.2), so little user-facing impact; a fix would touch shared WAT. AMD's hypothesis: compute-bound 4-bit decode unpack on ARM (3 ops per 2 dots), `results/kit-2026-12-08-amd-cpu-gap.md`. Pick up if ARM CPU decode matters (e.g. a Safari CPU path, ARM laptops without good WebGPU) |
-| Benchmark statistical rigor: 5–10 interleaved runs per engine with warm-ups and cool-downs; each model's ratio as median with a 95 % bootstrap CI; A/A tests for the noise floor; a geometric-mean ratio per backend next to the per-model tables | — | roadmap (user: revisit later), no owner. Why: llama.cpp drifts ~12 % across sessions, so only same-session comparisons are trusted. Cost: ~3× benchmark time per machine |
+| Benchmark statistical rigor: 5–10 interleaved runs per engine with warm-ups and cool-downs; each model's ratio as median with a 95 % bootstrap CI; A/A tests for the noise floor; a geometric-mean ratio per backend next to the per-model tables | — | roadmap (user: revisit later), no owner. Why: llama.cpp drifts across sessions (AMD decode ~12 %, AMD WSL2 prefill up to 35 %; M4 llama.cpp CPU Qwen4 decode 45.9 → 32.4 tok/s, −29 % within one day), so only same-session comparisons are trusted. Cost: ~3× benchmark time per machine |
 
 ### Done
 
