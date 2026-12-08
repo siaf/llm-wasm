@@ -7948,7 +7948,24 @@
             (f32.div (f32.load (i32.add (local.get $loi) (i32.shl (i32.add (local.get $rk) (local.get $i)) (i32.const 2)))) (f32.convert_i32_u (local.get $hc))))
           (local.set $i (i32.add (local.get $i) (i32.const 1)))
           (br_if $il (i32.lt_u (local.get $i) (local.get $hc)))))))
-  ;; xb = mean_s XN[s] * sigmoid(GATE[s])
+  ;; xb = mean_s XN[s] * sigmoid(GATE[s]) (SIMD: 4 columns at a time; $exp4 lanes = $exp1, so the same values)
+  ;;#if simd
+  (func $q4_out (param $xn i32) (param $gate i32) (param $xb i32) (param $dim i32) (param $hc i32)
+    (local $i i32) (local $s i32) (local $o i32) (local $nb i32) (local $a v128)
+    (local.set $nb (i32.shl (local.get $dim) (i32.const 2)))
+    (loop $ml
+      (local.set $a (v128.const i64x2 0 0))
+      (local.set $s (i32.const 0))
+      (loop $ms
+        (local.set $o (i32.add (i32.shl (i32.mul (local.get $s) (local.get $dim)) (i32.const 2)) (local.get $i)))
+        (local.set $a (f32x4.add (local.get $a) (f32x4.mul (v128.load (i32.add (local.get $xn) (local.get $o)))
+          (f32x4.div (v128.const f32x4 1 1 1 1) (f32x4.add (v128.const f32x4 1 1 1 1) (call $exp4 (f32x4.neg (v128.load (i32.add (local.get $gate) (local.get $o))))))))))
+        (local.set $s (i32.add (local.get $s) (i32.const 1)))
+        (br_if $ms (i32.lt_u (local.get $s) (local.get $hc))))
+      (v128.store (i32.add (local.get $xb) (local.get $i)) (f32x4.div (local.get $a) (f32x4.splat (f32.convert_i32_u (local.get $hc)))))
+      (local.set $i (i32.add (local.get $i) (i32.const 16)))
+      (br_if $ml (i32.lt_u (local.get $i) (local.get $nb)))))
+  ;;#else
   (func $q4_out (param $xn i32) (param $gate i32) (param $xb i32) (param $dim i32) (param $hc i32)
     (local $i i32) (local $s i32) (local $a f32) (local $v f32)
     (loop $ml
@@ -7964,6 +7981,7 @@
       (f32.store (i32.add (local.get $xb) (i32.shl (local.get $i) (i32.const 2))) (f32.div (local.get $a) (f32.convert_i32_u (local.get $hc))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br_if $ml (i32.lt_u (local.get $i) (local.get $dim)))))
+  ;;#endif
   ;; res[s] += y * 2 * sigmoid(inj[s])
   (func $q4_comb (param $res i32) (param $inj i32) (param $y i32) (param $dim i32) (param $hc i32)
     (local $s i32) (local $i i32) (local $w f32) (local $p i32)

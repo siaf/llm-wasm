@@ -5,8 +5,9 @@ import { dequantRow, ggufRowBytes } from './quants-ref.js';
 
 /**
  * @param src model source ({ readInto(offset, u8) }, open while generating)
- * @returns { embed(tokens, pos0) -> Float32Array [tokens.length][heads * headDim] }  (positions in order; prefix reuse
- *   may rewind pos0: the tokens before it, needed as n-gram predecessors, are kept by position)
+ * @returns { embed(tokens, pos0) -> Float32Array [tokens.length][heads * headDim], prefetch(tokens, pos0) }  (positions in
+ *   order; prefix reuse may rewind pos0: the tokens before it, needed as n-gram predecessors, are kept by position;
+ *   prefetch reads the rows of the next positions into the cache, e.g. while the previous batch computes)
  */
 export function createPleReader(src, header, cfg, ctx, { cacheRows = 65536, concurrency = 6, gap = 64 * 1024 } = {}) {
   const P = cfg.ple, t = header.tensorMap.get('per_layer_token_embd.weight');
@@ -33,16 +34,33 @@ export function createPleReader(src, header, cfg, ctx, { cacheRows = 65536, conc
     await Promise.all(Array.from({ length: Math.min(concurrency, ranges.length) }, worker));
     return got;
   }
+  // (row, offset in the output) of every head of tokens at pos0..; records the tokens by position
+  function rowsOf(tokens, pos0) {
+    const want = [];
+    tokens.forEach((id, i) => { tokAt[pos0 + i] = id < 0 ? P.image : id; }); // image tokens hash as the image token id
+    for (let i = 0; i < tokens.length; i++) {
+      const p = pos0 + i, prev = Array.from({ length: P.nGram - 1 }, (_, s) => (p - s - 1 >= 0 ? tokAt[p - s - 1] : -1));
+      pleRows(P, tokAt[p], prev).forEach((r, h) => want.push([r, i * width + h * P.headDim]));
+    }
+    return want;
+  }
+  const missingOf = (want) => [...new Set(want.map(([r]) => r).filter((r) => !cache.has(r)))].sort((a, b) => a - b);
+  let pending = null; // a prefetch in flight
   return {
     width,
+    prefetch(tokens, pos0) {
+      const before = pending;
+      pending = (async () => {
+        await before;
+        const missing = missingOf(rowsOf(tokens, pos0));
+        if (missing.length) for (const [r, v] of await load(missing)) cache.set(r, v);
+      })().catch(() => {}); // a failed read is retried by embed
+      return pending;
+    },
     async embed(tokens, pos0) {
-      const E = new Float32Array(tokens.length * width), want = [];
-      tokens.forEach((id, i) => { tokAt[pos0 + i] = id < 0 ? P.image : id; }); // image tokens hash as the image token id
-      for (let i = 0; i < tokens.length; i++) {
-        const p = pos0 + i, prev = Array.from({ length: P.nGram - 1 }, (_, s) => (p - s - 1 >= 0 ? tokAt[p - s - 1] : -1));
-        pleRows(P, tokAt[p], prev).forEach((r, h) => want.push([r, i * width + h * P.headDim]));
-      }
-      const missing = [...new Set(want.map(([r]) => r).filter((r) => !cache.has(r)))].sort((a, b) => a - b);
+      await pending;
+      const E = new Float32Array(tokens.length * width), want = rowsOf(tokens, pos0);
+      const missing = missingOf(want);
       const got = missing.length ? await load(missing) : new Map();
       for (const [r, off] of want) {
         const v = got.get(r) ?? cache.get(r);

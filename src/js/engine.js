@@ -186,8 +186,10 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     await pleWrite([token], pos);
     return rt.run('forward', [m.desc, token, pos, '$tid', '$n', rt.ctl, chunk], thr.decode);
   };
-  const forwardBatch = async (tokens, pos0, want) => {
+  // next: {tokens, pos0} of the batch after this one: its PLE rows are read while this one computes (Qwen4)
+  const forwardBatch = async (tokens, pos0, want, next) => {
     await pleWrite(tokens, pos0);
+    if (ple && next?.tokens.length) ple.prefetch(next.tokens, next.pos0);
     new Int32Array(rt.memory.buffer, m.btok, tokens.length).set(tokens);
     return rt.run('forward_batch', [m.desc, tokens.length, pos0, '$tid', '$n', rt.ctl, prefillChunk, want ? 1 : 0], thr.prefill);
   };
@@ -204,7 +206,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       // image tokens (negative ids): their embeddings go straight into the batch's residual rows
       for (let t = 0; t < part.length; t++) if (part[t] < 0) new Float32Array(rt.memory.buffer, m.plan.bx + t * cfg.dim * 4, cfg.dim).set(be.imageRow(part[t]));
       if (part.length === 1 && logitsNow && part[0] >= 0) await forward(part[0], pos0 + i);
-      else await forwardBatch(part, pos0 + i, logitsNow);
+      else await forwardBatch(part, pos0 + i, logitsNow, { tokens: tokens.slice(i + tmax, i + 2 * tmax), pos0: pos0 + i + tmax });
       if (due.length) setSnapshots([]);
     }
     return tokens.length;

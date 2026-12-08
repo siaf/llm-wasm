@@ -58,6 +58,24 @@ test('PLE prefill reads are bounded, deduplicated and correct', async () => {
   assert.equal(calls, before);
 });
 
+test('PLE prefetch (next batch, while this one computes) reads the rows embed then needs', async () => {
+  let calls = 0;
+  const src = { size: file.length, async readInto(offset, dst) { calls++; await new Promise((r) => setTimeout(r, 1)); dst.set(file.subarray(offset, offset + dst.length)); } };
+  const tokens = Array.from({ length: 256 }, (_, i) => (i * 104729) % 5000 + 10);
+  const ref = await createPleReader(src, header, cfg, 2048).embed(tokens, 0);
+  const reader = createPleReader(src, header, cfg, 2048);
+  const a = await reader.embed(tokens.slice(0, 128), 0);
+  reader.prefetch(tokens.slice(128), 128);
+  const n = calls;
+  await new Promise((r) => setTimeout(r, 0)); // the reads start right away
+  const b = await reader.embed(tokens.slice(128), 128);
+  assert.ok(calls > n);
+  const after = calls;
+  assert.deepEqual([...a, ...b], [...ref]);
+  await reader.embed(tokens.slice(128), 128); // all cached
+  assert.equal(calls, after);
+});
+
 function mockServer({ failFirst = 0, alwaysFail = false } = {}) {
   let inFlight = 0, peak = 0, failures = failFirst;
   const fetch = async (url, opts = {}) => {
