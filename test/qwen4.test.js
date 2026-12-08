@@ -86,7 +86,8 @@ test('Qwen4 chat template (formatChat4) = the GGUF jinja template (HF @huggingfa
 });
 
 test('wasm (multi-memory) Qwen4-35B-A3B: logits match the JS reference forward; greedy = llama.cpp', {
-  skip: !haveModel ? 'no Qwen4-35B-A3B model' : totalmem() < 40 * 2 ** 30 && 'needs 40 GB+ of RAM (~23 GB of wasm memories)', timeout: 600e3,
+  skip: !haveModel ? 'no Qwen4-35B-A3B model' : totalmem() < 40 * 2 ** 30 && 'needs 40 GB+ of RAM (~23 GB of wasm memories)',
+  timeout: 1800e3, // includes waiting for the heavy-model lock: the WebGPU Qwen4 tests (webgpu.test.js) hold it for up to ~15 min
 }, async () => {
   const release = await acquireHeavyLock(); // not at the same time as the WebGPU Qwen4 test
   const { createEngine } = await import('../src/js/engine.js');
