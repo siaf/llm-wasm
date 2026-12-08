@@ -185,6 +185,11 @@ $('use').onclick = () => {
   render();
 };
 render();
+// ?mode=gpu|wasm|mixed&start=1 (optional step / pause / cap / label): start that run on load, unattended (e.g. `open -a
+// Safari <url>`); never again once the mode has a result: after a crash-reload, render() above has recorded it
+const qp = new URLSearchParams(location.search);
+for (const k of ['mode', 'step', 'pause', 'cap']) if (qp.has(k)) $(k).value = qp.get(k);
+if (qp.get('start') === '1' && ['gpu', 'wasm', 'mixed'].includes(qp.get('mode')) && !load().results?.[qp.get('mode')]) run();
 </script>
 </body>
 </html>
