@@ -1101,6 +1101,7 @@ createEngine({ model, backend: 'auto' })      // default: WebGPU if a hardware a
 createEngine({ model, backend: 'webgpu' })    // force (throws instead of falling back; also accepts a software adapter)
 createEngine({ model, backend: 'wasm' })      // force the CPU engine
 createEngine({ model, gpu: { tune: false, matmul: { bm: 64, bn: 64, bk: 32 } } })   // pin kernel configs (see below)
+createEngine({ model, gpu: { budgetBytes: 15 * 2 ** 30 } })  // GPU memory budget: MoE models over it offload experts (see "Expert offload")
 ```
 `engine.info.backend` is `'webgpu'` or `'wasm'` (`info.gpuFallback` says why Auto did not use the
 GPU), `info.gpu` has the adapter (vendor / architecture / features / limits), the device features in
@@ -1877,19 +1878,156 @@ models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf --backend cuda|
 - **Apple M4 Max, 128 GB** (unified memory, 546 GB/s): everything fits. Chrome's Metal WebGPU has large buffer limits
   (the loader splits by `maxStorageBufferBindingSize` anyway). Decode is bandwidth-bound: expect several times this
   laptop's 12 tok/s on WebGPU. wasm runs in Chrome / Firefox (Safari has no multi-memory) at CPU bandwidth.
-- **RTX 4090 laptop GPU (16 GB VRAM)**: 21.6 GiB of buffers don't fit in VRAM. Chrome (D3D12) either fails the
-  allocation — `backend: 'auto'` then falls back to the wasm CPU path (needs ~24 GB of free RAM; decode bound by
-  DDR5 bandwidth, roughly this laptop's speed) — or lets Windows page buffers to shared system memory over PCIe,
-  which is slow. Native: `native-bench.mjs --backend cuda --n-cpu-moe 20` keeps half the layers' experts in RAM
-  (llama.cpp `-ncmoe`), the fair comparison. Making 16 GB GPUs fast needs **expert offload** (designed, not built):
-  keep the non-expert weights (2.7 GiB) + an LRU cache of ~12 GiB of experts (~60% of the 19.3 GiB) on the GPU,
-  read back each layer's top-8 (40 small readbacks per token) and upload missing experts (1.75 MiB each) from CPU
-  memory; decode then depends on the cache hit rate.
+- **RTX 4090 laptop GPU (16 GB VRAM)**: 21.6 GiB of buffers don't fit in VRAM (Chrome on D3D12 doesn't fail the
+  allocation; Windows pages buffers to shared system memory, which is slow). Set **Settings → GPU memory budget** to
+  15 GB (or `gpu: { budgetBytes }`): the engine keeps every non-expert weight and the most used ~2/3 of the experts on
+  the GPU and the rest in RAM — [Expert offload](#expert-offload-moe-on-smaller-gpus). Native comparison:
+  `native-bench.mjs --backend cuda --n-cpu-moe 20` (llama.cpp `-ncmoe`: half the layers' experts on the CPU).
 
 **Limits / next.** QSA indexer for contexts > 2048 (compressed KV + top-k selection); batched wasm prefill; MTP
-block (speculative decoding); vision (mmproj); expert offload for GPUs with less memory than the weights; the
+block (speculative decoding); vision (mmproj); the
 wasm path's int8 activations cost more accuracy here (0.87 logits) than on dense models — a f32 router / hc path
 would narrow it.
+
+## Expert offload (MoE on smaller GPUs)
+
+Qwen4-35B-A3B needs 22 GB of GPU buffers, more than a 16 GB laptop GPU (RTX 4090 laptop) has. With **expert
+offload** the WebGPU backend keeps every non-expert weight (attention, Gated DeltaNet, hyper-connections, routers,
+shared experts, embeddings, lm_head: 3.2 GiB with KV cache and activations at ctx 2048) plus a cache of the most used
+experts on the GPU, under a **GPU memory budget**, and a copy of every expert in RAM. Output is **bit-identical** to the
+all-resident GPU path (same kernels; only where the weights come from changes).
+
+```js
+createEngine({ model, gpu: { budgetBytes: 15 * 2 ** 30 } })   // MoE models over the budget offload their experts
+createEngine({ model, gpu: { budgetBytes: 'auto' } })         // default: the estimate below (no cap when unknown)
+createEngine({ model, gpu: { budgetBytes: Infinity } })       // never offload
+// gpu.offload: { policy: 'lfu' | 'lru', decode: 'resume' | 'sync', segLayers: 4, window: 3, predict: 0 } (tuning / measurements)
+```
+`engine.info.offload` (also `info.gpu.offload`): `{ active, budgetBytes, slots (per layer), expertsResident /
+expertsTotal, poolBytes, fixedBytes, hostBytes, policy, stats }`; `stats` is live (hits, misses, `hitRate`, uploads,
+`uploadBytes`, syncs, passes). Dense models ignore the budget (Qwen3-0.6B Q8_0 WebGPU decode A/B, 5 interleaved runs:
+105.9 → 106.1 tok/s). The offload code is a separate lazily imported module (`src/js/webgpu-offload.js`, 6.3 KB brotli;
+the backend grew by 2 KB).
+
+**GPU memory budget.** WebGPU reports no memory size, so `'auto'` is a heuristic (`src/js/gpu-memory.js`):
+`adapter.info.memoryHeaps` when Chrome exposes it (chrome://flags → "WebGPU Developer Features": device-local heap
+size, or unified memory); else Apple / Qualcomm / ARM / Intel integrated GPUs share system RAM (no cap); NVIDIA and
+Intel Arc are discrete GPUs of unknown size → assumed 8 GB; AMD names integrated (Radeon 860M) and discrete GPUs alike
+→ unknown, no cap. An allocation probe doesn't work: Chrome on D3D12 doesn't fail allocations beyond VRAM (Windows
+pages them to system memory). Hence the setting: **Settings → Engine → GPU memory budget** (Auto (shows the
+estimate) / 4–48 GB / No limit; for a discrete GPU pick its size minus ~1 GB for the desktop).
+
+**Picker.** For a MoE model larger than the (set or estimated) GPU memory the model shows **GPU + offload**: "GPU +
+offload: hottest experts on GPU, rest in RAM. 8.59 GB of GPU memory (set in Settings) hold the attention and shared
+weights and ~24% of the experts; needs ~21.8 GB of free RAM for the expert copies". When the device reports too little
+RAM (`navigator.deviceMemory` < 8 and less than half the need) it is **Not supported**; when the GPU is too small even
+for offload (< ~5 GB) the CPU engine is offered (multi-memory). The System panel adds an "Expert offload" row (slots,
+RAM copies, live hit rate). Checked in the installed Chrome with an 8 GB budget (`node test/ui-real.e2e.mjs --channel
+chrome --gpu-memory 8 --model /models/Qwen4-35B-A3B/…-00001-of-00002.gguf`): badge and text as above, loaded from the
+dev server's `models/` in 89 s, answered "The capital of France is Paris." (cold cache: 1.9 tok/s for those 8 tokens).
+
+### Design
+
+- **Plan.** fixed = the non-expert weights + KV cache + activations (3.4 GB); every MoE layer gets C = (budget − fixed −
+  256 MiB) / Σ(expert bytes) slots (an expert = its gate + up + down rows: 1.9 MB, 2.3 MB in layers 32–39); 16 GiB →
+  170 slots per layer (67% of the experts), 12 GiB → 116 (45%), 8 GiB → 62 (24%); below ~16 slots the load fails with
+  `code: 'memory'` (`backend: 'auto'` falls back to the CPU). The slot pools are ordinary weight buffers (whole experts
+  per buffer); the stacked expert tensors are not uploaded.
+- **Host copies.** All 256 experts of every layer are read into RAM in the GPU layout (Q4_K / Q5_K as in the file;
+  IQ4_XS padded to 144 B, Q6_K split into codes + scales, the same bytes the repack kernels write — checked against the
+  GPU repack by the load self-test), so an upload is a plain copy. They live in 4 GiB WebAssembly-memory slabs, like the wasm engine's weight memories (one of the first runs, with ~19 GB
+  of separate ArrayBuffers, failed an allocation). Uploads go through a ring of 6 × 32 MB mapped staging buffers
+  (`mapAsync(WRITE)` + `copyBufferToBuffer`: 9 GB/s here; `queue.writeBuffer` reached only 2.4–3.6 GB/s).
+- **Indirection.** The MoE kernels take a per-layer map: decode `MAP[expert] → slot`, prefill `INV[slot] → expert`
+  (variants of the existing kernels; the all-resident path is unchanged).
+- **Decode: stop and resume (chosen).** The token's forward is one pass of indirect dispatches. After each layer's
+  router a tiny check kernel looks the 8 selected experts up in MAP; on a miss it records the layer and zeroes the
+  dispatch arguments of everything after it, so the rest of the pass is empty dispatches. The CPU reads back the stop
+  layer and the routing of the layers that ran, uploads the missing experts and resumes the pass at that layer's experts
+  (nothing is recomputed; the recurrent state / KV writes of the layers after the stop never happened). Syncs per token
+  = 1 + layers with a miss. The pass is submitted as command buffers of 4 layers, at most 3 ahead of the GPU, each with
+  its own small readback (stop flag + routing): the GPU process doesn't record the whole forward before the GPU starts,
+  and a stop is seen one segment later (every expert resident but through this path: 13.2 tok/s on prompt-128 vs 12.7 for the normal path).
+- **Why not a sync per layer.** In Chrome a GPU → CPU readback round trip costs **2.3–2.9 ms even for an empty
+  queue** (submit + `mapAsync`, p50 2.5 ms; Chrome 158 and Edge on D3D12, main thread or worker, with or without vsync
+  flags — Dawn's map callbacks are polled) and 6–14 ms inside the real forward (GPU idle, command recording, clock
+  ramp). Reading each layer's top-8 before its experts (`decode: 'sync'`, 41 syncs per token) ran at 2.5–2.9 tok/s at
+  16 GiB, below the CPU engine. Re-running the whole forward on a miss would be ~2× the work for most tokens (P(no
+  miss in 320 selections) is tiny).
+- **Why not the CPU for cold experts (llama.cpp `--n-cpu-moe` style).** Computing a layer's cold experts on the CPU
+  needs the same GPU → CPU round trip per layer (hidden state out, result in) as the per-layer sync above — 20 such
+  layers cost ≥ 50–140 ms per token in Chrome, more than the uploads they save (a miss is 2 MB = 0.1 ms over PCIe 4.0;
+  the cache makes misses rare from ~12 GB up), and prefill wants the experts on the GPU anyway (each is used by many
+  tokens). Not built; for reference llama.cpp Vulkan (native, where a sync costs ~0.1 ms) on this machine, `-ngl 99`:
+  `-ncmoe 0` 165 / 12.5 tok/s (pp128 / tg64), `-ncmoe 20` 134 / 10.9, `-ncmoe 40` 124 / 8.9 (this iGPU shares the
+  CPU's memory, so CPU experts lose little here; on a discrete GPU they run at DDR5 speed).
+- **Prefill.** Per layer the expert-major prefill's grouping (pairs per expert) is read back (one sync per layer per
+  batch): the resident experts run first, then the missing ones in batches of C (uploaded into the least useful slots,
+  then the grouped kernels over just those slots); the last batch stays cached.
+- **Policy.** LFU with exponential decay (×0.98 per token), ties by recency; never evicting an expert of the current
+  selection. Routing traces (`scripts/expert-trace.mjs`: 4 texts, 1,024 decode steps, all-resident GPU, `gpu.trace`)
+  replayed through per-layer caches (`scripts/offload-sim.mjs`; prefill warms the cache, initial slots arbitrary):
+
+  | slots / layer (of 256) | 32 | 64 | 96 | 128 | 160 | 192 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | LRU: hit rate / misses per token / layers with a miss | 71.4% / 91 / 33.1 | 86.3% / 44 / 22.7 | 93.1% / 22 / 14.4 | 96.5% / 11 / 8.6 | 98.0% / 6.5 / 5.5 | 98.8% / 4.0 / 3.6 |
+  | LFU (decay 0.98) | 74.5% / 81 / 32.3 | 87.9% / 39 / 21.5 | 93.8% / 20 / 13.6 | 96.6% / 11 / 8.5 | 98.0% / 6.5 / 5.5 | 98.8% / 4.0 / 3.6 |
+  | static hottest (C) — oracle table from the same texts | 46.3% | 69.2% | 83.4% | 91.8% | 96.6% | 99.0% |
+
+  Routing has strong temporal locality (topic-specific experts), so a dynamic cache beats pinning the globally hottest
+  experts even when the pinned set is chosen with hindsight; a usage table isn't shipped.
+- **Tried, off by default: pre-gating prefetch** (`predict: n`: on a stop, the next n layers' routers applied to the
+  current layer's input; their top-8 uploaded too). Only 5–13% of the prefetched experts were used in that token
+  (hyper-connections change the input a lot between layers): 15–25% fewer stops for 2.5–3× the upload bytes.
+
+### Results (Ryzen AI 7 PRO 350 + Radeon 860M, Chrome 158)
+
+`node scripts/offload-bench.mjs --budgets inf,16,12,8 --gen 128` twice (budget orders interleaved; merged with
+`--merge`: `results/offload-2026-12-07.md`, runs `-a.json` / `-b.json`): per budget a fresh browser loads the model, prefills a
+text and decodes 128 greedy tokens through the backend (the engine's greedy path), then the next text with the cache
+warm (as in a conversation). prompt-128 = `bench/prompts/prompt-128.txt` (raw); chat-code = a 45-token chat question
+about CSV parsing (cold topic). Decode / prefill: best of 2 (range); the hit / miss / stop / byte counts are
+deterministic (identical in both runs). Greedy tokens = the all-resident run for all 128 tokens and top-5 logits equal
+(max |Δ| 0.0000) at every budget.
+
+| budget | text | decode tok/s | prefill tok/s | TTFT ms | decode hit rate | misses / token | stops / token | MB uploaded / token | first prompt upload | est. tok/s PCIe 16 / 25 GB/s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| all resident (22.1 GiB) | prompt-128 | 12.7 (12.5–12.7) | 72 | 1780 | – | – | – | – | – | – |
+| | chat-code | 12.8 (12.4–12.8) | 54 | 832 | – | – | – | – | – | – |
+| **16 GiB** (170 slots, 67%) | prompt-128 | **9.7** (7.6–9.7) | 59 | 2176 | **98.5%** | 4.9 | 4.4 | 9.7 | 3.0 GB | 9.6 / 9.6 |
+| | chat-code | **6.9** (4.3–6.9) | 41 | 1105 | 97.0% | 9.7 | 8.0 | 19.5 | 1.7 GB | 6.8 / 6.8 |
+| **12 GiB** (116 slots, 45%) | prompt-128 | **7.5** (5.6–7.5) | 52 | 2444 | 96.2% | 12.3 | 9.6 | 24.3 | 4.8 GB | 7.4 / 7.5 |
+| | chat-code | **6.1** (2.7–6.1) | 33 | 1353 | 93.3% | 21.5 | 15.0 | 43.2 | 3.2 GB | 6.0 / 6.1 |
+| **8 GiB** (62 slots, 24%) | prompt-128 | **3.4** (2.7–3.4) | 53 | 2407 | 85.5% | 46.6 | 24.9 | 92.2 | 6.6 GB | 3.3 / 3.4 |
+| | chat-code | **4.0** (2.0–4.0) | 23 | 1948 | 83.9% | 51.7 | 26.7 | 103.3 | 5.1 GB | 3.9 / 3.9 |
+
+- **Upload volume is not the bottleneck; syncs are.** The PCIe estimate adds the transfer time of the uploaded bytes to
+  the measured time (on this iGPU an upload is a memcpy): even at 8 GiB the 92–103 MB per token cost 4–6 ms at 16 GB/s
+  (PCIe-bound alone: 155–174 tok/s at 16 GB/s, 242–271 at 25 GB/s); at 16 GiB 0.6–1.2 ms. The cost is the ~5–14 ms
+  per stop (GPU → CPU round trip + idle GPU), so decode speed follows the stops per token.
+- The first prompt uploads the experts it routes to (1.7–6.6 GB: +0.1–0.4 s over PCIe 4.0); the measured TTFT includes
+  the uploads (memcpy here) and the per-layer grouping syncs.
+- Load: 24–30 s (all resident: 18–24 s; two outliers of 47 and 84 s): the 20.3 GB of experts are read into RAM and the initial slots uploaded.
+- RAM: 18.9 GiB of expert copies in the page (+ the GPU pool, which on this iGPU is system RAM too).
+- Noise: the iGPU shares power with the CPU; the same work measured 61–166 ms of GPU time per token across runs, hence
+  best-of-2 with ranges.
+
+**Guidance.**
+- **RTX 4090 laptop (16 GB VRAM)**: Settings → GPU memory budget **15 GB** (or 14 GB if other apps use the GPU); needs
+  ~22 GB of free RAM (32 GB laptops are fine). Expect ~97–98.5% expert hit rate, 4–9 stops and 10–25 MB of uploads per
+  token. A model: GPU work ~6 ms per token (2.9 GB at ~500 GB/s) + 5–7 ms per stop (Chrome D3D12 round trip,
+  unmeasured on NVIDIA) + uploads over PCIe ≈ **19–35 tok/s** decode, vs ~10–12 tok/s on the CPU engine (DDR5); the
+  first prompt adds ~0.1–0.2 s of uploads. Make sure Chrome uses the NVIDIA GPU (Windows graphics settings). Auto
+  assumes 8 GB for NVIDIA (24% of the experts resident, ~25 stops per token) — set the real size.
+- **Apple M4 / M4 Max (unified memory)**: no offload. Auto doesn't cap Apple GPUs; with enough RAM (the M4 Max with
+  128 GB) everything is resident and decode is bandwidth-bound. Offload would not help on unified memory (the expert
+  copies and the GPU pool share the same RAM); a 16–24 GB Mac can't hold this model either way.
+
+**Limits / next.** The host copies need ~20 GB of RAM (reading cold experts from the model file — OPFS / HTTP range —
+instead would cut that, at a disk read per miss). Chrome's readback latency dominates; a deeper window or larger
+segments may suit fast GPUs (`segLayers`, `window`), to be tuned on the 4090. Only Qwen4 (qwen4exp) MoE layers offload
+(dense models ignore the budget). Profiling (`gpuProfile`) is off in offload mode.
+
 
 ## Build / test / bench
 

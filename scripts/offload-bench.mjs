@@ -6,6 +6,8 @@
 // and checks the greedy tokens against the first budget's run (put 'inf' first: all experts resident).
 //   node scripts/offload-bench.mjs [--budgets inf,16,12,8] (GiB) [--gen 128] [--policy lfu|lru] [--decode resume|sync]
 //     [--model ...] [--out results/offload-<date>]
+//   node scripts/offload-bench.mjs --merge results/offload-a.json,results/offload-b.json --out results/offload-<date>
+//     (runs of the same budgets -> one markdown table: best decode / prefill / TTFT, range, deterministic cache counts)
 import { chromium } from 'playwright';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs, list, startServer, modelParts, resolveModel, root } from './lib/common.mjs';
@@ -21,6 +23,28 @@ const TEXTS = [
   { name: 'chat-code', chat: 'Write a Python function that parses a CSV file and computes the average of every numeric column. Explain the code.' },
 ];
 const PCIE = [16e9, 25e9];
+
+if (a.merge) {
+  const runs = list(a.merge, []).map((f) => JSON.parse(readFileSync(f, 'utf8')));
+  const rows = [], f1 = (x) => (x == null ? '–' : x.toFixed(1)), f0 = (x) => (x == null ? '–' : Math.round(x).toString());
+  const range = (xs, f) => (xs.length > 1 ? ` (${f(Math.min(...xs))}–${f(Math.max(...xs))})` : '');
+  for (const R of runs[0].results) {
+    for (const T of R.texts) {
+      const all = runs.map((x) => x.results.find((y) => y.budget === R.budget)?.texts.find((y) => y.name === T.name)).filter(Boolean);
+      const dec = all.map((x) => x.decodeTokS), pre = all.map((x) => x.prefillTokS), ttft = all.map((x) => x.ttftMs), best = all.reduce((p, x) => (x.decodeTokS > p.decodeTokS ? x : p));
+      const bytes = best.uploadMBPerTok ? best.uploadMBPerTok * 1e6 : 0, t = 1 / Math.max(...dec);
+      rows.push([R.budget === 'inf' ? 'all resident' : `${R.budget} GiB`, T.name, f1(Math.max(...dec)) + range(dec, f1), f0(Math.max(...pre)) + range(pre, f0), f0(Math.min(...ttft)),
+        best.hitRate == null ? '–' : (best.hitRate * 100).toFixed(1) + '%', f1(best.missesPerTok), f1(best.stopsPerTok), f1(best.uploadMBPerTok),
+        ...PCIE.map((bw) => (bytes ? `${f0(bw / bytes)} / ${f1(1 / (t + bytes / bw))}` : '–')),
+        best.prefillUploadGB == null ? '–' : best.prefillUploadGB.toFixed(2), all.every((x) => x.sameTokens == null || x.sameTokens === x.ids.length) ? 'yes' : 'NO']);
+    }
+  }
+  const head = ['budget', 'text', 'decode tok/s', 'prefill tok/s', 'TTFT ms', 'decode hit', 'misses / tok', 'stops / tok', 'MB up / tok', 'PCIe 16 GB/s: bound / est tok/s', 'PCIe 25 GB/s: bound / est tok/s', 'prefill upload GB', 'greedy = all resident'];
+  const md = [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map((r) => `| ${r.join(' | ')} |`)].join('\n');
+  writeFileSync(out + '.md', `### Expert offload, Qwen4-35B-A3B UD-Q4_K_M (${runs.map((x) => x.date).join(', ')}, ${runs.length} runs, ${runs[0].gen} greedy tokens)\n\n${md}\n`);
+  console.log(md);
+  process.exit(0);
+}
 
 const server = await startServer();
 const results = [];

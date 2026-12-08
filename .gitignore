@@ -24,3 +24,6 @@ results/*
 !results/tool-eval-*.json
 !results/quant-*.json
 !results/quant-*.md
+!results/offload-*.json
+!results/offload-*.md
+!results/expert-trace-*.json

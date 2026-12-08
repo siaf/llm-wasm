@@ -1,7 +1,8 @@
 // Replays MoE routing traces (scripts/expert-trace.mjs) through per-layer expert caches: hit rate, misses and layers
 // with a miss per decoded token, for cache sizes and replacement policies (expert offload design, README "Expert offload").
 //   node scripts/offload-sim.mjs [--trace results/expert-trace-qwen4.json] [--usage src/js/expert-usage/qwen4-35b-a3b.json]
-//     [--slots 32,64,96,128,160,192] [--policies lru,lfu,static,pin+lru]
+//     [--slots 32,64,96,128,160,192] [--policies lru,lfu,lfu-decay,static,pin+lru] [--prior] (static / pin+lru need a prior:
+//     --usage <table> or --prior = the eval texts' own counts, an upper bound)
 import { readFileSync } from 'node:fs';
 import { parseArgs, list } from './lib/common.mjs';
 
@@ -72,7 +73,7 @@ function sim(policy, C) {
   return { hit: hits / sel, missPerTok: missTok.reduce((x, y) => x + y, 0) / steps, layersWithMiss: layerMiss / steps };
 }
 
-console.log(`${texts.length} texts, ${texts.reduce((n, t) => n + t.dec.length / (L * K), 0)} decode steps, ${L} layers, top ${K} of ${NE}; usage: ${a.usage ?? 'oracle (eval texts)'}`);
+console.log(`${texts.length} texts, ${texts.reduce((n, t) => n + t.dec.length / (L * K), 0)} decode steps, ${L} layers, top ${K} of ${NE}; usage prior: ${a.usage ?? (a.prior ? 'oracle (the eval texts'' own counts)' : 'none (initial slots 0..C-1, the prefill warms them)')}`);
 console.log(['slots/layer', ...policies].join('\t'));
 for (const C of slotsList) {
   const row = [String(C)];

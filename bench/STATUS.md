@@ -1,6 +1,6 @@
 # M3 benchmark status (resume notes)
 
-Last updated: 2026-12-07 (low-bit weights step).
+Last updated: 2026-12-07 (expert offload step).
 
 ## Done (committed)
 - Harness: `scripts/compare.mjs` (`bench:compare`), `scripts/lifecycle.mjs` (`bench:lifecycle`), engine
@@ -100,8 +100,7 @@ Last updated: 2026-12-07 (low-bit weights step).
    MoE near-ties); tool eval 24/24 + 11/11 arithmetic (Qwen3.5-4B: 24/24, 10/11). wllama / llm.asm N/A.
    `results/compare-2026-12-07-qwen4-summary.md`; README "Qwen4-35B-A3B (M6)". The dev server's /api/models now
    lists subfolders (restart a running `serve.mjs`). **Next (M6 follow-ups)**: QSA indexer (ctx > 2048), batched
-   wasm MoE prefill, expert offload for 16 GB GPUs (RTX 4090 laptop: 21.6 GiB doesn't fit; native-bench
-   `--n-cpu-moe`), MTP speculative decoding, Qwen4 vision (mmproj 0.9 GB, ask before download); bench the 4090
+   wasm MoE prefill, ~~expert offload for 16 GB GPUs~~ (done, item 8), MTP speculative decoding, Qwen4 vision (mmproj 0.9 GB, ask before download); bench the 4090
    laptop and the M4 Max (128 GB) with the kit.
 7. ~~Low-bit weights (user request: more unsloth UD files)~~ — done (2ee86e0 wasm, 1966811 + aff585b WebGPU, 6c7bea9 + 871bc0e picker,
    dd4011a bench, 8caf340 + 4e70922 run_js test robustness, + docs commit): **Q2_K and Q3_K** kinds (WAT relaxed / SIMD128 / scalar, 4-token prefill, repack, embedding, wmem; WGSL
@@ -115,3 +114,20 @@ Last updated: 2026-12-07 (low-bit weights step).
    IQ3 codebook tensors -> rejected with that reason). IQ1 / IQ2 / IQ3 parked in docs/future-ideas.md. Results:
    `results/quant-2026-12-07-lowbit.md`; README "Low-bit weights". **Next**: codebook quants (WebGPU first),
    per-256 activation scales for K-quant prefill.
+8. ~~Expert offload (user request: Qwen4-35B-A3B on GPUs with less memory than its weights, e.g. the 16 GB RTX 4090
+   laptop)~~ — done (7284e99 engine, 720dc4a UI, + docs commit): `createEngine({ gpu: { budgetBytes: 'auto' | bytes } })` +
+   Settings → GPU memory budget; non-expert weights resident, a per-layer cache of expert slots on the GPU (LFU with
+   decay), every expert copied to RAM in GPU layout (WebAssembly-memory slabs, mapped staging ring). Decode = stop and
+   resume (indirect dispatches; a check kernel after each router stops the pass on a miss; upload; resume at that
+   layer; windowed 4-layer command buffers); prefill = per-layer rounds over the cache slots. Chosen over a per-layer
+   readback (Chrome: 2.3–2.9 ms per GPU → CPU round trip even idle, 6–14 ms in the forward; 41 syncs/token = 2.5–2.9
+   tok/s) and over CPU cold experts (same round trip per layer; not built; llama.cpp Vulkan `-ncmoe 0/20/40`: tg 12.5 /
+   10.9 / 8.9 here). Greedy 128/128 tokens and top-5 logits identical to the all-resident path at 16 / 12 / 8 GiB.
+   iGPU (budget simulated): decode 9.7 / 6.9 tok/s at 16 GiB (hit 98.5% / 97.0%), 7.5 / 6.1 at 12 GiB, 3.4 / 4.0 at 8 GiB
+   vs 12.7 all resident; 10–100 MB uploaded per token (≤ 6 ms at PCIe 16 GB/s: syncs, not bytes, dominate). Cache
+   policy from routing traces (`scripts/expert-trace.mjs` + `offload-sim.mjs`): LRU ≈ LFU >> static hottest experts;
+   pre-gating prefetch tried (5–13% of predictions used, off). Picker: "GPU + offload" fit with the RAM need (~21.8 GB),
+   Not supported without the RAM; checked in the installed Chrome at 8 GB. Dense models unchanged (Qwen3-0.6B WebGPU
+   105.9 → 106.1 tok/s). Results: `results/offload-2026-12-07.md` (+ `-a.json`, `-b.json`), `results/expert-trace-qwen4.json`; README "Expert offload (MoE on smaller GPUs)".
+   **Next**: measure on the RTX 4090 laptop (tune `segLayers` / `window`), file-backed cold experts to cut the RAM
+   copies, M4 Max (no offload needed).
