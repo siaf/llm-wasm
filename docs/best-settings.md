@@ -23,32 +23,32 @@ Auto**. The tables say when to change them.
 
 ## Apple Silicon — M4 Max (40-core GPU, 128 GB), Chrome 158
 
-Use **Compute Auto (WebGPU)** for everything except the smallest model's decode; keep **Threads Auto**. For Qwen4, set
-**GPU memory budget: No limit**.
+Use **Compute Auto (WebGPU)** for everything (the CPU only ties on Qwen3-0.6B decode); keep **Threads Auto**. For
+Qwen4 set **GPU memory budget: No limit**. Numbers: the consolidated run on main `ece7e80`, llama.cpp b13041 in the
+same session (`results/kit-2026-12-08-m4-consolidated-summary.md`), unless the row cites another file.
 
 | model | workload | best setting | llm.wasm tok/s | llama.cpp best on this Mac | source | status |
 |---|---|---|---:|---:|---|---|
-| Qwen3-0.6B Q8_0 | decode | CPU, threads Auto (8 decode / 12 prefill) | **328–335** (WebGPU 309) | Metal 343 | `results/kit-2026-12-08-m4.md` | M |
-| Qwen3-0.6B Q8_0 | prefill, long prompts | WebGPU | **4503** pp128, 4612 pp2048 (CPU 2522, 758); ~5500 pp128 with the bm32 autotune pick | Metal 8639 pp128 | same; `results/prefill-2026-12-08-m4-webgpu.md` | M / MD |
-| Qwen3-0.6B Q8_0 | long context | WebGPU | **153** decode at 8K depth (CPU 78) | – | same | M |
-| Qwen3.5-0.8B Q8_0 | all | WebGPU | **352** / 4300 (CPU 260 / 1780) | Metal 275 / 6318 | `results/kit-2026-12-08-m4-summary.md` | M |
-| Qwen3-1.7B Q4_K_M | all | WebGPU | **173** / 2027 (CPU 167 / 631) | Metal 244 / 3411 | same | M |
-| Qwen3.5-2B Q4_K_M | all | WebGPU | **168** / 1943 | Metal 201 / 3075 | same | M |
-| Qwen3.5-4B Q4_K_M | all | WebGPU | **84.5** / 852 | Metal 96.9 / 1297 | same | M |
-| Qwen3.5-4B Q8_0 | all | WebGPU | **89.6** / 924 | Metal 77.4 / 1365 | same | M |
-| Qwen4-35B-A3B UD-Q4_K_M | decode | WebGPU, **budget No limit** (n-gram table on the GPU), speculative adaptive (default) | **73.8** with MTP off; **70.4** with adaptive MTP (always-on MTP: 62.4) | Metal 73.2 | `results/kit-2026-12-08-m4-ple-table.md`, `results/kit-2026-12-08-m4-mtp-adaptive.md` | MD |
-| Qwen4-35B-A3B UD-Q4_K_M | prefill | WebGPU | **~430** | Metal 869 | `results/kit-2026-12-08-m4-qwen4-summary.md` | M |
-| Qwen4-35B-A3B UD-Q4_K_M | CPU only | CPU (6 wasm memories), threads Auto, speculative adaptive (keeps MTP: it wins on wasm) | **50.6** MTP off; **53.1** adaptive MTP; prefill 232 | CPU 45.9 / 183 | `results/kit-2026-12-08-m4-ple-reads.md`, `results/kit-2026-12-08-m4-mtp-adaptive.md` | MD |
-| Qwen4-35B-A3B UD-Q4_K_M | long context | default ctx 16K with **QSA on** (the default) | 16K depth: WebGPU **51.9**, CPU **34.9** (dense CPU: 14.7) | Metal 66.8, CPU 32.8 | `results/qsa-depth-2026-12-08-m4.json` (summary in the Qwen4 summary) | M |
+| Qwen3-0.6B Q8_0 | decode | WebGPU or CPU (equal) | **336.5** WebGPU, 327.5 CPU | Metal 351.8 | consolidated | M |
+| Qwen3-0.6B Q8_0 | prefill, long prompts | WebGPU | **4864** pp128 (CPU 2308) | Metal 8659 | consolidated | M |
+| Qwen3-0.6B Q8_0 | long context | WebGPU | **153** decode at 8K depth (CPU 78) | – | `results/kit-2026-12-08-m4.md` | MD |
+| Qwen3.5-0.8B Q8_0 | all | WebGPU | **365.4** / 4216 (CPU 251.9 / 1722) | Metal 275.1 / 6342 | consolidated | M |
+| Qwen3-1.7B Q4_K_M | all | WebGPU | **185.5** / 2039 (CPU 163.6 / 629) | Metal 244.5 / 3388 | consolidated | M |
+| Qwen3.5-2B Q4_K_M | all | WebGPU | **177.1** / 1951 | Metal 201.4 / 3062 | consolidated | M |
+| Qwen3.5-4B Q4_K_M | all | WebGPU | **90.3** / 858 | Metal 94.2 / 1305 | consolidated | M |
+| Qwen3.5-4B Q8_0 | all | WebGPU | **86.7** / 921 | Metal 79.4 / 1404 | consolidated | M |
+| Qwen4-35B-A3B UD-Q4_K_M | decode | WebGPU, **budget No limit** (n-gram table on the GPU), speculative adaptive (default) | **73.2** | Metal 72.7 | consolidated | M |
+| Qwen4-35B-A3B UD-Q4_K_M | prefill | WebGPU | **402** | Metal 865 | consolidated | M |
+| Qwen4-35B-A3B UD-Q4_K_M | CPU only | CPU (6 wasm memories), threads Auto, speculative adaptive (keeps MTP: it wins on wasm) | **47.4** / 210 | CPU 35.7 / 153 | consolidated | M |
+| Qwen4-35B-A3B UD-Q4_K_M | long context | default ctx 16K with **QSA on** (the default) | 16K depth: WebGPU **51.9**, CPU **34.9** (dense CPU: 14.7) | Metal 66.8, CPU 32.8 | `results/qsa-depth-2026-12-08-m4.json` (summary in `results/kit-2026-12-08-m4-qwen4-summary.md`) | MD |
 
 **Other browsers on the Mac**
-- **Firefox 161:** same choices as Chrome. WebGPU decode reaches 315 (0.6B) and 56–61 tok/s (Qwen4); before AMD's
-  readback fix it was timer-bound at 20 / 10 tok/s (`results/kit-2026-12-08-m4-firefox-checks.md`, M). The best Qwen4
-  CPU decode was 43–44 tok/s, before the n-gram read fix (`results/kit-2026-12-08-m4-qwen4-summary.md`, MD).
+- **Firefox 161:** same choices as Chrome. WebGPU decode: 319 (0.6B), 62 tok/s (Qwen4); Qwen4 CPU 42 tok/s
+  (consolidated, M). Before AMD's readback fix it was timer-bound at 20 / 10 tok/s.
 - **Safari 27:**
   - Use **WebGPU**: Safari's wasm has no relaxed SIMD and no multi-memory, so its CPU engine is slower than
-    Chrome's. Threads Auto now picks 8 decode threads in Safari: Qwen3-0.6B CPU decode ~200 tok/s, was ~122
-    (`results/kit-2026-12-08-m4-safari-threads.md`, M); WebGPU decodes at 321 (`results/kit-2026-12-08-m4-summary.md`).
+    Chrome's. Threads Auto now picks 8 decode threads in Safari: Qwen3-1.7B CPU 67 tok/s, was ~36
+    (`results/kit-2026-12-08-m4-safari-threads.md`); WebGPU 175 (consolidated, M).
   - A tab dies above ~16 GB on Macs with more than 16 GB RAM, ~8 GB otherwise
     (`results/kit-2026-12-08-m4-safari-memprobe.md`). llm.wasm refuses models over its Safari budget: 6 GB by default,
     ~12 GB on this Mac after the probe page's **Use as the Safari budget**.
