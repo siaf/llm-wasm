@@ -41,8 +41,8 @@ test('web/smoke.html: download -> OPFS -> greedy answer; reload uses the OPFS ca
   try {
     const page = await ctx.newPage();
     page.on('pageerror', (e) => console.error('[page error]', e.message));
-    const run = async (threads = '4') => {
-      await page.goto(`${base}/web/smoke.html?threads=${threads}`);
+    const run = async (threads = '4', backend = 'auto') => {
+      await page.goto(`${base}/web/smoke.html?threads=${threads}&backend=${backend}`);
       await page.waitForFunction(() => window.smokeResult !== null && window.smokeResult !== undefined, null, { timeout: 240e3, polling: 250 });
       return page.evaluate(() => window.smokeResult);
     };
@@ -52,19 +52,28 @@ test('web/smoke.html: download -> OPFS -> greedy answer; reload uses the OPFS ca
     console.log(`first load ${first.loadMs.toFixed(0)} ms (cached=${first.cached}), ${JSON.stringify(first.info)}: ${JSON.stringify(first.text)}`);
     assert.match(first.text, /Paris/);
     assert.equal(first.stats.stopReason, 'eos');
-    assert.equal(first.info.build, 'llm-qwen3-q8'); // the per-model module for a Q8_0 file
+    // backend 'auto' picks WebGPU when the browser has a hardware adapter (installed Chrome on most machines),
+    // else the per-model wasm module for a Q8_0 file (e.g. the headless shell, which has no GPU)
+    const hardwareGpu = await page.evaluate(async () => {
+      const r = await (await import('/src/js/webgpu.js')).requestAdapter();
+      return !!r.adapter && !r.reason;
+    });
+    if (hardwareGpu) assert.deepEqual([first.info.backend, first.info.build], ['webgpu', 'webgpu'], `auto with a hardware adapter: ${JSON.stringify(first.info)}`);
+    else assert.deepEqual([first.info.backend, first.info.build], ['wasm', 'llm-qwen3-q8'], `auto without a hardware adapter: ${JSON.stringify(first.info)}`);
     const second = await run();
     assert.equal(second.error, undefined, second.error);
     console.log(`reload ${second.loadMs.toFixed(0)} ms (cached=${second.cached})`);
     assert.equal(second.cached, true, 'second load must come from OPFS');
     assert.equal(second.text, first.text);
-    // threads=auto: the first load tunes the thread counts, the next one reuses them (localStorage)
-    const tuned = await run('auto'), reused = await run('auto');
+    // wasm threads=auto: the first load tunes the thread counts, the next one reuses them (localStorage)
+    const tuned = await run('auto', 'wasm'), reused = await run('auto', 'wasm');
     console.log(`auto: tuned in ${tuned.info.tuneMs?.toFixed(0)} ms (load ${tuned.loadMs.toFixed(0)}), cached tuning ${reused.info.tuneMs?.toFixed(0)} ms (load ${reused.loadMs.toFixed(0)})`);
+    assert.equal(tuned.info.build, 'llm-qwen3-q8'); // the per-model module for a Q8_0 file
     assert.equal(tuned.info.tuneCached, false);
     assert.equal(reused.info.tuneCached, true);
     assert.equal(reused.info.threads, tuned.info.threads);
-    assert.equal(reused.text, first.text);
+    assert.match(tuned.text, /Paris/);
+    assert.equal(reused.text, tuned.text);
   } finally {
     await ctx.close();
   }
