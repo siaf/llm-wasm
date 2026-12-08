@@ -55,13 +55,14 @@ Medians of 3–5 interleaved runs, 128-token prompt, greedy.
   prefills 512 tokens at 297 tok/s, 0.80× native llama.cpp with AVX-512 (was 0.67×); Qwen3.5-0.8B Q4_K_M 613 tok/s (0.78×).
 - **Qwen4-35B-A3B** (UD-Q4_K_M, 22 GB of weights):
 
-  | engine | decode tok/s |
-  |---|---:|
-  | llm.wasm WebGPU | 12.1 |
-  | llm.wasm CPU | 12.0 |
-  | llama.cpp CPU | 11.4 |
-  | llama.cpp Vulkan | 11.8 |
+  | engine | decode tok/s | prefill tok/s (128 tokens) |
+  |---|---:|---:|
+  | llm.wasm WebGPU | 12.1 | 112 |
+  | llm.wasm CPU | 12.0 | **86** (was 14) |
+  | llama.cpp CPU | 11.4 | 66 |
+  | llama.cpp Vulkan | 11.8 | 152 |
 
+  The CPU prefill groups the batch's tokens by expert, so each expert's weights are read once per batch.
   With the GPU budget capped to 16 / 12 / 8 GiB (expert offload) it still decodes at 9.7 / 7.5 / ~4 tok/s.
 - **Qwen3.5-0.8B with an image**: a 768×768 image (576 tokens) encodes in 0.77 s on WebGPU.
 - **Tool calling** (24-prompt eval): Qwen3.5-4B Q4_K_M picks the right tool with the right arguments 100 % of the time.

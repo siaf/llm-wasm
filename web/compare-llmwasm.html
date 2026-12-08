@@ -124,6 +124,17 @@ installHarness({
 
 // llm-prof builds: ms per phase (thread 0) since the last call
 window.benchProfile = () => engine?.raw.profile?.() ?? null;
+// top-k logits after a raw prompt (backend agreement checks), with the token texts
+window.benchTopK = async (text, k = 5) => {
+  engine.reset();
+  const ids = engine.tokenizer.encode(text);
+  await engine.raw.prefill(ids, 0);
+  const l = engine.raw.logits(), top = [];
+  for (let i = 0; i < l.length; i++) {
+    if (top.length < k || l[i] > top[k - 1].logit) { top.push({ id: i, logit: l[i] }); top.sort((a, b) => b.logit - a.logit); top.length = Math.min(top.length, k); }
+  }
+  return { tokens: ids.length, top: top.map((e) => ({ ...e, text: engine.tokenizer.decode([e.id]) })) };
+};
 
 // Vision (benchmark kit): load the projector, then image encode time and time to first token for a chat with one
 // synthetic 768x768 image (576 image tokens; red disc, blue square, green triangle on white), one warm-up + `runs`.

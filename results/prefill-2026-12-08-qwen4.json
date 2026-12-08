@@ -1,0 +1,925 @@
+{
+ "date": "2026-12-08",
+ "machine": {
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "ramBytes": 59749613568,
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 build 26300",
+  "node": "v22.23.5",
+  "batteryStatus": "2",
+  "date": "2026-12-08T07:19:45.782Z"
+ },
+ "opts": {
+  "models": [
+   "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+  ],
+  "threads": [
+   8,
+   "auto"
+  ],
+  "tokens": [
+   128,
+   512
+  ],
+  "runs": 3,
+  "reps": 1,
+  "engines": [
+   "llmwasm",
+   "llamacpp"
+  ],
+  "roots": [
+   {
+    "name": "cur",
+    "dir": "."
+   },
+   {
+    "name": "base",
+    "dir": ".\\.ab\\base"
+   }
+  ],
+  "ctx": 2048,
+  "idle": 0.15,
+  "build": null,
+  "decode": 32
+ },
+ "rows": [
+  {
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 82.60915864489006,
+    "min": 76.6336283929234,
+    "max": 84.66000410115284,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 14.00679767401626,
+    "min": 13.778664061624731,
+    "max": 14.12377168702477,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 66.420527,
+    "min": 66.092055,
+    "max": 67.062046,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 70.74832939978243,
+    "min": 66.75219291386864,
+    "max": 72.0146448532527,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 13.067941811928272,
+    "min": 13.0412268330376,
+    "max": 13.305359162188767,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 78.363503,
+    "min": 77.479809,
+    "max": 79.133052,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": "decode 32",
+   "llmwasm:cur": {
+    "median": 11.55439048782565,
+    "min": 11.353415870315821,
+    "max": 11.855430435472831,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 10.857634358931229,
+    "min": 10.700390731448906,
+    "max": 10.858223832093733,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 11.106417,
+    "min": 10.73598,
+    "max": 11.218502,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 86.29872844224246,
+    "min": 84.01044880012816,
+    "max": 88.75452440012008,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 13.622303542165357,
+    "min": 13.507139261773224,
+    "max": 14.097001688874853,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 66.45656,
+    "min": 66.382308,
+    "max": 67.258287,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 69.51662187224477,
+    "min": 68.72450934797565,
+    "max": 69.94506853112851,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 13.122138662561497,
+    "min": 13.119694147131197,
+    "max": 13.132394025170303,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 79.109323,
+    "min": 78.805737,
+    "max": 79.177876,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": "decode 32",
+   "llmwasm:cur": {
+    "median": 12.791787672369235,
+    "min": 12.74476419194955,
+    "max": 12.798950485993016,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 12.324923498840153,
+    "min": 11.839858513693372,
+    "max": 12.360008420232973,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 11.122929,
+    "min": 11.04613,
+    "max": 11.151946,
+    "n": 3
+   }
+  }
+ ],
+ "samples": [
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 82.60915864489006,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 72.0146448532527,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 11.855430435472831,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 14.00679767401626,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 13.305359162188767,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 10.700390731448906,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 67.062046,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 78.363503,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 10.73598,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 88.75452440012008,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 69.51662187224477,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 12.791787672369235,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 13.622303542165357,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 13.119694147131197,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 12.324923498840153,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 66.382308,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 78.805737,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 11.122929,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 14.12377168702477,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 13.067941811928272,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 10.858223832093733,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 66.092055,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 79.133052,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 11.106417,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 84.66000410115284,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 70.74832939978243,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 11.55439048782565,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 13.507139261773224,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 13.122138662561497,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 12.360008420232973,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 67.258287,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 79.177876,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 11.04613,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 84.01044880012816,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 68.72450934797565,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 12.74476419194955,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 66.420527,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 77.479809,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 11.218502,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 76.6336283929234,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 66.75219291386864,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 11.353415870315821,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 13.778664061624731,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 13.0412268330376,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 10.857634358931229,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 66.45656,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 79.109323,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 11.151946,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 86.29872844224246,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 69.94506853112851,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 12.798950485993016,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 14.097001688874853,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 13.132394025170303,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 11.839858513693372,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen4exp-q4x",
+    "variant": "relaxed"
+   }
+  }
+ ]
+}

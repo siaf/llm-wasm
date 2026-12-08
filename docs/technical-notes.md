@@ -1935,8 +1935,8 @@ default** (GPU first), the wasm CPU path holds the weights in **6 wasm memories*
 - **wasm** (`llm-qwen4exp-q4x.wasm`, 64 KB, behind `;;#if qwen4exp` so other modules don't grow): the layer program
   `$q4_token` — hyper-connection mix / combine, router + top 8 + per-expert gate|up / down matvecs over the selected
   rows only (one 16-segment record list per thread, threaded through the usual `$mv`), the gated shared expert,
-  the n-gram gate / conv. Small F32 / F16 / BF16 matrices are re-quantized to Q8_0 at load. Prefill runs the decode
-  program token by token.
+  the n-gram gate / conv. Small F32 / F16 / BF16 matrices are re-quantized to Q8_0 at load. Prefill ran the decode
+  program token by token (until the [batched wasm MoE prefill](#batched-wasm-moe-prefill)).
 - **WebGPU**: the same program in WGSL (`programQ4`), with an f32 weight kind for the small matrices and an
   **expert-major MoE prefill**: one workgroup sorts the batch's (token, slot) pairs by expert, a grouped matvec
   dequantizes each weight block once per group of 8 pairs (prefill 59 → 112 tok/s), a combine kernel sums the
@@ -1979,9 +1979,9 @@ prompt. All values are within the error bars of llama-perplexity.
 
 - Decode is memory-bound and on par everywhere: ~2.9 GiB of weights per token (8 of 256 experts = 0.6 GiB, 1.7 GiB of
   attention / DeltaNet / hyper-connection / router / n-gram matrices, shared experts, the 0.5 GB lm_head) ≈ 35 GB/s.
-- Prefill: WebGPU reaches 0.74× llama.cpp Vulkan. wasm prefill is the decode program per token (0.2× llama.cpp CPU);
-  a batched wasm MoE program (experts grouped like the WebGPU prefill, 4-token tiles for the dense matrices) is the
-  next step there.
+- Prefill: WebGPU reaches 0.74× llama.cpp Vulkan. wasm prefill was the decode program per token (0.2× llama.cpp CPU);
+  since the batched wasm MoE prefill it is 1.2–1.3× llama.cpp CPU at 128 tokens, see
+  [Batched wasm MoE prefill](#batched-wasm-moe-prefill).
 - Load: 22 GB are copied and repacked (wasm: 128 MB slabs, 4 in flight; 16 MB slabs took 60–75 s in Chromium).
   Those times are for files chosen with the file picker (Blob reads). From the dev server's `models/` folder (a
   `/models/…` URL, read with HTTP Range requests, no OPFS copy) Chromium loads take longer here: ~50 s WebGPU,
@@ -2017,10 +2017,59 @@ n-gram hashing so the image path can be added like Qwen3.5's.
   the GPU and the rest in RAM — [Expert offload](#expert-offload-moe-on-smaller-gpus). Native comparison:
   `native-bench.mjs --backend cuda --n-cpu-moe 20` (llama.cpp `-ncmoe`: half the layers' experts on the CPU).
 
-**Limits / next.** QSA indexer for contexts > 2048 (compressed KV + top-k selection); batched wasm prefill; MTP
+**Limits / next.** QSA indexer for contexts > 2048 (compressed KV + top-k selection); ~~batched wasm prefill~~ (done, below); MTP
 block (speculative decoding); vision (mmproj); the
 wasm path's int8 activations cost more accuracy here (0.87 logits) than on dense models — a f32 router / hc path
 would narrow it.
+
+### Batched wasm MoE prefill
+
+Before: wasm prefill ran the decode program token by token, re-reading every weight (~2.9 GiB) per token: 14 tok/s, 0.2×
+llama.cpp CPU. Now `forward_batch` runs **`$q4_batch`**, layer by layer over the whole batch (up to 128 tokens):
+- **hc mixes**: per token the same norms / lo / mean code as decode (shared helpers `$q4_norms`, `$q4_lo`, `$q4_out`,
+  `$q4_comb`), the two mixer matrices as matmuls over all tokens; the sigmoid of the 4 × 2048 gates now runs 4 lanes at a
+  time (`$exp4`, whose lanes equal the scalar `$exp1`: same values) — the mixes went from 315 to 206 ms per batch.
+- **attention / Gated DeltaNet**: the dense models' batched block (`$batch_block`, factored out of `forward_batch`: in-proj
+  / qkv matmuls, DeltaNet units running their tokens in order with in-batch state checkpoints, query-tiled attention).
+- **MoE**: router and shared expert as matmuls; per token softmax / top 8 (`$q4_route`, as decode); thread 0 sorts the
+  (token, slot) pairs by expert (counting sort, tokens in order) and writes each picked expert's records (any weight
+  memory); the pairs' quantized input rows are gathered per expert, then units of (expert, 64 rows) are taken from the
+  shared counter for the gate|up and the down matmuls over each expert's token group — **every picked expert is read once
+  per batch** (~250 of 256 experts per layer at 128 tokens, ~4 tokens each); per token the outputs are summed in slot
+  order + σ(gate)·shared expert, exactly as decode.
+- **PLE layer** (n-gram embedding, causal conv over the token history): its per-token program, token by token. Its rows
+  are read from the 11 GB table in the model file; the engine now reads the next batch's rows while the current batch
+  computes (`ple.prefetch`): a cold 512-token prompt 55.6 → 69.6 tok/s.
+
+The per-(row, token) kernels are the decode ones (4-token tiles + tail), so **batched prefill is bit-identical to
+token-by-token decode** (`test/qwen4.test.js`: three thread counts / splits); top-5 logits vs the f32 reference and the
+24-token greedy text (= llama.cpp) unchanged. Perplexity (Node, batched): 1.0553 ± 0.0097 (llama-perplexity 1.0439 ±
+0.0075; per-32 activations before the K-quant step: 1.0489 ± 0.0088 — the shift is that step's, the batched program
+changes no value).
+
+Same-session results (`node scripts/prefill-bench.mjs`, `results/prefill-2026-12-08-qwen4.md|json`; Chromium, model from
+local Files, ctx 2048, token ids of `bench/prompts/long-qwen35.ids`, 3 interleaved runs, median; before = cad8b09 (the
+token loop, after the K-quant step), llama.cpp b13041 `llama-bench`; TTFT ≈ prompt / prefill rate):
+
+| threads | prefill 128 tok/s: before → **after** / llama.cpp | prefill 512 | TTFT 128-token prompt | decode tok/s (32 steps) |
+|---|---:|---:|---:|---:|
+| 8 | 14 → **83** / 66 (**1.24×**) | 13 → **71** / 78 (0.90×) | 9.1 → **1.5 s** (llama.cpp 1.9 s) | 11 → 12 / 11 |
+| auto | 14 → **86** / 66 (**1.30×**) | 13 → **70** / 79 (0.88×) | 9.1 → **1.5 s** | 12 → 13 / 11 |
+
+(128-token runs see the PLE rows warm from the warm-up prompt; 512-token runs mostly cold.) Profile (llm-prof, 8 threads,
+128 tokens, thread 0, ms): mixes 206, in-proj / qkv 374, DeltaNet / attention units 117, o / ssm_out 141, router + shared
+expert 101, experts gate|up 309, experts down 181, PLE 52, barrier waits 68.
+
+**Size / memory**: `llm-qwen4exp-q4x.wasm` 68.8 → 71.8 KB raw (budget `wasm4Raw` raised to 80 KB, this module is fetched
+only for this model); batch buffers +36 MB of wasm memory 0 (residual / mixer rows, gathered expert inputs and outputs
+per (token, slot) pair at 128 tokens).
+
+**WebGPU vs wasm on the bench prompt.** On `prompt-128.txt` WebGPU's first generated token differs from wasm's and
+llama.cpp CPU's (already before these steps). It is a near-tie, not a GPU-path bug: top logits after the prompt —
+f32 JS reference " each" 21.77, " these" 21.20, " the" 21.18; **WebGPU** " each" 21.85, " these" 21.65 (same argmax as
+the reference); **wasm** " these" 21.31, " this" 21.27, " each" 20.92. The int8-activation paths (wasm, llama.cpp CPU's
+Q8_K) flip the 0.57-logit lead of " each"; the f32 / f16 path keeps it (`scripts/ref-qwen4.mjs --prompt-file`,
+`window.benchTopK` of `web/compare-llmwasm.html`).
 
 ## Expert offload (MoE on smaller GPUs)
 

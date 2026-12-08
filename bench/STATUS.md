@@ -151,3 +151,11 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
    test tolerances vs the f32 reference raised (documented). Tried and dropped: i16 dot accumulation (V8 already emits
    vpdpbusd), in-loop pmaddwd mins, Q6_K bias at the superblock end. docs/technical-notes.md "K-quant prefill".
    **Next**: batched wasm MoE prefill for Qwen4 (step 2).
+11. ~~CPU prefill speed, step 2: batched wasm MoE prefill for Qwen4-35B-A3B (user request)~~ — done (dc194b5, 77eb487 +
+   docs commit): `$q4_batch` (layer-major over the batch: batched hc mixes, the dense batched attention / DeltaNet block,
+   MoE with (token, slot) pairs grouped by expert so each picked expert is read once per batch, PLE layer per token with
+   its rows prefetched during the previous batch); bit-identical to token-by-token decode. Prefill 14 -> 83-86 tok/s at
+   128 tokens (1.24-1.30x llama.cpp CPU), 13 -> 70-71 at 512 (0.88-0.90x); TTFT 9.1 -> 1.5 s; decode unchanged;
+   `results/prefill-2026-12-08-qwen4.md`. WebGPU's different first token on prompt-128 is a near-tie (f32 reference and
+   WebGPU pick " each", int8-activation paths " these"). docs/technical-notes.md "Batched wasm MoE prefill".
+   **Next**: batch the PLE projections; larger expert groups (256-token batches); Q6_K prefill kernel.
