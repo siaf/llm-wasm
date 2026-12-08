@@ -49,3 +49,23 @@ Raw data: `results/prefill-2026-12-08-m4-webgpu.json`. llama.cpp b13041 Metal pp
 - **Earlier code experiments, not reproducible through options and since reverted.** On Q8 the per-matrix tile
   choice (bm 32 for the small-row matrices only) reached about +11% in total, and ≤ 3% on Q4_K_M. Register tiles
   (8×4, 4×8, 8×8 outputs per thread) and f16 partial accumulation were slower or neutral.
+
+## Follow-up: bk64 / bm32 as autotune candidates (same day)
+
+The prefill autotune (`src/js/webgpu.js`) now also tries f16 **32×64×32**. A candidate replaces the default only when it
+wins by more than 3% on the autotune's test matrix. With both candidates, autotune picks bm32 for Qwen3-0.6B Q8_0,
+keeps 64×64×32 for Qwen3-1.7B Q4_K_M (where bm32 loses 10%), and picks bk64 for Qwen3.5-4B Q4_K_M (and once for 2B).
+
+What the pick is worth, as fixed tiles interleaved default / pick ×3 in one Chrome session, 5 prefills each.
+Another session's compile was running, so wall times vary between passes. Raw:
+`results/prefill-2026-12-08-m4-webgpu-bm32.json`, `results/prefill-2026-12-08-m4-webgpu-bk64.json`.
+
+| model | pick | prefill tok/s, default → pick | profiled GPU ms, default → pick | verdict |
+|---|---|---:|---:|---|
+| Qwen3-0.6B Q8_0 | 32×64×32 | 5170–5207 → **5507–5539** (+6.3 %) | 24.3 → 22.6–22.7 | kept |
+| Qwen3.5-2B Q4_K_M | 64×64×64 | 1903–2089 → 1897–2060 | 59.3–59.9 → 57.5–58.6 | dropped: no clear win |
+| Qwen3.5-4B Q4_K_M | 64×64×64 | 677–707 → 681–689 | 153–160 → 157–160 | dropped: no gain |
+
+Only the bm32 candidate is added. With it, autotune measured 5526 tok/s for Qwen3-0.6B (bm32) and 2242 for
+Qwen3-1.7B (default, unchanged). Autotune results are cached per adapter and model shape, so cached pages keep their
+earlier choice until re-tuned (`gpu.tune: 'always'`).

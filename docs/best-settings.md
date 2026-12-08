@@ -29,7 +29,7 @@ Use **Compute Auto (WebGPU)** for everything except the smallest model's decode;
 | model | workload | best setting | llm.wasm tok/s | llama.cpp best on this Mac | source | status |
 |---|---|---|---:|---:|---|---|
 | Qwen3-0.6B Q8_0 | decode | CPU, threads Auto (8 decode / 12 prefill) | **328–335** (WebGPU 309) | Metal 343 | `results/kit-2026-12-08-m4.md` | M |
-| Qwen3-0.6B Q8_0 | prefill, long prompts | WebGPU | **4503** pp128, 4612 pp2048 (CPU 2522, 758) | Metal 8639 pp128 | same | M |
+| Qwen3-0.6B Q8_0 | prefill, long prompts | WebGPU | **4503** pp128, 4612 pp2048 (CPU 2522, 758); ~5500 pp128 with the bm32 autotune pick | Metal 8639 pp128 | same; `results/prefill-2026-12-08-m4-webgpu.md` | M / MD |
 | Qwen3-0.6B Q8_0 | long context | WebGPU | **153** decode at 8K depth (CPU 78) | – | same | M |
 | Qwen3.5-0.8B Q8_0 | all | WebGPU | **352** / 4300 (CPU 260 / 1780) | Metal 275 / 6318 | `results/kit-2026-12-08-m4-summary.md` | M |
 | Qwen3-1.7B Q4_K_M | all | WebGPU | **173** / 2027 (CPU 167 / 631) | Metal 244 / 3411 | same | M |

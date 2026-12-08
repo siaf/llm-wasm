@@ -1302,7 +1302,7 @@ export async function createWebGPUBackend({
         .filter((c, i, a) => okMv(c) && a.findIndex((x) => x.wg === c.wg && x.tpr === c.tpr) === i);
       const f16 = features.includes('shader-f16');
       const mmC = [mmCfg, { bm: 64, bn: 128, bk: 32 }, ...(f16 || hasDot4 ? [] : [{ bm: 128, bn: 64, bk: 32 }, { bm: 32, bn: 32, bk: 32 }]),
-        ...(f16 ? [{ bm: 64, bn: 64, bk: 32, f16: true }, { bm: 64, bn: 128, bk: 32, f16: true }] : []),
+        ...(f16 ? [{ bm: 64, bn: 64, bk: 32, f16: true }, { bm: 64, bn: 128, bk: 32, f16: true }, { bm: 32, bn: 64, bk: 32, f16: true }] : []),
         ...(hasDot4 ? [{ bm: 64, bn: 64, bk: 32, i8: true }, { bm: 64, bn: 128, bk: 32, i8: true }, { bm: 32, bn: 64, bk: 32, i8: true }] : [])]
         .map((c) => ({ ...c, f16: !!c.f16, i8: !!c.i8 }))
         .filter((c, i, a) => okMm(c) && a.findIndex((x) => mmKey(0, '', x) === mmKey(0, '', c)) === i);
