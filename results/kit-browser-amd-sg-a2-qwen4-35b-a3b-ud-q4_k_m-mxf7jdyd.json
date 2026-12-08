@@ -1,0 +1,1210 @@
+{
+ "kind": "llm-wasm-bench-kit",
+ "version": 2,
+ "id": "mxf7jdyd",
+ "date": "2026-12-08T21:24:41.701Z",
+ "label": "amd-sg-a2",
+ "machineLabel": "amd",
+ "profile": "m4-gpu",
+ "browserName": "Chrome",
+ "model": {
+  "id": "qwen4-35b-a3b-ud-q4_k_m",
+  "name": "Qwen4-35B-A3B UD-Q4_K_M",
+  "url": "/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+  "bytes": 35184587040,
+  "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+ },
+ "cfg": {
+  "engines": [
+   "llmwasm-webgpu"
+  ],
+  "threads": [
+   "auto"
+  ],
+  "runs": 2,
+  "gen": 128,
+  "ctx": 2048,
+  "regimes": false,
+  "vision": false,
+  "prefill": [
+   32,
+   128,
+   512,
+   2048
+  ],
+  "depths": [
+   2048,
+   8192
+  ],
+  "gpuBudget": {
+   "setting": "none",
+   "bytes": null,
+   "text": "No limit"
+  }
+ },
+ "browser": {
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "browser": "Chrome",
+  "hardwareConcurrency": 16,
+  "deviceMemoryGB": 32,
+  "crossOriginIsolated": true,
+  "platform": "Win32",
+  "multiMemory": true,
+  "uaData": {
+   "architecture": "x86",
+   "bitness": "64",
+   "brands": [
+    {
+     "brand": "Chromium",
+     "version": "158"
+    },
+    {
+     "brand": "Not.A/Brand",
+     "version": "24"
+    },
+    {
+     "brand": "Google Chrome",
+     "version": "158"
+    }
+   ],
+   "fullVersionList": [
+    {
+     "brand": "Chromium",
+     "version": "158.0.8127.108"
+    },
+    {
+     "brand": "Not.A/Brand",
+     "version": "24.0.0.0"
+    },
+    {
+     "brand": "Google Chrome",
+     "version": "158.0.8127.108"
+    }
+   ],
+   "mobile": false,
+   "model": "",
+   "platform": "Windows",
+   "platformVersion": "19.0.0"
+  },
+  "webgpu": {
+   "vendor": "amd",
+   "architecture": "rdna-3",
+   "device": "",
+   "description": "",
+   "isFallbackAdapter": false,
+   "subgroupMinSize": 32,
+   "subgroupMaxSize": 64,
+   "features": [
+    "atomic-vec2u-min-max",
+    "bgra8unorm-storage",
+    "clip-distances",
+    "core-features-and-limits",
+    "depth-clip-control",
+    "depth32float-stencil8",
+    "dual-source-blending",
+    "float32-blendable",
+    "float32-filterable",
+    "indirect-first-instance",
+    "primitive-index",
+    "rg11b10ufloat-renderable",
+    "shader-f16",
+    "subgroup-size-control",
+    "subgroups",
+    "texture-component-swizzle",
+    "texture-compression-bc",
+    "texture-compression-bc-sliced-3d",
+    "texture-compression-unaligned",
+    "texture-formats-tier1",
+    "texture-formats-tier2",
+    "timestamp-query"
+   ],
+   "memoryHeaps": null,
+   "wgslLanguageFeatures": [
+    "buffer_view",
+    "immediate_address_space",
+    "linear_indexing",
+    "packed_4x8_integer_dot_product",
+    "pointer_composite_access",
+    "readonly_and_readwrite_storage_textures",
+    "subgroup_id",
+    "subgroup_uniformity",
+    "swizzle_assignment",
+    "texture_and_sampler_let",
+    "texture_formats_tier1",
+    "uniform_buffer_standard_layout",
+    "unrestricted_pointer_parameters"
+   ],
+   "limits": {
+    "maxBufferSize": 2147483648,
+    "maxStorageBufferBindingSize": 2147483644,
+    "maxComputeWorkgroupStorageSize": 32768
+   }
+  },
+  "gpuMemoryEstimate": {
+   "bytes": null,
+   "unified": false,
+   "source": "unknown",
+   "note": "GPU memory size unknown (no cap)"
+  }
+ },
+ "build": null,
+ "engines": {
+  "llmwasm-webgpu": {
+   "version": "workspace",
+   "gpu": {
+    "adapter": {
+     "vendor": "amd",
+     "architecture": "rdna-3",
+     "device": "",
+     "description": "",
+     "isFallbackAdapter": false,
+     "subgroupMinSize": 32,
+     "subgroupMaxSize": 64,
+     "features": [
+      "atomic-vec2u-min-max",
+      "bgra8unorm-storage",
+      "clip-distances",
+      "core-features-and-limits",
+      "depth-clip-control",
+      "depth32float-stencil8",
+      "dual-source-blending",
+      "float32-blendable",
+      "float32-filterable",
+      "indirect-first-instance",
+      "primitive-index",
+      "rg11b10ufloat-renderable",
+      "shader-f16",
+      "subgroup-size-control",
+      "subgroups",
+      "texture-component-swizzle",
+      "texture-compression-bc",
+      "texture-compression-bc-sliced-3d",
+      "texture-compression-unaligned",
+      "texture-formats-tier1",
+      "texture-formats-tier2",
+      "timestamp-query"
+     ],
+     "wgslLanguageFeatures": [
+      "buffer_view",
+      "immediate_address_space",
+      "linear_indexing",
+      "packed_4x8_integer_dot_product",
+      "pointer_composite_access",
+      "readonly_and_readwrite_storage_textures",
+      "subgroup_id",
+      "subgroup_uniformity",
+      "swizzle_assignment",
+      "texture_and_sampler_let",
+      "texture_formats_tier1",
+      "uniform_buffer_standard_layout",
+      "unrestricted_pointer_parameters"
+     ],
+     "limits": {
+      "maxBufferSize": 2147483648,
+      "maxStorageBufferBindingSize": 2147483644,
+      "maxComputeWorkgroupStorageSize": 32768,
+      "maxComputeInvocationsPerWorkgroup": 1024,
+      "maxStorageBuffersPerShaderStage": 16
+     }
+    },
+    "deviceFeatures": [
+     "core-features-and-limits",
+     "shader-f16",
+     "timestamp-query"
+    ],
+    "kernels": {
+     "weights": [
+      "q5_k",
+      "q8_0",
+      "f32",
+      "iq4_xs",
+      "q4_k",
+      "q6_k"
+     ],
+     "matvec": "f32 dequant, 128 threads, 32 per row, workgroup-memory reduction",
+     "matmul": "int8 activations x int8 weight codes, dot4I8Packed, 64x128x32 tiles, f32 block scales",
+     "wgsl": {
+      "packed4x8Dot": true
+     },
+     "kv": "f16 (packed)",
+     "attention": "decode: 1 q heads per workgroup, split-K over up to 32 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+     "greedy": "on-device argmax, speculative next step",
+     "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+    },
+    "chunks": 542,
+    "gpuMemory": null,
+    "pleTable": {
+     "mode": "auto",
+     "on": true,
+     "bytes": 11520222192,
+     "chunks": 6,
+     "reason": "no GPU memory limit set"
+    },
+    "mapPoll": {
+     "enabled": false,
+     "probeMs": 4.7,
+     "pokedMs": null
+    },
+    "tuning": {
+     "cached": false,
+     "matvec": {
+      "wg": 128,
+      "tpr": 32
+     },
+     "matmul": {
+      "bm": 64,
+      "bn": 128,
+      "bk": 32,
+      "f16": false,
+      "i8": true
+     },
+     "candidates": {
+      "matvec": [
+       {
+        "wg": 256,
+        "tpr": 64,
+        "ms": 2.162688
+       },
+       {
+        "wg": 256,
+        "tpr": 32,
+        "ms": 1.96608
+       },
+       {
+        "wg": 128,
+        "tpr": 32,
+        "ms": 1.900544
+       },
+       {
+        "wg": 64,
+        "tpr": 64,
+        "ms": 2.162688,
+        "slower": true
+       },
+       {
+        "wg": 128,
+        "tpr": 16,
+        "ms": 2.097152
+       },
+       {
+        "wg": 64,
+        "tpr": 16,
+        "ms": 2.097152
+       }
+      ],
+      "matmul": [
+       {
+        "bm": 64,
+        "bn": 64,
+        "bk": 32,
+        "f16": false,
+        "i8": false,
+        "ms": 8.781824
+       },
+       {
+        "bm": 64,
+        "bn": 128,
+        "bk": 32,
+        "f16": false,
+        "i8": false,
+        "ms": 8.716288,
+        "slower": true
+       },
+       {
+        "bm": 64,
+        "bn": 64,
+        "bk": 32,
+        "f16": true,
+        "i8": false,
+        "ms": 8.912896,
+        "slower": true
+       },
+       {
+        "bm": 64,
+        "bn": 128,
+        "bk": 32,
+        "f16": true,
+        "i8": false,
+        "ms": 8.126464
+       },
+       {
+        "bm": 32,
+        "bn": 64,
+        "bk": 32,
+        "f16": true,
+        "i8": false,
+        "ms": 8.84736,
+        "slower": true
+       },
+       {
+        "bm": 64,
+        "bn": 64,
+        "bk": 32,
+        "i8": true,
+        "f16": false,
+        "ms": 4.784128
+       },
+       {
+        "bm": 64,
+        "bn": 128,
+        "bk": 32,
+        "i8": true,
+        "f16": false,
+        "ms": 3.866624
+       },
+       {
+        "bm": 32,
+        "bn": 64,
+        "bk": 32,
+        "i8": true,
+        "f16": false,
+        "ms": 5.111808
+       }
+      ]
+     },
+     "timer": "timestamp-query"
+    }
+   }
+  }
+ },
+ "runs": [
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "run": 0,
+   "loadMs": 69851.56999999285,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "amd",
+      "architecture": "rdna-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 64,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 2147483648,
+       "maxStorageBufferBindingSize": 2147483644,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 16
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q5_k",
+       "q8_0",
+       "f32",
+       "iq4_xs",
+       "q4_k",
+       "q6_k"
+      ],
+      "matvec": "f32 dequant, 128 threads, 32 per row, workgroup-memory reduction",
+      "matmul": "int8 activations x int8 weight codes, dot4I8Packed, 64x128x32 tiles, f32 block scales",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 1 q heads per workgroup, split-K over up to 32 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step",
+      "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+     },
+     "chunks": 542,
+     "gpuMemory": null,
+     "pleTable": {
+      "mode": "auto",
+      "on": true,
+      "bytes": 11520222192,
+      "chunks": 6,
+      "reason": "no GPU memory limit set"
+     },
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 4.7,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": false,
+      "matvec": {
+       "wg": 128,
+       "tpr": 32
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 128,
+       "bk": 32,
+       "f16": false,
+       "i8": true
+      },
+      "candidates": {
+       "matvec": [
+        {
+         "wg": 256,
+         "tpr": 64,
+         "ms": 2.162688
+        },
+        {
+         "wg": 256,
+         "tpr": 32,
+         "ms": 1.96608
+        },
+        {
+         "wg": 128,
+         "tpr": 32,
+         "ms": 1.900544
+        },
+        {
+         "wg": 64,
+         "tpr": 64,
+         "ms": 2.162688,
+         "slower": true
+        },
+        {
+         "wg": 128,
+         "tpr": 16,
+         "ms": 2.097152
+        },
+        {
+         "wg": 64,
+         "tpr": 16,
+         "ms": 2.097152
+        }
+       ],
+       "matmul": [
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 8.781824
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 8.716288,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 8.912896,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 8.126464
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 8.84736,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 4.784128
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 3.866624
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 5.111808
+        }
+       ]
+      },
+      "timer": "timestamp-query"
+     }
+    },
+    "gpuBytes": 35872791540,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 2048,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 23793364992,
+    "kvBytes": 46137344,
+    "scratchBytes": 248432644,
+    "speculative": "mtp",
+    "timings": {
+     "downloadMs": 7.905000001192093,
+     "headerMs": 478.8599999845028,
+     "deviceMs": 17.705000013113022,
+     "compileMs": 382.7000000178814,
+     "selfTestMs": 27.234999984502792,
+     "uploadMs": 42943.59499999881,
+     "pleTableMs": 20336.905000001192,
+     "readMs": 159227.2349998653,
+     "tuneMs": 1859.0149999856949,
+     "totalMs": 69851.52500000596
+    },
+    "wasmMemoryBytes": null
+   },
+   "ttftMs": 1084.719999998808,
+   "prefillTokS": 118.08172546869399,
+   "decodeTokS": 15.774888613468217,
+   "decodeTokSWall": 15.765038853970067,
+   "burstGapMs": 62.1,
+   "timerBound": false,
+   "promptTokens": 128,
+   "genTokens": 128,
+   "text": " each of these technological advances changed the way people work, communicate and learn.\n\nThe evolution of computing from room-sized vacuum tube machines to pocket-sized smartphones has transformed work, communication, and learning. Each technological advance, from transistors to the internet, has made computers smaller, faster, and more accessible, fundamentally changing how people interact with information and each other. The journey began in the 1940s with room-sized computers built from vacuum tubes that could perform only a few thousand operations per second and required hand-wiring panels for programming. The invention of the transistor and later the integrated circuit made computers smaller, cheaper, and",
+   "ids": [
+    1754,
+    314,
+    1439,
+    28069,
+    28926,
+    5324,
+    279,
+    1560,
+    1208,
+    944,
+    11,
+    18459,
+    321,
+    3827,
+    13,
+    271,
+    760,
+    14931,
+    314,
+    23470,
+    494,
+    2956,
+    26931,
+    27286,
+    13311,
+    12282,
+    310,
+    17291,
+    26931,
+    33863,
+    682,
+    22773,
+    944,
+    11,
+    10222,
+    11,
+    321,
+    6618,
+    13,
+    8618,
+    28069,
+    11573,
+    11,
+    494,
+    1308,
+    375,
+    1052,
+    310,
+    279,
+    7361,
+    11,
+    682,
+    1801,
+    17943,
+    8882,
+    11,
+    10281,
+    11,
+    321,
+    777,
+    15156,
+    11,
+    41080,
+    9722,
+    1204,
+    1208,
+    15803,
+    440,
+    1928,
+    321,
+    1754,
+    975,
+    13,
+    561,
+    11285,
+    5820,
+    303,
+    279,
+    220,
+    16,
+    24,
+    19,
+    15,
+    82,
+    440,
+    2956,
+    26931,
+    17943,
+    5617,
+    494,
+    27286,
+    31890,
+    421,
+    1362,
+    2649,
+    1132,
+    264,
+    2342,
+    15706,
+    7289,
+    791,
+    2018,
+    321,
+    2483,
+    1375,
+    2543,
+    5998,
+    20631,
+    364,
+    15019,
+    13,
+    561,
+    26257,
+    314,
+    279,
+    94562,
+    321,
+    2843,
+    279,
+    17708,
+    15746,
+    1801,
+    17943,
+    8882,
+    11,
+    22330,
+    11,
+    321
+   ]
+  },
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "run": 1,
+   "loadMs": 66981.1100000143,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "amd",
+      "architecture": "rdna-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 64,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 2147483648,
+       "maxStorageBufferBindingSize": 2147483644,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 16
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q5_k",
+       "q8_0",
+       "f32",
+       "iq4_xs",
+       "q4_k",
+       "q6_k"
+      ],
+      "matvec": "f32 dequant, 128 threads, 32 per row, workgroup-memory reduction",
+      "matmul": "int8 activations x int8 weight codes, dot4I8Packed, 64x128x32 tiles, f32 block scales",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 1 q heads per workgroup, split-K over up to 32 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step",
+      "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+     },
+     "chunks": 542,
+     "gpuMemory": null,
+     "pleTable": {
+      "mode": "auto",
+      "on": true,
+      "bytes": 11520222192,
+      "chunks": 6,
+      "reason": "no GPU memory limit set"
+     },
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 2.7,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": true,
+      "matvec": {
+       "wg": 128,
+       "tpr": 32
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 128,
+       "bk": 32,
+       "f16": false,
+       "i8": true
+      },
+      "date": 1796765151378
+     }
+    },
+    "gpuBytes": 35872791540,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 2048,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 23793364992,
+    "kvBytes": 46137344,
+    "scratchBytes": 248432644,
+    "speculative": "mtp",
+    "timings": {
+     "downloadMs": 7.689999997615814,
+     "headerMs": 848.4050000011921,
+     "deviceMs": 14.564999997615814,
+     "compileMs": 330.0199999809265,
+     "selfTestMs": 34.03000000119209,
+     "uploadMs": 41762.37000000477,
+     "pleTableMs": 20243.07000002265,
+     "readMs": 154688.11499986053,
+     "tuneMs": 611.0550000071526,
+     "totalMs": 66981.04499998689
+    },
+    "wasmMemoryBytes": null
+   },
+   "ttftMs": 1087.0099999904633,
+   "prefillTokS": 117.82303532389828,
+   "decodeTokS": 16.002409182069087,
+   "decodeTokSWall": 15.992937921595095,
+   "burstGapMs": 60.6,
+   "timerBound": false,
+   "promptTokens": 128,
+   "genTokens": 128,
+   "text": " each of these technological advances changed the way people work, communicate and learn.\n\nThe evolution of computing from room-sized vacuum tube machines to pocket-sized smartphones has transformed work, communication, and learning. Each technological advance, from transistors to the internet, has made computers smaller, faster, and more accessible, fundamentally changing how people interact with information and each other. The journey began in the 1940s with room-sized computers built from vacuum tubes that could perform only a few thousand operations per second and required hand-wiring panels for programming. The invention of the transistor and later the integrated circuit made computers smaller, cheaper, and",
+   "ids": [
+    1754,
+    314,
+    1439,
+    28069,
+    28926,
+    5324,
+    279,
+    1560,
+    1208,
+    944,
+    11,
+    18459,
+    321,
+    3827,
+    13,
+    271,
+    760,
+    14931,
+    314,
+    23470,
+    494,
+    2956,
+    26931,
+    27286,
+    13311,
+    12282,
+    310,
+    17291,
+    26931,
+    33863,
+    682,
+    22773,
+    944,
+    11,
+    10222,
+    11,
+    321,
+    6618,
+    13,
+    8618,
+    28069,
+    11573,
+    11,
+    494,
+    1308,
+    375,
+    1052,
+    310,
+    279,
+    7361,
+    11,
+    682,
+    1801,
+    17943,
+    8882,
+    11,
+    10281,
+    11,
+    321,
+    777,
+    15156,
+    11,
+    41080,
+    9722,
+    1204,
+    1208,
+    15803,
+    440,
+    1928,
+    321,
+    1754,
+    975,
+    13,
+    561,
+    11285,
+    5820,
+    303,
+    279,
+    220,
+    16,
+    24,
+    19,
+    15,
+    82,
+    440,
+    2956,
+    26931,
+    17943,
+    5617,
+    494,
+    27286,
+    31890,
+    421,
+    1362,
+    2649,
+    1132,
+    264,
+    2342,
+    15706,
+    7289,
+    791,
+    2018,
+    321,
+    2483,
+    1375,
+    2543,
+    5998,
+    20631,
+    364,
+    15019,
+    13,
+    561,
+    26257,
+    314,
+    279,
+    94562,
+    321,
+    2843,
+    279,
+    17708,
+    15746,
+    1801,
+    17943,
+    8882,
+    11,
+    22330,
+    11,
+    321
+   ]
+  }
+ ],
+ "regimes": [],
+ "vision": [],
+ "summary": [
+  {
+   "engine": "llmwasm-webgpu",
+   "threads": "auto",
+   "n": 2,
+   "decodeTokS": {
+    "median": 15.888648897768652,
+    "min": 15.774888613468217,
+    "max": 16.002409182069087,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 117.95238039629614,
+    "min": 117.82303532389828,
+    "max": 118.08172546869399,
+    "n": 2
+   },
+   "ttftMs": {
+    "median": 1085.8649999946356,
+    "min": 1084.719999998808,
+    "max": 1087.0099999904633,
+    "n": 2
+   },
+   "loadMs": {
+    "median": 68416.34000000358,
+    "min": 66981.1100000143,
+    "max": 69851.56999999285,
+    "n": 2
+   },
+   "decodeTokSWall": {
+    "median": 15.87898838778258,
+    "min": 15.765038853970067,
+    "max": 15.992937921595095,
+    "n": 2
+   },
+   "timerBound": false,
+   "threadsUsed": "gpu",
+   "memories": null
+  }
+ ],
+ "doneSteps": [
+  "run:0:auto:llmwasm-webgpu",
+  "run:1:auto:llmwasm-webgpu",
+  "gpuprofile:llmwasm-webgpu"
+ ],
+ "crashed": [],
+ "inProgress": null,
+ "complete": true,
+ "file": "results/kit-browser-amd-sg-a2-qwen4-35b-a3b-ud-q4_k_m-mxf7jdyd.json",
+ "gpuProfile": {
+  "engine": "llmwasm-webgpu",
+  "tuning": {
+   "cached": true,
+   "matvec": {
+    "wg": 128,
+    "tpr": 32
+   },
+   "matmul": {
+    "bm": 64,
+    "bn": 128,
+    "bk": 32,
+    "f16": false,
+    "i8": true
+   },
+   "date": 1796765151378
+  },
+  "kernels": {
+   "weights": [
+    "q5_k",
+    "q8_0",
+    "f32",
+    "iq4_xs",
+    "q4_k",
+    "q6_k"
+   ],
+   "matvec": "f32 dequant, 128 threads, 32 per row, workgroup-memory reduction",
+   "matmul": "int8 activations x int8 weight codes, dot4I8Packed, 64x128x32 tiles, f32 block scales",
+   "wgsl": {
+    "packed4x8Dot": true
+   },
+   "kv": "f16 (packed)",
+   "attention": "decode: 1 q heads per workgroup, split-K over up to 32 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+   "greedy": "on-device argmax, speculative next step",
+   "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+  },
+  "mapPoll": {
+   "enabled": false,
+   "probeMs": 3.3,
+   "pokedMs": null
+  },
+  "tokens": 128,
+  "steps": 32,
+  "prefill": {
+   "moe": 676.725,
+   "qkv": 123.994,
+   "hc": 122.421,
+   "deltanet": 71.565,
+   "o": 43.778,
+   "quantx": 27.722,
+   "router": 22.479,
+   "shexp": 21.692,
+   "ple": 11.076,
+   "lm_head": 6.75,
+   "attn": 6.357,
+   "mtp": 4.784,
+   "rope": 1.638,
+   "embed": 0.066,
+   "argmax": 0
+  },
+  "prefillGpuMs": 1141.05,
+  "prefillWallMs": 1168.65,
+  "decode": {
+   "moe": 16.105,
+   "qkv": 14.342,
+   "hc": 9.869,
+   "lm_head": 6.67,
+   "o": 5.54,
+   "shexp": 2.503,
+   "deltanet": 2.206,
+   "router": 2.081,
+   "ple": 1.114,
+   "attn": 0.27,
+   "rope": 0.053,
+   "argmax": 0.02,
+   "embed": 0.014
+  },
+  "decodeGpuMsPerTok": 60.789,
+  "decodeWallMsPerTok": 73.657
+ },
+ "elapsedMs": 237448.46500000358,
+ "machine": {
+  "hostname": "amd",
+  "platform": "win32",
+  "arch": "x64",
+  "node": "v22.23.5",
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "physicalCores": 8,
+  "coreTypes": null,
+  "ramBytes": 59749613568,
+  "memory": {
+   "modules": 2,
+   "moduleBytes": [
+    34359738368,
+    34359738368
+   ],
+   "mtPerS": 5600,
+   "type": "DDR5",
+   "part": "MTC16C2085S1SC56BD1 NF",
+   "theoreticalGBps": 89.6
+  },
+  "gpus": [
+   {
+    "name": "AMD Radeon(TM) 860M Graphics",
+    "driver": "32.0.22024.17002"
+   }
+  ],
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 (build 26300)",
+  "power": "AC",
+  "date": "2026-12-08T21:24:02.386Z",
+  "cpuMaxMHz": 2000
+ }
+}
