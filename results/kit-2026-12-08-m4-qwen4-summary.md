@@ -56,3 +56,21 @@ Medians of 2 runs per browser engine, as in the kit. llama.cpp numbers are llama
   - The native run's label is set to `m4`, so kit-report puts it in the same machine column.
 
 To regenerate: `node scripts/kit-report.mjs results/kit-browser-m4q4-{chrome,firefox}-qwen4*.json results/kit-native-m4q4-*.json --out results/kit-2026-12-08-m4-qwen4.md` (for MTP off: the `*-nomtp-*` browser files and `--out ...-nomtp.md`).
+
+## QSA at long context (`results/qsa-depth-2026-12-08-m4.json`)
+
+`node scripts/depth-bench.mjs --browser --spec 0 --llama cpu,metal`: the prompt is the first D tokens of the Beagle text, then 32 greedy tokens. Both llm.wasm backends ran in Chrome with the whole generate loop in the page, one engine per backend and mode, ctx 16,480, MTP off. llama.cpp b13041 used `llama-bench -d D -n 32`, CPU `-t 8` and Metal `-ngl 99`, in the same session.
+
+| decode tok/s at depth | 2K | 4K | 8K | 16K |
+|---|---:|---:|---:|---:|
+| llm.wasm WebGPU, QSA | 56.3 | 54.6 | 53.2 | 51.9 |
+| llm.wasm WebGPU, dense | 60.3 | 53.5 | 55.3 | 52.0 |
+| llm.wasm wasm CPU, QSA | 37.6 | 35.3 | 35.2 | 34.9 |
+| llm.wasm wasm CPU, dense | 38.7 | 30.1 | 23.0 | 14.7 |
+| llama.cpp CPU (QSA) | 41.9 | 39.7 | 36.9 | 32.8 |
+| llama.cpp Metal (QSA) | 67.8 | 71.7 | 70.9 | 66.8 |
+
+- **wasm CPU:** QSA keeps decode almost flat, 37.6 to 34.9 tok/s, while dense attention falls to 14.7 at 16K (2.4× slower). With QSA, wasm matches llama.cpp CPU at 8K (35.2 vs 36.9) and beats it at 16K (34.9 vs 32.8).
+- **WebGPU on Metal:** attention isn't the bottleneck up to 16K, so QSA and dense run at the same speed (about 52–56 tok/s). On the AMD iGPU, QSA was faster (9.6 vs 11.0 tok/s at 16K). The gap to llama.cpp Metal (67–72 tok/s) is the Qwen4 WebGPU decode item.
+- **Prefill at 2K–16K:** WebGPU 342–444 tok/s; wasm 87–145 tok/s, lower than the 2K-context kit numbers because the engine is sized for ctx 16,480.
+- **Greedy agreement with llama.cpp at 8K:** WebGPU with QSA matches llama.cpp for the whole generated text (131 characters); wasm with QSA for its first 122 characters. Dense attention diverges sooner (74 and 20 characters). At 4K every engine diverges within 4–11 characters, at a near-tie ("islands is" vs "islets is").

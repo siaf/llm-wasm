@@ -142,7 +142,7 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
    (model set, llama-bench pp128 / tg128 x 3, Qwen4 per `-ncmoe`), `kit-report.mjs` (models x backends x machines +
    this machine's compare / offload results as the reference column, SVG per model), `bench/RUNS.md` (run list),
    `test/kit.e2e.mjs` (unzip -> get-models dry run -> kit server with `--models-dir` -> headless installed Chrome:
-   crash/resume + the minimal profile -> native-bench -> kit-report). **Next**: run it on the 4090 laptop. M4 Max done (2026-12-08): `results/kit-2026-12-08-m4-summary.md`, `results/kit-2026-12-08-m4.md` (+ SVGs), raw `results/kit-browser-m4-*.json` / `results/kit-native-m4-*.json`. Qwen4 update after QSA / MTP / image input (main `df05d0c`, MTP on and off): `results/kit-2026-12-08-m4-qwen4-summary.md`.
+   crash/resume + the minimal profile -> native-bench -> kit-report). **Next**: run it on the 4090 laptop. M4 Max done (2026-12-08): `results/kit-2026-12-08-m4-summary.md`, `results/kit-2026-12-08-m4.md` (+ SVGs), raw `results/kit-browser-m4-*.json` / `results/kit-native-m4-*.json`. Qwen4 update after QSA / MTP / image input (main `df05d0c`, MTP on and off): `results/kit-2026-12-08-m4-qwen4-summary.md`. QSA at 2K–16K on the M4: `results/qsa-depth-2026-12-08-m4.json`, summarized in `results/kit-2026-12-08-m4-qwen4-summary.md`.
 10. ~~CPU prefill speed, step 1: 4-bit K-quant prefill (user request)~~ — done: K-quant matrices (Q2_K..Q6_K, IQ4_XS)
    take K-format activations (one int8 scale per 256 columns, llama.cpp's Q8_K granularity; `quantize_k`, chosen per call
    site from the consumer's segment kinds) and accumulate a superblock's block terms in integers (mins / offsets once per
