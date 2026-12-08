@@ -80,6 +80,7 @@ allow-list).
 |---|---|---|---|---|
 | ARM correctness: descriptor, layer records, qualification scratch (`model.js`, `features.js`) | `3d234fe`, `778d2f2`, `182a6e5` | author | ✓ at `ee78aac`: `npm test` 425 / 0 fail; relaxed-dot `unsigned-b`; CPU + WebGPU A/B within noise | pending (after join) |
 | WebGPU Qwen4 without the MTP block (`webgpu.js`) | `df05d0c` | author | ✓ at `22ffb0f`: `npm test` 430 / 0 fail | pending (after join; expert offload) |
+| a1: Safari fit state, load-time tab-memory check (`engine.js`, `tab-memory.js`, `gpu-memory.js`, `models.js`) | `f8514fb` | pending: `npm test` + Safari probe / Qwen4 `tab-memory` refusal | author | pending (after join) |
 
 ## Backlog
 
@@ -104,7 +105,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | Subgroup reductions (matvec / softmax / norms) where `subgroups` is available | Mac | P3 | assigned | | AMD measures on the Radeon iGPU |
 | Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | declined | | resolved (leader): folded into the Mac's Qwen4 WebGPU decode item, one owner for that path |
 | Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac | P3 | assigned | | suggested by AMD |
-| Measure Safari's per-tab memory limit with `web/safari-memory-probe.html` (sets a1's Safari budget constant) | Mac | P2 | assigned | | suggested by AMD; ~1 h, after a1 lands |
+| Measure Safari's per-tab memory limit with `web/safari-memory-probe.html` (sets a1's Safari budget constant) | Mac | P2 | assigned | | suggested by AMD; ~1 h; a1 landed (`f8514fb`), steps in [RUNS.md](RUNS.md) "Mac to-do" |
 | Firefox-on-Mac checks (WebGPU decode after b, quota after d) | Mac | P3 | assigned | | suggested by AMD; after b / d land |
 
 ### Done
