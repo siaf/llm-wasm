@@ -134,6 +134,9 @@ export function qualifySignedKernel(f, rt) {
     const msRelaxed = time(VARIANTS.relaxed), msSigned = time(VARIANTS.relaxed_signed);
     return { ok: msSigned < msRelaxed, reason: msSigned < msRelaxed ? 'validated+faster' : 'not faster', msSigned, msRelaxed };
   } finally {
+    // Leave the arena as fresh as without qualification: model data allocated here later must not inherit
+    // these random matrices (descriptor / layer-record fields that are only written for some architectures).
+    arena.u8(mark, arena.mark() - mark).fill(0);
     arena.reset(mark);
   }
 }

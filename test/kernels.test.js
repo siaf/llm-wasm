@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadWasm } from '../src/js/loader.js';
 import { Arena, createMemory } from '../src/js/alloc.js';
-import { VARIANTS, buildVariants, detectFeatures, probeRelaxedDot, wasmBuildName } from '../src/js/features.js';
+import { VARIANTS, buildVariants, detectFeatures, probeRelaxedDot, qualifySignedKernel, wasmBuildName } from '../src/js/features.js';
 import { quantizeQ8Ref, matvecRef, matvecIntRef, matvecJs, repackQ8_0, packQ8x8, paddedRows, roundEven, f16ToF32, f32ToF16, f16Round } from '../src/js/q8.js';
 
 const BUILDS = ['llm', 'llm-simd', 'llm-scalar', 'llm-st', 'llm-simd-st', 'llm-scalar-st'];
@@ -143,6 +143,20 @@ test('relaxed_signed: behaviour follows the relaxed-dot probe', async () => {
   const got = [...arena.f32(p.y, rows)];
   if (sem === 'signed') assert.deepEqual(got, exact);
   if (sem === 'unsigned-b') assert.notDeepEqual(got, exact); // negative x lanes read as x+256
+});
+
+// Qualification fills arena scratch with random matrices; model data allocated there afterwards (descriptor,
+// layer records) must not inherit them. Forced to run on any CPU: on x86 it stops at the first mismatch.
+test('qualifySignedKernel leaves the arena memory it used zeroed', async () => {
+  const { ex, arena } = await instantiate('llm');
+  const ctl = arena.alloc(512, 64);
+  arena.u8(ctl, 512).fill(0);
+  const mark = arena.mark();
+  const r = qualifySignedKernel({ relaxedDot: 'signed' }, { exports: ex, arena, ctl });
+  assert.equal(typeof r.ok, 'boolean');
+  assert.equal(arena.mark(), mark);
+  const used = arena.u8(mark, arena.memory.buffer.byteLength - mark);
+  assert.equal(used.findIndex((v) => v !== 0), -1, 'qualification scratch left in the arena');
 });
 
 // matmul_mt (prefill: 4-token register blocks + per-token tail) on n tokens with unit scales must
