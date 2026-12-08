@@ -943,7 +943,8 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   await ctx.close();
 });
 
-test('context length is per model; a saved ctx that can\'t fit is snapped to one that does, with a lasting notice', { timeout: 90000, skip: !localModel && 'needs the local models' }, async (t) => {
+const local17 = existsSync(join(root, 'models', 'Qwen3-1.7B-Q8_0.gguf'));
+test('context length is per model; a saved ctx that can\'t fit is snapped to one that does, with a lasting notice', { timeout: 90000, skip: !(localModel && local17) && 'needs models/Qwen3-0.6B-Q8_0.gguf and models/Qwen3-1.7B-Q8_0.gguf' }, async (t) => {
   if (skip) return t.skip(skip);
   const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
   const k06 = new URL('/models/Qwen3-0.6B-Q8_0.gguf', base).href, k17 = new URL('/models/Qwen3-1.7B-Q8_0.gguf', base).href;
