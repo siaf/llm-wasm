@@ -245,6 +245,34 @@ describe('WebGPU engine (Qwen3-0.6B-Q8_0)', { skip: existsSync(model('Qwen3-0.6B
     assert.deepEqual(b, a);
   });
 
+  // the subgroupAdd matvec (autotune candidate where the adapter has subgroups): logits as the workgroup-memory tree
+  // within float reordering, the same greedy text, and the variant reported in info
+  test('matvec subgroup reductions (gpu.matvec sg add / xor) = the workgroup-memory tree', { timeout: 180e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const toks = [785, 6722, 315, 9625, 374];
+    const run = (sg, tpr = 64) => page.evaluate(async ([sg, tpr, tk]) => {
+      const info = await window.load('s', { backend: 'webgpu', ctx: 256, gpu: { tune: false, matvec: { wg: 256, tpr, sg } } });
+      const seq = await window.seq('s', tk);
+      const g = await window.gen('s', 'The capital of France is', { raw: true, temperature: 0, maxTokens: 16, ignoreEos: true });
+      await window.unload('s');
+      return { matvec: info.gpu.kernels.matvec, feats: info.gpu.deviceFeatures, seq, text: g.text };
+    }, [sg, tpr, toks]);
+    const tree = await run(false);
+    if (!tree.feats.includes('subgroups')) return t.skip('no subgroups feature on this adapter');
+    const a = await page.evaluate(() => navigator.gpu.requestAdapter().then((x) => [x.info.subgroupMinSize, x.info.subgroupMaxSize]));
+    const variants = [...(a[1] <= 64 ? [['add', 64, /subgroupAdd reduction/]] : []), ...(a[0] >= 8 ? [['xor', 8, /subgroupShuffleXor reduction/]] : [])];
+    for (const [sg, tpr, re] of variants) {
+      const v = await run(sg, tpr);
+      assert.match(tree.matvec, /workgroup-memory reduction/);
+      assert.match(v.matvec, re);
+      assert.equal(v.text, tree.text, sg);
+      for (let i = 0; i < toks.length; i++) {
+        assert.deepEqual(v.seq[i].top.map((x) => x[0]), tree.seq[i].top.map((x) => x[0]), `${sg}: top ids at ${i}`);
+        v.seq[i].top.forEach(([, x], k) => assert.ok(Math.abs(x - tree.seq[i].top[k][1]) < 1e-2, `${sg}: logit at ${i}`));
+      }
+    }
+  });
+
   test('long context (split-K decode attention) and greedy paths agree with the wasm engine', { timeout: 300e3 }, async (t) => {
     if (skip) return t.skip(skip);
     await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 2048 }));

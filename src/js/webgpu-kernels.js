@@ -209,17 +209,48 @@ fn ${name}_all(v: f32, li: u32) -> f32 {
 /**
  * Decode matvec: y[yoff + r] (=, +=) W[r] . x for r < rows; mode 'swiglu': y[r] = silu(W[r].x) * (W2[r].x).
  * `wg` threads, `tpr` threads per row (power of two), rows per workgroup = wg / tpr.
+ * `sg` (feature subgroups): 'add' (tpr >= the adapter's largest subgroup) - each subgroup of consecutive lanes sums its
+ * partials with subgroupAdd, then lane 0 of the row adds the row's tpr / subgroup-size sums in order; 'xor' (tpr <=
+ * the smallest subgroup) - a subgroupShuffleXor butterfly inside each row, no barriers. Otherwise a workgroup-memory tree. It is a load-time autotune candidate; the autotune's output check also guards the assumption
+ * that subgroups are consecutive, row-aligned lanes.
  * (Fusing the RMSNorm into this kernel - every workgroup reducing x itself - was measured slower than
  * the separate one-workgroup rmsnorm dispatch: +0.9 ms per token for Qwen3-0.6B on an RDNA3 iGPU.)
  */
-export function matvec(kind, { wg = 256, tpr = 64, mode = 'set', mt = false } = {}) {
+export function matvec(kind, { wg = 256, tpr = 64, mode = 'set', mt = false, sg = false } = {}) {
   const rpw = wg / tpr, sw = mode === 'swiglu', yo = mt ? 't * p.ldy + p.yoff + r' : 'p.yoff + r';
-  const out = mode === 'add' ? `Y[${yo}] += red[li];`
-    : sw ? `let g = red[li]; Y[${yo}] = g / (1.0 + exp(-g)) * red2[li];` : `Y[${yo}] = red[li];`;
+  const out = (g, g2) => (mode === 'add' ? `Y[${yo}] += ${g};` : sw ? `Y[${yo}] = ${g} / (1.0 + exp(-${g})) * ${g2};` : `Y[${yo}] = ${g};`);
+  // the row sums of A (and A2): subgroupAdd + the row's subgroup sums in order, or the workgroup-memory tree
+  const reduce = (A, A2) => (sg === 'xor' ? `
+  var v = ${A};
+  ${sw ? `var v2 = ${A2};` : ''}
+  for (var o = ${tpr >> 1}u; o > 0u; o >>= 1u) { v += subgroupShuffleXor(v, o); ${sw ? 'v2 += subgroupShuffleXor(v2, o);' : ''} }
+  if (lane == 0u && r < p.rows) { ${out('v', 'v2')} }` : sg ? `
+  let s1 = subgroupAdd(${A});
+  ${sw ? `let s2 = subgroupAdd(${A2});` : ''}
+  ${mt ? 'workgroupBarrier();' : ''}
+  if (sid == 0u) { red[li / ssz] = s1; ${sw ? 'red2[li / ssz] = s2;' : ''} }
+  workgroupBarrier();
+  if (lane == 0u && r < p.rows) {
+    var g = 0.0;
+    ${sw ? 'var g2 = 0.0;' : ''}
+    for (var k = li / ssz; k < (li + ${tpr}u) / ssz; k++) { g += red[k]; ${sw ? 'g2 += red2[k];' : ''} }
+    ${out('g', 'g2')}
+  }` : `
+  ${mt ? 'workgroupBarrier();' : ''}
+  red[li] = ${A};
+  ${sw ? `red2[li] = ${A2};` : ''}
+  for (var s = ${tpr >> 1}u; s > 0u; s >>= 1u) {
+    workgroupBarrier();
+    if (lane < s) {
+      red[li] += red[li + s];
+      ${sw ? 'red2[li] += red2[li + s];' : ''}
+    }
+  }
+  if (lane == 0u && r < p.rows) { ${out('red[li]', 'red2[li]')} }`);
   // mt (multi-token, speculative verification, up to 4 tokens): every token of the step through the same per-row code
-  // as a decode step (same partial sums and reduction tree: bit-identical rows); the tokens share each weight load
+  // as a decode step (same partial sums and reduction: bit-identical rows); the tokens share each weight load
   // (the repeated dot16 reads of a group hit the cache)
-  return /* wgsl */ `${PM}
+  return /* wgsl */ `${sg ? 'enable subgroups;\n' : ''}${PM}
 ${mt ? `${ST}\n@group(0) @binding(4) var<uniform> st: St;` : ''}
 @group(0) @binding(0) var<uniform> p: PM;
 @group(0) @binding(1) var<storage, read> W: array<vec4<u32>>;
@@ -232,7 +263,7 @@ ${sw ? kindFns(kind, 'W2', 'b') : ''}
 var<workgroup> red: array<f32, ${wg}>;
 ${sw ? `var<workgroup> red2: array<f32, ${wg}>;` : ''}
 @compute @workgroup_size(${wg})
-fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>${sg ? ', @builtin(subgroup_invocation_id) sid: u32, @builtin(subgroup_size) ssz: u32' : ''}) {
   let lane = li % ${tpr}u;
   let r = (wid.y * nw.x + wid.x) * ${rpw}u + li / ${tpr}u;
   let n16 = p.cols >> 4u;
@@ -249,10 +280,8 @@ ${mt ? `  var accs: array<f32, 4>;
       }
     }
   }
-  for (var t = 0u; t < nt; t++) {
-  workgroupBarrier();
-  red[li] = accs[t];
-  ${sw ? 'red2[li] = accs2[t];' : ''}` : `  var acc = 0.0;
+  for (var t = 0u; t < nt; t++) {${reduce('accs[t]', 'accs2[t]')}
+  }` : `  var acc = 0.0;
   ${sw ? 'var acc2 = 0.0;' : ''}
   if (r < p.rows) {
     for (var c = lane; c < n16; c += ${tpr}u) {
@@ -261,18 +290,7 @@ ${mt ? `  var accs: array<f32, 4>;
       acc += dot16(r, c, x);
       ${sw ? 'acc2 += dot16b(r, c, x);' : ''}
     }
-  }
-  red[li] = acc;
-  ${sw ? 'red2[li] = acc2;' : ''}`}
-  for (var s = ${tpr >> 1}u; s > 0u; s >>= 1u) {
-    workgroupBarrier();
-    if (lane < s) {
-      red[li] += red[li + s];
-      ${sw ? 'red2[li] += red2[li + s];' : ''}
-    }
-  }
-  if (lane == 0u && r < p.rows) { ${out} }
-${mt ? '  }' : ''}
+  }${reduce('acc', 'acc2')}`}
 }`;
 }
 

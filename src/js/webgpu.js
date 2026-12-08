@@ -152,7 +152,7 @@ export async function createWebGPUBackend({
     adapter = r.adapter;
   }
   const AL = adapter.limits;
-  const features = ['timestamp-query', 'shader-f16'].filter((f) => adapter.features.has(f));
+  const features = ['timestamp-query', 'shader-f16', 'subgroups'].filter((f) => adapter.features.has(f)); // subgroups: a matvec autotune candidate
   const device = await adapter.requestDevice({
     requiredFeatures: features,
     requiredLimits: {
@@ -306,8 +306,8 @@ export async function createWebGPUBackend({
       }
     })());
     // decode matvec / prefill matmul pipelines per weight kind, mode and tile config (autotuned below)
-    const mvKey = (k, mode, c) => `mv_${WG.KIND_NAMES[k]}_${mode}_${c.wg}x${c.tpr}`;
-    const mvtKey = (k, mode) => `mvt_${WG.KIND_NAMES[k]}_${mode}_${mvCfg.wg}x${mvCfg.tpr}`; // multi-token (verification)
+    const mvKey = (k, mode, c) => `mv_${WG.KIND_NAMES[k]}_${mode}_${c.wg}x${c.tpr}${c.sg ? `_${c.sg}` : ''}`;
+    const mvtKey = (k, mode) => `mvt_${WG.KIND_NAMES[k]}_${mode}_${mvCfg.wg}x${mvCfg.tpr}${mvCfg.sg ? `_${mvCfg.sg}` : ''}`; // multi-token (verification)
     const mmKey = (k, mode, c) => `mm_${WG.KIND_NAMES[k]}_${mode}_${c.bm}x${c.bn}x${c.bk}${c.f16 ? 'h' : ''}${c.i8 ? 'q' : ''}`;
     // f32 weights (routers, PLE) always prefill with f32 tiles (no int8 codes; f16 tiles would round the router logits)
     const mmF32 = (c) => (wgMem({ bm: 64, bn: c.bn, bk: 32 }) <= DL.maxComputeWorkgroupStorageSize ? { bm: 64, bn: c.bn, bk: 32 } : { bm: 64, bn: 32, bk: 32 });
@@ -322,7 +322,7 @@ export async function createWebGPUBackend({
     // prefill: expert-major (the pairs routed to an expert share each dequantized weight block)
     const MG = { wg: 128, tpr: 4, nt: 8 }, moeGKey = (k, mode, m = false) => `moeg_${WG.KIND_NAMES[k]}_${mode}${m ? '_m' : ''}`;
     const moeGPipes = (m = false) => Promise.all([...moeKinds].flatMap((k) => ['gate', 'up', 'down'].map((mode) => compile(moeGKey(k, mode, m), () => WG.moeGroupMv(k, { ...MG, mode, map: m })))));
-    let mvCfg = { wg: mvOpt.wg ?? 256, tpr: mvOpt.tpr ?? 64 };
+    let mvCfg = { wg: mvOpt.wg ?? 256, tpr: mvOpt.tpr ?? 64, ...(mvOpt.sg && features.includes('subgroups') ? { sg: mvOpt.sg } : {}) };
     const jobs = [
       compile('rmsnorm', WG.rmsnorm), compile('rope', () => WG.rope(HD, RD, QS)), compile('attn', () => WG.attnDecode(HD, AG, ACH)), compile('attnp', () => WG.attnPrefill(HD)),
       compile('combine', () => WG.attnCombine(HD)), compile('swiglu', WG.swiglu), compile('argmax1', WG.argmax1), compile('argmax2', WG.argmax2),
@@ -952,7 +952,7 @@ export async function createWebGPUBackend({
       backend: 'webgpu', adapter: adapterInfo(adapter), deviceFeatures: [...device.features].sort(),
       kernels: {
         weights: [...kindsUsed].map((k) => WG.KIND_NAMES[k]),
-        matvec: `f32 dequant, ${mvCfg.wg} threads, ${mvCfg.tpr} per row, workgroup-memory reduction`,
+        matvec: `f32 dequant, ${mvCfg.wg} threads, ${mvCfg.tpr} per row, ${({ add: 'subgroupAdd', xor: 'subgroupShuffleXor' })[mvCfg.sg] ?? 'workgroup-memory'} reduction`,
         matmul: mmCfg.i8 ? `int8 activations x int8 weight codes, dot4I8Packed, ${mmCfg.bm}x${mmCfg.bn}x32 tiles, f32 block scales`
           : `dequant to ${mmCfg.f16 ? 'f16' : 'f32'} tiles of ${mmCfg.bm}x${mmCfg.bn}x${mmCfg.bk} in workgroup memory, f32 accumulation`,
         wgsl: { packed4x8Dot: hasDot4 },
@@ -1197,11 +1197,15 @@ export async function createWebGPUBackend({
     // file's dominant quant kinds), checks each against the default config's output, keeps the
     // fastest. The choice is cached in localStorage per adapter, features, weight kinds and shape.
     async function autotune() {
-      const fixedMv = mvOpt.wg != null || mvOpt.tpr != null, fixedMm = ['bm', 'bn', 'bk', 'f16'].some((k) => mmOpt[k] != null);
+      const fixedMv = mvOpt.wg != null || mvOpt.tpr != null || mvOpt.sg != null, fixedMm = ['bm', 'bn', 'bk', 'f16'].some((k) => mmOpt[k] != null);
       if (tune === false || (fixedMv && fixedMm)) return null;
       const ai = adapter.info ?? {};
-      const key = `llm-wasm:gputune:v3:${[ai.vendor, ai.architecture, ai.device, ai.description].join('/')}:${features.join(',')}:${[...kindsUsed].sort()}:${dim}x${hid}${Q4X ? ':qwen4exp' : ''}`;
-      const okMv = (c) => c && Number.isInteger(c.wg) && Number.isInteger(c.tpr) && c.wg <= DL.maxComputeInvocationsPerWorkgroup && c.wg % c.tpr === 0 && (c.tpr & (c.tpr - 1)) === 0;
+      const key = `llm-wasm:gputune:v4:${[ai.vendor, ai.architecture, ai.device, ai.description].join('/')}:${features.join(',')}:${[...kindsUsed].sort()}:${dim}x${hid}${Q4X ? ':qwen4exp' : ''}`;
+      // sg: subgroup reductions, only with the feature: 'add' for rows of at least the largest subgroup (a subgroup never
+      // spans rows), 'xor' for rows within the smallest one
+      const sgMin = adapter.info?.subgroupMinSize ?? 0, sgMax = adapter.info?.subgroupMaxSize ?? 0, hasSg = features.includes('subgroups') && sgMin > 0;
+      const okMv = (c) => c && Number.isInteger(c.wg) && Number.isInteger(c.tpr) && c.wg <= DL.maxComputeInvocationsPerWorkgroup && c.wg % c.tpr === 0 && (c.tpr & (c.tpr - 1)) === 0
+        && (!c.sg || (hasSg && (c.sg === 'add' ? c.tpr >= sgMax : c.sg === 'xor' && c.tpr <= sgMin)));
       const okMm = (c) => c && [16, 32, 64, 128].includes(c.bm) && [16, 32, 64, 128].includes(c.bn) && [16, 32, 64].includes(c.bk) && (!c.f16 || features.includes('shader-f16'))
         && (!c.i8 || hasDot4) && !(c.i8 && c.f16) && wgMem(c) <= DL.maxComputeWorkgroupStorageSize;
       if (tune === 'cache') {
@@ -1298,8 +1302,9 @@ export async function createWebGPUBackend({
         return res;
       };
       const tmv = (c, m, i) => bg(pipes[mvKey(m.kind, 'set', c)], { 0: pmv[i], 1: m.buf, 2: xin[i], 3: YT });
-      const mvC = [mvCfg, { wg: 256, tpr: 32 }, { wg: 128, tpr: 32 }, { wg: 64, tpr: 64 }, { wg: 128, tpr: 16 }, { wg: 64, tpr: 16 }]
-        .filter((c, i, a) => okMv(c) && a.findIndex((x) => x.wg === c.wg && x.tpr === c.tpr) === i);
+      const mvBase = [mvCfg, { wg: 256, tpr: 32 }, { wg: 128, tpr: 32 }, { wg: 64, tpr: 64 }, { wg: 128, tpr: 16 }, { wg: 64, tpr: 16 }];
+      const mvC = [...mvBase, ...mvBase.map((c) => ({ ...c, sg: 'add' })), ...mvBase.map((c) => ({ ...c, sg: 'xor' }))]
+        .filter((c, i, a) => okMv(c) && a.findIndex((x) => x.wg === c.wg && x.tpr === c.tpr && x.sg === c.sg) === i);
       const f16 = features.includes('shader-f16');
       const mmC = [mmCfg, { bm: 64, bn: 128, bk: 32 }, ...(f16 || hasDot4 ? [] : [{ bm: 128, bn: 64, bk: 32 }, { bm: 32, bn: 32, bk: 32 }]),
         ...(f16 ? [{ bm: 64, bn: 64, bk: 32, f16: true }, { bm: 64, bn: 128, bk: 32, f16: true }, { bm: 32, bn: 64, bk: 32, f16: true }] : []),
@@ -1328,7 +1333,7 @@ export async function createWebGPUBackend({
       tq?.destroy();
       const best = (rs) => rs.filter((r) => Number.isFinite(r.ms) && !r.slower).reduce((a, b) => (b.ms < a.ms ? b : a), { ms: Infinity });
       const bmv = best(mvRes), bmm = best(mmRes);
-      if (Number.isFinite(bmv.ms)) mvCfg = { wg: bmv.wg, tpr: bmv.tpr };
+      if (Number.isFinite(bmv.ms)) mvCfg = { wg: bmv.wg, tpr: bmv.tpr, ...(bmv.sg ? { sg: bmv.sg } : {}) };
       if (Number.isFinite(bmm.ms)) mmCfg = { bm: bmm.bm, bn: bmm.bn, bk: bmm.bk, f16: bmm.f16, i8: bmm.i8 };
       await Promise.all([mvPipes(mvCfg), mmPipes(mmCfg)]);
       // a pinned half isn't a tuning result: don't cache it as one for later default loads
