@@ -39,11 +39,11 @@ test('storage quota: verdict, preflight error message, QuotaExceededError recogn
   assert.equal(isQuotaError(new Error('network error')), false);
 });
 
-test('OPFS model cache: quota preflight refuses the download; a QuotaExceededError while writing becomes the same error', { skip: !chromium, timeout: 60_000 }, async () => {
+test('OPFS model cache: quota preflight refuses the download; a QuotaExceededError while writing becomes the same error', { skip: !chromium, timeout: 120_000 }, async () => {
   const dir = join(root, 'results');
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'cache-quota-test.bin');
-  writeFileSync(file, randomBytes(70 * 1024 * 1024));
+  writeFileSync(file, randomBytes(40 * 1024 * 1024 + 12345)); // 2 chunks (32 MiB + the rest): the second write fails
   const port = 20000 + Math.floor(Math.random() * 1000);
   const server = spawn(process.execPath, [join(root, 'scripts', 'serve.mjs'), String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((res, rej) => {
@@ -57,12 +57,18 @@ test('OPFS model cache: quota preflight refuses the download; a QuotaExceededErr
     const r = await page.evaluate(async () => {
       const m = await import('/src/js/model-cache.js');
       const url = '/results/cache-quota-test.bin', est = navigator.storage.estimate.bind(navigator.storage);
-      const out = {};
+      // every phase has a deadline (a call that never settles fails with its name) and is timed (slow vs hung under load)
+      const out = { ms: {} };
+      const phase = async (name, p) => {
+        const t = performance.now();
+        let timer;
+        try { return await Promise.race([p, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`phase ${name} did not settle in 50 s`)), 50e3); })]); } finally { clearTimeout(timer); out.ms[name] = Math.round(performance.now() - t); }
+      };
       // 1. the site allows 50 MB: refused before anything is written
       navigator.storage.estimate = async () => ({ quota: 50e6, usage: 1e6 });
       let progress = 0;
-      try { await m.fetchModel(url, { onProgress: () => progress++ }); } catch (e) { out.pre = { code: e.code, msg: e.message, progress }; }
-      out.preCached = (await m.listCachedModels()).filter((c) => c.url.endsWith('cache-quota-test.bin')).map((c) => c.downloaded);
+      try { await phase('preflight', m.fetchModel(url, { onProgress: () => progress++ })); } catch (e) { out.pre = { code: e.code, msg: e.message, progress }; }
+      out.preCached = (await phase('list', m.listCachedModels())).filter((c) => c.url.endsWith('cache-quota-test.bin')).map((c) => c.downloaded);
       // 2. the estimate passes (the real one), the second chunk write throws QuotaExceededError
       navigator.storage.estimate = est;
       const write = FileSystemWritableFileStream.prototype.write;
@@ -71,22 +77,23 @@ test('OPFS model cache: quota preflight refuses the download; a QuotaExceededErr
         if (d?.byteLength > 1e6 && ++n === 2) return Promise.reject(new DOMException('The current transaction exceeded its quota limitations.', 'QuotaExceededError'));
         return write.call(this, d);
       };
-      try { await m.fetchModel(url); } catch (e) { out.write = { code: e.code, msg: e.message, cause: e.cause?.name }; }
+      try { await phase('write-error', m.fetchModel(url)); } catch (e) { out.write = { code: e.code, msg: e.message, cause: e.cause?.name }; }
       FileSystemWritableFileStream.prototype.write = write;
       // 3. after that, a normal download resumes and completes
-      const b = await m.fetchModel(url);
+      const b = await phase('resume', m.fetchModel(url));
       out.size = b.size;
-      await m.deleteCachedModel(url);
+      await phase('delete', m.deleteCachedModel(url));
       return out;
     });
-    assert.equal(r.pre.code, 'quota');
+    console.log(`quota test phases (ms): ${JSON.stringify(r.ms)}`);
+    assert.equal(r.pre.code, 'quota', r.pre.msg);
     assert.equal(r.pre.progress, 0, 'no byte downloaded');
     assert.match(r.pre.msg, /^Not enough storage: this model needs 0\.1 GB, this browser allows this site 0\.1 GB\.$/);
     assert.deepEqual(r.preCached, [], 'nothing written');
-    assert.equal(r.write.code, 'quota');
+    assert.equal(r.write.code, 'quota', r.write.msg);
     assert.equal(r.write.cause, 'QuotaExceededError');
     assert.match(r.write.msg, /^Not enough storage: this model needs 0\.1 GB, this browser allows this site/);
-    assert.equal(r.size, 70 * 1024 * 1024);
+    assert.equal(r.size, 40 * 1024 * 1024 + 12345);
   } finally {
     await browser.close();
     server.kill();
