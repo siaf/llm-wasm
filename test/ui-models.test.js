@@ -18,9 +18,13 @@ test('quantization tag and quick verdicts from file names', () => {
   assert.equal(quickVerdict('Qwen3-0.6B-Q4_K_M.gguf').ok, null);
   assert.equal(quickVerdict('Qwen3-0.6B-Q4_0.gguf').ok, null);
   assert.equal(quickVerdict('Qwen3-0.6B-Q6_K.gguf').ok, null);
-  assert.match(quickVerdict('Qwen3-0.6B-IQ4_XS.gguf').reason, /IQ4_XS isn't supported yet/);
+  for (const q of ['IQ4_XS', 'IQ4_NL', 'Q3_K_M', 'Q3_K_S', 'Q3_K_L', 'Q2_K', 'Q2_K_L']) assert.equal(quickVerdict(`Qwen3-0.6B-${q}.gguf`).ok, null, q);
+  assert.match(quickVerdict('Qwen3-0.6B-UD-IQ2_M.gguf').reason, /IQ2_M: IQ1 \/ IQ2 \/ IQ3 codebook quants aren't supported yet/);
+  assert.match(quickVerdict('Qwen3-0.6B-Q5_0.gguf').reason, /Q5_0 isn't supported yet/);
   assert.equal(quickVerdict('Qwen3-0.6B-Q4_K_S.gguf').ok, null); // Q4_K + Q5_K tensors (Q5_K kernels since M5)
-  assert.match(quickVerdict('Qwen3-0.6B-UD-Q4_K_XL.gguf').reason, /Q4_K_XL isn't supported yet/);
+  // unsloth dynamic files: the header decides (UD-Q4_K_XL runs, UD-Q2_K_XL / UD-Q3_K_XL have IQ2 / IQ3 tensors)
+  assert.equal(quickVerdict('Qwen3-0.6B-UD-Q4_K_XL.gguf').ok, null);
+  assert.equal(quickVerdict('Qwen3-0.6B-UD-Q2_K_XL.gguf').ok, null);
   assert.equal(quickVerdict('x-Q8_0-00001-of-00002.gguf').ok, null); // split GGUF: the first part stands for the set
   assert.equal(quickVerdict('x-Q8_0-00002-of-00002.gguf').ok, false);
   assert.match(quickVerdict('x-Q8_0-00002-of-00002.gguf').reason, /first part/);
@@ -62,12 +66,27 @@ test('header check: wrong architecture, unsupported weight types, not GGUF', asy
   assert.equal(rb.bytesRead, 64 * 1024);
   const q5 = new Blob([ggufBytes(
     { 'general.architecture': 'qwen3', 'qwen3.block_count': 1, 'qwen3.embedding_length': 64, 'qwen3.attention.head_count': 2, 'qwen3.feed_forward_length': 128 },
-    [{ name: 'token_embd.weight', dims: [256, 100], type: 11 }, { name: 'output_norm.weight', dims: [64], type: 0 }],
+    [{ name: 'token_embd.weight', dims: [256, 100], type: 18 }, { name: 'output_norm.weight', dims: [64], type: 0 }],
   )]);
   const r = await checkModel(q5);
   assert.equal(r.ok, false);
-  assert.match(r.reason, /Q3_K weights aren't supported yet/);
+  assert.match(r.reason, /IQ3_XXS weights aren't supported yet.*IQ1 \/ IQ2 \/ IQ3 codebook quants/);
   assert.match((await checkModel(new Blob([new Uint8Array(64)]))).reason, /Not a GGUF file/);
+});
+
+test('header check of unsloth dynamic (UD) files: UD-Q4_K_XL runs (F16 ssm_alpha / ssm_beta re-quantized), UD-Q2_K_XL names its IQ tensors', async (t) => {
+  const files = { 'Qwen3.5-0.8B-UD-Q4_K_XL.gguf': true, 'Qwen3-0.6B-UD-Q4_K_XL.gguf': true, 'Qwen3-0.6B-UD-Q2_K_XL.gguf': /IQ3_XXS.*IQ3_S.*IQ2_S|codebook/ };
+  let n = 0;
+  for (const [name, want] of Object.entries(files)) {
+    const path = join(root, 'models', name);
+    if (!existsSync(path)) continue;
+    const blob = await openAsBlob(path);
+    const r = await checkModel(Object.assign(blob, { name }));
+    if (want === true) assert.equal(r.ok, true, `: ${r.reason}`);
+    else { assert.equal(r.ok, false, name); assert.match(r.reason, want); assert.match(r.reason, /codebook quants/); }
+    n++;
+  }
+  if (!n) t.skip('no UD files in models/');
 });
 
 test('header reader asks for more bytes incrementally', async () => {

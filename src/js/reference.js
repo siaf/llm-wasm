@@ -48,7 +48,7 @@ export function createReferenceModel(ggufBytes, header, { maxSeq = 512 } = {}) {
   };
   const q8 = (name, cols, rows) => {
     const t = tensor(name);
-    if (kindOfType(t.type) < 0) throw new Error(`${name}: unsupported type ${t.typeName}`);
+    if (kindOfType(t.type) < 0 && ![0, 1, 30].includes(t.type)) throw new Error(`${name}: unsupported type ${t.typeName}`); // F32 / F16 / BF16: dequantRow
     if (t.dims[0] !== cols || (t.dims[1] ?? 1) !== rows) throw new Error(`${name}: dims [${t.dims}] != [${cols}, ${rows}]`);
     return t;
   };

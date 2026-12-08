@@ -16,13 +16,21 @@ export const GGML_TYPES = {
   13: { name: 'Q5_K', blockSize: 256, typeSize: 176 },
   14: { name: 'Q6_K', blockSize: 256, typeSize: 210 },
   15: { name: 'Q8_K', blockSize: 256, typeSize: 292 },
+  // codebook quants (not supported; named so headers and error messages can say what a file contains)
+  16: { name: 'IQ2_XXS', blockSize: 256, typeSize: 66 },
+  17: { name: 'IQ2_XS', blockSize: 256, typeSize: 74 },
+  18: { name: 'IQ3_XXS', blockSize: 256, typeSize: 98 },
+  19: { name: 'IQ1_S', blockSize: 256, typeSize: 50 },
   20: { name: 'IQ4_NL', blockSize: 32, typeSize: 18 },
+  21: { name: 'IQ3_S', blockSize: 256, typeSize: 110 },
+  22: { name: 'IQ2_S', blockSize: 256, typeSize: 82 },
   23: { name: 'IQ4_XS', blockSize: 256, typeSize: 136 },
   24: { name: 'I8', blockSize: 1, typeSize: 1 },
   25: { name: 'I16', blockSize: 1, typeSize: 2 },
   26: { name: 'I32', blockSize: 1, typeSize: 4 },
   27: { name: 'I64', blockSize: 1, typeSize: 8 },
   28: { name: 'F64', blockSize: 1, typeSize: 8 },
+  29: { name: 'IQ1_M', blockSize: 256, typeSize: 56 },
   30: { name: 'BF16', blockSize: 1, typeSize: 2 },
 };
 

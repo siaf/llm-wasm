@@ -75,6 +75,9 @@ const CASES = [
   { model: 'Qwen3-0.6B-Q4_0', memories: 2 }, // Q4_0 + Q4_1 + Q6_K
   { model: 'Qwen3-0.6B-Q4_K_M', memories: 2, build: 'llm-st' }, // single-thread build, non-shared memories
   { model: 'Qwen3.5-0.8B-Q4_K_M', memories: 3 }, // Q4_K + Q5_K + Q6_K + Q8_0, Gated DeltaNet
+  { model: 'Qwen3-0.6B-Q2_K', memories: 2 }, // Q2_K + Q3_K + Q6_K
+  { model: 'Qwen3.5-0.8B-IQ4_NL', memories: 2 }, // IQ4_NL + Q5_K + Q6_K + Q8_0
+  { model: 'Qwen3.5-0.8B-UD-Q4_K_XL', memories: 2 }, // + IQ4_XS, F16 matrices re-quantized to Q8_0
 ];
 for (const { model, memories, build } of CASES) {
   test(`${model}${build ? ` (${build})` : ''}: weights in ${memories} memories give bit-identical logits`, { skip: !has(model) && `needs ${path(model)}`, timeout: 180_000 }, async () => {

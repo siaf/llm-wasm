@@ -38,8 +38,12 @@ const QWEN4_35B = { arch: 'qwen4exp', nLayers: 40, dim: 2048, nHeads: 16, nKvHea
 export const GPU_ARCHS = ['qwen4exp'];
 
 /** Weight files this engine runs (file-name tags; the header check is authoritative). */
-export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q5_K_S', 'Q4_K_M', 'Q4_K_S', 'Q4_0', 'Q4_1'];
-const RUNS = 'this engine runs Q8_0, Q6_K, Q5_K, Q4_K and Q4_0 files';
+export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q5_K_S', 'Q4_K_M', 'Q4_K_S', 'Q4_0', 'Q4_1', 'IQ4_XS', 'IQ4_NL',
+  'Q3_K_L', 'Q3_K_M', 'Q3_K_S', 'Q2_K', 'Q2_K_L'];
+const RUNS = 'this engine runs Q8_0, Q6_K, Q5_K, Q4_K, Q4_0, IQ4_XS / IQ4_NL, Q3_K and Q2_K files';
+/** Codebook quants (IQ1_* / IQ2_* / IQ3_*: 256-512-entry grids of 8-value vectors): not supported (docs/future-ideas.md). */
+export const CODEBOOK_TYPES = /^IQ[123]_/;
+const CODEBOOK_REASON = 'IQ1 / IQ2 / IQ3 codebook quants aren\'t supported yet';
 
 /**
  * Curated models known to work with this engine (cfg = dims from the GGUF, for RAM estimates).
@@ -161,6 +165,10 @@ export function quickVerdict(name) {
   if (/imatrix/i.test(name)) return { ok: false, reason: 'Importance-matrix data, not a model.' };
   if (/-\d{5}-of-\d{5}\.gguf$/i.test(name) && !/-00001-of-\d{5}\.gguf$/i.test(name)) return { ok: false, reason: 'A later part of a split GGUF: choose its first part (…-00001-of-…), the other parts load with it.' };
   const q = quantFromName(name);
+  // unsloth dynamic ("UD-…_XL") files mix types per tensor: the header decides (UD-Q4_K_XL: K-quants + IQ4_XS run,
+  // UD-Q2_K_XL / UD-Q3_K_XL contain IQ2 / IQ3 codebook tensors)
+  if (q && /_XL$/.test(q)) return { ok: null, quant: q };
+  if (q && CODEBOOK_TYPES.test(q)) return { ok: false, reason: `${q}: ${CODEBOOK_REASON} (${RUNS}).`, quant: q };
   if (q && !SUPPORTED_QUANTS.includes(q)) return { ok: false, reason: `${q} isn't supported yet (${RUNS}).`, quant: q };
   return { ok: null, quant: q };
 }
@@ -198,7 +206,7 @@ const NORM = /(^|\.)(attn_norm|ffn_norm|post_attention_norm|attn_q_norm|attn_k_n
 
 /**
  * Can this engine run the model? Mirrors the checks in src/js/model.js loadModel():
- * architecture qwen3 or qwen35 (text), Q8_0 / Q4_0 / Q4_1 / Q4_K / Q5_K / Q6_K weight matrices, F32 norms
+ * architecture qwen3 or qwen35 (text), Q8_0 / Q4_0 / Q4_1 / Q2_K..Q6_K / IQ4_XS / IQ4_NL weight matrices (F32 / F16 / BF16 ones\n * re-quantized), F32 norms
  * (and Gated DeltaNet vectors), all tensors present, fits in wasm32 memory.
  * Returns { ok, reason?, cfg?, name?, quant? }.
  */
@@ -219,14 +227,18 @@ export function checkCompat(header) {
     }
     return { ok: true, name, cfg: { ...cfg, gpuBytes: QWEN4_GPU_BYTES }, quant: cfg.fileType, gpu: true };
   }
+  // F32 / F16 / BF16 matrices (e.g. the small ssm_alpha / ssm_beta of unsloth's Qwen3.5 UD files) are re-quantized
+  // to Q8_0 by the wasm loader and kept as f32 rows on the GPU
+  const FLOAT = new Set(['F32', 'F16', 'BF16']);
   const bad = new Map();
   for (const t of header.tensors) {
-    const ok = NORM.test(t.name) ? t.typeName === 'F32' : t.dims.length >= 2 ? SUPPORTED_TYPES.includes(t.typeName) : true;
+    const ok = NORM.test(t.name) ? t.typeName === 'F32' : t.dims.length >= 2 ? SUPPORTED_TYPES.includes(t.typeName) || FLOAT.has(t.typeName) : true;
     if (!ok) bad.set(t.typeName, (bad.get(t.typeName) || 0) + 1);
   }
   if (bad.size) {
     const types = [...bad.keys()].join(', ');
-    return { ok: false, name, cfg, reason: `${types} weights aren't supported yet (this engine runs ${SUPPORTED_TYPES.join(' / ')} matrices with F32 norms).` };
+    const cb = [...bad.keys()].some((n) => CODEBOOK_TYPES.test(n)) ? ` ${CODEBOOK_REASON}.` : '';
+    return { ok: false, name, cfg, reason: `${types} weights aren't supported yet (this engine runs ${SUPPORTED_TYPES.join(' / ')} matrices with F32 norms).${cb}` };
   }
   const need = ['token_embd.weight', 'output_norm.weight'];
   for (let l = 0; l < cfg.nLayers; l++) {

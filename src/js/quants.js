@@ -98,10 +98,15 @@ export function quantSetFor(kinds, arch = 'qwen3') {
   }
   return best;
 }
-/** Matrix kinds used by a parsed GGUF header (2-D tensors, excluding norms / 1-D). */
+/** Matrix kinds used by a parsed GGUF header (2-D tensors, excluding norms / 1-D and the DeltaNet conv kernels); F32 /
+ *  F16 / BF16 matrices count as Q8_0 (the wasm loader re-quantizes them, model.js requantQ8). */
 export function headerKinds(header) {
   const kinds = new Set();
-  for (const t of header.tensors) if (t.dims.length >= 2 && (t.dims[1] ?? 1) > 1) kinds.add(kindOfType(t.type));
+  for (const t of header.tensors) {
+    if (t.dims.length < 2 || (t.dims[1] ?? 1) <= 1 || t.name.endsWith('ssm_conv1d.weight')) continue;
+    if (t.name === 'per_layer_token_embd.weight') continue; // Qwen4's IQ4_NL n-gram table: read row by row (ple.js)
+    kinds.add([0, 1, 30].includes(t.type) ? KIND.Q8_0 : kindOfType(t.type));
+  }
   return kinds;
 }
 
