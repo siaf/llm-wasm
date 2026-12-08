@@ -11,9 +11,11 @@ const ps = (script) => sh('powershell.exe', ['-NoProfile', '-NonInteractive', '-
 const json = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
 const arr = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
 
-export function describeMachine() {
+// hostname: the kit's machine label, never the real host name (P-amd-1: committed results must not name the machine;
+// test/no-local-paths.test.js checks it)
+export function describeMachine({ label } = {}) {
   const m = {
-    hostname: os.hostname(), platform: process.platform, arch: process.arch, node: process.version,
+    hostname: label || 'machine', platform: process.platform, arch: process.arch, node: process.version,
     cpu: os.cpus()[0]?.model?.trim() ?? null, logicalCpus: os.cpus().length, physicalCores: null, coreTypes: null,
     ramBytes: os.totalmem(), memory: null, gpus: [], os: `${os.type()} ${os.release()}`, power: null, date: new Date().toISOString(),
   };

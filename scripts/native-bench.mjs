@@ -122,11 +122,11 @@ console.log(`models: ${models.map((m) => m.id).join(', ')}; ${reps} reps${gpu &&
 // 2. benchmarks
 const label = arg('label', profile ?? null);
 const out = {
-  kind: 'llm-wasm-bench-kit-native', version: 2, date: new Date().toISOString(), label, profile, machine: describeMachine(),
+  kind: 'llm-wasm-bench-kit-native', version: 2, date: new Date().toISOString(), label, profile, machine: describeMachine({ label }),
   llamacpp: { build, backend, version }, models: models.map((m) => m.id), model: basename(models[0].path), rows: [], batched: [], logs: [],
 };
 mkdirSync(join(root, 'results'), { recursive: true });
-const name = `kit-native-${String(out.label || out.machine.hostname).replace(/[^\w.-]+/g, '_')}-${backend}-${out.date.replace(/[:.]/g, '-')}.json`;
+const name = `kit-native-${String(out.label || 'machine').replace(/[^\w.-]+/g, '_')}-${backend}-${out.date.replace(/[:.]/g, '-')}.json`;
 const write = () => writeFileSync(join(root, 'results', name), scrubbedJson(out, 1));
 const lb = async (m, suite, args, extra = {}) => {
   console.log(`[${m.id}] llama-bench ${suite}: ${args.join(' ')}`);

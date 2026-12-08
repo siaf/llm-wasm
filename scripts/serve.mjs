@@ -96,10 +96,10 @@ createServer((req, res) => {
       const id = new URL(req.url, 'http://x').searchParams.get('id');
       if (id != null && !/^[\w-]{1,40}$/.test(id)) { send(400, { error: 'bad id' }); return; }
       const name = id
-        ? `kit-browser-${slug(data.label || machineInfo.hostname)}-${slug(data.model?.id ?? 'model')}-${id}.json`
-        : `kit-browser-${slug(data.label || machineInfo.hostname)}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+        ? `kit-browser-${slug(data.label || 'machine')}-${slug(data.model?.id ?? 'model')}-${id}.json`
+        : `kit-browser-${slug(data.label || 'machine')}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
       mkdirSync(join(root, 'results'), { recursive: true });
-      writeFileSync(join(root, 'results', name + '.tmp'), scrubbedJson({ ...data, machine: machineInfo }, 1));
+      writeFileSync(join(root, 'results', name + '.tmp'), scrubbedJson({ ...data, machine: { ...machineInfo, hostname: data.machineLabel || data.label || 'machine' } }, 1));
       renameSync(join(root, 'results', name + '.tmp'), join(root, 'results', name));
       send(200, { file: `results/${name}` });
     }).catch((e) => { res.writeHead(500, headers).end(String(e)); });
