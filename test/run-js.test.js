@@ -49,6 +49,9 @@ test('run_js (Node): limits — timeout, output cap, memory cap', async () => {
 });
 
 test('run_js (Node): no host access — escape attempts fail', async () => {
+  // generous time limits: each run starts a sandboxed node process, which can take seconds on a loaded machine (the
+  // default 2 s + 2 s startup allowance once timed out while model tests ran in parallel); the assertions are unchanged
+  const run = (code, o) => runSandboxed(code, { allowNodeBackend: true, timeoutMs: 30000, ...o });
   const no = async (code, re = /./) => {
     const r = await run(code);
     assert.ok(!r.ok || /^(undefined|false|"undefined"|1)$/.test(r.result), `${code} -> ${JSON.stringify(r)}`);
