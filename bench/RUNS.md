@@ -86,6 +86,7 @@ A custom model: profile `custom` (any `/models/...` URL, engines, threads, runs)
   (then start the server with `start-bench.cmd 8080 --models-dir <dir>` / `./start-bench.sh 8080 --models-dir <dir>`
   and pass `--models-dir <dir>` to native-bench); `--only` / `--skip <model ids>`; `--verify [--sha256]` checks files.
 - Page URL parameters: `profile`, `machine` (machine label), `label` (run label), `budget` (`auto` | `none` | GB),
-  `models` (ids, comma-separated), `runs`, `threads`, `regimes=0`, `vision=0`, `resume=0`, `auto=1` (start at once).
+  `models` (ids, comma-separated), `runs`, `threads`, `regimes=0`, `vision=0`, `resume=0`, `auto=1` (start at once),
+  `spec=0` (llm.wasm without speculative decoding: Qwen4's MTP draft is on by default).
 - `native-bench.mjs`: `--models <ids>`, `--n-cpu-moe 16,20,30`, `--backend cpu|cuda|cuda13|vulkan|metal`, `--quick`
   (1 rep, no depth / batched runs), `--reps n`.

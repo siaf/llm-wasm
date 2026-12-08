@@ -25,12 +25,13 @@ installHarness({
   name: 'llm.wasm',
   version: 'workspace',
   // o: {threads: number|'auto', ctx, backend: 'wasm' (default: the CPU engine, even where a GPU exists) | 'webgpu' | 'auto',
-  //     memories: 'auto' (default) | n (force n wasm memories, multi-memory), gpu: createEngine's gpu options (budgetBytes)}
+  //     memories: 'auto' (default) | n (force n wasm memories, multi-memory), gpu: createEngine's gpu options (budgetBytes),
+  //     speculative: createEngine's speculative option (false: no MTP draft)}
   async load(source, o = {}) {
     if (engine) throw new Error('already loaded');
     const phases = {};
     engine = await createEngine({
-      model: source, backend: o.backend ?? 'wasm', threads: o.threads ?? 'auto', ctx: o.ctx, memories: o.memories, ...(o.gpu ? { gpu: o.gpu } : {}), ...(o.build ? { build: o.build } : {}),
+      model: source, backend: o.backend ?? 'wasm', threads: o.threads ?? 'auto', ctx: o.ctx, memories: o.memories, ...(o.gpu ? { gpu: o.gpu } : {}), ...(o.build ? { build: o.build } : {}), ...(o.speculative != null ? { speculative: o.speculative } : {}),
       onProgress: (p) => { phases[p.phase] ??= p.elapsedMs; },
     });
     return { phaseStartMs: phases };
@@ -116,7 +117,7 @@ installHarness({
       offload: i.offload ? JSON.parse(JSON.stringify({ ...i.offload, slots: undefined })) : i.offload,
       build: i.build, variant: i.variant, threads: i.threads, prefillThreads: i.prefillThreads, poolSize: i.poolSize, ctx: i.ctx, batch: i.batch,
       memoryBytes: i.memoryBytes, weightBytes: i.weightBytes, kvBytes: i.kvBytes, scratchBytes: i.scratchBytes, wasmBytes: i.wasmBytes,
-      memories: i.memories, memorySizes: i.memorySizes,
+      memories: i.memories, memorySizes: i.memorySizes, speculative: i.speculative ?? false,
       timings: i.timings, tuning: i.tuning, wasmMemoryBytes: engine.raw.rt?.memories?.reduce((a, m) => a + m.buffer.byteLength, 0) ?? null,
     };
   },

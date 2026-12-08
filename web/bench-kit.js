@@ -158,7 +158,9 @@ async function openEngine(engine) {
   if (!f.contentWindow.crossOriginIsolated) log(`warning: ${engine} frame is not cross-origin isolated (single thread only)`);
   return { w: f.contentWindow, close: async () => { try { await f.contentWindow.benchUnload(); } catch { /* */ } f.remove(); await sleep(500); } };
 }
-const loadOpts = (e) => (e === 'llmwasm' ? { backend: 'wasm' } : e === 'llmwasm-webgpu' ? { backend: 'webgpu', ...(budgetSetting() === 'auto' ? {} : { gpu: { budgetBytes: budgetBytes() } }) } : {});
+// ?spec=0: llm.wasm without speculative decoding (Qwen4 MTP is on by default; llama-bench's baseline is non-speculative)
+const specOpt = () => (q.get('spec') === '0' ? { speculative: false } : {});
+const loadOpts = (e) => (e === 'llmwasm' ? { backend: 'wasm', ...specOpt() } : e === 'llmwasm-webgpu' ? { backend: 'webgpu', ...specOpt(), ...(budgetSetting() === 'auto' ? {} : { gpu: { budgetBytes: budgetBytes() } }) } : {});
 
 /** Expert offload plan + decode-only cache stats (counters at the first generated token -> at the end). */
 function offloadSummary(o, gen) {
