@@ -131,3 +131,13 @@ Last updated: 2026-12-07 (expert offload step).
    105.9 → 106.1 tok/s). Results: `results/offload-2026-12-07.md` (+ `-a.json`, `-b.json`), `results/expert-trace-qwen4.json`; README "Expert offload (MoE on smaller GPUs)".
    **Next**: measure on the RTX 4090 laptop (tune `segLayers` / `window`), file-backed cold experts to cut the RAM
    copies, M4 Max (no offload needed).
+9. ~~Bench kit rebuild for the RTX 4090 laptop and the M4 (user request, after M6)~~ — done: machine profiles
+   (`web/bench-kit-profiles.js`: minimal / 4090 / m4: model files with Hub sizes + sha256, models x engines, GPU
+   budget 15 GB on the 4090, No limit on the M4, native backend + `--n-cpu-moe` 16 / 20 / 30), `scripts/get-models.mjs`
+   (resumable Range downloads, size + GGUF magic checks, `--dry-run` / `--curl` / `--models-dir`), the kit page runs a
+   profile's models in sequence with per-model result files rewritten after every step (resume after a crash; the
+   engine that was running is skipped) and records the GPU budget + Qwen4 offload stats, `native-bench.mjs --machine`
+   (model set, llama-bench pp128 / tg128 x 3, Qwen4 per `-ncmoe`), `kit-report.mjs` (models x backends x machines +
+   this machine's compare / offload results as the reference column, SVG per model), `bench/RUNS.md` (run list),
+   `test/kit.e2e.mjs` (unzip -> get-models dry run -> kit server with `--models-dir` -> headless installed Chrome:
+   crash/resume + the minimal profile -> native-bench -> kit-report). **Next**: run it on the 4090 laptop and the M4.

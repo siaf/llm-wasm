@@ -89,40 +89,68 @@ The same `.wasm` modules run everywhere; the differences are detected at load an
   at load and the result cached per device (override in Settings).
 - **Fallbacks.** relaxed SIMD → SIMD128 → scalar builds; no cross-origin isolation → single thread.
 
-**Benchmark kit** (`npm run pack:bench`): a self-contained zip (≈ 4 MB, no `node_modules`, no
-Playwright) with llm.wasm, a vendored copy of wllama 4.0.0 (wasm + JS, MIT), the COOP/COEP server,
-the kit page and the native llama.cpp script. Needs only Node 18+ on the target machine.
+**Benchmark kit** (`npm run pack:bench`): a self-contained zip (≈ 5 MB, no models, no `node_modules`, no
+Playwright) with the current build (every wasm module: Qwen3 / Qwen3.5 / Qwen4 (qwen4exp) × quant sets incl. the
+low-bit ones, multi-memory `wmem`, vision; the WebGPU backend incl. expert offload), a vendored copy of wllama 4.0.0
+(wasm + JS, MIT), the COOP/COEP server (`scripts/serve.mjs`: brotli wasm, `/api/models`, `--models-dir`), the kit
+page with machine profiles, a model downloader, the native llama.cpp script, the report merger, `RUNS.md` (the run
+list below) and `bench/kit-reference.json` (this machine's results, the report's reference column). Needs only
+Node 18+ on the target machine. The model set and settings live in one place, `web/bench-kit-profiles.js`.
 
 1. Here: `npm run pack:bench` → copy `results/llm-wasm-bench-<version>-<sha>.zip` to the machine.
-2. There: unzip, put `Qwen3-0.6B-Q8_0.gguf` in `models/` (see `models/README.txt`; the same file
-   for every engine), close other apps, plug in the charger.
-3. **Browser engines:** run `./start-bench.sh` (macOS/Linux) or `start-bench.cmd` (Windows), open
-   <http://localhost:8080/web/bench-kit.html> in a browser, give the run a label (e.g.
-   `m4-max-chrome`), press **Start**, keep the tab in the foreground (~15–30 min). It downloads the
-   model once into each engine's OPFS cache, then measures llm.wasm (CPU), **llm.wasm WebGPU**
-   (engine `llmwasm-webgpu`, once per run; skipped when the browser has no hardware adapter) and
-   wllama interleaved
-   (threads 1/4/8/auto, 3 runs; decode, prefill, TTFT, load from OPFS), a prefill sweep
-   (32–2048 tokens), decode at depth 2K/8K and the llm.wasm in-cache kernels. The server writes
-   `results/kit-browser-<label>-<time>.json` (there is also a download link). Repeat per browser
-   (Chrome, Edge, Firefox, Safari 26+). wllama on Safari uses its compat build, fetched from a CDN.
-   For the GPU numbers repeat with the other model files too (the "model URL" field, e.g.
-   `/models/Qwen3-1.7B-Q4_K_M.gguf`; `models/README.txt` has the download commands) — the GPU's
-   advantage grows with the model. **Windows laptops with two GPUs** (Intel + RTX 4090): Chrome
-   ignores `powerPreference` on Windows and may hand WebGPU the integrated GPU; set Chrome (and Edge)
-   to "High performance" in Windows Settings → System → Display → Graphics, restart the browser, and
-   check the adapter in the chat page's System panel (or the kit's JSON, `browser.webgpu`).
-4. **Native llama.cpp:** `node scripts/native-bench.mjs --label <machine>` downloads the matching
-   prebuilt llama.cpp release (b13041: Windows x64 CPU by default, `--backend cuda` for the CUDA 12.4
-   build + runtime, ~770 MB, or `--backend vulkan`; macOS arm64 Metal) into `tools/` and runs
-   llama-bench (CPU at threads 1/4/8/auto, prefill sweep, depth 2K/8K/16K; GPU builds also with all
-   layers on the GPU) and llama-batched-bench → `results/kit-native-*.json`. `--quick` skips depth and
-   batched runs. `--n-cpu-moe n` (llama.cpp `-ncmoe`) keeps the experts of the first n layers in RAM on the GPU
-   runs, for MoE models larger than the VRAM (Qwen4-35B-A3B on a 16 GB GPU; see [Qwen4-35B-A3B (M6)](#qwen4-35b-a3b-m6)).
-5. Send back the `results/kit-*.json` files. Here, `npm run report:kit` merges any number of
-   machines into `results/kit-report.md` (one section per machine + a cross-machine table).
-   Machine info (CPU, cores, P/E split, RAM type/speed, GPUs, OS, power source, browser UA,
-   WebGPU adapter) is recorded automatically.
+2. There: unzip; **models**: `node scripts/get-models.mjs --machine minimal|4090|m4 [--dry-run]` prints the files, sizes,
+   total and free disk space, then downloads them from Hugging Face (resumable: `.part` files continued with HTTP Range
+   requests; size + GGUF magic checked, `--sha256` also the hash; `--curl` prints curl commands instead;
+   `--models-dir` puts them elsewhere). Sets:
+
+   | profile | files (Hugging Face repo) | total |
+   |---|---|---:|
+   | `minimal` (any machine) | `Qwen3-0.6B-Q8_0.gguf` (Qwen/Qwen3-0.6B-GGUF), `Qwen3.5-0.8B-Q8_0.gguf` + `mmproj-F16.gguf` → `Qwen3.5-0.8B-mmproj-F16.gguf` (unsloth/Qwen3.5-0.8B-GGUF) | 1.66 GB |
+   | `4090` / `m4` | minimal + `Qwen3-1.7B-Q4_K_M`, `Qwen3.5-2B-Q4_K_M`, `Qwen3.5-4B-Q4_K_M`, `Qwen3.5-4B-Q8_0` (unsloth/*-GGUF), `UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-0000{1,2}-of-00002.gguf` (unsloth/Qwen4-35B-A3B-GGUF, 35.2 GB → `models/Qwen4-35B-A3B/`; needs ≥ 32 GB RAM) | 46.45 GB |
+3. **Browser engines:** `start-bench.cmd` (Windows) or `./start-bench.sh` (`[port] [--models-dir dir]`), open
+   <http://localhost:8080/web/bench-kit.html?profile=4090> (or `m4`, `minimal`, `custom`), press **Start**, keep the tab
+   in the foreground. The **machine profile** preselects the models, engines and the GPU memory budget and runs the
+   models one after the other with a progress table: per model llm.wasm on the **wasm CPU** engine (threads auto) and
+   **WebGPU** (skipped without a hardware adapter), wllama on the small models; 3 interleaved runs (Qwen4: 2) of the
+   128-token prompt + 128 greedy tokens (decode, prefill, TTFT, load). Qwen3-0.6B Q8_0 is the cross-machine baseline
+   (all engines, threads 1/4/8/auto, prefill sweep 32–2048, decode at depth 2K/8K, in-cache kernels); Qwen3.5-0.8B adds
+   an image-encode step (768×768, 576 tokens); models over 4 GiB skip the wasm engine in browsers without multi-memory
+   (Safari); Qwen4 needs ≥ 30 / 36 GB of RAM (WebGPU / wasm) and runs at ctx 2048. Profile `4090` sets the **GPU memory
+   budget to 15 GB** (WebGPU reports no memory size and Auto assumes 8 GB for NVIDIA), so Qwen4 runs with
+   [expert offload](#expert-offload-moe-on-smaller-gpus); `m4` sets No limit (unified memory). Results:
+   `results/kit-browser-<label>-<model>-<id>.json`, one per model and run label (`<machine>-<browser>`), rewritten after
+   every step: after a crash or reload press Start again and it **resumes** (an engine whose step was running when the
+   page died is skipped for that model and recorded). Recorded: browser UA, cores, `deviceMemory`, multi-memory,
+   WebGPU adapter (+ memory heaps when exposed), the GPU budget used, the machine (`/api/machine`: CPU, RAM, GPUs, OS,
+   power), per run the engine info and, for Qwen4 under a budget, the offload plan and decode-only cache stats (hit rate,
+   expert uploads / MB / stops per token). URL parameters: `profile`, `machine`, `label`, `budget`, `models`, `runs`,
+   `threads`, `regimes=0`, `vision=0`, `resume=0`, `auto=1`. **Windows laptops with two GPUs** (Intel + RTX 4090):
+   Chrome ignores `powerPreference` on Windows and may hand WebGPU the integrated GPU; set Chrome and Edge to "High
+   performance" in Windows Settings → System → Display → Graphics, restart them (the kit page warns when the `4090`
+   profile doesn't get the NVIDIA adapter).
+4. **Native llama.cpp:** `node scripts/native-bench.mjs --machine 4090|m4|minimal --label <machine>` downloads the
+   matching prebuilt llama.cpp b13041 release into `tools/` (Windows x64: `win-cpu-x64`, `--backend cuda`:
+   `win-cuda-12.4-x64` + `cudart-llama-bin-win-cuda-12.4-x64` (~770 MB), `cuda13`, `vulkan`; macOS arm64:
+   `macos-arm64` (Metal); the profile picks cuda / metal) and runs llama-bench pp128 / tg128 (3 reps) per model on the CPU
+   (`-ngl 0`) and with all layers on the GPU (`-ngl 99`); the baseline model also threads 1/4/8/auto, prefill sweep,
+   depth 2K/8K/16K and llama-batched-bench. MoE models run once per `--n-cpu-moe` value (llama.cpp `-ncmoe`: the
+   experts of the first n layers in RAM), each in its own process: profile `4090` 16 / 20 / 30 (Qwen4 needs ~23 GB with
+   every layer on a 16 GB GPU; 16 layers' experts in RAM → ~15.4 GB, 20 → ~13.4 GB, 30 → ~8.5 GB), `m4` 0 (all on the
+   GPU). Output: `results/kit-native-<label>-<backend>-<time>.json` (machine info + every row), rewritten after each
+   model. `--quick`: 1 rep, no depth / batched runs; `--models <ids>`; `--dir` an existing build.
+5. Send back the `results/kit-*.json` files. Here, `npm run report:kit` merges any number of machines into
+   `results/kit-report.md` + one SVG per model (decode and prefill tok/s per backend · browser × machine, plus this
+   machine's own results as the reference column: `results/compare-*.json`, Qwen4 offload from `results/offload-*.json`),
+   tables for expert offload, the `--n-cpu-moe` sweep, vision, and per-machine details.
+
+**Run list** (`RUNS.md` in the zip, `bench/RUNS.md` here; exact steps there):
+
+| machine | browsers | page | native | time |
+|---|---|---|---|---|
+| Intel + RTX 4090 laptop (16 GB VRAM, Windows) | Chrome, Edge (both "High performance" in Windows graphics settings) | `?profile=4090`: 7 models × wasm + WebGPU (+ wllama on 3), GPU budget 15 GB → Qwen4 with expert offload | `--machine 4090`: CUDA, CPU + GPU per model, Qwen4 `--n-cpu-moe` 16 / 20 / 30 | download 46.45 GB; ~40–50 min per browser; native ~20–30 min |
+| Apple M4, ~128 GB (macOS) | Safari 26, Chrome, Firefox | `?profile=m4`: same models, budget No limit (Qwen4 resident) | `--machine m4`: Metal, CPU + GPU per model | download 46.45 GB; ~30–50 min per browser; native ~15–25 min |
+| anything else | any | `?profile=minimal` | `--machine minimal` | 1.66 GB; ~10–15 min per browser |
+
 - llm.asm (Linux x86-64 only): N/A on the Mac; on the Intel laptop it can run under WSL2 with the
   full harness (`npm run bench:compare` in a repo checkout, see "Results (M3)").
 - The plain `npm run pack` zip (chat UI only) still works as before: `./start.sh`, open
@@ -1872,9 +1900,10 @@ Qwen4 answers all 11 arithmetic / date prompts right (one mentally, correctly); 
 Vision: Qwen4 has an mmproj (0.9 GB, not downloaded) — out of scope for M6; the image-token id is wired into the
 n-gram hashing so the image path can be added like Qwen3.5's.
 
-**Other machines** (not measured yet; the bench kit runs it — `?engines=llmwasm-webgpu,llmwasm&model=/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf&regimes=0`
-on `web/bench-kit.html`, both parts in `models/Qwen4-35B-A3B/`; native: `node scripts/native-bench.mjs --model
-models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf --backend cuda|metal --quick`):
+**Other machines** (not measured yet; the bench kit runs it: profiles `4090` / `m4` of `web/bench-kit.html`, see
+[Benchmarking on other machines](#benchmarking-on-other-machines-intel--nvidia-laptop-apple-silicon-mac-); both parts in
+`models/Qwen4-35B-A3B/`, `node scripts/get-models.mjs --machine 4090|m4`; native: `node scripts/native-bench.mjs
+--machine 4090|m4`):
 - **Apple M4 Max, 128 GB** (unified memory, 546 GB/s): everything fits. Chrome's Metal WebGPU has large buffer limits
   (the loader splits by `maxStorageBufferBindingSize` anyway). Decode is bandwidth-bound: expect several times this
   laptop's 12 tok/s on WebGPU. wasm runs in Chrome / Firefox (Safari has no multi-memory) at CPU bandwidth.
