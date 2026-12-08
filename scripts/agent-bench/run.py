@@ -102,6 +102,7 @@ def step_timings(resp, request_ms):
             'tokenizeMs': x['tokenizeMs'], 'templateMs': x['templateMs'], 'prefillMs': x['prefillMs'], 'imageEncodeMs': x.get('imageEncodeMs', 0),
             'imageTokens': x.get('imageTokens', 0), 'ttftMs': x['ttftMs'], 'decodeMs': x['decodeMs'], 'genTokens': x['genTokens'],
             'maskMs': x['processorMs'], 'engineMs': x['totalMs'], 'requestMs': request_ms, 'stopReason': x['stopReason'],
+            'raw': x.get('raw'),  # generated text (offline analysis, e.g. the share of grammar-forced tokens)
         }
     return {
         'promptTokens': u.get('prompt_tokens'), 'cachedTokens': t.get('cache_n'), 'prefilledTokens': t.get('prompt_n'),
