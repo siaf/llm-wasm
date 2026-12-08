@@ -1200,7 +1200,7 @@ export async function createWebGPUBackend({
       const fixedMv = mvOpt.wg != null || mvOpt.tpr != null, fixedMm = ['bm', 'bn', 'bk', 'f16'].some((k) => mmOpt[k] != null);
       if (tune === false || (fixedMv && fixedMm)) return null;
       const ai = adapter.info ?? {};
-      const key = `llm-wasm:gputune:v2:${[ai.vendor, ai.architecture, ai.device, ai.description].join('/')}:${features.join(',')}:${[...kindsUsed].sort()}:${dim}x${hid}${Q4X ? ':qwen4exp' : ''}`;
+      const key = `llm-wasm:gputune:v3:${[ai.vendor, ai.architecture, ai.device, ai.description].join('/')}:${features.join(',')}:${[...kindsUsed].sort()}:${dim}x${hid}${Q4X ? ':qwen4exp' : ''}`;
       const okMv = (c) => c && Number.isInteger(c.wg) && Number.isInteger(c.tpr) && c.wg <= DL.maxComputeInvocationsPerWorkgroup && c.wg % c.tpr === 0 && (c.tpr & (c.tpr - 1)) === 0;
       const okMm = (c) => c && [16, 32, 64, 128].includes(c.bm) && [16, 32, 64, 128].includes(c.bn) && [16, 32, 64].includes(c.bk) && (!c.f16 || features.includes('shader-f16'))
         && (!c.i8 || hasDot4) && !(c.i8 && c.f16) && wgMem(c) <= DL.maxComputeWorkgroupStorageSize;
