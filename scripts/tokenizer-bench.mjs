@@ -268,6 +268,18 @@ function report(o) {
     }
     L.push('');
   }
+  if (js.length) {
+    // prefill tok/s of the M4 consolidated kit run (pp128: short prompts; long prompts prefill slower, so these shares
+    // are upper bounds): results/kit-2026-12-08-m4-consolidated-summary.md
+    const PREFILL = { 'Qwen3.5-0.8B WebGPU': 4216, 'Qwen3.5-0.8B CPU': 1722, 'Qwen3.5-2B WebGPU': 1951, 'Qwen3.5-4B WebGPU': 858, 'Qwen3.5-4B CPU': 178, 'Qwen4 WebGPU': 402, 'Qwen4 CPU': 210 };
+    L.push('## Tokenization as a share of TTFT (cold tokenize ÷ (tokenize + prefill at the kit\'s pp128 rate); upper bound)', '');
+    L.push(`| engine | input | tokens | tokenize ms | ${Object.keys(PREFILL).join(' | ')} |`, `|---|---|---:|---:|${Object.keys(PREFILL).map(() => '---:|').join('')}`);
+    for (const e of js) for (const r of o.engines[e].rows.filter((x) => ['prose-en', 'html-raw', 'html-pretty', 'code', 'cjk'].includes(x.cat) && x.target >= 4096 && x.target <= 65536)) {
+      const cells = Object.values(PREFILL).map((rate) => `${((100 * r.coldMs) / (r.coldMs + (r.tokens * 1000) / rate)).toFixed(2)} %`);
+      L.push(`| ${e} | ${r.cat} ~${r.target / 1024}K | ${r.tokens} | ${r.coldMs} | ${cells.join(' | ')} |`);
+    }
+    L.push('', 'Main thread: `web/app.js` runs the engine (and so `encode()`) on the page\'s main thread; one encode is one uninterrupted task of the tokenize time above.', '');
+  }
   const cmp = engs.filter((e) => ['llama', 'hf', 'transformersjs'].includes(e));
   if (cmp.length && o.engines.node) {
     L.push('## Same inputs through other tokenizers (ms, cold; ids = token ids identical to the JS tokenizer)', '');
