@@ -28,9 +28,11 @@ try {
   let seed = 7;
   const rnd = () => ((seed = (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0) / 4294967296);
   const x = a.alloc(cols * 4, 64), xq = a.alloc(n * 4 * cols, 64), xs = a.alloc(n * nb * 4, 64), y = a.alloc(n * rows * 4, 64);
+  const xqk = a.alloc(n * 4 * cols, 64), xsk = a.alloc(n * nb * 4, 64); // K format (quantize_k) for the K-quant kinds
   for (let t = 0; t < n; t++) {
     a.f32(x, cols).forEach((_, i, v) => { v[i] = rnd() * 2 - 1; });
     ex.quantize_q8(x, xq + t * 4 * cols, xs + t * nb * 4, cols);
+    ex.quantize_k(x, xqk + t * 4 * cols, xsk + t * nb * 4, cols);
   }
   const results = [];
   const time = (fn, minMs = 300) => {
@@ -51,11 +53,12 @@ try {
     ex[`repack_${K.name.toLowerCase()}`](sp, rows, cols, base, base + b.q, 0, 1);
     for (let c = 1; c < copies; c++) a.u8(base + c * stride, b.q + b.s).set(a.u8(base, b.q + b.s));
     const idx = kind * 8 + VARIANTS[variant];
+    const [aq, as] = K.block === 256 ? [xqk, xsk] : [xq, xs];
     const bytes = b.q + b.s, weights = rows * cols;
     let k = 0;
-    const msDram = time(() => { ex.matvec(idx, base + k * stride, base + k * stride + b.q, xq, xs, y, cols, 0, rows); k = (k + 1) % copies; });
-    const msCache = time(() => ex.matvec(idx, base, base + b.q, xq, xs, y, cols, 0, rows));
-    const msMm = time(() => ex.matmul_mt(idx, base, base + b.q, xq, xs, y, rows, cols, rows * 4, n, 0, 1, rt.ctl, 0));
+    const msDram = time(() => { ex.matvec(idx, base + k * stride, base + k * stride + b.q, aq, as, y, cols, 0, rows); k = (k + 1) % copies; });
+    const msCache = time(() => ex.matvec(idx, base, base + b.q, aq, as, y, cols, 0, rows));
+    const msMm = time(() => ex.matmul_mt(idx, base, base + b.q, aq, as, y, rows, cols, rows * 4, n, 0, 1, rt.ctl, 0));
     const r = {
       kind: K.name, bitsPerWeight: (8 * bytes / weights).toFixed(3), variant,
       decodeDramGBs: bytes / msDram / 1e6, decodeDramGWs: weights / msDram / 1e6, decodeCacheGWs: weights / msCache / 1e6,

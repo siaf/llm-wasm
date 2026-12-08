@@ -1,0 +1,3994 @@
+{
+ "date": "2026-12-08",
+ "machine": {
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "ramBytes": 59749613568,
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 build 26300",
+  "node": "v22.23.5",
+  "batteryStatus": "2",
+  "date": "2026-12-08T05:39:43.045Z"
+ },
+ "opts": {
+  "models": [
+   "Qwen3-0.6B-Q4_K_M.gguf",
+   "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "Qwen3-1.7B-Q4_K_M.gguf"
+  ],
+  "threads": [
+   4,
+   8,
+   "auto"
+  ],
+  "tokens": [
+   128,
+   512
+  ],
+  "runs": 3,
+  "reps": 2,
+  "engines": [
+   "llmwasm",
+   "llamacpp"
+  ],
+  "roots": [
+   {
+    "name": "cur",
+    "dir": "."
+   },
+   {
+    "name": "base",
+    "dir": ".\\.ab\\base"
+   }
+  ],
+  "ctx": 2048,
+  "idle": 0.15,
+  "build": null,
+  "decode": 64
+ },
+ "rows": [
+  {
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 637.7201504507353,
+    "min": 636.3884952722607,
+    "max": 645.796019278801,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 561.2558098687269,
+    "min": 555.5555555411833,
+    "max": 566.8105834088819,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 971.039247,
+    "min": 951.456567,
+    "max": 978.900641,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 557.7250916375741,
+    "min": 546.3722801504525,
+    "max": 562.0845432265467,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 495.0160010043602,
+    "min": 493.5891256159944,
+    "max": 503.1916305029472,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 799.185265,
+    "min": 788.542775,
+    "max": 814.131093,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode 64",
+   "llmwasm:cur": {
+    "median": 98.72125129313085,
+    "min": 97.17508977246537,
+    "max": 98.9318452317627,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 98.20243511296933,
+    "min": 93.6562522873465,
+    "max": 98.88293187829277,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 101.462722,
+    "min": 101.059524,
+    "max": 101.59456,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 797.135295092652,
+    "min": 769.6933253294881,
+    "max": 839.3993048199545,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 685.757145531502,
+    "min": 660.8668714584215,
+    "max": 712.1793801648504,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 1198.234058,
+    "min": 1174.335984,
+    "max": 1252.850397,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 705.8904629075447,
+    "min": 693.6964400608781,
+    "max": 729.4174632723816,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 632.4345022605822,
+    "min": 629.4527326476351,
+    "max": 647.9741316567352,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 938.471616,
+    "min": 871.376872,
+    "max": 1004.674505,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode 64",
+   "llmwasm:cur": {
+    "median": 89.13649025069638,
+    "min": 88.9277947988189,
+    "max": 90.54382887170532,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 88.54944933428035,
+    "min": 88.41061203496565,
+    "max": 89.7955747613056,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 93.140704,
+    "min": 89.686624,
+    "max": 94.081306,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 820.9601385809616,
+    "min": 786.3615419770414,
+    "max": 848.3000861521266,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 716.9864165041892,
+    "min": 697.5666911723685,
+    "max": 747.3579728097053,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 1230.65914,
+    "min": 1128.648691,
+    "max": 1286.160098,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 709.1068992535486,
+    "min": 696.039913535408,
+    "max": 780.5710975348716,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 634.7002528944787,
+    "min": 617.7158989459839,
+    "max": 637.0021088248684,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 988.422649,
+    "min": 893.15431,
+    "max": 991.107915,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode 64",
+   "llmwasm:cur": {
+    "median": 92.25557677833419,
+    "min": 91.02610600289934,
+    "max": 95.37576561388657,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 95.33030461096033,
+    "min": 94.11626299538995,
+    "max": 98.41687234228161,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 93.709173,
+    "min": 89.059681,
+    "max": 96.342641,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 486.507031557962,
+    "min": 484.54564383640286,
+    "max": 502.32521633811837,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 432.9370381219163,
+    "min": 431.8925667170786,
+    "max": 435.10775716694366,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 705.312509,
+    "min": 690.654345,
+    "max": 744.665358,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 490.3016983352073,
+    "min": 483.43389136473274,
+    "max": 492.7151298186061,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 432.0511035439392,
+    "min": 431.969087213717,
+    "max": 435.6186295071497,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 633.792495,
+    "min": 629.511431,
+    "max": 640.861543,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode 64",
+   "llmwasm:cur": {
+    "median": 76.76806448451553,
+    "min": 76.37778361240912,
+    "max": 77.85556576092068,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 74.08221968840519,
+    "min": 70.94163941647969,
+    "max": 76.16418141296532,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 70.906208,
+    "min": 65.810434,
+    "max": 71.03191,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 591.8254115003444,
+    "min": 590.2017291066282,
+    "max": 600.3893149245894,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 540.5747830391842,
+    "min": 533.7892783379366,
+    "max": 545.0287417638859,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 822.081535,
+    "min": 776.738861,
+    "max": 952.316424,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 613.0561808541986,
+    "min": 605.9745301317479,
+    "max": 619.9147617189213,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 543.7495353706142,
+    "min": 540.9517369598333,
+    "max": 550.5080371952448,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 768.304953,
+    "min": 693.164098,
+    "max": 799.089503,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode 64",
+   "llmwasm:cur": {
+    "median": 70.55957046773379,
+    "min": 69.90371855001666,
+    "max": 70.7135438532599,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 69.1779711404837,
+    "min": 67.94019140060188,
+    "max": 69.41770476880556,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 63.95929,
+    "min": 53.251338,
+    "max": 64.558654,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 615.1775844438565,
+    "min": 553.75297424486,
+    "max": 648.8240064843194,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 572.73256075472,
+    "min": 547.5701574138544,
+    "max": 580.6173595565455,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 933.798924,
+    "min": 805.006881,
+    "max": 950.879779,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 613.4932569679565,
+    "min": 559.8442933110325,
+    "max": 627.7971920697886,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 574.2614235413837,
+    "min": 547.242411290361,
+    "max": 576.3526557820296,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 790.922358,
+    "min": 785.975384,
+    "max": 794.241964,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode 64",
+   "llmwasm:cur": {
+    "median": 76.76852490506347,
+    "min": 70.07823578036849,
+    "max": 78.0668691523815,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 75.38457914165878,
+    "min": 75.19415365497463,
+    "max": 76.64670658682634,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 65.068248,
+    "min": 64.983621,
+    "max": 65.853239,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 213.7751352829827,
+    "min": 212.81548232865913,
+    "max": 215.735185057521,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 187.2796172476089,
+    "min": 185.62023260583533,
+    "max": 188.50002577099153,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 309.306596,
+    "min": 298.785964,
+    "max": 310.330491,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 206.75966813522652,
+    "min": 204.09464889337585,
+    "max": 207.756794702051,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 178.38913219988316,
+    "min": 175.60226087867804,
+    "max": 183.31116533286445,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 297.23771,
+    "min": 246.827784,
+    "max": 300.49253,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode 64",
+   "llmwasm:cur": {
+    "median": 37.328776111812516,
+    "min": 36.8889900777042,
+    "max": 37.75298926979966,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 36.8932430601919,
+    "min": 36.44335620521184,
+    "max": 37.48905348944761,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 36.938224,
+    "min": 22.223442,
+    "max": 38.625548,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 277.2543158522413,
+    "min": 272.9181991690949,
+    "max": 282.37370395067626,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 237.76574501534043,
+    "min": 228.0014250064856,
+    "max": 241.98884582527427,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 373.694315,
+    "min": 353.277614,
+    "max": 413.665488,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 273.00624128647695,
+    "min": 262.48064717820404,
+    "max": 281.30013405635816,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 231.97651237762054,
+    "min": 226.96896687030682,
+    "max": 236.94708490210382,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 381.772576,
+    "min": 358.187989,
+    "max": 388.769823,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode 64",
+   "llmwasm:cur": {
+    "median": 34.59010722915412,
+    "min": 34.26518576796149,
+    "max": 35.50348377933411,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 35.421249982646046,
+    "min": 33.94064100089975,
+    "max": 35.785977488455096,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 36.870431,
+    "min": 34.80889,
+    "max": 37.171922,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "llmwasm:cur": {
+    "median": 296.02220166104433,
+    "min": 281.2506866475525,
+    "max": 304.5153922988794,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 256.67762893672113,
+    "min": 248.76830535761945,
+    "max": 258.6851518752314,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 390.663677,
+    "min": 365.204236,
+    "max": 391.43236,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "llmwasm:cur": {
+    "median": 296.9501709480071,
+    "min": 235.64335929794638,
+    "max": 301.29610286648625,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 248.02956977398253,
+    "min": 224.27663120771467,
+    "max": 250.8850804239777,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 372.165538,
+    "min": 348.525247,
+    "max": 375.670957,
+    "n": 3
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode 64",
+   "llmwasm:cur": {
+    "median": 38.21716906318804,
+    "min": 37.36255396423542,
+    "max": 38.64069287600756,
+    "n": 3
+   },
+   "llmwasm:base": {
+    "median": 38.14530380644345,
+    "min": 37.85391935913558,
+    "max": 38.163614571467164,
+    "n": 3
+   },
+   "llamacpp": {
+    "median": 36.260967,
+    "min": 35.928498,
+    "max": 36.336968,
+    "n": 3
+   }
+  }
+ ],
+ "samples": [
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 645.796019278801,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 562.0845432265467,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 98.72125129313085,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 561.2558098687269,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 503.1916305029472,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 98.88293187829277,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 978.900641,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 814.131093,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 101.059524,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 797.135295092652,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 729.4174632723816,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 90.54382887170532,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 685.757145531502,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 647.9741316567352,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 88.54944933428035,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 1174.335984,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 871.376872,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 94.081306,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 848.3000861521266,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 780.5710975348716,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 91.02610600289934,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 747.3579728097053,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 637.0021088248684,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 98.41687234228161,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 1230.65914,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 988.422649,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 96.342641,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 502.32521633811837,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 492.7151298186061,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 76.37778361240912,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 435.10775716694366,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 431.969087213717,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 70.94163941647969,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 705.312509,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 629.511431,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 65.810434,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 590.2017291066282,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 613.0561808541986,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 70.7135438532599,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 540.5747830391842,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 550.5080371952448,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 69.1779711404837,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 776.738861,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 693.164098,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 53.251338,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 553.75297424486,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 559.8442933110325,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 70.07823578036849,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 580.6173595565455,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 574.2614235413837,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 76.64670658682634,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 950.879779,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 794.241964,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 64.983621,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 213.7751352829827,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 206.75966813522652,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 37.328776111812516,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 187.2796172476089,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 178.38913219988316,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 37.48905348944761,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 298.785964,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 297.23771,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 38.625548,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 272.9181991690949,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 262.48064717820404,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 34.26518576796149,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 237.76574501534043,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 236.94708490210382,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 33.94064100089975,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 353.277614,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 358.187989,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 37.171922,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 281.2506866475525,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 235.64335929794638,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 37.36255396423542,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 256.67762893672113,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 250.8850804239777,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 38.163614571467164,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 391.43236,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 375.670957,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 0,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 36.336968,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 555.5555555411833,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 495.0160010043602,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 98.20243511296933,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 951.456567,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 799.185265,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 101.462722,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 636.3884952722607,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 557.7250916375741,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 98.9318452317627,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 660.8668714584215,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 629.4527326476351,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 89.7955747613056,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 1252.850397,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 1004.674505,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 93.140704,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 769.6933253294881,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 705.8904629075447,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 89.13649025069638,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 697.5666911723685,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 634.7002528944787,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 95.33030461096033,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 1128.648691,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 893.15431,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 89.059681,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 820.9601385809616,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 696.039913535408,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 95.37576561388657,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 432.9370381219163,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 432.0511035439392,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 74.08221968840519,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 744.665358,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 640.861543,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 71.03191,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 486.507031557962,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 483.43389136473274,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 77.85556576092068,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 533.7892783379366,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 540.9517369598333,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 69.41770476880556,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 822.081535,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 768.304953,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 64.558654,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 600.3893149245894,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 619.9147617189213,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 70.55957046773379,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 547.5701574138544,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 547.242411290361,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 75.38457914165878,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 933.798924,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 790.922358,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 65.068248,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 648.8240064843194,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 627.7971920697886,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 78.0668691523815,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 185.62023260583533,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 175.60226087867804,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 36.44335620521184,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 310.330491,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 246.827784,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 22.223442,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 212.81548232865913,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 204.09464889337585,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 36.8889900777042,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 241.98884582527427,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 231.97651237762054,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 35.785977488455096,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 413.665488,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 381.772576,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 34.80889,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 282.37370395067626,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 273.00624128647695,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 34.59010722915412,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 248.76830535761945,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 224.27663120771467,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 37.85391935913558,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 390.663677,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 372.165538,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 36.260967,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 296.02220166104433,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 296.9501709480071,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 1,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 38.21716906318804,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 971.039247,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 788.542775,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 101.59456,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 637.7201504507353,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 546.3722801504525,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 97.17508977246537,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 566.8105834088819,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 493.5891256159944,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 93.6562522873465,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 1198.234058,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 938.471616,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 89.686624,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 839.3993048199545,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 693.6964400608781,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 88.9277947988189,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 712.1793801648504,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 632.4345022605822,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 88.41061203496565,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 1286.160098,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 991.107915,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 93.709173,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 786.3615419770414,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 709.1068992535486,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 92.25557677833419,
+   "meta": {
+    "threads": 2,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 716.9864165041892,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 617.7158989459839,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-0.6B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 94.11626299538995,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 690.654345,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 633.792495,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 70.906208,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 484.54564383640286,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 490.3016983352073,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 76.76806448451553,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 431.8925667170786,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 435.6186295071497,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 76.16418141296532,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 952.316424,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 799.089503,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 63.95929,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 591.8254115003444,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 605.9745301317479,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 69.90371855001666,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 545.0287417638859,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 543.7495353706142,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 67.94019140060188,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 805.006881,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 785.975384,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 65.853239,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 615.1775844438565,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 613.4932569679565,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 76.76852490506347,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 8,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 572.73256075472,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 576.3526557820296,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 75.19415365497463,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen35-q4km5",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 309.306596,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 300.49253,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 36.938224,
+   "meta": {
+    "threads": 4,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 215.735185057521,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 207.756794702051,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 37.75298926979966,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 128,
+   "tokS": 188.50002577099153,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": 512,
+   "tokS": 183.31116533286445,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 4,
+   "tokens": "decode",
+   "tokS": 36.8932430601919,
+   "meta": {
+    "threads": 4,
+    "prefillThreads": 4,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 373.694315,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 388.769823,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 36.870431,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 277.2543158522413,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 281.30013405635816,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 35.50348377933411,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 128,
+   "tokS": 228.0014250064856,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": 512,
+   "tokS": 226.96896687030682,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": 8,
+   "tokens": "decode",
+   "tokS": 35.421249982646046,
+   "meta": {
+    "threads": 8,
+    "prefillThreads": 8,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 365.204236,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 348.525247,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llamacpp",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 35.928498,
+   "meta": {
+    "threads": 8,
+    "version": "56354d960 (13041)",
+    "backend": "CPU"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 304.5153922988794,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 301.29610286648625,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:cur",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 38.64069287600756,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 128,
+   "tokS": 258.6851518752314,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": 512,
+   "tokS": 248.02956977398253,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  },
+  {
+   "run": 2,
+   "engine": "llmwasm:base",
+   "model": "Qwen3-1.7B-Q4_K_M.gguf",
+   "threads": "auto",
+   "tokens": "decode",
+   "tokS": 38.14530380644345,
+   "meta": {
+    "threads": 3,
+    "prefillThreads": 12,
+    "build": "llm-qwen3-q4km",
+    "variant": "relaxed"
+   }
+  }
+ ]
+}

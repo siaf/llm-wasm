@@ -30,7 +30,7 @@ installHarness({
     if (engine) throw new Error('already loaded');
     const phases = {};
     engine = await createEngine({
-      model: source, backend: o.backend ?? 'wasm', threads: o.threads ?? 'auto', ctx: o.ctx, memories: o.memories, ...(o.gpu ? { gpu: o.gpu } : {}),
+      model: source, backend: o.backend ?? 'wasm', threads: o.threads ?? 'auto', ctx: o.ctx, memories: o.memories, ...(o.gpu ? { gpu: o.gpu } : {}), ...(o.build ? { build: o.build } : {}),
       onProgress: (p) => { phases[p.phase] ??= p.elapsedMs; },
     });
     return { phaseStartMs: phases };

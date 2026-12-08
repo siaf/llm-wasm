@@ -59,12 +59,14 @@ function reference(type, src, rows, cols, xq, xs) {
   return { y, mag };
 }
 
-function quantize(ex, arena, x) {
+function quantize(ex, arena, x, k = false) {
   const n = x.length, p = { x: arena.alloc(n * 4, 16), xq: arena.alloc(4 * n, 16), xs: arena.alloc(n / 8, 16) };
   arena.f32(p.x, n).set(x);
-  ex.quantize_q8(p.x, p.xq, p.xs, n);
+  ex[k ? 'quantize_k' : 'quantize_q8'](p.x, p.xq, p.xs, n);
   return { ...p, xqv: arena.i8(p.xq, n).slice(), xsv: arena.f32(p.xs, n / 32).slice() };
 }
+// K-family kinds (256-column superblocks): their relaxed kernels take K-format activations (quantize_k)
+const isKFam = (type) => KINDS[kindOfType(type)].block === 256;
 
 const SHAPES = { Q4_0: [[1, 32], [5, 96], [8, 160], [37, 1024], [13, 3072]], Q4_1: [[3, 64], [9, 256], [37, 1024]],
   Q4_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]], Q6_K: [[1, 256], [7, 512], [16, 1024], [37, 3072]],
@@ -104,6 +106,37 @@ test('quantize_q8 writes the block sums of xq (i16 per 16-half, f32 xs * sum; al
   }
 });
 
+test('quantize_k: one scale per 256 columns (in xs for each of its 8 blocks), block sums, contiguous i16 32-block sums (all tiers)', async () => {
+  for (const build of ['llm', 'llm-simd', 'llm-scalar']) {
+    const { ex, arena } = await instantiate(build), r = rng(6), n = 1024;
+    const x = Float32Array.from({ length: n }, (_, i) => (r() * 2 - 1) * (i % 256 < 32 ? 9 : 1));
+    for (const fn of ['quantize_k', 'quantize_k_scalar']) {
+      const p = quantize(ex, arena, x);
+      arena.u8(p.xq, 4 * n).fill(0);
+      ex[fn](p.x, p.xq, p.xs, n);
+      const xq = arena.i8(p.xq, n), xs = arena.f32(p.xs, n / 32), dv = new DataView(arena.memory.buffer, p.xq + 3 * n, n / 4 + n / 16);
+      for (let g = 0; g < n / 256; g++) {
+        let amax = 0;
+        for (let i = 0; i < 256; i++) amax = Math.max(amax, Math.abs(x[g * 256 + i]));
+        const d = Math.fround(amax / 127), id = Math.fround(1 / d);
+        for (let i = 0; i < 256; i++) {
+          const v = Math.fround(x[g * 256 + i] * id), q = v - Math.floor(v) === 0.5 ? 2 * Math.round(v / 2) : Math.round(v);
+          assert.equal(xq[g * 256 + i], q + 0, `${build} ${fn} q[${g * 256 + i}]`);
+        }
+        for (let b = 8 * g; b < 8 * g + 8; b++) {
+          assert.equal(xs[b], d, `${build} ${fn} xs[${b}]`);
+          let s0 = 0, s1 = 0;
+          for (let k = 0; k < 16; k++) { s0 += xq[b * 32 + k]; s1 += xq[b * 32 + 16 + k]; }
+          assert.equal(dv.getInt16(8 * b, true), s0);
+          assert.equal(dv.getInt16(8 * b + 2, true), s1);
+          assert.equal(dv.getFloat32(8 * b + 4, true), Math.fround((s0 + s1) * d));
+          assert.equal(dv.getInt16(n / 4 + 2 * b, true), s0 + s1, `${build} ${fn} S32[${b}]`);
+        }
+      }
+    }
+  }
+});
+
 for (const build of ['llm', 'llm-simd', 'llm-scalar']) {
   for (const variant of buildVariants(build)) {
     for (const [tname, type] of Object.entries(TYPES)) {
@@ -114,7 +147,7 @@ for (const build of ['llm', 'llm-simd', 'llm-scalar']) {
           const m = arena.mark();
           const src = randomRows(type, rows, cols, r);
           const p = load(ex, arena, type, src, rows, cols);
-          const xv = quantize(ex, arena, Float32Array.from({ length: cols }, () => (r() * 2 - 1) * 2));
+          const xv = quantize(ex, arena, Float32Array.from({ length: cols }, () => (r() * 2 - 1) * 2), isKFam(type));
           const { y: ref, mag } = reference(type, src, rows, cols, xv.xqv, xv.xsv);
           const R8 = (rows + 7) & ~7, py = arena.alloc(R8 * 4 + 64, 16);
           const check = (rb, re) => {
@@ -150,7 +183,7 @@ for (const [tname, type] of Object.entries(TYPES)) {
       arena.u8(ctl, 2048).fill(0);
       for (let t = 0; t < n; t++) {
         arena.f32(x, cols).set(Float32Array.from({ length: cols }, () => (r() * 2 - 1) * 4));
-        ex.quantize_q8(x, xq + t * 4 * cols, xs + t * nb * 4, cols);
+        ex[isKFam(type) ? 'quantize_k' : 'quantize_q8'](x, xq + t * 4 * cols, xs + t * nb * 4, cols);
       }
       ex.matmul_mt(kind * 8 + VARIANTS[variant], p.q, p.s, xq, xs, y, rows, cols, R8 * 4, n, 0, 1, ctl, 0);
       for (let t = 0; t < n; t++) {
@@ -252,7 +285,7 @@ for (const [path, tensors] of MODELS) {
       readSync(fd, src, 0, src.length, t.offset + Math.min(1000, t.dims[1] - rows) * rb);
       const m = arena.mark(), kind = kindOfType(t.type);
       const p = load(ex, arena, t.type, src, rows, cols);
-      const xv = quantize(ex, arena, Float32Array.from({ length: cols }, () => (r() * 2 - 1) * 2));
+      const xv = quantize(ex, arena, Float32Array.from({ length: cols }, () => (r() * 2 - 1) * 2), isKFam(t.type));
       const { y: ref, mag } = reference(t.type, src, rows, cols, xv.xqv, xv.xsv);
       const py = arena.alloc(48 * 4, 16);
       ex.matvec(kind * 8 + VARIANTS.relaxed, p.q, p.s, xv.xq, xv.xs, py, cols, 0, rows);

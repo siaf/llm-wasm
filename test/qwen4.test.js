@@ -103,7 +103,8 @@ test('wasm (multi-memory) Qwen4-35B-A3B: logits match the JS reference forward; 
       // int8 activations: near-ties (top-2 gap < 0.5) may swap
       if (ref[0].logit - ref[1].logit > 0.5) assert.ok(ref.slice(1).every((x) => l[ref[0].id] > l[x.id]), `argmax at position ${i}`);
     }
-    assert.ok(worst < 1.2, `max |delta| top-5 logits ${worst}`);
+    // int8 activations, K-quant matrices with one scale per 256 columns (quantize_k, llama.cpp's Q8_K): 1.41 (per 32: 0.87)
+    assert.ok(worst < 2, `max |delta| top-5 logits ${worst}`);
     let text = '';
     for await (const ev of e.generate('def fibonacci(n):', { raw: true, temperature: 0, maxTokens: 24 })) if (ev.type === 'token') text += ev.text;
     assert.equal(text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)'); // llama.cpp b13041, --temp 0

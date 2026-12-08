@@ -22,7 +22,7 @@
 // Content-Encoding: br to clients that accept it). --no-br skips that.
 import { execFile } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
-import { join, dirname, basename } from 'node:path';
+import { join, dirname, basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
@@ -33,7 +33,8 @@ import { weightKernelModule } from './lib/wmem.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = join(root, 'src', 'wat');
-const outDir = join(root, 'dist');
+// --out dir: build somewhere else (e.g. an A/B copy) instead of dist/
+const outDir = process.argv.includes('--out') ? resolve(process.argv[process.argv.indexOf('--out') + 1]) : join(root, 'dist');
 const genDir = join(outDir, 'wat');
 const wat2wasm = join(dirname(createRequire(import.meta.url).resolve('wabt')), 'bin', 'wat2wasm');
 const flags = ['--enable-threads', '--enable-relaxed-simd', '--enable-multi-memory'];

@@ -51,6 +51,8 @@ Medians of 3–5 interleaved runs, 128-token prompt, greedy.
 | llama.cpp Vulkan (iGPU) | 101.7 | 2737 |
 
 - **Long context**: decode at 8K / 16K tokens of context runs at 24.3 / 13.3 tok/s, vs 19.7 / 9.1 for native llama.cpp.
+- **4-bit CPU prefill** (K-quants, per-256 activation scales with integer superblock accumulation): Qwen3-1.7B Q4_K_M
+  prefills 512 tokens at 297 tok/s, 0.80× native llama.cpp with AVX-512 (was 0.67×); Qwen3.5-0.8B Q4_K_M 613 tok/s (0.78×).
 - **Qwen4-35B-A3B** (UD-Q4_K_M, 22 GB of weights):
 
   | engine | decode tok/s |

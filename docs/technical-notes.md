@@ -953,10 +953,10 @@ bit-identical to before step 2.
 - Greedy text of 4-bit files diverges from llama.cpp's earlier than for Q8_0 (0.6B Q4_K_M: at the
   first generated token of the compare prompt; 1.7B: token 17; Q8_0: identical for 64 tokens). Both
   are within int8-activation noise of the f32 reference (llama.cpp quantizes K-quant activations per
-  256, we per 32).
-- Prefill is 0.53–0.54× native llama.cpp for Q4_K_M (128-bit SIMD vs AVX-512). Per-256 activation
-  scales for K-quants (integer accumulation across a super-block, fewer float ops per token-block)
-  are parked in [docs/future-ideas.md](future-ideas.md).
+  256, we per 32 — since the K-quant prefill step also per 256, see below).
+- Prefill is 0.53–0.54× native llama.cpp for Q4_K_M (128-bit SIMD vs AVX-512). Update: per-256 activation scales for
+  K-quants (integer accumulation across a super-block) took it to 0.66–0.80×, see
+  [K-quant prefill](#k-quant-prefill-integer-superblock-accumulation-k-format-activations).
 - One decoding thread is compute-bound on 4-bit (58 vs 56 tok/s for Q8_0); ≥ 2 threads needed.
 - Q4_K's 6-bit scales are widened to bytes in memory (+2.8 % weight bytes vs the file).
 - `scripts/serve.mjs` now serves `.wasm.br`: an already running dev server needs a restart to use it.
@@ -1117,6 +1117,108 @@ the candidate was Qwen3.5-4B Q3_K_M (the best tool-calling model, closer to the 
 target), but it costs +53 % PPL on the bench text for 0.84× the file and 0.86× the wasm memory at about the same speed
 (the 4B model has largely memorized the text, which magnifies the loss); UD-Q4_K_XL beats Q4_K_M per byte only by
 1–4 % PPL at +2–5 % size. Both load from Hugging Face search or a local file.
+
+### K-quant prefill: integer superblock accumulation (K-format activations)
+
+Goal: faster CPU (wasm) prefill for 4-bit K-quant files, 0.53–0.6× native llama.cpp (AVX-512 VNNI) before.
+
+**Where prefill time went** (llm-prof build, Qwen3-0.6B Q4_K_M, 128 tokens, Chromium): 1 thread 740 ms = matmuls 658 ms
+(**89 %**: qkv 180, o 83, gate|up 252, down 143) + attention 48 + norms / quantize / RoPE 29; 8 threads 162 ms = matmuls
+136 + attention 10 + serial 6 + barrier waits 6. The matmuls ran at the in-cache kernel speed (~86 GMAC/s per thread), so
+the 8 rows × 4 tokens kernel itself was the target. llama.cpp does 264 tok/s at 1 thread vs our 174 (0.66×): its
+AVX-512 dot instruction does 2× the MACs of a 128-bit one.
+
+**What limits the kernel.** Per 32-column block and 4 tokens the Q4_K kernel issues 64 int8 dots (`relaxed_dot` → one
+`vpdpbusd` on this CPU) plus a per-(row, token, block) float epilogue: `i32 dot·sc` → f32 → multiply-add with `d·xs`, plus
+the min term, i.e. ~40 FMA / multiply µops competing with the dots for the same two vector pipes. Measured by stripping
+the epilogue (1 thread, in cache, GMAC/s): full 89 → without the min term 104 → without `·sc` 114 → only `cvt + madd` 126
+→ only an integer add 140. The dots alone run near their issue limit; the per-block float work cost ~35 %.
+
+**The fix: K format.** K-quant matrices (Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_XS: 256-column superblocks) now take
+activations quantized with **one int8 scale per 256 columns** (`quantize_k`, the same granularity as llama.cpp's Q8_K;
+the scale is written to `xs` for each of the 8 blocks, the per-16 sums keep their layout, plus a contiguous row of i16
+32-block sums). Within a superblock every block term is then an exact integer:
+- Q4_K / Q5_K: `I = Σ sc_b·dot_b` (one `i32x4.mul` + add per row quad, token and block); the mins `M = Σ m_b·S32_b` once
+  per superblock as 4 `i32x4.dot_i16x8_s` of (m_2j, m_2j+1) row pairs against the token's (S32_2j, S32_2j+1);
+- Q6_K / Q3_K: `I = Σ sc0·(dot0 − o·S16a) + sc1·(dot1 − o·S16b)` (o = 32 / 4); Q2_K: `I = Σ sc0·dot0 + sc1·dot1`, mins as
+  before; IQ4_XS: `I = Σ (ls − 32)·dot_b`;
+
+and the float math runs once per superblock: `y += I·(d·x) + M·(dmin·(−x))`. Decode (8 rows × 1 token) and prefill
+(8 rows × 4 tokens) kernels share that per-(row, token) code, so **batched prefill stays bit-identical to token-by-token
+decode** (tested as before). The SIMD128 / scalar tiers and the non-K kinds (Q8_0, Q4_0/1, IQ4_NL) read K-format input
+unchanged (per-block math with the replicated scale). Which format a call site produces is decided by its consumer matrix
+records (`$qz` / `$kf` in `llm.wat`: K format when any segment is a K kind; the batched attention / DeltaNet outputs that
+feed a K-quant o projection are quantized in a token pass after their units).
+
+In-cache kernel bench (`npm run bench:quants-kernels`, Chromium 159, 1 thread, GMAC/s for the 64-token prefill GEMM;
+decode in cache, Gweights/s):
+
+| kind | prefill before | prefill after | decode in cache before → after |
+|---|---:|---:|---:|
+| Q4_K | 89.5 | **105.6** (+18 %) | 54.5 → 64.2 |
+| Q5_K | 80.0 | **94.5** (+18 %) | 36.3 → 39.6 |
+| Q6_K | 71.2 | **77.0** (+8 %) | 36.7 → 37.8 |
+| Q3_K | 70.7 | 76.4 (+8 %) | 35.5 → 36.1 |
+| Q2_K | 75.2 | 87.2 (+16 %) | 47.7 → 54.3 |
+| IQ4_XS | 52.5 | 55.0 (+5 %) | 33.3 → 34.5 |
+| Q8_0, Q4_0, Q4_1, IQ4_NL | 74.6, 105.4, 96.3, 53.7 | unchanged | unchanged |
+
+**End to end** (`node scripts/prefill-bench.mjs`, `results/prefill-2026-12-08-kquant.md|json`: prefill of 128 / 512 token
+ids from an empty cache, Chromium, best of 2 per run, median of 3 interleaved runs of before (`.ab/base` worktree at
+4da8442) / after / native llama.cpp b13041 `llama-bench` in the same session; tok/s):
+
+| model | threads | prefill 128: before → **after** / llama.cpp | prefill 512: before → **after** / llama.cpp | after / llama.cpp (128 / 512) |
+|---|---|---:|---:|---:|
+| Qwen3-0.6B Q4_K_M | 4 | 561 → **638** / 971 | 495 → **558** / 799 | 0.66× / 0.70× (before 0.58× / 0.62×) |
+| | 8 | 686 → **797** / 1198 | 632 → **706** / 938 | 0.67× / 0.75× (0.57× / 0.67×) |
+| | auto | 717 → **821** / 1231 | 635 → **709** / 988 | 0.67× / 0.72× (0.58× / 0.64×) |
+| Qwen3.5-0.8B Q4_K_M | 4 | 433 → **487** / 705 | 432 → **490** / 634 | 0.69× / 0.77× (0.61× / 0.68×) |
+| | 8 | 541 → **592** / 822 | 544 → **613** / 768 | 0.72× / 0.80× (0.66× / 0.71×) |
+| | auto | 573 → **615** / 934 | 574 → **613** / 791 | 0.66× / 0.78× (0.61× / 0.73×) |
+| Qwen3-1.7B Q4_K_M | 4 | 187 → **214** / 309 | 178 → **207** / 297 | 0.69× / 0.70× (0.61× / 0.60×) |
+| | 8 | 238 → **277** / 374 | 232 → **273** / 382 | 0.74× / 0.72× (0.64× / 0.61×) |
+| | auto | 257 → **296** / 391 | 248 → **297** / 372 | 0.76× / 0.80× (0.66× / 0.67×) |
+
++7…+20 % (typically +13–17 %); **0.66–0.80× llama.cpp** (before 0.57–0.73×). Decode is unchanged (64 steps after a
+128-token prefill, same runs: 0.6B 99 / 89 / 92 vs 98 / 89 / 95 tok/s before at 4 / 8 / auto; 0.8B 77 / 71 / 77 vs
+74 / 69 / 75; 1.7B 37 / 35 / 38 vs 37 / 35 / 38). The remaining gap is the 2× wider native dot.
+
+**Accuracy.** Per-256 activation scales are coarser than per 32 (an outlier now flattens 256 instead of 32 values), but
+they are what llama.cpp uses for K-quants, and perplexity (Alice ch. I–II, n_ctx 512, `npm run bench:quant -- --skip
+speed,tools`) moved **toward llama-perplexity** on every file:
+
+| model | PPL before | **after** | llama-perplexity |
+|---|---:|---:|---:|
+| Qwen3-0.6B Q4_K_M | 24.601 | **24.786** | 24.741 |
+| Qwen3-0.6B Q6_K | 22.832 | **22.993** | 23.088 |
+| Qwen3-0.6B Q3_K_M | 27.094 | **27.139** | 27.196 |
+| Qwen3-0.6B Q2_K | 42.729 | **43.219** | 43.634 |
+| Qwen3-0.6B IQ4_XS | 25.226 | **25.440** | 25.442 |
+| Qwen3-0.6B UD-Q4_K_XL | 23.573 | **23.762** | 23.775 |
+| Qwen3-0.6B Q4_0 (Q6_K lm_head) | 25.109 | 25.134 | 25.109 |
+| Qwen3-1.7B Q4_K_M | 15.31 | **15.295** | 15.32 |
+| Qwen3.5-0.8B Q4_K_M | 15.473 | **15.508** | 15.557 |
+| Qwen3.5-0.8B Q3_K_M | 17.473 | **17.603** | 17.585 |
+| Qwen3.5-0.8B IQ4_XS | 15.850 | **15.895** | 15.912 |
+| Qwen3.5-0.8B IQ4_NL | 15.827 | 15.855 | 15.840 |
+
+All within the ±0.7–2.4 error bars. Logits move further from the f32 JS reference (max top-5 |Δ| at positions 1–9:
+0.6B Q4_K_M 0.21 → 0.32, Qwen3.5-0.8B Q3_K_M 0.13 → 0.31; Qwen4 wasm incl. position 0 0.87 → 1.41), so the test
+tolerances were raised (positions 1–9: 0.5 → 0.75 on the low-bit files; position 0, the attention sink: → 7; SIMD128 /
+scalar vs relaxed builds: → 0.8 / 1.25; Qwen4: 1.2 → 2), and the 24-token greedy test accepts a divergence from
+llama.cpp only at a near-tie (llama.cpp's every token within 0.25 of our top logit when fed: 0.19 / 0.04 / 0.02 on the
+three files that now diverge; Qwen3.5-0.8B Q3_K_M now equals llama.cpp's CPU build token for token). Batched == decode
+and thread-count bit-identity tests are unchanged and pass.
+
+**Tried and dropped** (same bench): i16 accumulation (`i16x8.relaxed_dot` + `i16x8.add` per quad, one `i32x4.dot_i16x8_s`
+with the block scales per block, exact for 4-bit codes) — 80 vs 89.5 GMAC/s, because the i32 relaxed dot is already a
+single `vpdpbusd` here (2 µops per dot instead of 1); per-block mins via `i32x4.dot_i16x8_s` in the block loop — 100 vs
+107 (8 more live accumulators); the Q6_K offset as a superblock-end bias term — 72 vs 77; unpacking a tile's 4-bit codes
+to an int8 scratch for a Q8_0-style microkernel — not built: the unpack is ~15 % of the kernel's ops and the dots already
+run near their issue limit, the cost was the epilogue.
+
+**Size**: per-model modules +2.8 KB (q4km) to +4.7 KB (q3km5) raw, llm.wasm +5.7 KB, wmem.wasm +4.7 KB (K-mode decode
+and prefill kernels, superblock epilogues, `quantize_k`, the per-site format choice); all within budget.
 
 ## WebGPU backend
 

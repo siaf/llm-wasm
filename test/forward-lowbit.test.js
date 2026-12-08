@@ -72,10 +72,11 @@ for (const { file, fixture: fxName, build, fileType, greedy, tiers } of MODELS) 
         const gapTo = (id) => p.top5[0].logit - (p.top5.find((e) => e.id === id)?.logit ?? -Infinity);
         if (p.pos > 0 && gapTo(argmax(l)) > 0) assert.ok(gapTo(argmax(l)) < 0.25, `argmax at pos ${p.pos}: ${argmax(l)} (reference ${p.argmax}, gap ${gapTo(argmax(l))})`);
         const d = Math.max(...p.top5.map((e) => Math.abs(l[e.id] - e.logit)));
-        // position 0 (the attention-sink token: activations with huge outliers, which per-32 int8 quantization
-        // resolves poorly) is off by ~2-4 on every wasm file (Q8_0 included; UD-Q4_K_XL 4.1, its positions 1-9 <= 0.17;
-        // the WebGPU path, f32 activations, is within 0.003 there): only a loose bound
-        assert.ok(d < (p.pos === 0 ? 5 : 0.5), `top-5 logit delta ${d} at pos ${p.pos}`);
+        // position 0 (the attention-sink token: activations with huge outliers, which int8 quantization resolves
+        // poorly) is off by ~2-6 on every wasm file (Q8_0 included; the WebGPU path, f32 activations, is within 0.003
+        // there): only a loose bound. K-quant matrices take one activation scale per 256 columns (llama.cpp's Q8_K,
+        // quantize_k), coarser than per 32: positions 1-9 move up to ~0.65 (per 32: <= 0.44)
+        assert.ok(d < (p.pos === 0 ? 7 : 0.75), `top-5 logit delta ${d} at pos ${p.pos}`);
         if (p.pos > 0) {
           worst = Math.max(worst, d);
           const got = topK(l, 5).map((e) => e.id);
@@ -103,10 +104,20 @@ for (const { file, fixture: fxName, build, fileType, greedy, tiers } of MODELS) 
       engine.raw.setChunk(0, 1); engine.raw.setThreads({ decode: THREADS, prefill: THREADS });
     });
 
-    test('greedy text = llama.cpp (24 tokens)', async () => {
+    // equal text, or (int8 activation noise at a near-tie) llama.cpp's every token within 0.25 of our top logit when
+    // its continuation is fed (Qwen3-0.6B Q3_K_M / UD-Q4_K_XL, Qwen3.5-0.8B Q3_K_M with K-format activations: <= 0.19)
+    test('greedy text = llama.cpp (24 tokens; near-ties excepted)', async () => {
       engine.reset();
       const r = await collect(engine.generate('The capital of France is', { raw: true, temperature: 0, maxTokens: 24, ignoreEos: true }));
-      assert.equal(r.text, greedy);
+      if (r.text === greedy) return;
+      engine.reset();
+      let pos = 0;
+      for (const t of engine.tokenizer.encode('The capital of France is')) await engine.raw.forward(t, pos++);
+      for (const t of engine.tokenizer.encode(greedy)) {
+        const l = engine.raw.logits(), top = l[argmax(l)];
+        assert.ok(top - l[t] < 0.25, `pos ${pos}: llama.cpp token ${t} is ${top - l[t]} below our top logit (ours: ${JSON.stringify(r.text)})`);
+        await engine.raw.forward(t, pos++);
+      }
     });
 
     // SIMD128 / scalar tiers: once per new module set and kind (the kernel tests cover every kind and tier)
@@ -121,7 +132,8 @@ for (const { file, fixture: fxName, build, fileType, greedy, tiers } of MODELS) 
           for (const [pos, tok] of fixture.tokens.entries()) {
             await e.raw.forward(tok, pos);
             const l = e.raw.logits(), r = ref[pos], top = topK(r, 5);
-            for (const { id } of top) assert.ok(Math.abs(l[id] - r[id]) < 0.5, `${b} pos ${pos} token ${id}: ${l[id]} vs ${r[id]}`);
+            // each tier is within ~0.66 of the f32 reference (K-format activations; Q2_K pos 7), so they may differ by the sum
+            for (const { id } of top) assert.ok(Math.abs(l[id] - r[id]) < 1.25, `${b} pos ${pos} token ${id}: ${l[id]} vs ${r[id]}`);
             if (top[0].logit - top[1].logit > 0.5) assert.equal(argmax(l), top[0].id, `${b} argmax at pos ${pos}`);
           }
           const last = e.raw.logits().slice();

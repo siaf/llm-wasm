@@ -1,6 +1,6 @@
 # M3 benchmark status (resume notes)
 
-Last updated: 2026-12-07 (expert offload step).
+Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefill).
 
 ## Done (committed)
 - Harness: `scripts/compare.mjs` (`bench:compare`), `scripts/lifecycle.mjs` (`bench:lifecycle`), engine
@@ -141,3 +141,13 @@ Last updated: 2026-12-07 (expert offload step).
    this machine's compare / offload results as the reference column, SVG per model), `bench/RUNS.md` (run list),
    `test/kit.e2e.mjs` (unzip -> get-models dry run -> kit server with `--models-dir` -> headless installed Chrome:
    crash/resume + the minimal profile -> native-bench -> kit-report). **Next**: run it on the 4090 laptop and the M4.
+10. ~~CPU prefill speed, step 1: 4-bit K-quant prefill (user request)~~ — done: K-quant matrices (Q2_K..Q6_K, IQ4_XS)
+   take K-format activations (one int8 scale per 256 columns, llama.cpp's Q8_K granularity; `quantize_k`, chosen per call
+   site from the consumer's segment kinds) and accumulate a superblock's block terms in integers (mins / offsets once per
+   superblock): in-cache GEMM Q4_K 89.5 -> 105.6 GMAC/s, Q5_K 80 -> 94.5, Q6_K 71 -> 77 (1 thread); prefill +7..+20 %,
+   0.57-0.73x -> 0.66-0.80x native llama.cpp (Qwen3-0.6B / Qwen3.5-0.8B / Qwen3-1.7B Q4_K_M, 4 / 8 / auto threads, 128 / 512
+   tokens, same-session interleaved runs; `scripts/prefill-bench.mjs`, `results/prefill-2026-12-08-kquant.md`); decode
+   unchanged; batched == token-by-token still bit-identical; PPL moved toward llama-perplexity on all 12 files checked;
+   test tolerances vs the f32 reference raised (documented). Tried and dropped: i16 dot accumulation (V8 already emits
+   vpdpbusd), in-loop pmaddwd mins, Q6_K bias at the superblock end. docs/technical-notes.md "K-quant prefill".
+   **Next**: batched wasm MoE prefill for Qwen4 (step 2).
