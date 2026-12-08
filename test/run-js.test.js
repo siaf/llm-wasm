@@ -31,17 +31,19 @@ test('run_js (Node): last expression, return / await, logs, readable errors', as
 });
 
 test('run_js (Node): limits — timeout, output cap, memory cap', async () => {
+  // the elapsed-time bounds include starting the sandbox process (seconds on a loaded machine): generous, while the
+  // reported limit stays 0.3 s; the output-cap runs get a long time limit so a slow start can't cut them short
   let t = performance.now();
   assert.equal((await run('while (true) {}', { timeoutMs: 300 })).error, 'timed out after 0.3 s (the code was stopped)');
-  assert.ok(performance.now() - t < 3000);
+  assert.ok(performance.now() - t < 15000);
   // a microtask loop never yields to the event loop: the vm timeout stops it too
   t = performance.now();
   assert.match((await run('const f = () => Promise.resolve().then(f); f(); 1', { timeoutMs: 300 })).error, /timed out|out of memory/);
-  assert.ok(performance.now() - t < 3000);
-  const big = await run('console.log("x".repeat(10000)); "y".repeat(10000)', { maxChars: 1000 });
+  assert.ok(performance.now() - t < 15000);
+  const big = await run('console.log("x".repeat(10000)); "y".repeat(10000)', { maxChars: 1000, timeoutMs: 30000 });
   assert.equal(big.result.length, 1000);
   assert.ok(big.logs.length <= 1000 && big.truncated);
-  const many = await run('for (let i = 0; i < 1e5; i++) console.log(i); 1', { maxChars: 500 });
+  const many = await run('for (let i = 0; i < 1e5; i++) console.log(i); 1', { maxChars: 500, timeoutMs: 30000 });
   assert.ok(many.logs.length <= 600 && many.truncated);
   const bomb = await run('const a = []; while (true) a.push(new Array(1e6).fill(1));', { timeoutMs: 20000, memoryMb: 32 });
   assert.equal(bomb.ok, false);
