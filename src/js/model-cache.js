@@ -180,7 +180,9 @@ export async function fetchModel(url, { onProgress = () => {}, signal, verify } 
     if (!fill) return;
     if (useOpfs) {
       const w = await (await dir.getFileHandle(chunkName(key, idx), { create: true })).createWritable();
-      try { await w.write(fill === CHUNK ? buf : buf.subarray(0, fill)); await w.close(); }
+      // a partial chunk is written as a copy: Safari's OPFS write() ignores a view's offset / length and writes its
+      // whole buffer (the reused 32 MiB one here)
+      try { await w.write(fill === CHUNK ? buf : buf.slice(0, fill)); await w.close(); }
       catch (e) { await w.abort().catch(() => {}); throw e; }
       files.push(await (await dir.getFileHandle(chunkName(key, idx))).getFile());
     } else {
