@@ -1,11 +1,11 @@
 ### Qwen4-35B-A3B UD-Q4_K_M (M6) — engine comparison, 2026-12-07
 
-Machine: AMD Ryzen AI 7 PRO 350 (8 cores / 16 threads) + Radeon 860M iGPU (shares the 56 GB of LPDDR5X), Windows 11.
+Machine: AMD Ryzen AI 7 PRO 350 (8 cores / 16 threads) + Radeon 860M iGPU (shares the 64 GB of DDR5-5600 SO-DIMM; 55.6 GiB visible to Windows, 8 GiB reserved for the iGPU), Windows 11.
 Model: unsloth/Qwen4-35B-A3B-GGUF `UD-Q4_K_M` (2 parts, 33.6 GiB; part 2 is the 10.7 GB IQ4_NL n-gram table, read
 row by row). Prompt `bench/prompts/prompt-128.txt` (128 tokens, raw, greedy), 128 generated tokens, ctx 2048,
 3 interleaved runs, median (min–max). Sources:
-- llm.wasm (wasm) rows: `compare-2026-12-07-qwen4-wasm.md` (after the 128 MB loader slabs, 38c2ab7);
-- llm.wasm WebGPU: `compare-2026-12-07-qwen4-webgpu.md` (after the expert-major MoE prefill, 09b8d6c);
+- llm.wasm (wasm) rows: `compare-2026-12-07-qwen4-wasm.md` (after the 128 MB loader slabs, 725e6a4);
+- llm.wasm WebGPU: `compare-2026-12-07-qwen4-webgpu.md` (after the expert-major MoE prefill, 2d15c73);
 - llama.cpp CPU / Vulkan rows (b13041): `compare-2026-12-07-qwen4.md` (that file's llm.wasm rows are the earlier code:
   wasm load 58–77 s, WebGPU prefill 59 tok/s).
 

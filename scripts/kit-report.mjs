@@ -7,7 +7,8 @@
 // and results/kit-native-*.json (scripts/native-bench.mjs), from any number of machines (copy them into results/).
 // Machines are grouped by machine label (bench-kit "machine label" / native-bench --label), else hostname.
 // Reference column: the machine this kit was built on — its results/compare-*.json (scripts/compare.mjs, same prompt,
-// same 128 greedy tokens) and results/offload-*.json (Qwen4 expert offload) when run in the repo, else the summary the
+// same 128 greedy tokens; per model the one run (session) with the most engines, each engine at its best thread count)
+// and results/offload-*.json (Qwen4 expert offload) when run in the repo, else the summary the
 // kit zip carries (bench/kit-reference.json, written by npm run pack:bench).
 // Output: the markdown report + one SVG per model (decode and prefill tok/s per backend x machine) next to it.
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -40,10 +41,12 @@ function buildReference() {
   let machine = null;
   const put = (p) => {
     const k = `${p.model}|${p.row}`, o = points.get(k);
-    if (!o || (p.decode ?? -1) > (o.decode ?? -1)) points.set(k, { ...p, prefill: Math.max(p.prefill ?? 0, o?.prefill ?? 0) || null });
-    else if (p.prefill > (o.prefill ?? 0)) o.prefill = p.prefill;
+    if (!o || (p.decode ?? -1) > (o.decode ?? -1)) points.set(k, p);
   };
   const ROW = { llmwasm: 'llm.wasm (wasm) · Chrome', 'llmwasm-webgpu': 'llm.wasm WebGPU · Chrome', wllama: 'wllama · Chrome', llamacpp: 'llama.cpp CPU', 'llamacpp-vulkan': 'llama.cpp Vulkan' };
+  // one session per model, so the engines compare like for like (best-of across sessions mixed machine states): the
+  // run with the most reference engines, the latest on a tie; within it each engine's best thread count
+  const sessions = new Map();
   for (const f of files) {
     let d;
     try { d = JSON.parse(readFileSync(join(resultsDir, f), 'utf8')); } catch { continue; }
@@ -51,11 +54,14 @@ function buildReference() {
     for (const m of Object.values(d.models ?? {})) {
       const id = idOfFile(m.file);
       if (!id) continue;
-      for (const s of m.summary ?? []) {
-        if (!ROW[s.engine] || !s.decodeTokS) continue;
-        put({ model: id, row: ROW[s.engine], decode: s.decodeTokS.median, prefill: s.prefillTokS?.median ?? null, threads: s.threads, source: f });
-      }
+      const rows = (m.summary ?? []).filter((s) => ROW[s.engine] && s.decodeTokS);
+      const s = { file: f, date: d.date ?? '', rows, engines: new Set(rows.map((r) => r.engine)).size };
+      const o = sessions.get(id);
+      if (!o || s.engines > o.engines || (s.engines === o.engines && s.date > o.date)) sessions.set(id, s);
     }
+  }
+  for (const [id, s] of sessions) {
+    for (const r of s.rows) put({ model: id, row: ROW[r.engine], decode: r.decodeTokS.median, prefill: r.prefillTokS?.median ?? null, threads: r.threads, source: s.file, date: s.date });
   }
   const offload = [];
   for (const f of readdirSync(resultsDir).filter((x) => /^offload-.*\.json$/.test(x))) {
@@ -316,7 +322,7 @@ for (const m of machines.values()) {
     L.push('');
   }
 }
-if (ref) L.push(`Reference column (${ref.name}): ${[...new Set(ref.points.map((p) => p.source.split(' ')[0]))].join(', ')}${ref.offload?.length ? ', offload-*.json' : ''} — scripts/compare.mjs runs llm.wasm / wllama in Playwright's Chromium (WebGPU: installed Chrome) and llama.cpp natively (llama-completion timings, not llama-bench); offload: scripts/offload-bench.mjs.`, '');
+if (ref) L.push(`Reference column (${ref.name}): ${[...new Set(ref.points.map((p) => p.source.split(' ')[0]))].join(', ')}${ref.offload?.length ? ', offload-*.json' : ''} (one run per model, so its engines were measured in the same session) — scripts/compare.mjs runs llm.wasm / wllama in Playwright's Chromium (WebGPU: installed Chrome) and llama.cpp natively (llama-completion timings, not llama-bench); offload: scripts/offload-bench.mjs.`, '');
 writeFileSync(outFile, L.join('\n') + '\n');
 console.log(L.join('\n'));
 console.log(`\nwrote ${relative(process.cwd(), outFile)} + ${models.length} SVG chart(s)`);

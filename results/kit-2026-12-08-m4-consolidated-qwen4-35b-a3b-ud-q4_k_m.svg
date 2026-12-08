@@ -15,8 +15,8 @@
 <text x="560" y="330" font-size="10" fill="#777" text-anchor="middle">80</text>
 <rect x="280" y="62" width="256.2820764095399" height="9" fill="#2563eb"/>
 <text x="539.28207640954" y="70" font-size="9" fill="#333">73.2</text>
-<rect x="280" y="73" width="42.4936558263125" height="9" fill="#9ca3af"/>
-<text x="325.4936558263125" y="81" font-size="9" fill="#333">12.1</text>
+<rect x="280" y="73" width="41.8665782637998" height="9" fill="#9ca3af"/>
+<text x="324.8665782637998" y="81" font-size="9" fill="#333">12.0</text>
 <rect x="280" y="94" width="217.6071090507623" height="9" fill="#2563eb"/>
 <text x="500.6071090507623" y="102" font-size="9" fill="#333">62.2</text>
 <rect x="280" y="137" width="33.87000850751069" height="9" fill="#9ca3af"/>
@@ -48,22 +48,22 @@
 <text x="890" y="330" font-size="10" fill="#777" text-anchor="middle">1000</text>
 <rect x="610" y="62" width="112.57182251747913" height="9" fill="#2563eb"/>
 <text x="725.5718225174792" y="70" font-size="9" fill="#333">402</text>
-<rect x="610" y="73" width="31.497723797320212" height="9" fill="#9ca3af"/>
-<text x="644.4977237973202" y="81" font-size="9" fill="#333">112</text>
+<rect x="610" y="73" width="16.628401956807156" height="9" fill="#9ca3af"/>
+<text x="629.6284019568071" y="81" font-size="9" fill="#333">59.4</text>
 <rect x="610" y="94" width="97.97525299521084" height="9" fill="#2563eb"/>
 <text x="710.9752529952109" y="102" font-size="9" fill="#333">350</text>
 <rect x="610" y="137" width="16.397267732142545" height="9" fill="#9ca3af"/>
 <text x="629.3972677321425" y="145" font-size="9" fill="#333">58.6</text>
 <rect x="610" y="158" width="58.91381866456083" height="9" fill="#2563eb"/>
 <text x="671.9138186645608" y="166" font-size="9" fill="#333">210</text>
-<rect x="610" y="169" width="4.366793605033715" height="9" fill="#9ca3af"/>
-<text x="617.3667936050338" y="177" font-size="9" fill="#333">15.6</text>
+<rect x="610" y="169" width="3.8857940832698463" height="9" fill="#9ca3af"/>
+<text x="616.8857940832698" y="177" font-size="9" fill="#333">13.9</text>
 <rect x="610" y="190" width="36.025977275947966" height="9" fill="#2563eb"/>
 <text x="649.025977275948" y="198" font-size="9" fill="#333">129</text>
 <rect x="610" y="222" width="42.96652472" height="9" fill="#2563eb"/>
 <text x="655.96652472" y="230" font-size="9" fill="#333">153</text>
-<rect x="610" y="233" width="18.96453048" height="9" fill="#9ca3af"/>
-<text x="631.96453048" y="241" font-size="9" fill="#333">67.7</text>
+<rect x="610" y="233" width="15.48842204" height="9" fill="#9ca3af"/>
+<text x="628.48842204" y="241" font-size="9" fill="#333">55.3</text>
 <rect x="610" y="254" width="242.10872448" height="9" fill="#2563eb"/>
 <text x="855.10872448" y="262" font-size="9" fill="#333">865</text>
 <rect x="610" y="297" width="42.62397244" height="9" fill="#9ca3af"/>

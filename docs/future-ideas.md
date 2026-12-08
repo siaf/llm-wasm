@@ -27,7 +27,7 @@ Decode is memory-bandwidth bound, so fewer bytes per token ≈ proportionally fa
   - Memory: 20–30 GB won't fit wasm32 (4 GB per memory). Options: many 32-bit memories (multi-memory, ~8 × 4 GB), Memory64 (browser caps ~16 GB — too small), WebGPU buffers (M4 128 GB unified memory = best fit; 4090 laptop 16 GB VRAM = partial offload), or the Rust host via wasmtime + mmap (no browser caps).
   - Expert offload: keep hot experts in memory, stream cold ones from OPFS/disk; measure hit rate.
   - Kernels needed: MoE router + top-k expert matvecs, Gated DeltaNet + Qwen Sparse Attention (builds on M5 Qwen3.5 work), n-gram embedding tables, K-quants/IQ quants used by unsloth UD files, MTP drafter for speculative decoding.
-  - Test machines: this box (56 GB RAM, CPU), M4 128 GB (WebGPU/unified), Intel + 4090 laptop.
+  - Test machines: this box (64 GB DDR5, 55.6 GiB visible to Windows; CPU), M4 128 GB (WebGPU/unified), Intel + 4090 laptop.
 
 ## Small-model ranking (vendor-reported scores, Oct 2026)
 

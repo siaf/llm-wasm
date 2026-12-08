@@ -66,11 +66,11 @@ same session (`results/kit-2026-12-08-m4-consolidated-summary.md`), unless the r
     ~12 GB on this Mac after the probe page's **Use as the Safari budget**.
   - Qwen4 doesn't fit: use Chrome or Firefox.
 
-## AMD laptop — Ryzen AI 7 PRO 350 (8 cores / 16 threads, AVX-512) + Radeon 860M iGPU, 56 GB, Windows, Chrome
+## AMD laptop — Ryzen AI 7 PRO 350 (8 cores / 16 threads, AVX-512) + Radeon 860M iGPU, 64 GB DDR5-5600 (55.6 GiB visible to Windows), Windows, Chrome
 
 Use **WebGPU** for every model (it beats the CPU on decode and prefill here), in Chrome / Edge or Firefox. On the CPU
 backend: **4 threads** decode best, **Auto** prefill best. For Qwen4 set **GPU memory budget: No limit** (the iGPU shares
-the 56 GB of RAM; Auto can't tell its size).
+system RAM: 8 GiB reserved for it, the rest of the 64 GB shared; Auto can't tell its size).
 
 | model | workload | best setting | llm.wasm tok/s | llama.cpp best on this laptop | source | status |
 |---|---|---|---:|---:|---|---|

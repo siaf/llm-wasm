@@ -7,7 +7,7 @@ notes whether the machine was quiet.
 ## Files
 
 - `compare-2026-12-07-multimemory-q8-final.md|json`: Qwen3.5-4B Q8_0 (2 memories), llm.wasm (final build:
-  weights-first `wmem`, working tree on top of 7db9c6c) vs llama.cpp CPU, threads 4 / auto, 3 runs, quiet.
+  weights-first `wmem`, working tree on top of 175fbea) vs llama.cpp CPU, threads 4 / auto, 3 runs, quiet.
 - `compare-2026-12-07-multimemory-q8.md|json`: the same plus llm.wasm WebGPU, quiet except one llama.cpp run.
   It ran the earlier activations-first `wmem`; decode is the same.
 - `compare-2026-12-07-multimemory.md|json`: Qwen3.5-4B Q8_0 + Q4_K_M, llm.wasm / llama.cpp / WebGPU. The Q8_0
@@ -43,7 +43,7 @@ Medians, min–max in brackets:
 | build | decode tok/s | prefill tok/s |
 |---|---:|---:|
 | this step (exported growable kernel table) | 67.4 (63.4–68.6) | 492 |
-| before (a07e269) | 68.1 (65.8–68.8) | 484 |
+| before (39a3715) | 68.1 (65.8–68.8) | 484 |
 
 An earlier 9-round A/B: 65.5 vs 67.8 decode, 488 vs 480 prefill. Within noise.
 

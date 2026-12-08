@@ -22,13 +22,13 @@ Cells: decode / prefill (pp128) tok/s. Rows: backend · browser.
 | llm.wasm WebGPU · Chrome | 336.5 / 4864 | 108.1 / 1594 |
 | llm.wasm WebGPU · Firefox | 319.3 / 3941 | – |
 | llm.wasm WebGPU · Safari | 319.6 / 4236 | – |
-| llm.wasm (wasm) · Chrome | 327.5 / 2308 | 69.3 / 632 |
+| llm.wasm (wasm) · Chrome | 327.5 / 2308 | 66.0 / 620 |
 | llm.wasm (wasm) · Firefox | 323.4 / 984 | – |
 | llm.wasm (wasm) · Safari | 186.7 / 351 | – |
-| wllama · Chrome | 159.1 / 476 | 47.7 / 266 |
+| wllama · Chrome | 159.1 / 476 | 47.3 / 266 |
 | wllama · Firefox | 136.8 / 327 | – |
 | wllama · Safari | 106.5 / 263 | – |
-| llama.cpp CPU | 275.2 / 2816 | 68.4 / 620 |
+| llama.cpp CPU | 275.2 / 2816 | 62.8 / 605 |
 | llama.cpp Metal | 351.8 / 8659 | – |
 | llama.cpp Vulkan | – | 101.7 / 2737 |
 
@@ -44,10 +44,10 @@ Cells: decode / prefill (pp128) tok/s. Rows: backend · browser.
 | llm.wasm (wasm) · Chrome | 251.9 / 1722 | 54.9 / 451 |
 | llm.wasm (wasm) · Firefox | 244.3 / 897 | – |
 | llm.wasm (wasm) · Safari | 158.0 / 306 | – |
-| wllama · Chrome | 132.1 / 363 | 41.5 / 220 |
+| wllama · Chrome | 132.1 / 363 | 41.5 / 177 |
 | wllama · Firefox | 111.6 / 257 | – |
 | wllama · Safari | 60.3 / 122 | – |
-| llama.cpp CPU | 199.5 / 1641 | 53.9 / 461 |
+| llama.cpp CPU | 199.5 / 1641 | 53.9 / 458 |
 | llama.cpp Metal | 275.1 / 6342 | – |
 | llama.cpp Vulkan | – | 75.7 / 1884 |
 
@@ -66,7 +66,7 @@ Cells: decode / prefill (pp128) tok/s. Rows: backend · browser.
 | wllama · Chrome | 97.2 / 196 | 29.6 / 68 |
 | wllama · Firefox | 68.1 / 120 | – |
 | wllama · Safari | 28.9 / 44 | – |
-| llama.cpp CPU | 158.3 / 700 | 39.4 / 412 |
+| llama.cpp CPU | 158.3 / 700 | 37.5 / 412 |
 | llama.cpp Metal | 244.5 / 3388 | – |
 | llama.cpp Vulkan | – | 59.9 / 831 |
 
@@ -92,13 +92,13 @@ Cells: decode / prefill (pp128) tok/s. Rows: backend · browser.
 
 | backend · browser | m4 | here: Ryzen AI 7 PRO 350 + Radeon 860M |
 |---|---:|---:|
-| llm.wasm WebGPU · Chrome | 90.3 / 858 | 20.9 / 234 |
+| llm.wasm WebGPU · Chrome | 90.3 / 858 | 20.1 / 230 |
 | llm.wasm WebGPU · Firefox | 84.2 / 693 | – |
 | llm.wasm WebGPU · Safari | 86.4 / 744 | – |
-| llm.wasm (wasm) · Chrome | 53.5 / 178 | 15.2 / 90 |
+| llm.wasm (wasm) · Chrome | 53.5 / 178 | 14.8 / 84 |
 | llm.wasm (wasm) · Firefox | 44.2 / 117 | – |
 | llm.wasm (wasm) · Safari | 25.9 / 34 | – |
-| llama.cpp CPU | 66.1 / 256 | 14.6 / 144 |
+| llama.cpp CPU | 66.1 / 256 | 14.2 / 144 |
 | llama.cpp Metal | 94.2 / 1305 | – |
 | llama.cpp Vulkan | – | 20.7 / 330 |
 
@@ -111,9 +111,9 @@ Cells: decode / prefill (pp128) tok/s. Rows: backend · browser.
 | llm.wasm WebGPU · Chrome | 86.7 / 921 | 15.2 / 227 |
 | llm.wasm WebGPU · Firefox | 84.7 / 752 | – |
 | llm.wasm WebGPU · Safari | 85.7 / 803 | – |
-| llm.wasm (wasm) · Chrome | 49.2 / 231 | 10.5 / 76 |
+| llm.wasm (wasm) · Chrome | 49.2 / 231 | 10.2 / 55 |
 | llm.wasm (wasm) · Firefox | 52.7 / 129 | – |
-| llama.cpp CPU | 49.1 / 346 | 10.0 / 69 |
+| llama.cpp CPU | 49.1 / 346 | 9.7 / 58 |
 | llama.cpp Metal | 79.4 / 1404 | – |
 
 ### Qwen4-35B-A3B UD-Q4_K_M
@@ -122,12 +122,12 @@ Cells: decode / prefill (pp128) tok/s. Rows: backend · browser.
 
 | backend · browser | m4 | here: Ryzen AI 7 PRO 350 + Radeon 860M |
 |---|---:|---:|
-| llm.wasm WebGPU · Chrome | 73.2 / 402 | 12.1 / 112 |
+| llm.wasm WebGPU · Chrome | 73.2 / 402 | 12.0 / 59 |
 | llm.wasm WebGPU · Firefox | 62.2 / 350 | – |
 | llm.wasm WebGPU (expert offload) · Chrome | – | 9.7 / 59 |
-| llm.wasm (wasm) · Chrome | 47.4 / 210 | 12.1 / 16 |
+| llm.wasm (wasm) · Chrome | 47.4 / 210 | 12.1 / 14 |
 | llm.wasm (wasm) · Firefox | 42.0 / 129 | – |
-| llama.cpp CPU | 35.7 / 153 | 11.6 / 68 |
+| llama.cpp CPU | 35.7 / 153 | 11.6 / 55 |
 | llama.cpp Metal | 72.7 / 865 | – |
 | llama.cpp Vulkan | – | 11.8 / 152 |
 
@@ -511,5 +511,5 @@ llm.wasm in-cache kernel (simd): gate 3072x1024 1t GEMM 21 / GEMV 21 GMAC/s; gat
 | Qwen4-35B-A3B UD-Q4_K_M | gpu ncmoe=0 | 99 | 12 | pp128 | 864.7 |
 | Qwen4-35B-A3B UD-Q4_K_M | gpu ncmoe=0 | 99 | 12 | tg128 | 71.9 |
 
-Reference column (here: Ryzen AI 7 PRO 350 + Radeon 860M): compare-2026-12-07-multimemory-q8-final.json, compare-2026-12-07-multimemory-q8.json, compare-2026-12-07-multimemory.json, compare-2026-12-07-webgpu.json, compare-2026-12-07-q4km.json, compare-2026-12-07-v1b-llmwasm-only.json, compare-2026-12-07-v2.json, compare-2026-12-07-qwen35-2b4b.json, compare-2026-12-07-qwen35.json, compare-2026-12-07-qwen4.json, compare-2026-12-07-qwen4-webgpu.json, compare-2026-12-07.json, offload-2026-12-07-b.json, offload-*.json — scripts/compare.mjs runs llm.wasm / wllama in Playwright's Chromium (WebGPU: installed Chrome) and llama.cpp natively (llama-completion timings, not llama-bench); offload: scripts/offload-bench.mjs.
+Reference column (here: Ryzen AI 7 PRO 350 + Radeon 860M): compare-2026-12-07-multimemory-q8.json, compare-2026-12-07-qwen35-2b4b.json, compare-2026-12-07-webgpu.json, compare-2026-12-07-qwen35.json, compare-2026-12-07-qwen4.json, offload-2026-12-07-b.json, offload-*.json (one run per model, so its engines were measured in the same session) — scripts/compare.mjs runs llm.wasm / wllama in Playwright's Chromium (WebGPU: installed Chrome) and llama.cpp natively (llama-completion timings, not llama-bench); offload: scripts/offload-bench.mjs.
 

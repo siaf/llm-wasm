@@ -1,6 +1,6 @@
 ### Model lifecycle — 2026-12-07
 
-AMD Ryzen AI 7 PRO 350 w/ Radeon 860M, 56 GB RAM, Microsoft Windows 11 Enterprise 10.0.26300 build 26300. llmwasm: llm.wasm 1.0.0 (5f9c2ec); wllama: @wllama/wllama 4.0.0 (llama.cpp b12637-0b51bb2); llamacpp: 1.1.1-dev (build 13041, commit 56354d960) Clang 22.1.8 for Windows x86_64; llmasm: llm.asm 4329d9d 2026-12-06 (FAST_Q8=1 AVX1=0 SSE2=0, NASM version 3.01), WSL2 6.18.58.1-microsoft-standard-WSL2.
+AMD Ryzen AI 7 PRO 350 w/ Radeon 860M, 56 GB RAM, Microsoft Windows 11 Enterprise 10.0.26300 build 26300. llmwasm: llm.wasm 1.0.0 (a9d1547); wllama: @wllama/wllama 4.0.0 (llama.cpp b12637-0b51bb2); llamacpp: 1.1.1-dev (build 13041, commit 56354d960) Clang 22.1.8 for Windows x86_64; llmasm: llm.asm 4329d9d 2026-12-06 (FAST_Q8=1 AVX1=0 SSE2=0, NASM version 3.01), WSL2 6.18.58.1-microsoft-standard-WSL2.
 3 run(s), median (min–max). Threads: auto. TTFT prompt: "Question: What is the capital of France?\nAnswer:" (raw, 16 tokens generated). not measured: evicting the model from the Windows file cache needs admin rights (standby-list purge requires SeProfileSingleProcessPrivilege); every load here has the file in the OS page cache.
 
 #### Qwen3-0.6B-Q8_0.gguf — 610 MiB on disk

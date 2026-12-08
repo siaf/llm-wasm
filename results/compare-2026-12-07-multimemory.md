@@ -1,9 +1,9 @@
 ### Engine comparison — 2026-12-07
 
 Machine: AMD Ryzen AI 7 PRO 350 w/ Radeon 860M (16 logical CPUs), 56 GB RAM, Microsoft Windows 11 Enterprise 10.0.26300 build 26300; Node v22.23.5.
-- llmwasm: llm.wasm 1.0.0 (8450c19)
+- llmwasm: llm.wasm 1.0.0 (600e543)
 - llamacpp: 1.1.1-dev (build 13041, commit 56354d960) Clang 22.1.8 for Windows x86_64, backend ggml-cpu-zen4.dll
-- llmwasm-webgpu: llm.wasm WebGPU backend (1.0.0 (8450c19)), browser channel chrome, 158.0.8127.108
+- llmwasm-webgpu: llm.wasm WebGPU backend (1.0.0 (600e543)), browser channel chrome, 158.0.8127.108
 - Chromium 159.0.8154.33 (Playwright, new headless mode)
 - 3 runs per config, interleaved; median (min–max). Prompt: prompt-128.txt, 128 greedy tokens, EOS ignored, ctx 4096.
 

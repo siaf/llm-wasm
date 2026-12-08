@@ -1,7 +1,7 @@
 ### Engine comparison — 2026-12-07
 
 Machine: AMD Ryzen AI 7 PRO 350 w/ Radeon 860M (16 logical CPUs), 56 GB RAM, Microsoft Windows 11 Enterprise 10.0.26300 build 26300; Node v22.23.5.
-- llmwasm-webgpu: llm.wasm WebGPU backend (1.0.0 (3007f5f)), browser channel chrome, 158.0.8127.108
+- llmwasm-webgpu: llm.wasm WebGPU backend (1.0.0 (9d4d2f4)), browser channel chrome, 158.0.8127.108
 - Chromium 158.0.8127.108 (Playwright, new headless mode)
 - 3 runs per config, interleaved; median (min–max). Prompt: prompt-128.txt, 128 greedy tokens, EOS ignored, ctx 2048.
 

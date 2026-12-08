@@ -28,15 +28,15 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
 - Benchmark kit validated end to end on this machine (pack:bench → bench-kit page → native-bench → kit-report).
 - Open: run the kit on the Intel + RTX 4090 laptop and the M4 Mac → report v2 (multi-machine).
 ## Roadmap after M3 (user-approved)
-1. ~~Finish M3.5 tools/MCP~~ — done (b815660, 89c5607): real-model e2e in `npm test`, 24-prompt eval
+1. ~~Finish M3.5 tools/MCP~~ — done (c2a975b, 8f9f8a4): real-model e2e in `npm test`, 24-prompt eval
    (constrained decoding → 100% valid JSON; 1.7B + tool system prompt 92% selection / 90% args), MCP e2e + browser check.
-2. ~~4-bit weights~~ — done (a1ee62f … bcec86a): Q4_K / Q6_K / Q4_0 / Q4_1 WAT kernels (no sign trick:
+2. ~~4-bit weights~~ — done (870298b … 3baa70d): Q4_K / Q6_K / Q4_0 / Q4_1 WAT kernels (no sign trick:
    unsigned codes), per-tensor dispatch with segment records, per-model wasm modules (`llm-qwen3-<set>`,
    brotli served), UI support + catalog, `npm run bench:quant` (speed, memory, PPL validated against
    llama-perplexity, tool eval). Decode vs Q8_0: 0.6B Q4_K_M 1.35×, 1.7B Q4_K_M 1.54× (bytes: 1.6×);
    0.93× native llama.cpp decode, 0.53× prefill. Results: `results/quant-2026-12-07.md`,
    `results/compare-2026-12-07-q4km.md`; docs/technical-notes.md "4-bit weights".
-3. ~~WebGPU backend~~ — done (b7927d3 … see `git log`): whole forward pass in WGSL (`src/js/webgpu.js`,
+3. ~~WebGPU backend~~ — done (d004b48 … see `git log`): whole forward pass in WGSL (`src/js/webgpu.js`,
    `src/js/webgpu-kernels.js`, dynamic import), all quant files, f16 KV cache, speculative on-device
    greedy, load-time autotune (matvec shape; f32 / f16 / int8 `dot4I8Packed` prefill tiles), backend
    `auto | wasm | webgpu` + UI setting, tests in the installed Chrome, compare engines `llmwasm-webgpu`
@@ -45,12 +45,12 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
    Windows: force the NVIDIA GPU for Chrome) → per-vendor numbers / tuning.
 4. **M5 Qwen3.5**: 0.8B text → vision → 2B → 4B Q4 (design new kernels so both backends carry
    them: a WAT kernel + a WGSL `deq16`/`dot16`/int8-code function per new weight kind).
-   - ~~0.8B text~~ — done (bd473ca, b2e9a90, c9b5fbe + bench/docs commit): arch `qwen35` (Gated DeltaNet
+   - ~~0.8B text~~ — done (529bd1a, 8f33f33, d4af061 + bench/docs commit): arch `qwen35` (Gated DeltaNet
      + gated attention, partial RoPE) on wasm (`;;#if qwen35`, modules `llm-qwen35-q8|q4km5`) and WebGPU,
      Q5_K kind, `qwen35` pre-tokenizer + chat template, recurrent-state checkpoints for multi-turn reuse,
      catalog entries. Greedy 32/32 vs llama.cpp (Q8_0), PPL within 0.1 % / 0.5 %. Results:
      `results/compare-2026-12-07-qwen35.md`, `results/regimes-2026-12-07-qwen35.json`, docs/technical-notes.md "Qwen3.5 (M5)".
-   - ~~vision~~ — done (7792adf wasm, 79393b0 WebGPU, bedfd97 UI + docs commit): mmproj (qwen3vl_merger)
+   - ~~vision~~ — done (0b2be51 wasm, 5a7725e WebGPU, 9dfe623 UI + docs commit): mmproj (qwen3vl_merger)
      ViT encoder as a lazily loaded module (`vision.wat` linked into the worker pool, 4.5 KB; WGSL encoder),
      Q8_0 projector weights, Pillow-exact preprocessing, image tokens at `<|image_pad|>`, per-KV-slot M-RoPE
      rows, images in the prefix cache / checkpoints; composer attach / paste / drop, model ↔ mmproj pairing.
@@ -58,10 +58,10 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
      and prompt ids, embeddings mean cosine ≥ 0.994 (wasm) / 0.999 (WebGPU), greedy "MEN WALK ON MOON" as
      llama.cpp. 768×768 image (576 tokens): encode 766 ms WebGPU / 1.6 s wasm (llama.cpp Vulkan 380 ms, CPU
      1.7 s); `results/compare-vision.md`, docs/technical-notes.md "Qwen3.5 vision". Review fixes: merged `attn_qkv_gate` /
-     `ssm_beta_alpha` tensors + MTP block (e2ebb9d), checkpoints inside one prefill + counted in the memory
-     plan (1b3aec3).
+     `ssm_beta_alpha` tensors + MTP block (d7cc7c7), checkpoints inside one prefill + counted in the memory
+     plan (d4f57f1).
    - **Next**: vision on 2B / 4B (projectors untested), MTP heads (speculative decoding), M6.
-   - ~~Qwen3.5 XML tool calls + 2B / 4B~~ — done (a40d2af, ab24e28, bfc4fd7, 64ae40d + docs commit): Qwen3.5
+   - ~~Qwen3.5 XML tool calls + 2B / 4B~~ — done (66255f0, d5004fc, e38c8a7, 862f0d8 + docs commit): Qwen3.5
      tools template (8 HF oracle cases, text + ids), XML call parser (schema-typed values), XML-call grammar
      for constrained decoding (0.5–0.75 ms per constrained token on the 248k vocab), agent format by arch,
      checkpoint pinning so follow-up turns / new conversations resume after tool runs, UI cards + Continue
@@ -70,7 +70,7 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
      ctx 2048), greedy = llama.cpp, PPL −0.2% / −0.9% vs llama-perplexity; decode wasm 29 / 15 tok/s, WebGPU
      42 / 20 tok/s. Results: `results/tool-eval-*`, `results/quant-2026-12-07-qwen35-2b4b.md`,
      `results/compare-2026-12-07-qwen35-2b4b.md`; docs/technical-notes.md "Qwen3.5 XML tool calls", "Qwen3.5-2B and 4B".
-   - ~~Arithmetic / dates / run_js (user requests)~~ — done (654e053, a07e269 + docs commit): `date_math` built-in
+   - ~~Arithmetic / dates / run_js (user requests)~~ — done (3a62e41, 39a3715 + docs commit): `date_math` built-in
      (days between / add / weekday; DST- and leap-safe; results carry today's date), richer `current_time`, tool
      prompt v2 (no mental arithmetic, chain tools, get today's date first), `run_js` sandbox (browser: sandboxed
      opaque-origin iframe + CSP + worker; Node: worker_threads + vm; off by default, "Ask before running code"),
@@ -78,7 +78,7 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
      models; arithmetic accuracy before → after: 0.8B 36 → 82%, 2B 55 → 100%, 4B 82 → 91% (100% with run_js),
      Qwen3-1.7B 27 → 64%. docs/technical-notes.md "Arithmetic and dates", "run_js (sandboxed JavaScript)". Open: a security
      review of run_js; memory caps for run_js in browsers without process-isolated sandboxed iframes.
-5. ~~wasm multi-memory only for models > 4 GB~~ — done (3176aa1, 8450c19, 07d86aa + bench/docs commit): weight segments
+5. ~~wasm multi-memory only for models > 4 GB~~ — done (2be4898, 600e543, 43afc35 + bench/docs commit): weight segments
    packed over extra 32-bit memories (memory 0 keeps embedding, norms, records, KV, state, scratch);
    `dist/wmem*.wasm` (45 KB, derived from llm.wat by `scripts/lib/wmem.mjs`: kernels + repack with the weight
    accesses in their own memory) instantiated per weight memory on every thread, its kernel table appended to llm's
@@ -89,8 +89,8 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
    3 memories: same decode, prefill −1–3%; 4B Q8_0 also runs on WebGPU unchanged (15.2 tok/s). Results:
    `results/compare-2026-12-07-multimemory-summary.md` (+ `-q8-final`, `-q8`, `quant-…-4b-q8-multimemory`);
    docs/technical-notes.md "Multi-memory (models > 4 GiB)". **Next: M6.**
-6. ~~M6 large MoE models: unsloth/Qwen4-35B-A3B-GGUF UD-Q4_K_M~~ — done (e8580e2, 6463f4a, 4183bcd, b0e8fb6,
-   3007f5f, 09b8d6c, 38c2ab7 + docs commit): arch qwen4exp (256-expert MoE top 8 + shared expert, hyper-connections
+6. ~~M6 large MoE models: unsloth/Qwen4-35B-A3B-GGUF UD-Q4_K_M~~ — done (52c4524, 1db9719, fcf29e0, 8a7a427,
+   9d4d2f4, 2d15c73, 725e6a4 + docs commit): arch qwen4exp (256-expert MoE top 8 + shared expert, hyper-connections
    4 × 2048, per-layer n-gram embeddings from an IQ4_NL table read row by row, Gated DeltaNet with sigmoid gate,
    QSA = dense at ctx <= 2048, MTP skipped) on **both backends**: f32 JS reference (= llama.cpp greedy), IQ4_XS / IQ4_NL
    (WAT all tiers + WGSL), split GGUF sources (Node siblings, file picker, HTTP Range per part, OPFS per part),
@@ -104,8 +104,8 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
    lists subfolders (restart a running `serve.mjs`). **Next (M6 follow-ups)**: QSA indexer (ctx > 2048), batched
    wasm MoE prefill, ~~expert offload for 16 GB GPUs~~ (done, item 8), MTP speculative decoding, Qwen4 vision (mmproj 0.9 GB, ask before download); bench the 4090
    laptop and the M4 Max (128 GB) with the kit.
-7. ~~Low-bit weights (user request: more unsloth UD files)~~ — done (2ee86e0 wasm, 1966811 + aff585b WebGPU, 6c7bea9 + 871bc0e picker,
-   dd4011a bench, 8caf340 + 4e70922 run_js test robustness, + docs commit): **Q2_K and Q3_K** kinds (WAT relaxed / SIMD128 / scalar, 4-token prefill, repack, embedding, wmem; WGSL
+7. ~~Low-bit weights (user request: more unsloth UD files)~~ — done (e070846 wasm, c6b3e8a + bfdc214 WebGPU, 1a1cee2 + 411a25a picker,
+   5768972 bench, 552adc6 + a0c4694 run_js test robustness, + docs commit): **Q2_K and Q3_K** kinds (WAT relaxed / SIMD128 / scalar, 4-token prefill, repack, embedding, wmem; WGSL
    matvec / f32 · f16 · int8 matmul / embedding / repack; codes kept packed: 2-bit planes + a third-bit plane,
    2.625 / 3.5625 bits per weight in memory; unsigned (Q3_K: +4 biased) codes, no sign trick), **IQ4_NL** on both
    backends, and IQ4_XS / IQ4_NL / Q3_K / Q2_K / UD-Q4_K_XL files of Qwen3 and Qwen3.5 on per-model modules (new sets
@@ -117,7 +117,7 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
    `results/quant-2026-12-07-lowbit.md`; docs/technical-notes.md "Low-bit weights". **Next**: codebook quants (WebGPU first),
    per-256 activation scales for K-quant prefill.
 8. ~~Expert offload (user request: Qwen4-35B-A3B on GPUs with less memory than its weights, e.g. the 16 GB RTX 4090
-   laptop)~~ — done (7284e99 engine, 720dc4a UI, + docs commit): `createEngine({ gpu: { budgetBytes: 'auto' | bytes } })` +
+   laptop)~~ — done (bb87b46 engine, 17ad011 UI, + docs commit): `createEngine({ gpu: { budgetBytes: 'auto' | bytes } })` +
    Settings → GPU memory budget; non-expert weights resident, a per-layer cache of expert slots on the GPU (LFU with
    decay), every expert copied to RAM in GPU layout (WebAssembly-memory slabs, mapped staging ring). Decode = stop and
    resume (indirect dispatches; a check kernel after each router stops the pass on a miss; upload; resume at that

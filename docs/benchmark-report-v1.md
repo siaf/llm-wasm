@@ -35,12 +35,12 @@ scripts named in each section. Every number in this report comes from those file
 | item | value |
 |---|---|
 | CPU | AMD Ryzen AI 7 PRO 350 (Strix Point): 8 cores / 16 threads = 4 Zen 5 + 4 Zen 5c, AVX-512 (incl. VNNI, BF16) |
-| RAM | 64 GB (2 × 32 GB SO-DIMM, Micron MTC16C2085S1SC56BD1) DDR5-5600, 2 channels → 89.6 GB/s theoretical; 55.6 GiB visible to Windows |
+| RAM | 64 GB (2 × 32 GB SO-DIMM, Micron MTC16C2085S1SC56BD1) DDR5-5600, 2 channels → 89.6 GB/s theoretical; 55.6 GiB visible to Windows (8 GiB reserved for the Radeon 860M) |
 | OS | Windows 11 Enterprise 10.0.26300 (build 26300), on AC power |
 | WSL2 | Ubuntu 26.04.1 LTS, kernel 6.18.58.1-microsoft-standard-WSL2, 16 vCPUs, 27 GB |
 | Browser | Chromium 159.0.8154.33 (Playwright, `channel: 'chromium'` = new headless mode), flags `--js-flags=--expose-gc --enable-precise-memory-info` |
 | Node | 22.23.5 (harness only) |
-| llm.wasm | commit e06b8d0 (comparison), 5f9c2ec (lifecycle), d78156e (regimes); the engine code (`src/js/engine.js`, `src/wat/llm.wat`) is identical in all three. Build `llm` (relaxed SIMD + threads), kernel `relaxed` (x86 sign trick) |
+| llm.wasm | commit 1e9883a (comparison), a9d1547 (lifecycle), 42a5af7 (regimes); the engine code (`src/js/engine.js`, `src/wat/llm.wat`) is identical in all three. Build `llm` (relaxed SIMD + threads), kernel `relaxed` (x86 sign trick) |
 | wllama | `@wllama/wllama` 4.0.0, bundling llama.cpp b12637-0b51bb2 compiled with SIMD + relaxed SIMD, multi-thread build (page is `crossOriginIsolated`), CPU only (`n_gpu_layers: 0`), `n_parallel: 1`, f16 KV cache |
 | llama.cpp (Windows) | prebuilt release b13041 (commit 56354d960), Clang 22.1.8; selected backend `ggml-cpu-zen4.dll` (AVX-512, AVX512_VNNI, AVX512_BF16, OpenMP, REPACK); f16 KV cache |
 | llama.cpp (WSL2) | prebuilt Linux release b13041 (same commit), GCC 11.4.0, backend `libggml-cpu-zen4.so` — used as the reference for the VM overhead of llm.asm |
@@ -198,7 +198,7 @@ file, so "load" is ~0.3 s (llama.cpp, which repacks weights) or ~10 ms (llm.asm,
 
 ### 4.3 Code size
 
-`npm run size` (llm.wasm; `results/size-2026-12-07.json`, measured at commit 39d4a26) and the
+`npm run size` (llm.wasm; `results/size-2026-12-07.json`, measured at commit d26b6a6) and the
 harness's size report (others). KB = 1024 bytes.
 
 ![code size](img/code-size.svg)
