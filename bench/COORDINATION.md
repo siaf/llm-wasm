@@ -44,7 +44,7 @@ autotune, so other GPUs keep their current paths.
 - **Owns:** Apple / Metal WebGPU tuning chosen by adapter detection or autotune (WebGPU prefill, Qwen4 WebGPU decode);
   adaptive or auto-off MTP; Safari (automatic thread choice, the Qwen4 per-tab memory limit); ARM correctness and
   verification. Doesn't change shared WAT kernels for performance.
-- **Status:** P1 `gpu.pleTable` D3D12 fix done (`c7fb645`), MTP adaptive done (`6c9bf88`), Firefox-on-Mac checks + gate of `f3d3064` / `2568e2a` done. Now: the best settings guide (P2).
+- **Status:** P1 D3D12 fix (`c7fb645`), MTP adaptive (`6c9bf88`), Firefox-on-Mac checks (`e44c772`), best settings guide (`277facd`) done. Next (P3): Safari thread choice, subgroup-matrix experiment, subgroup reductions, the Qwen4 GPU-table UI hint; open to new assignments.
 - **Questions for the leader:** none.
 - **Proposals:** none open (P-mac-1 approved, in the backlog).
 
@@ -119,7 +119,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | declined | | resolved (leader): folded into the Mac's Qwen4 WebGPU decode item, one owner for that path |
 | Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac | P3 | assigned | | suggested by AMD |
 | Auto picks the measured best setup per model and device (e.g. CPU vs WebGPU decode for tiny models, the GPU table on unified memory) | — | P3 | unassigned | | proposal, optional (user); leader to assign |
-| Best settings guide (`docs/`, linked from the README): recommended backend, threads, GPU budget, `pleTable`, offload, speculative mode and ctx / QSA per machine class and model, split by prefill / decode / long context; each row cites a `results/` file and the llama.cpp comparison and gives the UI and API settings | Mac | P2 | assigned | | after the Firefox-on-Mac checks; AMD and Intel then review and extend their sections (rows below) |
+| Best settings guide (`docs/`, linked from the README): recommended backend, threads, GPU budget, `pleTable`, offload, speculative mode and ctx / QSA per machine class and model, split by prefill / decode / long context; each row cites a `results/` file and the llama.cpp comparison and gives the UI and API settings | Mac | P2 | done | `277facd`, `docs/best-settings.md` | M4 section measured; AMD section drafted from AMD's results (status per row; MTP and `pleTable` on the 860M marked expected); Intel / 4090 section expected only. AMD and Intel: review and extend your sections (rows below) |
 
 ### Done
 
