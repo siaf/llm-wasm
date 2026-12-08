@@ -1,0 +1,64 @@
+{
+  "about": "Hand-labelled tasks for scripts/html-bench.mjs / web/html-bench.html. qa: the answer must contain one alternative of every group in expect (case-insensitive, thousands separators ignored). gist: 2-3 sentences that mention one alternative of every group. extract: JSON constrained to the schema; each field in expect scored (strings: contains, case-insensitive; numbers: equal within 1 %). raw: true runs the task on the raw HTML instead of the extracted text.",
+  "pages": {
+    "wiki-eiffel": [
+      { "id": "gist", "kind": "gist", "expect": [["eiffel"], ["paris"]] },
+      { "id": "height", "kind": "qa", "q": "How tall is the tower, in metres?", "expect": [["330"]] },
+      { "id": "engineer", "kind": "qa", "q": "Which engineer is the tower named after?", "expect": [["gustave eiffel"]] },
+      { "id": "facts", "kind": "extract", "q": "Extract the tower's facts.", "schema": { "type": "object", "properties": { "name": { "type": "string" }, "city": { "type": "string" }, "height_m": { "type": "number" }, "completed_year": { "type": "integer" }, "named_after": { "type": "string" } }, "required": ["name", "city", "height_m", "completed_year", "named_after"] }, "expect": { "name": "eiffel", "city": "paris", "height_m": 330, "completed_year": 1889, "named_after": "eiffel" } }
+    ],
+    "wiki-wwii": [
+      { "id": "gist", "kind": "gist", "expect": [["war"], ["1939", "1945"]] },
+      { "id": "start", "kind": "qa", "q": "On what date did the war start?", "expect": [["1 september 1939", "september 1, 1939", "1939-09-01"]] },
+      { "id": "atomic", "kind": "qa", "q": "Which two cities did the US drop atomic bombs on?", "expect": [["hiroshima"], ["nagasaki"]] },
+      { "id": "dates", "kind": "extract", "q": "Extract the war's dates and result.", "schema": { "type": "object", "properties": { "start_date": { "type": "string" }, "end_date": { "type": "string" }, "result": { "type": "string" } }, "required": ["start_date", "end_date", "result"] }, "expect": { "start_date": "1939", "end_date": "1945", "result": "allied" } }
+    ],
+    "wiki-population": [
+      { "id": "top", "kind": "qa", "q": "Which country has the largest population in the table?", "expect": [["india"]] },
+      { "id": "tuvalu", "kind": "qa", "q": "What population does the table give for Tuvalu?", "expect": [["10643"]] },
+      { "id": "top3", "kind": "extract", "q": "Extract the three most populous countries in the table (not the World row) with their populations.", "schema": { "type": "object", "properties": { "first": { "type": "string" }, "first_population": { "type": "integer" }, "second": { "type": "string" }, "second_population": { "type": "integer" }, "third": { "type": "string" }, "third_population": { "type": "integer" } }, "required": ["first", "first_population", "second", "second_population", "third", "third_population"] }, "expect": { "first": "india", "first_population": 1429404000, "second": "china", "second_population": 1404890000, "third": "united states", "third_population": 341784857 } }
+    ],
+    "wiki-elements": [
+      { "id": "gold", "kind": "qa", "q": "What is the atomic number of gold?", "expect": [["79"]] },
+      { "id": "tungsten", "kind": "qa", "q": "What is the chemical symbol of tungsten?", "expect": [["w"]], "exactWord": true },
+      { "id": "iron", "kind": "extract", "q": "Extract the table row for iron.", "schema": { "type": "object", "properties": { "element": { "type": "string" }, "symbol": { "type": "string" }, "atomic_number": { "type": "integer" }, "atomic_weight": { "type": "number" } }, "required": ["element", "symbol", "atomic_number", "atomic_weight"] }, "expect": { "element": "iron", "symbol": "fe", "atomic_number": 26, "atomic_weight": 55.845 } }
+    ],
+    "wiki-vpt-archive": [
+      { "id": "gist", "kind": "gist", "expect": [["wiki", "technical", "template", "module"]] },
+      { "id": "first", "kind": "qa", "q": "What is the title of the first discussion thread on this page?", "expect": [["light theme"], ["dark theme"]] },
+      { "id": "toolforge", "kind": "qa", "q": "Is there a thread about Toolforge? Answer with its exact title.", "expect": [["toolforge down"]] }
+    ],
+    "zhwiki-eiffel": [
+      { "id": "gist", "kind": "gist", "expect": [["埃菲尔", "艾菲爾", "埃菲爾", "eiffel"], ["巴黎", "paris"]] },
+      { "id": "height", "kind": "qa", "q": "这座塔的高度是多少米？", "expect": [["330", "324"]] },
+      { "id": "opened", "kind": "qa", "q": "What year did the tower open to the public?", "expect": [["1889"]] }
+    ],
+    "wikinews-monta": [
+      { "id": "gist", "kind": "gist", "expect": [["monta"], ["charger"]] },
+      { "id": "ac", "kind": "qa", "q": "Which brand's charger topped the AC ranking?", "expect": [["mennekes"]] },
+      { "id": "count", "kind": "qa", "q": "How many EV chargers did the firm analyse?", "expect": [["260000", "260 000", "260 thousand"]] },
+      { "id": "ac-raw", "kind": "qa", "raw": true, "q": "Which brand's charger topped the AC ranking?", "expect": [["mennekes"]] },
+      { "id": "report", "kind": "extract", "q": "Extract the article's key facts.", "schema": { "type": "object", "properties": { "company": { "type": "string" }, "company_country": { "type": "string" }, "chargers_analysed": { "type": "integer" }, "top_ac_brand": { "type": "string" }, "top_ac_score": { "type": "number" }, "top_dc_brand": { "type": "string" } }, "required": ["company", "company_country", "chargers_analysed", "top_ac_brand", "top_ac_score", "top_dc_brand"] }, "expect": { "company": "monta", "company_country": "den", "chargers_analysed": 260000, "top_ac_brand": "mennekes", "top_ac_score": 94.65, "top_dc_brand": "alpitronic" } }
+    ],
+    "mdn-array": [
+      { "id": "gist", "kind": "gist", "expect": [["array"]] },
+      { "id": "from", "kind": "qa", "q": "Which static method creates a new Array instance from an iterable or array-like object?", "expect": [["array.from", "from()"]] }
+    ],
+    "mdn-fetch": [
+      { "id": "gist", "kind": "gist", "expect": [["fetch"]] },
+      { "id": "returns", "kind": "qa", "q": "What does fetch() return?", "expect": [["promise"]] },
+      { "id": "json", "kind": "qa", "q": "Which Response method reads the body as JSON?", "expect": [["json()", ".json"]] }
+    ],
+    "gutenberg-moby-dick": [
+      { "id": "narrator", "kind": "qa", "q": "What is the narrator's name, from the first line of Chapter 1?", "expect": [["ishmael"]] }
+    ],
+    "books-toscrape": [
+      { "id": "sapiens", "kind": "qa", "q": "What is the price of the book whose title starts with \"Sapiens\"?", "expect": [["54.23"]] },
+      { "id": "first5", "kind": "extract", "q": "Extract the first five books on the page with their prices in pounds.", "schema": { "type": "object", "properties": { "book1": { "type": "string" }, "price1": { "type": "number" }, "book2": { "type": "string" }, "price2": { "type": "number" }, "book3": { "type": "string" }, "price3": { "type": "number" }, "book4": { "type": "string" }, "price4": { "type": "number" }, "book5": { "type": "string" }, "price5": { "type": "number" } }, "required": ["book1", "price1", "book2", "price2", "book3", "price3", "book4", "price4", "book5", "price5"] }, "expect": { "book1": "light in the", "price1": 51.77, "book2": "tipping the velvet", "price2": 53.74, "book3": "soumission", "price3": 50.10, "book4": "sharp objects", "price4": 47.82, "book5": "sapiens", "price5": 54.23 } }
+    ]
+  },
+  "multi": [
+    { "id": "eiffel-en-zh", "pages": ["wiki-eiffel", "zhwiki-eiffel"], "kind": "qa", "q": "Do the two pages give the same height for the tower's tip? Answer yes or no, then give each page's value.", "expect": [["yes"], ["330"]] },
+    { "id": "mdn-compare", "pages": ["mdn-array", "mdn-fetch"], "kind": "qa", "q": "Which of the two pages documents promise-based HTTP requests? Answer with the page title.", "expect": [["fetch"]] }
+  ]
+}

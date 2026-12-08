@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm large-HTML benchmark</title>
+<style>body { font: 13px/1.4 ui-monospace, monospace; margin: 1em; } pre { white-space: pre-wrap; }</style>
+</head>
+<body>
+<h1>Large-HTML browser use cases</h1>
+<p>Driven by <code>scripts/html-bench.mjs</code>. Query: <code>model</code>, <code>backend</code> (webgpu | wasm), <code>ctx</code>,
+<code>pages</code> (ids), <code>budget</code> (max page tokens), <code>truncate</code> (1: cut longer pages; 0: skip them), <code>extract</code>
+(reader | h2t), <code>multi</code>=1, <code>id</code>, <code>label</code>. Results are POSTed to <code>/api/bench-results</code>.</p>
+<pre id="log"></pre>
+<script type="module">
+import { createEngine } from '../src/js/engine.js';
+import { formatChat, templateFor } from '../src/js/chat-template.js';
+import { htmlToText } from '../src/js/tools/builtin.js';
+import { readerText } from './html-reader.js';
+import { runTask, fitText } from './html-bench.js';
+
+const q = new URLSearchParams(location.search);
+const logEl = document.getElementById('log');
+const log = (s) => { logEl.textContent += s + '\n'; console.log(s); };
+const model = q.get('model') ?? '/models/Qwen3.5-0.8B-Q8_0.gguf';
+const backend = q.get('backend') ?? 'webgpu';
+const ctx = Number(q.get('ctx') ?? 32768);
+const budget = Number(q.get('budget') ?? ctx - 1024);
+const truncate = q.get('truncate') !== '0';
+const extract = q.get('extract') ?? 'reader';
+const id = q.get('id') ?? String(Date.now());
+const label = q.get('label') ?? `htmlbench-${backend}`;
+const now = () => performance.now();
+const result = { kind: 'llm-wasm-html-bench', label, model, backend, ctx, budget, truncate, extract, userAgent: navigator.userAgent, started: new Date().toISOString(), pages: [], multi: [], done: false };
+const post = () => fetch(`/api/bench-results?id=${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...result, model: { id: 'htmlbench', file: model } }) });
+
+async function memory() {
+  if (!performance.measureUserAgentSpecificMemory) return null;
+  try { return (await Promise.race([performance.measureUserAgentSpecificMemory(), new Promise((r) => setTimeout(() => r(null), 30000))]))?.bytes ?? null; } catch { return null; }
+}
+
+try {
+  const manifest = await (await fetch('/bench/pages/manifest.json')).json();
+  const tasks = await (await fetch('/bench/pages/tasks.json')).json();
+  const want = q.get('pages')?.split(',') ?? Object.keys(tasks.pages);
+  let t0 = now();
+  const engine = await createEngine({ model, backend, ctx, ctxStrict: false, gpu: { budgetBytes: Infinity } });
+  const info = engine.info;
+  result.loadMs = Math.round(now() - t0);
+  result.engine = {
+    backend: info.backend ?? backend, ctx: info.ctx, ctxClamped: !!info.ctxClamped, requestedCtx: info.requestedCtx ?? ctx, gpuFallback: info.gpuFallback ?? null,
+    weightBytes: info.weightBytes ?? null, kvBytes: info.kvBytes ?? null, stateBytes: info.stateBytes ?? null, memoryBytes: info.memoryBytes ?? null, arch: info.config?.arch,
+    gpuBytes: info.gpuBytes ?? null, checkpointBytes: info.checkpointBytes ?? null, speculative: info.speculative ?? null,
+    pleTable: info.gpu?.pleTable ? { on: !!info.gpu.pleTable.on, bytes: info.gpu.pleTable.bytes ?? null, reason: info.gpu.pleTable.reason ?? null } : null,
+  };
+  log(`loaded ${model} on ${result.engine.backend} in ${result.loadMs} ms, ctx ${info.ctx}${info.ctxClamped ? ' (clamped)' : ''}`);
+  const tok = engine.tokenizer, template = templateFor(info.config);
+  const pageBudget = Math.min(budget, info.ctx - 1024);
+  const texts = {};
+  for (const pid of want) {
+    const p = manifest.pages.find((x) => x.id === pid);
+    if (!p) continue;
+    t0 = now();
+    const html = await (await fetch(`/bench/pages/${p.commit ? '' : 'cache/'}${p.id}.html`)).text();
+    const row = { id: pid, kind: p.kind, htmlBytes: new TextEncoder().encode(html).length, fetchMs: +(now() - t0).toFixed(1), tasks: [] };
+    t0 = now(); const h2t = htmlToText(html); row.h2tMs = +(now() - t0).toFixed(1);
+    t0 = now(); const rd = readerText(html); row.readerMs = +(now() - t0).toFixed(1);
+    for (const [k, s] of [['raw', html], ['h2t', h2t.text], ['reader', rd.text]]) {
+      tok.cache.clear();
+      t0 = now();
+      row[`${k}Tokens`] = tok.encode(s, { allowSpecial: false }).length;
+      row[`${k}TokenizeMs`] = +(now() - t0).toFixed(2);
+    }
+    tok.cache.clear();
+    const chosen = extract === 'h2t' ? h2t : rd;
+    const fit = fitText(tok, chosen.text, pageBudget);
+    Object.assign(row, { usedTokens: fit.tokens, truncated: fit.truncated });
+    log(`${pid}: ${(row.htmlBytes / 1024).toFixed(0)} KB, tokens raw ${row.rawTokens} / h2t ${row.h2tTokens} / reader ${row.readerTokens} (tokenize ${row.readerTokenizeMs} ms), extraction ${row.h2tMs} / ${row.readerMs} ms${fit.truncated ? `, truncated to ${fit.tokens}` : ''}`);
+    result.pages.push(row);
+    if (fit.truncated && !truncate) { row.skipped = `page over the ${pageBudget}-token budget`; log(`  skipped: ${row.skipped}`); await post(); continue; }
+    const page = { title: chosen.title || h2t.title, url: p.url, text: fit.text };
+    texts[pid] = { ...page, budgetText: chosen.text };
+    let first = true;
+    for (const task of tasks.pages[pid] ?? []) {
+      let pg = page;
+      if (task.raw) {
+        const rf = fitText(tok, html, pageBudget);
+        if (rf.truncated) { row.tasks.push({ task: task.id, kind: task.kind, raw: true, skipped: `raw HTML ${row.rawTokens} tokens over the budget` }); continue; }
+        pg = { ...page, text: rf.text };
+      }
+      const r = await runTask(engine, [pg], task, { template, formatChat });
+      row.tasks.push({ task: task.id, kind: task.kind, ...(task.raw ? { raw: true } : {}), cold: first || !!task.raw, ...r });
+      if (!task.raw) first = false;
+      log(`  ${task.id.padEnd(10)} prompt ${r.promptTokens} (cached ${r.cachedTokens}) tokenize ${r.tokenizeMs} ms, TTFT ${r.ttftMs} ms, prefill ${r.prefillTokS} tok/s, total ${r.totalMs} ms, ${r.pass ? 'PASS' : 'fail'} ${r.score}: ${JSON.stringify(r.answer.slice(0, 160))}`);
+      await post();
+    }
+  }
+  if (q.get('multi') === '1') {
+    for (const m of tasks.multi) {
+      if (!m.pages.every((pid) => texts[pid])) continue;
+      const pages = m.pages.map((pid) => ({ ...texts[pid], text: fitText(tok, texts[pid].budgetText, Math.floor(pageBudget / m.pages.length) - 64).text }));
+      const r = await runTask(engine, pages, m, { template, formatChat });
+      result.multi.push({ task: m.id, pages: m.pages, ...r });
+      log(`multi ${m.id}: prompt ${r.promptTokens}, TTFT ${r.ttftMs} ms, ${r.pass ? 'PASS' : 'fail'}: ${JSON.stringify(r.answer.slice(0, 160))}`);
+      await post();
+    }
+  }
+  result.jsHeapBytes = performance.memory?.usedJSHeapSize ?? null;
+  result.uaMemoryBytes = await memory();
+  await engine.dispose();
+  result.done = true;
+  result.finished = new Date().toISOString();
+  await post();
+  log('done');
+} catch (e) {
+  result.error = String(e?.stack ?? e);
+  log('ERROR ' + result.error);
+  await post();
+}
+</script>
+</body>
+</html>
