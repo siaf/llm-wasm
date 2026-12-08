@@ -5,8 +5,8 @@ The full engineering log: architecture, every milestone, design decisions, measu
 A WebAssembly port of the [llm.asm](https://github.com/alesha-pro/llm.asm) design: hand-written
 WAT for quantized LLM inference (Qwen3-0.6B / 1.7B, Qwen3.5-0.8B; Q8_0, Q6_K, Q5_K, Q4_K_M, Q4_0, IQ4, Q3_K and Q2_K weights) in the
 browser. No C, no Rust, no Emscripten: `src/wat/llm.wat` is the whole compute module — kernels
-**and** the complete forward pass. A page loads one per-model module: **22.9 KB** of wasm for
-Q8_0 files, **31.7 KB** for Q4_K_M (11 KB before the v2 optimization pass, Q8_0 only).
+**and** the complete forward pass. A page loads one per-model module: **24.0 KB** of wasm for
+Qwen3 Q8_0 files, **34.6 KB** for Q4_K_M, up to **75.1 KB** for Qwen4 (11 KB before the v2 optimization pass, Q8_0 only).
 
 - Milestone 1: the go/no-go gate — Q8_0 matvec kernels, threading primitives, honest numbers.
 - Milestone 2: full Qwen3-0.6B Q8_0 inference: WAT forward pass (decode + batched prefill)

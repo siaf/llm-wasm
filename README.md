@@ -1,7 +1,7 @@
 # llm.wasm
 
 **Local LLM inference in the browser, written by hand in WebAssembly text (WAT) and WGSL.**
-No C, no Rust, no Emscripten. A Qwen3 Q8_0 model needs a **23 KB** wasm module. Multi-threaded
+No C, no Rust, no Emscripten. A Qwen3 Q8_0 model needs a **24 KB** wasm module. Multi-threaded
 CPU decode runs within ~6 % of native llama.cpp on this laptop, and an optional WebGPU backend
 matches llama.cpp's Vulkan decode.
 
@@ -32,7 +32,7 @@ inference) to the web platform:
   - tool calling with schema-constrained decoding, MCP servers over Streamable HTTP, built-in tools
     (calculator, dates, an opt-in sandboxed `run_js`);
   - models cached in the browser (OPFS).
-- **Small**: one wasm module per architecture × quant set × SIMD tier, 23–64 KB (7–12 KB brotli).
+- **Small**: one wasm module per architecture × quant set × SIMD tier, 24–75 KB (6–15 KB brotli; `npm run size`).
   Tokenizer, sampler and loader are plain JS.
 
 ## Headline numbers
