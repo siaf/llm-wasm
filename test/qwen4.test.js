@@ -117,6 +117,24 @@ test('wasm (multi-memory) Qwen4-35B-A3B: logits match the JS reference forward; 
     for await (const ev of e.generate('def fibonacci(n):', { raw: true, temperature: 0, maxTokens: 24 })) if (ev.type === 'token') text += ev.text;
     assert.equal(text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)'); // llama.cpp b13041, --temp 0
     console.log(`Qwen4 wasm: ${e.info.memories} memories, max |delta| top-5 logits vs reference ${worst.toFixed(3)}`);
+    // MTP speculative decoding (default for Qwen4): the same greedy tokens as plain decoding; sampling (speculative
+    // acceptance rule) runs
+    assert.equal(e.info.speculative, 'mtp');
+    const run = async (o) => {
+      const ids = [];
+      let st;
+      e.reset();
+      for await (const ev of e.generate('def fibonacci(n):', { raw: true, maxTokens: 48, ignoreEos: true, ...o })) { if (ev.type === 'token') ids.push(ev.id); else if (ev.type === 'done') st = ev.stats; }
+      return { ids, spec: st.spec ?? null };
+    };
+    const plain = await run({ temperature: 0, speculative: false }), spec = await run({ temperature: 0 });
+    assert.equal(plain.spec, null);
+    assert.deepEqual(spec.ids, plain.ids, 'speculative greedy == plain greedy');
+    assert.ok(spec.spec.acceptRate > 0.5, `acceptance ${spec.spec.acceptRate}`);
+    const s = await run({ temperature: 0.8, seed: 1 });
+    assert.equal(s.ids.length, 48);
+    assert.ok(s.spec.drafts > 0);
+    console.log(`Qwen4 wasm MTP: acceptance greedy ${(100 * spec.spec.acceptRate).toFixed(0)}%, sampling ${(100 * s.spec.acceptRate).toFixed(0)}%`);
     // QSA sparse attention (indexer top_k 16: past 19 keys a token attends to its 4 best blocks of 4 + its tail) vs llama.cpp
     await e.dispose();
     const q = JSON.parse(readFileSync('test/fixtures/qsa-k16-llama.json', 'utf8'));

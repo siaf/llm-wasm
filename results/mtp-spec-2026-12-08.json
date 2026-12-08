@@ -1,0 +1,176 @@
+{
+ "date": "2026-12-08T11:26:36.076Z",
+ "machine": {
+  "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+  "logicalCpus": 16,
+  "ramBytes": 59749613568,
+  "os": "Microsoft Windows 11 Enterprise 10.0.26300 build 26300",
+  "node": "v22.23.5",
+  "batteryStatus": "2",
+  "date": "2026-12-08T11:26:37.722Z"
+ },
+ "model": ".\\models\\Qwen4-35B-A3B\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+ "n": 128,
+ "prompts": {
+  "prose": 128,
+  "chat": 39,
+  "code": 15
+ },
+ "runs": [
+  {
+   "backend": "webgpu",
+   "prompt": "prose",
+   "plainTokS": 13.579177027124096,
+   "specTokS": 15.609789673444686,
+   "speedup": 1.149538712269859,
+   "acceptRate": 0.7534246575342466,
+   "drafts": 73,
+   "identical": true,
+   "samePrefix": 128,
+   "text": " each of these technological advances changed the way people work, communicate and learn.\n\nThe evolution of computing from room-sized vacuum tube machines to pocket-sized smartphones has transformed work, communication, and learning. Each technological advance, from transistors to the internet, has made computers smaller, faster, and more accessible, fundamentally changing how people interact with information and each other. The journey began in the 1940s with room-sized computers built from vacuum tubes that could perform only a few thousand operations per second and required hand-wiring panels for programming. The invention of the transistor and later the integrated circuit made computers smaller, cheaper, and"
+  },
+  {
+   "backend": "webgpu",
+   "prompt": "chat",
+   "plainTokS": 13.19549067488111,
+   "specTokS": 15.70098403137366,
+   "speedup": 1.1898749670038415,
+   "acceptRate": 0.7638888888888888,
+   "drafts": 72,
+   "identical": true,
+   "samePrefix": 128,
+   "text": "The user wants an explanation of hash tables and when to use them. A few paragraphs. Let me write a clear, well-structured explanation covering: the core idea (key → index via hash function), the array of buckets, collisions and resolution strategies (chaining, open addressing), load factor and resizing, complexity, and then when to use one vs alternatives (sorted arrays, BSTs, tries, etc.).\n\nLet me write maybe 4-5 paragraphs with some structure. Not too long. Maybe use a couple of headers or just flowing prose. The request says \"a few paragraphs\" so prose is appropriate, maybe with a"
+  },
+  {
+   "backend": "webgpu",
+   "prompt": "code",
+   "plainTokS": 12.839877626805965,
+   "specTokS": 16.290060561720406,
+   "speedup": 1.2687083970108448,
+   "acceptRate": 0.8285714285714286,
+   "drafts": 70,
+   "identical": true,
+   "samePrefix": 128,
+   "text": "    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef main():\n    \"\"\"Main function to test the fibonacci function.\"\"\"\n    for i in range(10):\n        print(fibonacci(i))\n\nif __name__ == \"__main__\":\n    main()\n<|endoftext|>package main\n\nimport (\n\t\"fmt\"\n\t\"math/rand\"\n\t\"time\"\n)\n\nfunc main() {\n\trand.Seed(time.Now().UnixNano())\n\tfmt.Println(\"Hello, World!\")\n}\n<|endoftext|>package main"
+  },
+  {
+   "backend": "wasm",
+   "prompt": "prose",
+   "plainTokS": 11.247895658214013,
+   "specTokS": 12.946757296550615,
+   "speedup": 1.1510381754916061,
+   "acceptRate": 0.6842105263157895,
+   "drafts": 76,
+   "identical": true,
+   "samePrefix": 128,
+   "text": " these technological advances changed the way people work, communicate and learn.\n\nThe evolution of computing began in the 1940s with room-sized machines built from vacuum tubes. These early computers were slow, performing only a few thousand operations per second, and programming them was a laborious process that involved physically rewiring panels. The invention of the transistor was a pivotal moment, as it made computers smaller, cheaper and far more reliable than their vacuum-tube predecessors. This was followed by the development of the integrated circuit, which further miniaturized and improved computers. These advancements paved the way for the personal computer revolution of the 1"
+  },
+  {
+   "backend": "wasm",
+   "prompt": "chat",
+   "plainTokS": 11.266574061933737,
+   "specTokS": 13.955120311102927,
+   "speedup": 1.2386303266982424,
+   "acceptRate": 0.8028169014084507,
+   "drafts": 71,
+   "identical": true,
+   "samePrefix": 128,
+   "text": "The user wants an explanation of hash tables and when to use them. A few paragraphs. Let me write a clear, well-structured explanation covering: the core idea (key → hash function → bucket index), collision handling (chaining vs open addressing), load factor and resizing, complexity, and then when to use one vs alternatives (sorted arrays, trees, tries, etc.).\n\nLet me write maybe 4-5 paragraphs with some structure. Not too long. Maybe use a couple of headers or just flowing prose. The request says \"a few paragraphs\" so prose is appropriate, maybe with a short list for the \"when to"
+  },
+  {
+   "backend": "wasm",
+   "prompt": "code",
+   "plainTokS": 11.479814323856264,
+   "specTokS": 14.763227988866792,
+   "speedup": 1.2860162692864507,
+   "acceptRate": 0.8955223880597015,
+   "drafts": 67,
+   "identical": true,
+   "samePrefix": 128,
+   "text": "    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef main():\n    \"\"\"Main function to test the fibonacci function.\"\"\"\n    for i in range(10):\n        print(fibonacci(i))\n\nif __name__ == \"__main__\":\n    main()\n<|endoftext|>package main\n\nimport (\n\t\"fmt\"\n\t\"math/rand\"\n\t\"time\"\n)\n\nfunc main() {\n\trand.Seed(time.Now().UnixNano())\n\tfmt.Println(rand.Intn(100))\n}\n"
+  }
+ ],
+ "llama": [
+  {
+   "kind": "cpu",
+   "draft": 0,
+   "prompt": "prose",
+   "decodeTokS": 9.530645716256167,
+   "acceptRate": null,
+   "text": " these technological advances changed the way people work, communicate and learn.\n\nThe evolution of computing from room-sized vacuum tube machines to pocket-sized smartphones has transformed work, communication, and learning. Key advancements include the invention of the transistor and integrated circuit, leading to personal computers and the internet. These changes have made information more accessible and collaboration easier across the globe.The history of computing is a fascinating journey that showcases how technology has evolved over the decades, transforming the way we work, communicate, and learn.\n\n1. **Early Computers (1940s)**: In the 1940s, computers were enormous machines that filled",
+   "matchCharsVsOurs": 1
+  },
+  {
+   "kind": "cpu",
+   "draft": 0,
+   "prompt": "chat",
+   "decodeTokS": 9.98538674031846,
+   "acceptRate": null,
+   "text": "The user wants an explanation of hash tables and when to use them. A few paragraphs. Let me write a clear, well-structured explanation covering: the core idea (key → hash function → bucket index), handling collisions (chaining, open addressing), load factor and resizing, average vs worst-case complexity, and then when to use one vs alternatives (sorted arrays, trees, tries, etc.).\n\nLet me write maybe 4-5 paragraphs with some structure. Not too long. Maybe use a couple of headers or just flowing prose. The request says \"a few paragraphs\" so prose is appropriate, maybe with a short list for",
+   "matchCharsVsOurs": 166
+  },
+  {
+   "kind": "cpu",
+   "draft": 0,
+   "prompt": "code",
+   "decodeTokS": 9.928305128868619,
+   "acceptRate": null,
+   "text": "    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef main():\n    \"\"\"Main function to test the fibonacci function.\"\"\"\n    for i in range(10):\n        print(fibonacci(i))\n\nif __name__ == \"__main__\":\n    main()\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    ",
+   "matchCharsVsOurs": 249
+  },
+  {
+   "kind": "cpu",
+   "draft": 1,
+   "prompt": "prose",
+   "decodeTokS": 10.769322220410377,
+   "acceptRate": 0.8260869565217391,
+   "text": " these technological advances changed the way people work, communicate and learn.\n\nTechnological advances in computing have transformed work, communication, and learning by making computers smaller, more accessible, and interconnected. The transition from room-sized machines to personal computers and smartphones has enabled remote work, instant communication, and easy access to information. These changes have significantly improved efficiency and collaboration across various fields.The history of computing showcases remarkable technological advances that have transformed how people work, communicate, and learn.\n\n1. **Early Computing (1940s)**: In the 1940s, computers were massive machines that filled entire rooms and relied on",
+   "matchCharsVsOurs": 1
+  },
+  {
+   "kind": "cpu",
+   "draft": 1,
+   "prompt": "chat",
+   "decodeTokS": 10.559940425306173,
+   "acceptRate": 0.7027027027027027,
+   "text": "The user wants an explanation of hash tables and when to use them. A few paragraphs. Let me write a clear, well-structured explanation covering: the core idea (key → hash function → bucket index), arrays of buckets, collisions and resolution strategies (chaining, open addressing/probing), load factor and resizing/rehashing, complexity (O(1) average, O(n) worst case), and when to use one vs alternatives (sorted arrays, trees, when you need ordering, range queries, memory constraints, hash quality concerns, cache locality, adversarial cases).\n\nLet me write maybe 4-5 paragraphs with some",
+   "matchCharsVsOurs": 166
+  },
+  {
+   "kind": "cpu",
+   "draft": 1,
+   "prompt": "code",
+   "decodeTokS": 12.317233351537622,
+   "acceptRate": 0.8955223880597015,
+   "text": "    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef main():\n    \"\"\"Main function to test the fibonacci function.\"\"\"\n    for i in range(10):\n        print(fibonacci(i))\n\nif __name__ == \"__main__\":\n    main()\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    ",
+   "matchCharsVsOurs": 249
+  },
+  {
+   "kind": "cpu",
+   "draft": 3,
+   "prompt": "prose",
+   "decodeTokS": 13.4602382970912,
+   "acceptRate": 0.5683453237410072,
+   "text": " these technological advances changed the way people work, communicate and learn.\n\nTechnological advances in computing have transformed work, communication, and learning by making computers smaller, more accessible, and interconnected. The transition from room-sized machines to personal computers and smartphones has enabled remote work, instant communication, and easy access to information. These changes have significantly improved efficiency and collaboration across various fields.The history of computing showcases remarkable technological advances that have transformed how people work, communicate, and learn.\n\n1. **Early Computing (1940s)**: In the 1940s, computers were massive machines that filled entire rooms and relied on",
+   "matchCharsVsOurs": 1
+  },
+  {
+   "kind": "cpu",
+   "draft": 3,
+   "prompt": "chat",
+   "decodeTokS": 12.709406231551972,
+   "acceptRate": 0.4934210526315789,
+   "text": "The user wants an explanation of hash tables and when to use them. A few paragraphs. Let me write a clear, well-structured explanation covering: the core idea (key → hash function → bucket index), arrays of buckets, collisions and resolution strategies (chaining, open addressing/probing), load factor and resizing/rehashing, complexity (O(1) average, O(n) worst case), and when to use one vs alternatives (sorted arrays, trees, when you need ordering, range queries, memory constraints, hash quality concerns, cache locality, adversarial cases).\n\nLet me write maybe 4-5 paragraphs with some",
+   "matchCharsVsOurs": 166
+  },
+  {
+   "kind": "cpu",
+   "draft": 3,
+   "prompt": "code",
+   "decodeTokS": 16.56385555431073,
+   "acceptRate": 0.7310924369747899,
+   "text": "    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef main():\n    \"\"\"Main function to test the fibonacci function.\"\"\"\n    for i in range(10):\n        print(fibonacci(i))\n\nif __name__ == \"__main__\":\n    main()\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    \n\n\n\n    ",
+   "matchCharsVsOurs": 249
+  }
+ ]
+}

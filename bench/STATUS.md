@@ -168,5 +168,14 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
    `npm test`); 8K Beagle text (new `bench/ppl/beagle-ch1-3.txt`) PPL 9.79 WebGPU / 9.76 wasm vs 9.75 llama.cpp (dense
    9.79), KL at the same-algorithm floor (0.057-0.059). Decode at 16K: WebGPU 9.6 -> 11.0 tok/s, wasm 5.7 -> 10.7 (llama.cpp
    CPU 10.2, Vulkan 12.4); greedy at 8K = llama.cpp (WebGPU 32/32 tokens, wasm 30/32). `scripts/depth-bench.mjs`,
-   `results/qsa-depth-2026-12-08.json`; docs/technical-notes.md "QSA sparse attention". **Next**: MTP speculative decoding
-   (step B), vision (step C).
+   `results/qsa-depth-2026-12-08.json`; docs/technical-notes.md "QSA sparse attention".
+13. ~~Qwen4 extras, step B: MTP speculative decoding (user request)~~ — done (MTP commit): the nextn block (blk.40) as the
+   draft model (k = 1: draft one token, verify [x, d] in one trunk forward, keep the longest matching prefix; sampling:
+   standard speculative acceptance), catch-up of the block's KV after every trunk forward, state rollback via a snapshot
+   slot. wasm: `mtp_batch` + per-row verification logits; WebGPU: `verify` mode (multi-token matvec / multi-query attention
+   bit-identical to decode, row argmax) + `mtp` mode. On by default for Qwen4 (`speculative: 'mtp'`, +0.6 GB). Greedy
+   128 tokens (`scripts/spec-bench.mjs`, `results/mtp-spec-2026-12-08.json`): WebGPU 13.6 / 13.2 / 12.8 -> 15.6 / 15.7 / 16.3
+   tok/s (prose / chat / code, acceptance 75-83 %), wasm 11.3 / 11.3 / 11.5 -> 13.0 / 14.0 / 14.8 (68-90 %); outputs identical
+   to plain greedy in all 6 runs; llama.cpp CPU 9.5-9.9 plain, 10.6-12.3 with MTP k = 1, 12.7-16.6 with k = 3. k = 2-3 by
+   chaining: not worth it here (verification +25 ms per extra token, draft 12-16 ms). docs/technical-notes.md "MTP
+   speculative decoding". **Next**: vision (step C).

@@ -53,9 +53,22 @@ function topKIndices(logits, n, k) {
  * @param {{temperature?:number, topK?:number, topP?:number, minP?:number, repetitionPenalty?:number,
  *          recent?:number[], rng?:() => number, n?:number}} opts
  */
-export function sample(logits, { temperature = 0, topK = 0, topP = 1, minP = 0, repetitionPenalty = 1, recent, rng = Math.random, n = logits.length } = {}) {
+export function sample(logits, opts = {}) {
+  const { rng = Math.random } = opts;
+  const d = distribution(logits, opts);
+  if (d.greedy) return d.ids[0];
+  let r = rng() * d.sum;
+  for (let i = 0; i < d.ids.length; i++) { r -= d.probs[i]; if (r <= 0) return d.ids[i]; }
+  return d.ids[d.ids.length - 1];
+}
+
+/**
+ * The distribution sample() draws from: { ids, probs (descending, summing to `sum`), sum, greedy } after the repetition
+ * penalty (applied to `logits` in place), temperature, top-k, min-p and top-p (speculative decoding's acceptance test).
+ */
+export function distribution(logits, { temperature = 0, topK = 0, topP = 1, minP = 0, repetitionPenalty = 1, recent, n = logits.length } = {}) {
   applyRepetitionPenalty(logits, recent, repetitionPenalty);
-  if (!(temperature > 0)) return argmax(logits, n);
+  if (!(temperature > 0)) return { ids: [argmax(logits, n)], probs: [1], sum: 1, greedy: true };
   let ids;
   if (topK > 0 && topK < n) ids = topKIndices(logits, n, topK);
   else {
@@ -77,7 +90,5 @@ export function sample(logits, { temperature = 0, topK = 0, topP = 1, minP = 0, 
   }
   sum = 0;
   for (let i = 0; i < keep; i++) sum += probs[i];
-  let r = rng() * sum;
-  for (let i = 0; i < keep; i++) { r -= probs[i]; if (r <= 0) return ids[i]; }
-  return ids[keep - 1];
+  return { ids: ids.slice(0, keep), probs: probs.slice(0, keep), sum, greedy: false };
 }

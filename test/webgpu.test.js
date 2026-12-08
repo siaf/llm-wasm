@@ -398,6 +398,26 @@ describe('WebGPU Qwen4-35B-A3B (MoE)', { skip: Q4_PARTS.every((p) => existsSync(
     console.log(`Qwen4: max |delta| top-5 logits vs reference ${worst.toFixed(4)}; decode ${r.stats.decodeTokS.toFixed(1)} tok/s`);
   });
 
+  test('MTP speculative decoding: the same greedy tokens as plain decoding; sampling', { timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    assert.equal(info.speculative, 'mtp'); // default for Qwen4
+    const run = (o) => page.evaluate(async (o) => {
+      const e = window.engines.gpu, ids = [];
+      let st;
+      e.reset();
+      for await (const ev of e.generate('def fibonacci(n):', { raw: true, maxTokens: 48, ignoreEos: true, ...o })) { if (ev.type === 'token') ids.push(ev.id); else if (ev.type === 'done') st = ev.stats; }
+      return { ids, spec: st.spec ?? null, tokS: st.decodeTokS };
+    }, o);
+    const plain = await run({ temperature: 0, speculative: false }), spec = await run({ temperature: 0 });
+    assert.equal(plain.spec, null);
+    assert.deepEqual(spec.ids, plain.ids);
+    assert.ok(spec.spec.acceptRate > 0.5, `acceptance ${spec.spec.acceptRate}`);
+    const s = await run({ temperature: 0.8, seed: 1 });
+    assert.equal(s.ids.length, 48);
+    assert.ok(s.spec.drafts > 0);
+    console.log(`Qwen4 MTP: greedy ${plain.tokS.toFixed(1)} -> ${spec.tokS.toFixed(1)} tok/s, acceptance ${(100 * spec.spec.acceptRate).toFixed(0)}%; sampling acceptance ${(100 * s.spec.acceptRate).toFixed(0)}%`);
+  });
+
   test('QSA sparse attention (indexer top_k 16) = llama.cpp', { timeout: 300e3 }, async (t) => {
     if (skip) return t.skip(skip);
     const q = JSON.parse(readFileSync(join(root, 'test', 'fixtures', 'qsa-k16-llama.json'), 'utf8'));

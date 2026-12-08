@@ -33,15 +33,16 @@ const QWEN35_08B_MMPROJ = { repo: 'ggml-org/Qwen3.5-0.8B-GGUF', file: 'mmproj-Qw
 // (~23.7 GB of WebGPU buffers incl. activations; the 11 GB n-gram table stays in the file and 16 rows are read per
 // token); without WebGPU the CPU engine runs it with the weights over 6 WebAssembly memories (~23.8 GB, multi-memory).
 // (sizes at a 2,048-token context; the default context is 16,384 tokens - QSA sparse attention - and each token of
-// context adds ~24 KB: f16 K / V of the 10 attention layers + the indexer's raw / pooled keys)
-const QWEN4_GPU_BYTES = 23.7e9, QWEN4_WASM_BYTES = 23.8e9, QWEN4_CTX = 16384, QWEN4_TOKEN_BYTES = 24576;
+// context adds ~26 KB: f16 K / V of the 10 attention layers + the MTP block's + the indexer's raw / pooled keys;
+// + 0.6 GB: the MTP draft block of speculative decoding, on by default)
+const QWEN4_MTP_BYTES = 0.6e9, QWEN4_GPU_BYTES = 23.7e9 + QWEN4_MTP_BYTES, QWEN4_WASM_BYTES = 23.8e9 + QWEN4_MTP_BYTES, QWEN4_CTX = 16384, QWEN4_TOKEN_BYTES = 26624;
 const q4ctx = (ctx, cfg) => Math.min(ctx || QWEN4_CTX, cfg.ctxLen || QWEN4_CTX);
 const q4grow = (c) => (c - 2048) * QWEN4_TOKEN_BYTES;
 const QWEN4_35B = { arch: 'qwen4exp', nLayers: 40, dim: 2048, nHeads: 16, nKvHeads: 2, headDim: 256, valueDim: 256, hiddenDim: 512, vocabSize: 248320, ctxLen: 1048576, tiedEmbeddings: false, gpuBytes: QWEN4_GPU_BYTES };
 /** Architectures that run on the GPU by default and need ~24 GB either way (see fitState). */
 export const GPU_ARCHS = ['qwen4exp'];
-// Expert offload (src/js/webgpu-offload.js) for GPUs smaller than that: ~3.4 GB of non-expert weights, KV cache and
-// activations stay on the GPU, 20.3 GB of experts (GPU layout) are cached by use; every expert is copied to RAM
+// Expert offload (src/js/webgpu-offload.js) for GPUs smaller than that (no MTP block): ~3.4 GB of non-expert weights, KV
+// cache and activations stay on the GPU, 20.3 GB of experts (GPU layout) are cached by use; every expert is copied to RAM
 const QWEN4_EXPERT_BYTES = 20.3e9, QWEN4_FIXED_BYTES = 3.4e9 + 0.27e9, QWEN4_OFFLOAD_MIN = QWEN4_FIXED_BYTES + 1.3e9, QWEN4_HOST_BYTES = 20.3e9 + 1.5e9;
 // GPU memory for those fits: { bytes (null = no cap / unknown), source, note } - app.js sets it from Settings -> GPU memory
 // budget or the adapter estimate (src/js/gpu-memory.js)

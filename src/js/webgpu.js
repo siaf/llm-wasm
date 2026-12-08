@@ -197,7 +197,11 @@ export async function createWebGPUBackend({
     const IXC = Q4X && cfg.indexer?.ratio > 0 && !cfg.indexer.off && qsa !== false ? { ...cfg.indexer, topK: qsa?.topK ?? cfg.indexer.topK } : null;
     const QSA = IXC && Math.min(ctx, cfg.ctxLen || ctx) > IXC.topK + IXC.ratio - 1 ? IXC : null;
     const QK = QSA ? await import('./webgpu-qsa.js') : null; // the indexer kernels (lazy)
-    for (let l = 0; l < nLayers; l++) {
+    const MK = Q4X && cfg.mtpOn ? await import('./webgpu-mtp.js') : null; // the MTP input kernel (lazy)
+    // MTP draft block (speculative decoding: cfg.mtpOn, set by createEngine): one more attention + MoE layer at index
+    // nLayers (its own KV layer) + eh_proj, norms and its hc head; not with expert offload / routing traces
+    const MTPON = Q4X && cfg.mtpOn && cfg.nextnLayers > 0 && !OFFM && !trace;
+    for (let l = 0; l < nLayers + (MTPON ? 1 : 0); l++) {
       const b = `blk.${l}.`;
       const ffn = Q4X ? {
         hcA: hcMats(b, 'hc_attn'), hcF: hcMats(b, 'hc_ffn'), router: mat(dim, [[b + 'ffn_gate_inp.weight', MOE.nExpert]]),
@@ -209,7 +213,7 @@ export async function createWebGPUBackend({
         gate: mat(dim, [[b + 'ffn_gate.weight', hid]]), up: mat(dim, [[b + 'ffn_up.weight', hid]]),
         down: mat(hid, [[b + 'ffn_down.weight', dim]]),
       };
-      if (types[l] === 'deltanet') {
+      if (l < nLayers && types[l] === 'deltanet') {
         layers.push({
           type: 1, ...ffn, o: mat(inner, [[b + 'ssm_out.weight', dim]]),
           qkv: mat(dim, inprojParts(cfg, l)),
@@ -223,8 +227,11 @@ export async function createWebGPUBackend({
       }
     }
     const hcHead = Q4X ? hcMats('', 'output_hc') : null;
+    const mtpW = MTPON ? { L: layers[nLayers], eh: mat(2 * dim, [[`blk.${nLayers}.nextn.eh_proj.weight`, dim]]),
+      head: { down: mat(hcDim, [[`blk.${nLayers}.nextn.hc_head_down.weight`, HR]]), up: mat(HR, [[`blk.${nLayers}.nextn.hc_head_up.weight`, hcDim]]) } } : null;
     const lmats = (L) => [L.qkv, L.o, L.gate, L.up, L.down, ...(Q4X ? [L.hcA.down, L.hcA.up, L.hcF.down, L.hcF.up, L.router, L.ge, L.ue, L.de, ...(L.pk ? [L.pk, L.pv] : []), ...(L.ixk ? [L.ixk, L.ixq] : [])] : [])];
-    let mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...(hcHead ? [hcHead.down, hcHead.up] : [])];
+    const extraMats = () => [...(hcHead ? [hcHead.down, hcHead.up] : []), ...(mtpW ? [mtpW.eh, mtpW.head.down, mtpW.head.up] : [])];
+    let mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...extraMats()];
     let weightBytes = 0;
     for (const M of mats) for (const c of M.chunks) weightBytes += c.size;
 
@@ -243,6 +250,7 @@ export async function createWebGPUBackend({
     })());
     // decode matvec / prefill matmul pipelines per weight kind, mode and tile config (autotuned below)
     const mvKey = (k, mode, c) => `mv_${WG.KIND_NAMES[k]}_${mode}_${c.wg}x${c.tpr}`;
+    const mvtKey = (k, mode) => `mvt_${WG.KIND_NAMES[k]}_${mode}_${mvCfg.wg}x${mvCfg.tpr}`; // multi-token (verification)
     const mmKey = (k, mode, c) => `mm_${WG.KIND_NAMES[k]}_${mode}_${c.bm}x${c.bn}x${c.bk}${c.f16 ? 'h' : ''}${c.i8 ? 'q' : ''}`;
     // f32 weights (routers, PLE) always prefill with f32 tiles (no int8 codes; f16 tiles would round the router logits)
     const mmF32 = (c) => (wgMem({ bm: 64, bn: c.bn, bk: 32 }) <= DL.maxComputeWorkgroupStorageSize ? { bm: 64, bn: c.bn, bk: 32 } : { bm: 64, bn: 32, bk: 32 });
@@ -268,7 +276,8 @@ export async function createWebGPUBackend({
       ...(Q4X ? [compile('hcInit', WG.hcInit), compile('hcNorm', WG.hcNorm), compile('hcLo', WG.hcLo), compile('hcMix', WG.hcMix), compile('hcCombine', WG.hcCombine),
         compile('moeRoute', () => WG.moeRoute(MOE.nExpert, ROUTED)), moePipes(mvCfg), compile('moeGroup', () => WG.moeGroup(MOE.nExpert)), compile('moeCombine', WG.moeCombine), moeGPipes(),
         ...(PLE ? [compile('pleGate', WG.pleGate), compile('pleConv', () => WG.pleConv(PLE.conv, PLE.nGram))] : [])] : []),
-      ...(QSA ? QK.qsaPipelines(compile, WG, QSA, { RD, HD, AG, ACH }) : []),
+      ...(QSA ? QK.qsaPipelines(compile, WG, QSA, { RD, HD, AG, ACH, mq: MTPON }) : []),
+      ...(MTPON ? [compile('attnMq', () => WG.attnDecode(HD, AG, ACH, false, true)), compile('combineMq', () => WG.attnCombine(HD, true)), compile('mtpIn', MK.mtpIn)] : []),
     ];
     const tokKinds = new Set([...tok.chunks].map((c) => c.kind));
     for (const k of kindsUsed) {
@@ -313,12 +322,12 @@ export async function createWebGPUBackend({
     device.pushErrorScope('validation');
     const normWords = alignUp(dim, 64) * 2 + alignUp(HD, 64) * 2;
     const normStride = alignUp(normWords * 4, 256);
-    const NORM = buf(normStride * nLayers + alignUp(dim * 4, 256), B.STORAGE | B.COPY_DST, 'norms');
+    const NORM = buf(normStride * layers.length + alignUp(dim * 4, 256), B.STORAGE | B.COPY_DST, 'norms');
     const normAt = (l, which) => {
       const base = l * normStride;
       return [base, base + alignUp(dim, 64) * 4, base + alignUp(dim, 64) * 8, base + alignUp(dim, 64) * 8 + alignUp(HD, 64) * 4][which];
     };
-    const outNormAt = nLayers * normStride;
+    const outNormAt = layers.length * normStride;
     const kvLayer = nKvHeads * ctx * HD * 2;
     const KC = [], VC = [];
     for (let l = 0; l < nAttn; l++) { KC.push(buf(kvLayer, B.STORAGE, 'k')); VC.push(buf(kvLayer, B.STORAGE, 'v')); }
@@ -343,6 +352,7 @@ export async function createWebGPUBackend({
       for (const L of layers) L.qp = { a: spAlloc(hcDim), f: spAlloc(hcDim), sg: spAlloc(dim) };
       for (const L of layers) if (L.ixk) L.ixn = { q: spAlloc(QSA.keyLen), k: spAlloc(QSA.keyLen) };
       qp.head = spAlloc(hcDim);
+      if (mtpW) Object.assign(mtpW, { hn: spAlloc(hcDim), enorm: spAlloc(dim), hnorm: spAlloc(hcDim) });
       if (PLE) { qp.nk = spAlloc(hcDim); qp.nq = spAlloc(hcDim); qp.nc = spAlloc(hcDim); qp.cw = spAlloc(hcDim * PLE.conv); pleSt = slotWords; slotWords += pleWords; }
     }
     const stateBytes = slotWords * 4;
@@ -365,17 +375,21 @@ export async function createWebGPUBackend({
     const X = buf(tmax * dim * 4, SD, 'x'), XB = buf(tmax * dim * 4, SD, 'xb'), QKV = buf(tmax * qkvW * 4, S, 'qkv');
     const Q = buf(tmax * qdim * 4, S, 'q'), ATT = buf(tmax * attW * 4, SD, 'att'), GU = buf(tmax * 2 * hid * 4, S, 'gu');
     const maxCols = Math.max(dim, qdim, hid, inner, hcDim);
-    const XQ = buf(tmax * maxCols, S, 'xq'), XSB = buf(tmax * (maxCols / 32) * 16, S, 'xs'); // int8 activations (dot4I8Packed prefill)
-    const H = buf(tmax * hid * 4, SD, 'h'), LOGITS = buf(V * 4, S | B.COPY_SRC, 'logits');
-    const TOK = buf(tmax * 4, SD, 'tok'), RES = buf(16, S | B.COPY_SRC, 'res'), AM = buf(8 * Math.ceil(V / 1024), S, 'argmax');
-    const PART = buf(nHeads * maxSplit * (HD + 2) * 4, S, 'part'), ROPE = buf(ctx * RD * 4, SD, 'rope');
-    const STEP = buf(48, B.UNIFORM | B.COPY_DST, 'step');
-    const LOGRB = buf(V * 4, B.MAP_READ | B.COPY_DST, 'logits-rb'), RESRB = buf(16, B.MAP_READ | B.COPY_DST, 'res-rb');
+    // MTP: up to NV rows of logits / argmax / attention partials (verification), the eh rows of the draft block (T * hc
+    // rows of 2 * dim), its h inputs and a ring of the trunk residuals of the last 16 positions
+    const NV = MTPON ? 4 : 1, xqCols = Math.max(maxCols, MTPON ? 2 * HC * dim : 0);
+    const XQ = buf(tmax * xqCols, S, 'xq'), XSB = buf(tmax * (xqCols / 32) * 16, S, 'xs'); // int8 activations (dot4I8Packed prefill)
+    const H = buf(tmax * hid * 4, SD, 'h'), LOGITS = buf(NV * alignUp(V, 8) * 4, S | B.COPY_SRC, 'logits');
+    const TOK = buf(tmax * 4, SD, 'tok'), RES = buf(16, S | B.COPY_SRC, 'res'), AM = buf(NV * 8 * Math.ceil(V / 1024), S, 'argmax');
+    const PART = buf(NV * nHeads * maxSplit * (HD + 2) * 4, S, 'part'), ROPE = buf(ctx * RD * 4, SD, 'rope');
+    const STEP = buf(48, B.UNIFORM | B.COPY_DST, 'step'), STEP2 = MTPON ? buf(48, B.UNIFORM | B.COPY_DST, 'step2') : null;
+    const LOGRB = buf(NV * alignUp(V, 8) * 4, B.MAP_READ | B.COPY_DST, 'logits-rb'), RESRB = buf(16, B.MAP_READ | B.COPY_DST, 'res-rb');
+    const MTPB = MTPON ? { MH: buf(tmax * hcDim * 4, SD, 'mtp-h'), EH: buf(tmax * HC * 2 * dim * 4, S, 'mtp-eh'), RING: buf(16 * hcDim * 4, S | B.COPY_SRC | B.COPY_DST, 'mtp-ring') } : null;
     const kvBytes = 2 * nAttn * kvLayer;
     // Qwen4: hc residual streams, mixer intermediates, MoE routing / expert hiddens, PLE inputs
     const LDL = HR + HC, K8 = Q4X ? MOE.nUsed : 0;
     const q4b = Q4X ? {
-      HRES: buf(tmax * hcDim * 4, S, 'hc-res'), XN: buf(tmax * hcDim * 4, S, 'hc-xn'), LOI: buf(tmax * LDL * 4, S, 'hc-lo'), LOS: buf(tmax * HR * 4, S, 'hc-los'),
+      HRES: buf(tmax * hcDim * 4, S | B.COPY_SRC, 'hc-res'), XN: buf(tmax * hcDim * 4, S, 'hc-xn'), LOI: buf(tmax * LDL * 4, S, 'hc-lo'), LOS: buf(tmax * HR * 4, S, 'hc-los'),
       GATE: buf(tmax * hcDim * 4, S, 'hc-gate'), OUT: buf(tmax * dim * 4, S, 'out'), OUT2: buf(tmax * dim * 4, S, 'out2'),
       RL: buf(tmax * MOE.nExpert * 4, S, 'router'), SEL: buf(tmax * K8 * 4, S | (OFFM ? B.COPY_SRC : 0), 'moe-sel'), WTS: buf(tmax * K8 * 4, S, 'moe-w'), SG: buf(tmax * 4, S, 'shexp-gate'),
       H8: buf(tmax * K8 * MOE.ffExp * 4, S, 'moe-h'), GRP: buf((MOE.nExpert + 1 + tmax * K8) * 4, S | (OFFM ? B.COPY_SRC : 0), 'moe-grp'), D8: buf(tmax * K8 * dim * 4, S, 'moe-d'),
@@ -397,7 +411,7 @@ export async function createWebGPUBackend({
       offPlan = OFFM.planOffload({ layers, NE: MOE.nExpert, ff: MOE.ffExp, dim, gpuLayout, maxChunk, budgetBytes,
         fixedBytes: nonExpert + kvBytes + actBytes + checkpointBytes + qsaBytes, minSlots: offload.minSlots, force: offload.force });
       if (offPlan.active) {
-        mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...(hcHead ? [hcHead.down, hcHead.up] : [])];
+        mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...extraMats()];
         weightBytes = mats.reduce((a, M) => a + M.chunks.reduce((b, c) => b + c.size, 0), 0);
         XO = await OFFM.createOffload({
           device, queue, layers, NE: MOE.nExpert, K8, nLayers, buf, bg, src, q4b, V, LOGITS, RES, LOGRB, get logitsArr() { return logitsArr; }, hasTs: features.includes('timestamp-query'),
@@ -427,6 +441,7 @@ export async function createWebGPUBackend({
     const mmSmall = { ...mmCfg, bn: Math.min(mmCfg.bn, 32) };
     await mmPipes(mmSmall);
     if (Q4X) await moePipes(mvCfg, !!XO);
+    if (MTPON) await Promise.all([...kindsUsed].flatMap((k) => ['set', 'add', 'swiglu'].map((mode) => compile(mvtKey(k, mode), () => WG.matvec(k, { ...mvCfg, mode, mt: true })))));
     timings.tuneMs = now() - t;
 
     // ------------------------------------------------------------ programs
@@ -444,18 +459,24 @@ export async function createWebGPUBackend({
     });
     // prefill matmuls (int8 config: preceded by one quantx of their input, shared by consecutive matmuls)
     // (batches of <= SMALL_T tokens use the same kernel with a 32-token tile: less wasted work for short prompts)
-    const mmRecs = (name, M, Xb, Yb, mode, ldy, yoff = 0) => M.chunks.map((c) => {
+    // stp / tsz: another step uniform (its token count) - the MTP eh_proj runs over T * hc rows (STEP2)
+    const mmRecs = (name, M, Xb, Yb, mode, ldy, yoff = 0, stp = STEP, tsz = (T) => T) => M.chunks.map((c) => {
       const v = [mmCfg, mmSmall].map((k0) => {
         const k = mmFor(c.kind, k0), p = pipes[mmKey(c.kind, mode, k)];
-        const e = k.i8 ? { 0: pm(c, yoff, ldy), 1: c.buf, 2: XQ, 3: Yb, 4: STEP, 5: XSB } : { 0: pm(c, yoff, ldy), 1: c.buf, 2: Xb, 3: Yb, 4: STEP };
+        const e = k.i8 ? { 0: pm(c, yoff, ldy), 1: c.buf, 2: XQ, 3: Yb, 4: stp, 5: XSB } : { 0: pm(c, yoff, ldy), 1: c.buf, 2: Xb, 3: Yb, 4: stp };
         return { pipe: p, bg: bg(p, e), k };
       });
-      const at = (T) => v[T <= SMALL_T && mmSmall.bn < mmCfg.bn ? 1 : 0];
-      return { name, pick: (T) => at(T), size: (T) => [Math.ceil(c.rows / at(T).k.bm), Math.ceil(T / at(T).k.bn), 1] };
+      const at = (T) => v[tsz(T) <= SMALL_T && mmSmall.bn < mmCfg.bn ? 1 : 0];
+      return { name, pick: (T) => at(T), size: (T) => [Math.ceil(c.rows / at(T).k.bm), Math.ceil(tsz(T) / at(T).k.bn), 1] };
     });
-    const quant = (Xb, cols) => (mmCfg.i8 ? [{
-      name: 'quantx', pipe: pipes.quantx, bg: bg(pipes.quantx, { 0: P.slot([cols, 0, 0, 0]), 1: Xb, 2: XQ, 3: XSB, 4: STEP }), size: (T) => [Math.ceil(cols / 32 / 64), T, 1],
+    const quant = (Xb, cols, stp = STEP) => (mmCfg.i8 ? [{
+      name: 'quantx', pipe: pipes.quantx, bg: bg(pipes.quantx, { 0: P.slot([cols, 0, 0, 0]), 1: Xb, 2: XQ, 3: XSB, 4: stp }), size: (T) => [Math.ceil(cols / 32 / 64), stp === STEP ? T : T * HC, 1],
     }] : []);
+    // multi-token decode matvecs (speculative verification; webgpu-kernels.js matvec mt): Y rows ldy floats apart
+    const mvtRecs = (name, M, Xb, Yb, mode, yoff = 0, ldy = 0) => M.chunks.map((c) => {
+      const p = pipes[mvtKey(c.kind, mode)];
+      return { name, pipe: p, bg: bg(p, { 0: pm(c, yoff, ldy), 1: c.buf, 2: Xb, 3: Yb, 4: STEP }), size: () => nwg(Math.ceil(c.rows / rpw)) };
+    });
     const norm = (name, off, Xb, Yb, last = 0) => ({
       name, pipe: pipes.rmsnorm,
       bg: bg(pipes.rmsnorm, { 0: P.slot([dim, last, f2u(cfg.rmsEps), 0]), 1: Xb, 2: normRes(off), 3: Yb, 4: STEP }),
@@ -465,7 +486,7 @@ export async function createWebGPUBackend({
     const pRope = P.slot([nHeads, nKvHeads, qkvRows, ctx, f2u(cfg.rmsEps), 0, 0, 0]);
     const pGate = cfg.attnGate ? P.slot([nHeads, qkvRows, 0, 0]) : null;
     const pSwi = P.slot([hid, 0, 0, 0]);
-    const pArg = P.slot([V, 0, 0, 0]);
+    const pArg = P.slot([V, 0, 0, 0]), V8 = alignUp(V, 8), pArgR = MTPON ? P.slot([V, V8, 0, 0]) : null;
     const embedRecs = tok.chunks.map((c) => ({
       name: 'embed', pipe: pipes[`embed_${kn(c)}`], bg: bg(pipes[`embed_${kn(c)}`], { 0: pm(c, 0, 0), 1: c.buf, 3: X, 4: STEP, 6: TOK }),
       size: (T) => [Math.ceil(dim / 16 / 64), T, 1],
@@ -527,10 +548,14 @@ export async function createWebGPUBackend({
     // -> OUT -> hc combine -> hc mix -> router + top-k -> experts (gate, up, down over the selected rows) + shared
     // expert -> hc combine; then the final hc mix of the last token -> lm_head. QSA layers: the indexer records + the
     // dense / masked attention pair of webgpu-qsa.js.
-    function programQ4(decode) {
-      const Qb = q4b, recs = [...embedRecs];
-      const lin = (name, M, Xb, Yb, cols, ldy, dec = decode) => (dec ? mvRecs(name, M, Xb, Yb, 'set') : [...quant(Xb, cols), ...mmRecs(name, M, Xb, Yb, 'set', ldy)]);
-      recs.push({ name: 'hc', pipe: pipes.hcInit, bg: bg(pipes.hcInit, { 0: P.slot([dim, HC, 0, 0]), 1: X, 3: Qb.HRES, 4: STEP }), size: (T) => [Math.ceil(dim / 256), T, 1] });
+    // mode: 'decode' | 'prefill' | 'verify' (speculative verification: the decode kernels over the T tokens of the step -
+    // per token the same arithmetic as a decode step - with the logits and argmax of every row) | 'mtp' (the MTP draft
+    // block over its rows: prefill kernels, then the nextn head of the last row)
+    function programQ4(decode, mode = decode ? 'decode' : 'prefill') {
+      const VER = mode === 'verify', MTPP = mode === 'mtp', Qb = q4b, recs = MTPP ? [] : [...embedRecs];
+      const mv = (name, M, Xb, Yb, m, yoff = 0, ldy = 0) => (VER ? mvtRecs(name, M, Xb, Yb, m, yoff, ldy) : mvRecs(name, M, Xb, Yb, m, yoff));
+      const lin = (name, M, Xb, Yb, cols, ldy, dec = decode) => (dec ? mv(name, M, Xb, Yb, 'set', 0, ldy) : [...quant(Xb, cols), ...mmRecs(name, M, Xb, Yb, 'set', ldy)]);
+      if (!MTPP) recs.push({ name: 'hc', pipe: pipes.hcInit, bg: bg(pipes.hcInit, { 0: P.slot([dim, HC, 0, 0]), 1: X, 3: Qb.HRES, 4: STEP }), size: (T) => [Math.ceil(dim / 256), T, 1] });
       const mix = (goff, M, last = 0) => {
         const tt = (T) => (last ? 1 : T);
         return [
@@ -557,7 +582,7 @@ export async function createWebGPUBackend({
         return { name: 'moe', pipe: p, size: () => [Math.ceil(n / (MG.wg / MG.tpr)), c.rows / n, 1],
           bg: bg(p, { 0: P.slot([n, c.cols, c.soff, c.row0 / n, c.rows / n, K8, MOE.nExpert + 1, XO ? XO.invOff(l) : 0]), 1: c.buf, 2: Xb, 3: Yb, 5: Qb.GRP, ...(XO ? { 6: XO.MAP } : {}) }) };
       });
-      layers.forEach((L, l) => {
+      const layer = (L, l) => {
         if (L.pk) {
           recs.push(...lin('ple', L.pk, Qb.PE, Qb.PK, dim, hcDim), ...lin('ple', L.pv, Qb.PE, Qb.PV, dim, dim));
           recs.push({ name: 'ple', pipe: pipes.pleGate, size: (T) => [HC, T, 1],
@@ -577,10 +602,13 @@ export async function createWebGPUBackend({
             bg: bg(pipes.rope, { 0: pRope, 1: QKV, 2: { buffer: NORM, offset: normAt(l, 2), size: HD * 4 }, 3: { buffer: NORM, offset: normAt(l, 3), size: HD * 4 }, 4: ROPE, 5: Q, 6: KC[L.kvl], 7: VC[L.kvl], 8: STEP }),
             size: (T) => [nHeads + 2 * nKvHeads, T, 1],
           });
-          const ae = { 0: pAttn, 1: STEP, 2: Q, 3: KC[L.kvl], 4: VC[L.kvl], 5: ATT, ...(decode ? { 6: PART } : {}) }, ap = decode ? pipes.attn : pipes.attnp;
-          const att = [{ name: 'attn', pipe: ap, bg: bg(ap, ae), entries: ae, size: decode ? (T, ns) => [nHeads / AG, ns, 1] : (T) => [nHeads, Math.ceil(T / 16), 1] }];
-          recs.push(...(L.ixk ? QX.attn(att, decode, pAttnW) : att));
-          if (decode) recs.push({ name: 'attn', pipe: pipes.combine, bg: bg(pipes.combine, { 0: pAttn, 1: STEP, 5: ATT, 6: PART }), size: (T, ns) => (ns > 1 ? [nHeads, 1, 1] : null) });
+          const ae = { 0: pAttn, 1: STEP, 2: Q, 3: KC[L.kvl], 4: VC[L.kvl], 5: ATT, ...(decode ? { 6: PART } : {}) }, ap = VER ? pipes.attnMq : decode ? pipes.attn : pipes.attnp;
+          // verify: per token the key split of a decode step at its position (attnDecode mq); the widest is the last token's
+          const asz = VER ? (T) => [nHeads / AG, splitsAt(stepPos0 + T - 1), T] : decode ? (T, ns) => [nHeads / AG, ns, 1] : (T) => [nHeads, Math.ceil(T / 16), 1];
+          const att = [{ name: 'attn', pipe: ap, bg: bg(ap, ae), entries: ae, size: asz }];
+          recs.push(...(L.ixk ? QX.attn(att, decode, pAttnW, VER) : att));
+          if (VER) recs.push({ name: 'attn', pipe: pipes.combineMq, bg: bg(pipes.combineMq, { 0: pAttn, 1: STEP, 5: ATT, 6: PART }), size: (T) => [nHeads, T, 1] });
+          else if (decode) recs.push({ name: 'attn', pipe: pipes.combine, bg: bg(pipes.combine, { 0: pAttn, 1: STEP, 5: ATT, 6: PART }), size: (T, ns) => (ns > 1 ? [nHeads, 1, 1] : null) });
           recs.push({ name: 'attn', pipe: pipes.gate, bg: bg(pipes.gate, { 0: pGate, 1: QKV, 3: ATT, 4: STEP }), size: (T) => [Math.ceil(qdim / 256), T, 1] });
         }
         recs.push(...lin('o', L.o, ATT, Qb.OUT, ocols, dim));
@@ -603,23 +631,41 @@ export async function createWebGPUBackend({
           recs.push({ name: 'moe', pipe: pipes.moeCombine, size: (T) => [Math.ceil(dim / 256), T, 1], bg: bg(pipes.moeCombine, { 0: pComb, 1: Qb.D8, 3: Qb.OUT, 4: STEP, 6: Qb.WTS }) });
         }
         if (decode && fusedSwiglu(L)) {
-          const c = L.gate.chunks[0], p = pipes[mvKey(c.kind, 'swiglu', mvCfg)];
-          recs.push({ name: 'shexp', pipe: p, bg: bg(p, { 0: pm(c, 0, 0), 1: c.buf, 5: L.up.chunks[0].buf, 2: XB, 3: H }), size: () => nwg(Math.ceil(c.rows / rpw)) });
+          const c = L.gate.chunks[0], p = pipes[VER ? mvtKey(c.kind, 'swiglu') : mvKey(c.kind, 'swiglu', mvCfg)];
+          recs.push({ name: 'shexp', pipe: p, bg: bg(p, { 0: pm(c, 0, hid), 1: c.buf, 5: L.up.chunks[0].buf, 2: XB, 3: H, ...(VER ? { 4: STEP } : {}) }), size: () => nwg(Math.ceil(c.rows / rpw)) });
         } else {
-          recs.push(...(decode ? mvRecs('shexp', L.gate, XB, GU, 'set') : [...quant(XB, dim), ...mmRecs('shexp', L.gate, XB, GU, 'set', 2 * hid)]));
-          recs.push(...(decode ? mvRecs('shexp', L.up, XB, GU, 'set', hid) : mmRecs('shexp', L.up, XB, GU, 'set', 2 * hid, hid)));
+          recs.push(...(decode ? mv('shexp', L.gate, XB, GU, 'set', 0, 2 * hid) : [...quant(XB, dim), ...mmRecs('shexp', L.gate, XB, GU, 'set', 2 * hid)]));
+          recs.push(...(decode ? mv('shexp', L.up, XB, GU, 'set', hid, 2 * hid) : mmRecs('shexp', L.up, XB, GU, 'set', 2 * hid, hid)));
           recs.push({ name: 'shexp', pipe: pipes.swiglu, bg: bg(pipes.swiglu, { 0: pSwi, 1: GU, 3: H, 4: STEP }), size: (T) => [Math.ceil(hid / 256), T, 1] });
         }
         recs.push(...lin('shexp', L.down, H, Qb.OUT2, hid, dim));
         recs.push(combine(1));
-      });
+      };
+      if (MTPP) {
+        // MTP rows: [rmsnorm(embedding) | rmsnorm(h)_s] per stream (MH: the trunk residuals of the positions before the
+        // rows) -> eh_proj over T * hc rows (STEP2) -> the block's layer -> the nextn head of the last row
+        recs.push(...embedRecs);
+        recs.push({ name: 'mtp', pipe: pipes.mtpIn, size: (T) => [HC, T, 1],
+          bg: bg(pipes.mtpIn, { 0: P.slot([dim, HC, f2u(cfg.rmsEps), mtpW.enorm, mtpW.hnorm, 0, 0, 0]), 1: X, 2: MTPB.MH, 3: SP, 4: MTPB.EH }) });
+        recs.push(...quant(MTPB.EH, 2 * dim, STEP2), ...mmRecs('mtp', mtpW.eh, MTPB.EH, Qb.HRES, 'set', dim, 0, STEP2, (T) => T * HC));
+        layer(mtpW.L, nLayers);
+        recs.push(...ifOut([...mix(mtpW.hn, mtpW.head, 1), ...mvRecs('lm_head', out, XB, LOGITS, 'set')]));
+      } else layers.forEach((L, l) => { if (l < nLayers) layer(L, l); });
+      if (VER) {
+        // every row: final hc mix -> lm_head (rows V8 apart) -> argmax (RES[t])
+        recs.push(...mix(qp.head, hcHead, 0), ...mvtRecs('lm_head', out, XB, LOGITS, 'set', 0, V8));
+        recs.push({ name: 'argmax', pipe: pipes.argmax1, bg: bg(pipes.argmax1, { 0: pArgR, 1: LOGITS, 2: AM }), size: (T, ns, want) => (want === 'argmax' ? [Math.ceil(V / 1024), T, 1] : null) });
+        recs.push({ name: 'argmax', pipe: pipes.argmax2, bg: bg(pipes.argmax2, { 0: pArgR, 2: AM, 3: RES, 4: TOK }), size: (T, ns, want) => (want === 'argmax' ? [1, T, 1] : null) });
+        return recs;
+      }
       // the final hc mixer of the last token (no output_norm) + lm_head + optional argmax
-      recs.push(...ifOut([...mix(qp.head, hcHead, 1), ...mvRecs('lm_head', out, XB, LOGITS, 'set')]));
+      if (!MTPP) recs.push(...ifOut([...mix(qp.head, hcHead, 1), ...mvRecs('lm_head', out, XB, LOGITS, 'set')]));
       recs.push({ name: 'argmax', pipe: pipes.argmax1, bg: bg(pipes.argmax1, { 0: pArg, 1: LOGITS, 2: AM }), size: (T, ns, want) => (want === 'argmax' ? [Math.ceil(V / 1024), 1, 1] : null) });
       recs.push({ name: 'argmax', pipe: pipes.argmax2, bg: bg(pipes.argmax2, { 0: pArg, 2: AM, 3: RES, 4: TOK }), size: (T, ns, want) => (want === 'argmax' ? [1, 1, 1] : null) });
       return recs;
     }
     const progDecode = (Q4X ? programQ4 : program)(true), progPrefill = (Q4X ? programQ4 : program)(false);
+    const progVerify = MTPON ? programQ4(true, 'verify') : null, progMtp = MTPON ? programQ4(false, 'mtp') : null;
     P.flush();
     if (XO) await XO.prepare(progDecode, progPrefill, compile);
     await queue.onSubmittedWorkDone();
@@ -632,7 +678,7 @@ export async function createWebGPUBackend({
     let lastArgmax = -1, lastRoute = null;
     const hasTs = features.includes('timestamp-query');
     let prof = null; // per-kernel GPU ms accumulated while profiling
-    const nq = Math.max(progDecode.length, progPrefill.length);
+    const nq = Math.max(progDecode.length, progPrefill.length + (progMtp?.length ?? 0), progVerify?.length ?? 0);
     const qset = hasTs ? device.createQuerySet({ type: 'timestamp', count: 2 * nq }) : null;
     const QRES = hasTs ? buf(16 * nq, B.QUERY_RESOLVE | B.COPY_SRC, 'ts') : null;
     const QRB = hasTs ? buf(16 * nq, B.MAP_READ | B.COPY_DST, 'ts-rb') : null;
@@ -645,7 +691,9 @@ export async function createWebGPUBackend({
      * Encode + submit one forward of T tokens at pos0 (tokens: ids to upload, or null = TOK[0] as left
      * by the previous step's argmax kernel). Returns a promise of the read-back result.
      */
-    function submit(T, pos0, tokens, want, snaps = []) {
+    // kind: null (decode / prefill by T) | 'verify' (all-row logits / argmax) | 'mtp' (the draft block over T rows, h from
+    // the ring); catchUp (MTP on): after a trunk forward, the MTP rows of its tokens in the same submission
+    function submit(T, pos0, tokens, want, snaps = [], kind = null, catchUp = false) {
       if (lost) throw new Error(`WebGPU device lost: ${lost.message || lost.reason}`);
       if (T > tmax) throw new Error(`batch of ${T} > ${tmax}`);
       if (pos0 + T > ctx) throw new Error(`position ${pos0 + T} > ctx ${ctx}`);
@@ -662,32 +710,56 @@ export async function createWebGPUBackend({
       const sn = [0, 1, 2].map((k) => snaps[k] ?? { pos: 0, slot: 0 });
       queue.writeBuffer(STEP, 0, Uint32Array.of(pos0, T, ns, chunk, snaps.length, ...sn.map((x) => x.pos - pos0), ...sn.map((x) => x.slot), 0));
       QX?.step(pos0, T);
+      stepPos0 = pos0;
       if (XO) { counters.forwards++; return XO.run(T, ns, want); }
       const enc = device.createCommandEncoder();
       const timed = !!prof;
-      let pass = timed ? null : enc.beginComputePass();
       const names = [];
-      for (const r of decode ? progDecode : progPrefill) {
-        const size = r.size(T, ns, want);
-        if (!size) continue;
-        if (timed) {
-          const i = names.length;
-          pass = enc.beginComputePass({ timestampWrites: { querySet: qset, beginningOfPassWriteIndex: 2 * i, endOfPassWriteIndex: 2 * i + 1 } });
-          names.push(r.name);
+      const run = (prog, w) => {
+        let pass = timed ? null : enc.beginComputePass();
+        for (const r of prog) {
+          const size = r.size(T, ns, w);
+          if (!size) continue;
+          if (timed) {
+            const i = names.length;
+            pass = enc.beginComputePass({ timestampWrites: { querySet: qset, beginningOfPassWriteIndex: 2 * i, endOfPassWriteIndex: 2 * i + 1 } });
+            names.push(r.name);
+          }
+          const x = r.pick ? r.pick(T) : r;
+          pass.setPipeline(x.pipe);
+          pass.setBindGroup(0, x.bg);
+          pass.dispatchWorkgroups(size[0], size[1], size[2]);
+          if (timed) pass.end();
         }
-        const x = r.pick ? r.pick(T) : r;
-        pass.setPipeline(x.pipe);
-        pass.setBindGroup(0, x.bg);
-        pass.dispatchWorkgroups(size[0], size[1], size[2]);
-        if (timed) pass.end();
+        if (!timed) pass.end();
+      };
+      const rowB = hcDim * 4, slot = (p) => (((p % 16) + 16) % 16) * rowB;
+      // MTP rows read the trunk residual of the position before each: from the ring (drafts) or this forward's rows (catch-up)
+      const mtpRun = (w) => {
+        queue.writeBuffer(STEP2, 0, Uint32Array.of(pos0, T * HC, 1, 0x40000000, 0, 0, 0, 0, 0, 0, 0, 0));
+        run(progMtp, w);
+      };
+      if (kind === 'mtp') {
+        for (let t = 0; t < T; t++) enc.copyBufferToBuffer(MTPB.RING, slot(pos0 + t - 1), MTPB.MH, t * rowB, rowB);
+        mtpRun(want);
+      } else {
+        run(kind === 'verify' ? progVerify : decode ? progDecode : progPrefill, want);
+        if (MTPON) {
+          if (catchUp) {
+            enc.copyBufferToBuffer(MTPB.RING, slot(pos0 - 1), MTPB.MH, 0, rowB);
+            if (T > 1) enc.copyBufferToBuffer(q4b.HRES, 0, MTPB.MH, rowB, (T - 1) * rowB);
+          }
+          for (let t = Math.max(0, T - 16); t < T; t++) enc.copyBufferToBuffer(q4b.HRES, t * rowB, MTPB.RING, slot(pos0 + t), rowB);
+          if (catchUp) mtpRun('none');
+        }
       }
-      if (!timed) pass.end();
-      else {
+      if (timed) {
         enc.resolveQuerySet(qset, 0, 2 * names.length, QRES, 0);
         enc.copyBufferToBuffer(QRES, 0, QRB, 0, 16 * names.length);
       }
+      const rows = kind === 'verify' ? T : 1, lb = rows * alignUp(V, 8) * 4;
       const rb = want === 'logits' ? LOGRB : want === 'argmax' ? resRB[rbi++ & 1] : null;
-      if (rb) enc.copyBufferToBuffer(want === 'logits' ? LOGITS : RES, 0, rb, 0, want === 'logits' ? V * 4 : 16);
+      if (rb) enc.copyBufferToBuffer(want === 'logits' ? LOGITS : RES, 0, rb, 0, want === 'logits' ? lb : 16);
       const routeN = ROUTED ? nLayers * T * K8 : 0;
       if (routeN) enc.copyBufferToBuffer(q4b.ROUTE, 0, q4b.ROUTERB, 0, routeN * 4);
       queue.submit([enc.finish()]);
@@ -701,8 +773,10 @@ export async function createWebGPUBackend({
           q4b.ROUTERB.unmap();
         }
         let res;
-        if (want === 'logits') logitsArr.set(new Float32Array(rb.getMappedRange()));
-        else if (want === 'argmax') res = new Uint32Array(rb.getMappedRange())[0];
+        if (want === 'logits') {
+          if (kind === 'verify') res = Array.from({ length: rows }, (_, t) => new Float32Array(rb.getMappedRange(t * alignUp(V, 8) * 4, V * 4).slice(0)));
+          else logitsArr.set(new Float32Array(rb.getMappedRange(0, V * 4)));
+        } else if (want === 'argmax') res = kind === 'verify' ? Array.from(new Uint32Array(rb.getMappedRange(), 0, rows)) : new Uint32Array(rb.getMappedRange())[0];
         rb?.unmap();
         if (timed) {
           await QRB.mapAsync(GPUMapMode.READ);
@@ -721,6 +795,8 @@ export async function createWebGPUBackend({
     // stops or switches to sampling - the work is already queued; otherwise the speculative step is
     // discarded (its K/V at pos + 1 is overwritten by the next real step; queue order keeps this safe).
     let spec = null; // { pos, result: Promise<id> }
+    let stepPos0 = 0; // pos0 of the step being encoded (verification: per-token key splits)
+    function splitsAt(p) { const nk = p + 1, s = Math.max(1, Math.min(maxSplit, Math.ceil(nk / 64))); return Math.ceil(nk / alignUp(Math.ceil(nk / s), 64)); }
     const speculate = (pos) => { spec = pos < ctx ? { pos, result: submit(1, pos, null, 'argmax') } : null; if (spec) counters.speculated++; };
     async function drop() {
       if (!spec) return;
@@ -728,18 +804,19 @@ export async function createWebGPUBackend({
       spec = null;
       await s.result.catch(() => {});
     }
-    async function step(tokens, pos0, want, snaps) {
+    async function step(tokens, pos0, want, snaps, kind = null, catchUp = false) {
       const tw = now();
       let r;
-      if (spec && want === 'argmax' && tokens.length === 1 && spec.pos === pos0 && tokens[0] === lastArgmax && !snaps?.length) {
+      if (spec && want === 'argmax' && tokens.length === 1 && spec.pos === pos0 && tokens[0] === lastArgmax && !snaps?.length && !kind) {
         r = spec.result;
         spec = null;
         counters.specHits++;
       } else {
         await drop();
-        if (PLE) await pleWrite(tokens, pos0);
-        r = submit(tokens.length, pos0, tokens, want, snaps);
+        if (PLE && kind !== 'mtp') await pleWrite(tokens, pos0);
+        r = submit(tokens.length, pos0, tokens, want, snaps, kind, catchUp);
       }
+      if (kind) { const v = await r; counters.waitMs += now() - tw; return v; }
       // no speculation while profiling: two in-flight timed submits would share the query buffers; nor with PLE
       // n-gram embeddings (the next token's rows are fetched on the CPU from the file)
       if (want === 'argmax' && !prof && !PLE && !XO) speculate(pos0 + tokens.length);
@@ -813,6 +890,14 @@ export async function createWebGPUBackend({
         return createGpuVision({ device, queue }, vsrc, vheader, opts);
       },
       forward: (token, pos, want = 'logits') => step([token], pos, want),
+      // MTP speculative decoding (engine.js finishEngine): draft rows -> the draft token (argmax) or the last row's logits;
+      // verify -> every row's argmax / logits with a state snapshot after the first token; rollback -> to that snapshot
+      ...(MTPON ? {
+        mtpDraft: (tokens, pos0, want = 'logits') => step(tokens, pos0, want, [], 'mtp').then((v) => (want === 'logits' ? logitsArr : v)),
+        verify: (tokens, pos0, want = 'logits') => step(tokens, pos0, want, [{ pos: pos0 + 1, slot: nSlots - 1 }], 'verify'),
+        rollback: (pos) => copyState(nSlots - 1, pos, false),
+        specMax: 1,
+      } : {}),
       // snaps: [{pos, slot}] recurrent-state checkpoints taken by the conv / delta-rule kernels when they pass pos
       async prefill(tokens, pos0 = 0, sig, want = 'logits', snaps = []) {
         for (const x of snaps) if (x.pos === pos0) await copyState(x.slot, pos0, true);
@@ -820,7 +905,7 @@ export async function createWebGPUBackend({
           if (sig?.aborted) return i;
           const part = tokens.slice(i, i + tmax), last = i + tmax >= tokens.length;
           const due = snaps.filter((x) => x.pos > pos0 + i && x.pos <= pos0 + i + part.length);
-          await step(part, pos0 + i, last ? want : 'none', due);
+          await step(part, pos0 + i, last ? want : 'none', due, null, MTPON && !part.some((t) => t < 0));
         }
         return tokens.length;
       },
@@ -869,7 +954,7 @@ export async function createWebGPUBackend({
         if (t.type !== GGML_TYPE.F32 || t.nelements !== n) throw new Error(`${name}: expected F32[${n}], got ${t.typeName}[${t.nelements}]`);
         pieces.push({ off: t.offset, len: n * 4, dst, dstOff: off });
       };
-      for (let l = 0; l < nLayers; l++) {
+      for (let l = 0; l < layers.length; l++) {
         const b = `blk.${l}.`, L = layers[l];
         if (!Q4X) {
           f32(b + 'attn_norm.weight', normAt(l, 0), dim);
@@ -890,6 +975,10 @@ export async function createWebGPUBackend({
         }
       }
       if (Q4X) f32('output_hc_norm.weight', qp.head * 4, hcDim, SP);
+      if (mtpW) {
+        const b = `blk.${nLayers}.nextn.`;
+        f32(b + 'hc_head_norm.weight', mtpW.hn * 4, hcDim, SP); f32(b + 'enorm.weight', mtpW.enorm * 4, dim, SP); f32(b + 'hnorm.weight', mtpW.hnorm * 4, hcDim, SP);
+      }
       else f32('output_norm.weight', outNormAt, dim);
       for (const pc of pieces) {
         total += pc.len;

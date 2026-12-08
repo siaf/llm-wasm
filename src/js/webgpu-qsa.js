@@ -217,10 +217,11 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
 
 // ------------------------------------------------------------------ backend glue (webgpu.js)
 /** Pipelines of the indexer kernels + the masked attention variants (WG: webgpu-kernels.js). */
-export const qsaPipelines = (compile, WG, Q, { RD, HD, AG, ACH }) => [
+export const qsaPipelines = (compile, WG, Q, { RD, HD, AG, ACH, mq }) => [
   compile('qsaPrep', () => qsaPrep(Q.keyLen, RD)), compile('qsaPool', () => qsaPool(Q.keyLen, RD, Q.ratio)),
   compile('qsaScore', () => qsaScore(Q.keyLen, Q.heads, Q.ratio)), compile('qsaMask', () => qsaMask(Q.ratio)),
   compile('attnM', () => WG.attnDecode(HD, AG, ACH, true)), compile('attnpM', () => WG.attnPrefill(HD, true)),
+  ...(mq ? [compile('attnMmq', () => WG.attnDecode(HD, AG, ACH, true, true))] : []),
 ];
 
 /**
@@ -262,10 +263,10 @@ export function qsaSetup(Q, e) {
       ];
     },
     /** the dense attention records `att` (decode: attn, prefill: attnp) + their masked twins, one of them per forward */
-    attn(att, decode, pAttn) {
+    attn(att, decode, pAttn, mq = false) {
       pA ??= e.P.slot([...pAttn.slice(0, 5), MW, 0, 0]);
       const m = att.map((r) => {
-        const p = decode ? pipes.attnM : pipes.attnpM, e2 = { ...r.entries, 0: pA, 7: B.M };
+        const p = mq ? pipes.attnMmq : decode ? pipes.attnM : pipes.attnpM, e2 = { ...r.entries, 0: pA, 7: B.M };
         return { ...r, pipe: p, bg: bg(p, e2) };
       });
       return [...onlyIf(att, false), ...onlyIf(m, true)];

@@ -11,7 +11,7 @@ import { Tokenizer } from '../../src/js/tokenizer.js';
 import { finishEngine } from '../../src/js/engine.js';
 import { templateFor } from '../../src/js/chat-template.js';
 
-export async function createRemoteGpuEngine({ model, ctx = 2048, channel = process.env.LLM_WASM_GPU_CHANNEL || 'chrome', headed = false, gpu = {}, qsa, onLog = () => {} } = {}) {
+export async function createRemoteGpuEngine({ model, ctx = 2048, channel = process.env.LLM_WASM_GPU_CHANNEL || 'chrome', headed = false, gpu = {}, qsa, speculative, onLog = () => {} } = {}) {
   const src = await openSource(model);
   const header = await readHeader(src);
   await src.close();
@@ -25,7 +25,7 @@ export async function createRemoteGpuEngine({ model, ctx = 2048, channel = proce
     await page.goto(`${server.origin}/test/fixtures/webgpu.html`);
     await page.waitForFunction(() => window.ready === true);
     await page.setInputFiles('#file', modelParts(model));
-    const info = await page.evaluate(([c, g, q]) => window.load('gpu', { backend: 'webgpu', ctx: c, gpu: g, qsa: q }), [ctx, gpu, qsa]);
+    const info = await page.evaluate(([c, g, q, s]) => window.load('gpu', { backend: 'webgpu', ctx: c, gpu: g, qsa: q, speculative: s }), [ctx, gpu, qsa, speculative]);
     await page.evaluate(() => {
       window.b64 = (f) => {
         const u8 = new Uint8Array(f.buffer, f.byteOffset, f.byteLength);
@@ -55,7 +55,18 @@ export async function createRemoteGpuEngine({ model, ctx = 2048, channel = proce
       loadState: (slot, pos) => page.evaluate(([s, p]) => window.engines.gpu.raw.be.loadState(s, p), [slot, pos]),
       close: async () => { await browser.close(); server.close(); },
     };
-    const engine = finishEngine({ be, tokenizer, ctxLen: info.ctx, info: { ...info, config: cfg, remote: `${channel} (WebGPU)` }, template: templateFor(cfg), stateSlots: info.stateSlots });
+    if (info.speculative) {
+      // MTP speculative decoding (engine.js specDecode): the draft / verify / rollback steps run in the page
+      const call = (fn, args, want) => page.evaluate(async ([f, a, w]) => {
+        const be = window.engines.gpu.raw.be, v = await be[f](...a, w);
+        return w === 'logits' ? (Array.isArray(v) ? v.map((x) => window.b64(x)) : window.b64(v)) : v;
+      }, [fn, args, want]);
+      const dec = (s) => { const b = Buffer.from(s, 'base64'); return new Float32Array(b.buffer, b.byteOffset, b.length / 4); };
+      be.mtpDraft = async (tokens, pos0, want = 'logits') => { const v = await call('mtpDraft', [tokens, pos0], want); return want === 'logits' ? (L = dec(v)) : v; };
+      be.verify = async (tokens, pos0, want = 'logits') => { const v = await call('verify', [tokens, pos0], want); return want === 'logits' ? v.map(dec) : v; };
+      be.rollback = (pos) => page.evaluate((p) => window.engines.gpu.raw.be.rollback(p), pos);
+    }
+    const engine = finishEngine({ be, tokenizer, ctxLen: info.ctx, info: { ...info, config: cfg, remote: `${channel} (WebGPU)` }, template: templateFor(cfg), stateSlots: info.stateSlots - (info.speculative ? 1 : 0) });
     engine.page = page;
     return engine;
   } catch (e) {

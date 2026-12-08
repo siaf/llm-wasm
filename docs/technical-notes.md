@@ -174,6 +174,7 @@ const engine = await createEngine({
                     // Qwen4: 16384 (sparse attention)
   qsa,              // Qwen4: { topK } overrides the indexer's top_k (tests vs llama.cpp --override-kv); false = dense
                     // attention at every length (equals llama.cpp only up to 2,051 keys)
+  speculative,      // Qwen4: 'mtp' (default) loads the MTP draft block (+0.6 GB) for speculative decoding; false = off
   onProgress,       // ({phase: 'download'|'compile'|'load'|'tune', loaded, total, cached, elapsedMs})
   // advanced: batch (prefill tokens per call, 128), chunk (decode split, 0 = static),
   //           prefillChunk (1 = dynamic), build (force a module: 'llm' | 'llm-simd' | 'llm-scalar' | '*-st' | 'llm-prof'
@@ -191,6 +192,8 @@ const stream = engine.generate(messagesOrPrompt, {
   stopTokens: [], ignoreEos: false,
   logitsProcessor,   // optional (logits: Float32Array, generatedIds: number[]) => void, edits logits in place
                      // before each sample (constrained decoding); its time is in stats.processorMs
+  speculative: true, // with a draft block loaded (Qwen4 MTP): speculative decoding unless false (off with a
+                     // logitsProcessor, repetition penalty or images); stats.spec {drafts, accepted, acceptRate, draftMs, verifyMs}
 });
 for await (const ev of stream) {
   // {type: 'token', text, id} ... then {type: 'done', stats: {promptTokens, cachedTokens, genTokens,
@@ -2021,7 +2024,7 @@ n-gram hashing so the image path can be added like Qwen3.5's.
   `native-bench.mjs --backend cuda --n-cpu-moe 20` (llama.cpp `-ncmoe`: half the layers' experts on the CPU).
 
 **Limits / next.** ~~QSA indexer for contexts > 2048~~ (done, [below](#qsa-sparse-attention-context--2048)); ~~batched wasm
-prefill~~ (done, below); MTP block (speculative decoding); vision (mmproj); the
+prefill~~ (done, below); ~~MTP block (speculative decoding)~~ (done, [below](#mtp-speculative-decoding)); vision (mmproj); the
 wasm path's int8 activations cost more accuracy here (0.87 logits) than on dense models — a f32 router / hc path
 would narrow it.
 
@@ -2102,6 +2105,57 @@ for all 32 tokens**, wasm QSA for 30 (then a near-tie: "Monads." / "Monads of");
 **Size / memory**: per token of context ~24 KB (f16 K / V of 10 attention layers 20 KB + raw / pooled indexer keys) →
 16K context: +0.35 GB over 2K on either backend; the WebGPU backend +0.4 KB brotli (masked attention variants, hook), the
 indexer kernels 2.8 KB brotli (lazy); `llm-qwen4exp-q4x.wasm` 71.7 → 74.4 KB raw.
+
+### MTP speculative decoding
+
+Qwen4 ships a **multi-token-prediction (MTP / nextn) block** (`blk.40`, `nextn_predict_layers` = 1): one more attention
+(QSA) + MoE layer with its own KV cache that predicts the token after next from the token embedding and the trunk's
+residual. As in llama.cpp b13041 (`src/models/qwen4exp.cpp` `graph_mtp`, `common/speculative.cpp` `draft-mtp`) it is
+the **draft model**: row (token x_p, trunk residual h_{p-1}, the hc × 2048 = 8,192 floats before the final mixer) →
+per hc stream `eh_proj · [RMSNorm(e) · enorm | RMSNorm(h) · hnorm]` → the block's layer → its own hc head mix
+(`nextn.hc_head_*`) → the shared lm_head. The block's KV cache follows the trunk's: every trunk forward (prefill chunks,
+verifications) is followed by a **catch-up** pass of its tokens through the block (one batched pass per chunk).
+
+**Cycle** (`src/js/speculative.js`, k = 1): with the pending token x at position p, draft d = argmax / sample of the
+block's row (x, h_{p-1}) (after the accepted tokens of the last cycle as catch-up rows), then **one trunk forward over
+[x, d]** with logits for both rows and a recurrent-state snapshot after x. Greedy: keep d if it is the trunk's argmax
+after x — then the trunk's token after d comes for free (2 tokens per forward) — else take the trunk's token and roll the
+DeltaNet / conv states back to the snapshot (KV rows past p are just overwritten later). Sampling: the standard rule (keep
+d with probability min(1, p(d) / q(d)), else draw from max(0, p − q)), so the output distribution is the model's.
+**Greedy output is identical token for token** to plain decoding on both backends: the verification computes each row
+exactly as a decode step would (`npm test` checks speculative == plain greedy on wasm and WebGPU).
+- **wasm**: `mtp_batch` runs the block over n rows with the batched layer program (`$q4_layerb`, shared with prefill);
+  the verification is `forward_batch` of 2 tokens with per-row logits (`$q4_heads`), bit-identical to decode.
+- **WebGPU**: a `verify` program mode (the decode kernels over T ≤ 4 tokens: a multi-token matvec that runs the same
+  per-row reduction for each token on one weight load, multi-query split-K attention with each token's own split as at
+  decode, per-row argmax) and an `mtp` mode (the prefill kernels over the block's rows + the lazy `webgpu-mtp.js` input
+  kernel). Greedy reads back 2 argmax ids per verification. A trunk-residual ring (16 rows) feeds the catch-up rows.
+- Off with expert offload (the block isn't uploaded), `logitsProcessor`, repetition penalty ≠ 1 and image prompts.
+
+**Results** (`scripts/spec-bench.mjs`, `results/mtp-spec-2026-12-08.json`; 128 greedy tokens, ignore EOS; prompts:
+`bench/prompts/prompt-128.txt` (prose), a chat question with the template, a Python function header; WebGPU in Chrome
+(generation in the page), wasm in Node, 8 cores; llama.cpp b13041 `llama-server --spec-type draft-mtp
+--spec-draft-n-max k --spec-draft-p-min 0`, CPU `-t 8`, same token ids, same session):
+
+| decode tok/s (acceptance) | prose | chat | code |
+|---|---:|---:|---:|
+| llm.wasm WebGPU, plain (before) | 13.58 | 13.20 | 12.84 |
+| **llm.wasm WebGPU, MTP** | **15.61** (75 %) ×1.15 | **15.70** (76 %) ×1.19 | **16.29** (83 %) ×1.27 |
+| llm.wasm wasm, plain (before) | 11.25 | 11.27 | 11.48 |
+| **llm.wasm wasm, MTP** | **12.95** (68 %) ×1.15 | **13.96** (80 %) ×1.24 | **14.76** (90 %) ×1.29 |
+| llama.cpp CPU, plain | 9.53 | 9.99 | 9.93 |
+| llama.cpp CPU, MTP k = 1 | 10.77 (83 %) | 10.56 (70 %) | 12.32 (90 %) |
+| llama.cpp CPU, MTP k = 3 | 13.46 (57 %) | 12.71 (49 %) | 16.56 (73 %) |
+
+All six of our speculative runs produce exactly the plain greedy tokens. Costs per cycle (WebGPU, GPU timestamps / wall):
+decode step 65 ms, draft 12 ms (6.5 of them the 248K-row lm_head), verification of 2 tokens 88 ms (3 tokens: 115 ms) —
+the second token mostly pays for its own 8 experts (MoE 16.5 → 27 ms). wasm: decode 83 ms, draft 16 ms, verification
+~100 ms. **Why k = 1**: chaining drafts (the block's output residual as the next h) costs a draft plus ~25 ms of
+verification per extra token, which at the measured acceptance (68–90 %) is break-even at best here (e.g. WebGPU code:
+k = 1 1.83 tokens / 100 ms vs k = 2 ~2.5 / 139 ms); llama.cpp's CPU verification batches are cheaper relative to its slower
+decode step, so k = 3 pays off for it. Memory: +0.6 GB (block weights) + ~2.3 KB per token of context (its K / V +
+indexer keys). Size: lazy group (i) 1.4 KB brotli (generation loop + WebGPU input kernel), WebGPU backend +1.1 KB brotli,
+`llm-qwen4exp-q4x.wasm` 74.4 → 75.1 KB raw.
 
 ### Batched wasm MoE prefill
 

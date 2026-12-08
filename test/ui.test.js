@@ -331,7 +331,7 @@ test('GPU memory budget: Auto picks expert offload for a MoE model over the GPU 
   await page.keyboard.press('Escape');
   await page.click('#choose-model');
   await page.waitForSelector('#picker[open]');
-  await rowMatches(page, /Tight fit.*Runs on the GPU: needs ~24\.05 GB of GPU memory/); // 23.70 GB at 2K + the 16K default context
+  await rowMatches(page, /Tight fit.*Runs on the GPU: needs ~24\.68 GB of GPU memory/); // 24.30 GB at 2K (incl. the MTP block) + the 16K default context
   await page.keyboard.press('Escape');
   await page.click('#open-settings');
   await page.selectOption('#gpuMemory', '16');

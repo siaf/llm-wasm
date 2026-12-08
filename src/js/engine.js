@@ -9,7 +9,7 @@
 //   engine.reset(); await engine.dispose();
 import { detectFeatures, isNode, wasmBuildName } from './features.js';
 import { createRuntime } from './runtime.js';
-import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError, defaultStateSlots, httpSource, applyQsa, defaultCtx } from './model.js';
+import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError, defaultStateSlots, httpSource, applyQsa, defaultCtx, defaultSpeculative, MTP_ROWS, MTP_VERIFY } from './model.js';
 import { qwen3Config, splitName } from './gguf.js';
 import { quantSetFor, headerKinds } from './quants.js';
 import { Tokenizer } from './tokenizer.js';
@@ -60,7 +60,7 @@ const now = () => performance.now();
 export async function createEngine({
   model, backend = 'auto', gpu = {}, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
   decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16, stateCheckpoints, mmproj, vision = {},
-  memories = 'auto', qsa,
+  memories = 'auto', qsa, speculative,
 } = {}) {
   const tStart = now(), timings = {};
   const userProgress = onProgress;
@@ -90,12 +90,16 @@ export async function createEngine({
     t = now();
     const header = await readHeader(src);
     const cfg = applyQsa(qwen3Config(header.metadata, header.tensors), qsa);
+    // Qwen4 MTP block as the draft model of speculative decoding (loaded only then: +0.6 GB)
+    cfg.mtpOn = cfg.arch === 'qwen4exp' && cfg.nextnLayers > 0 && (speculative ?? defaultSpeculative(cfg)) === 'mtp';
     const tokenizer = Tokenizer.fromGGUF(header.metadata);
     const slots = stateCheckpoints ?? defaultStateSlots(cfg); // recurrent-state checkpoints (Qwen3.5)
+    const planSlots = slots + (cfg.mtpOn ? 1 : 0); // + the speculative-decoding rollback slot
     timings.headerMs = now() - t; // read + parse the GGUF header, build the tokenizer
     let gpuFallback = null;
     if (backend === 'webgpu' || backend === 'auto') {
       const r = await createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict: backend === 'webgpu', gpu, stateSlots: slots, qsa });
+      if (r.engine && cfg.mtpOn && !r.engine.raw.be?.verify) cfg.mtpOn = false; // (expert offload: no MTP)
       if (r.engine) {
         if (!r.engine.ownsSource) await src.close();
         const e = r.engine;
@@ -123,7 +127,7 @@ export async function createEngine({
     if (memOpt !== 1 && !multi) throw Object.assign(new Error(`memories: ${memories} needs WebAssembly multi-memory, which this engine lacks`), { code: 'multi-memory' });
     let ctxLen;
     try {
-      ctxLen = chooseCtx(cfg, { ctx: ctx ?? defaultCtx(cfg), tmax, threads: poolSize, strict: ctxStrict, slots, memories: memOpt });
+      ctxLen = chooseCtx(cfg, { ctx: ctx ?? defaultCtx(cfg), tmax, threads: poolSize, strict: ctxStrict, slots: planSlots, memories: memOpt });
     } catch (e) {
       if (!multi && e.code === 'memory') e.message = e.message.replace('need WebAssembly multi-memory', 'need WebAssembly multi-memory, which this engine lacks');
       throw e;
@@ -132,7 +136,7 @@ export async function createEngine({
     let memPlan;
     onProgress({ phase: 'compile', loaded: 0, total: 1 });
     for (;;) {
-      memPlan = planMemory(cfg, { ctx: ctxLen, tmax, threads: poolSize, slots, memories: memOpt, reserve: headroom * MiB });
+      memPlan = planMemory(cfg, { ctx: ctxLen, tmax, threads: poolSize, slots: planSlots, memories: memOpt, reserve: headroom * MiB });
       const mb = Math.ceil(memPlan.sizes[0] / MiB) + 2;
       try {
         rt = await createRuntime({ build: build ?? buildName, auto: !build, threads: poolSize, initialMB: mb, maxMB: Math.min(4095, mb + headroom), features, spin });
@@ -144,7 +148,7 @@ export async function createEngine({
         rt = null;
         if (headroom) { headroom = 0; continue; }
         if (ctxStrict || ctxLen <= 256) {
-          const err = memoryError(cfg, ctxLen, tmax, poolSize, (mb - 1) * MiB, slots, memPlan.sizes.length > 1 ? memOpt : 1);
+          const err = memoryError(cfg, ctxLen, tmax, poolSize, (mb - 1) * MiB, planSlots, memPlan.sizes.length > 1 ? memOpt : 1);
           err.message = `could not allocate ${mb} MiB of wasm memory (${e.message}); ${err.message}`;
           throw err;
         }
@@ -154,7 +158,7 @@ export async function createEngine({
     onProgress({ phase: 'compile', loaded: 1, total: 1 });
     Object.assign(timings, rt.timings); // compileMs, memoryMs, instantiateMs, workersMs
     t = now();
-    const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, slots, assign: memPlan.assign, onProgress, signal, qsa });
+    const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, slots: planSlots, assign: memPlan.assign, onProgress, signal, qsa, mtp: cfg.mtpOn });
     timings.loadMs = now() - t; // all tensors + RoPE table + descriptor
     Object.assign(timings, m.timings); // readMs, repackMs (overlapping sums), tensorsMs, ropeMs
     // Qwen4 PLE rows are read from the model file while generating (src/js/ple.js): the engine keeps the source open
@@ -178,6 +182,7 @@ export async function createEngine({
 
 async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode = 'cache', warmupTokens = 16, stateSlots = 4, ple = null, src = null }) {
   const V = cfg.vocabSize, poolSize = rt.pool?.size ?? 1;
+  let mtp = null; // Qwen4 MTP draft block (speculative decoding), set below when loaded
   const thr = { decode: 1, prefill: 1 };
 
   const logits = () => new Float32Array(rt.memory.buffer, m.logits, V);
@@ -188,11 +193,12 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     return rt.run('forward', [m.desc, token, pos, '$tid', '$n', rt.ctl, chunk], thr.decode);
   };
   // next: {tokens, pos0} of the batch after this one: its PLE rows are read while this one computes (Qwen4)
-  const forwardBatch = async (tokens, pos0, want, next) => {
+  const forwardBatch = async (tokens, pos0, want, next, nthreads = thr.prefill) => {
     await pleWrite(tokens, pos0);
     if (ple && next?.tokens.length) ple.prefetch(next.tokens, next.pos0);
     new Int32Array(rt.memory.buffer, m.btok, tokens.length).set(tokens);
-    return rt.run('forward_batch', [m.desc, tokens.length, pos0, '$tid', '$n', rt.ctl, prefillChunk, want ? 1 : 0], thr.prefill);
+    // want: logits of the last token (true / 1) or of the last want tokens (speculative verification)
+    return rt.run('forward_batch', [m.desc, tokens.length, pos0, '$tid', '$n', rt.ctl, prefillChunk, want === true ? 1 : want | 0], nthreads);
   };
   // K/V for tokens at pos0.. ; logits of the last one end up in logits() (want 'logits').
   // snaps: [{pos, slot}] recurrent-state checkpoints to take when the prefill passes pos (Qwen3.5).
@@ -206,9 +212,11 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       if (due.length) setSnapshots(due);
       // image tokens (negative ids): their embeddings go straight into the batch's residual rows
       for (let t = 0; t < part.length; t++) if (part[t] < 0) new Float32Array(rt.memory.buffer, m.plan.bx + t * cfg.dim * 4, cfg.dim).set(be.imageRow(part[t]));
-      if (part.length === 1 && logitsNow && part[0] >= 0) await forward(part[0], pos0 + i);
+      const single = part.length === 1 && logitsNow && part[0] >= 0;
+      if (single) await forward(part[0], pos0 + i);
       else await forwardBatch(part, pos0 + i, logitsNow, { tokens: tokens.slice(i + tmax, i + 2 * tmax), pos0: pos0 + i + tmax });
       if (due.length) setSnapshots([]);
+      if (mtp) await mtp.catchUp(part, pos0 + i, single);
     }
     return tokens.length;
   }
@@ -310,6 +318,45 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     be.loadState = async (slot) => { copy(m.plan.stateBase, slotAddr(slot)); };
     be.snapshots = true;
   }
+  if (m.plan.mtp) {
+    // Qwen4 MTP: the draft block runs over (token, trunk residual of the position before it) rows (mtp_batch). The trunk
+    // residuals of recent positions are kept here (copied out of the forward's residual rows); every trunk forward is
+    // followed by the MTP catch-up of its tokens (the draft block's KV cache follows the trunk's)
+    const P = m.plan, hcd = cfg.hc.n * cfg.dim, V8 = Math.ceil(V / 8) * 8, ring = new Map(), specSlot = stateSlots;
+    const row = (addr) => new Float32Array(rt.memory.buffer, addr, hcd).slice();
+    const keep = (pos, h) => { ring.delete(pos); ring.set(pos, h); while (ring.size > 16) ring.delete(ring.keys().next().value); };
+    const trunkRows = (n, single) => Array.from({ length: n }, (_, j) => row(single ? P.tbase + P.t.res : P.qb[0] + j * hcd * 4));
+    async function run(tokens, pos0, hs, want) {
+      for (let i = 0; i < tokens.length; i += MTP_ROWS) {
+        const n = Math.min(MTP_ROWS, tokens.length - i), H = new Float32Array(rt.memory.buffer, P.mtpH, n * hcd);
+        new Int32Array(rt.memory.buffer, m.btok, n).set(tokens.slice(i, i + n));
+        for (let j = 0; j < n; j++) { if (hs[i + j]) H.set(hs[i + j], j * hcd); else H.fill(0, j * hcd, (j + 1) * hcd); }
+        await rt.run('mtp_batch', [m.desc, n, pos0 + i, '$tid', '$n', rt.ctl, prefillChunk, want && i + n === tokens.length ? 1 : 0], n <= 4 ? thr.decode : thr.prefill);
+      }
+    }
+    mtp = {
+      // after a trunk forward of tokens at pos0: their MTP rows (token, h of the position before)
+      async catchUp(tokens, pos0, single) {
+        if (tokens.some((t) => t < 0)) { ring.clear(); return; } // image rows: no MTP (spec decoding is off for them)
+        const rows = trunkRows(tokens.length, single), hs = [ring.get(pos0 - 1) ?? null, ...rows.slice(0, -1)];
+        rows.forEach((h, j) => keep(pos0 + j, h));
+        await run(tokens, pos0, hs, false);
+      },
+    };
+    // speculative decoding API (finishEngine): draft = MTP rows ending at the draft position -> logits of the last row;
+    // verify = trunk forward of [x, drafts] with the logits of every row and a state snapshot after x; rollback = to it
+    be.mtpDraft = async (tokens, pos0) => { await run(tokens, pos0, tokens.map((_, j) => ring.get(pos0 + j - 1) ?? null), true); return logits(); };
+    be.verify = async (tokens, pos0) => {
+      setSnapshots([{ pos: pos0 + 1, slot: specSlot }]);
+      await forwardBatch(tokens, pos0, tokens.length, null, thr.prefill);
+      setSnapshots([]);
+      trunkRows(tokens.length, false).forEach((h, j) => keep(pos0 + j, h));
+      return tokens.map((_, j) => new Float32Array(rt.memory.buffer, m.logits + j * V8 * 4, V));
+    };
+    be.rollback = async () => be.loadState(specSlot);
+    be.specMax = MTP_VERIFY - 1;
+    info.speculative = 'mtp';
+  }
   const engine = finishEngine({ be, tokenizer, ctxLen, info, template: templateFor(cfg), stateSlots });
   Object.assign(engine.raw, {
     rt, desc: m.desc, plan: m.plan,
@@ -352,7 +399,7 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
     // GPU memory budget: MoE models keep the experts that don't fit in RAM (expert offload); other models ignore it
     const be = await mod.createWebGPUBackend({
       src, header, cfg, ctx: ctxLen, batch: gpu.batch ?? 256, onProgress, signal, adapter: r.adapter,
-      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache', stateSlots, trace: gpu.trace,
+      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache', stateSlots: stateSlots + (cfg.mtpOn ? 1 : 0), trace: gpu.trace,
       offload: { ...gpu.offload, budgetBytes: gpu.budgetBytes ?? 'auto' }, qsa,
     });
     const g = be.info;
@@ -362,6 +409,7 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
       stateSlots: g.stateSlots, checkpointBytes: g.checkpointBytes, scratchBytes: g.activationBytes, // activations incl. the 2 live state slots
       gpuBytes: g.weightBytes + g.kvBytes + g.activationBytes + g.checkpointBytes, timings: { ...g.timings },
       offload: g.offload, // MoE expert offload: slots, resident / host bytes, live hit rate (stats)
+      speculative: be.verify ? 'mtp' : false, // MTP draft block loaded (speculative decoding)
     };
     const engine = finishEngine({ be, tokenizer, ctxLen: g.ctx, info, template: templateFor(cfg), stateSlots });
     engine.ownsSource = !!be.ownsSource;
@@ -448,7 +496,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
 
   async function* run(input, {
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
-    seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor, onImage, images,
+    seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor, onImage, images, speculative = true,
   } = {}) {
     while (busy) await busy;
     if (disposed) throw new Error('engine disposed');
@@ -549,6 +597,16 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       const decoder = tokenizer.createDecoder();
       const generated = [];
       let pos = tokens.length, forwards = 0;
+      // MTP speculative decoding (backends with a draft block, be.verify): greedy = the same tokens as the loop below
+      if (be.verify && speculative !== false && !logitsProcessor && !(repetitionPenalty && repetitionPenalty !== 1) && !imgs.length) {
+        const { specDecode } = await import('./speculative.js');
+        const sp = { be, stats, decoder, generated, stops, maxTokens, ctxLen, signal, rng, onDevice, kvTokens, pos, sampling: { temperature, topK, topP, minP } };
+        yield* specDecode(sp);
+        const tail = decoder.flush();
+        if (tail) yield { type: 'token', text: tail, id: -1 };
+        yield { type: 'done', stats };
+        return;
+      }
       for (;;) {
         if (signal?.aborted) { stats.stopReason = 'abort'; break; }
         t0 = now();

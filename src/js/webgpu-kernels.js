@@ -212,11 +212,15 @@ fn ${name}_all(v: f32, li: u32) -> f32 {
  * (Fusing the RMSNorm into this kernel - every workgroup reducing x itself - was measured slower than
  * the separate one-workgroup rmsnorm dispatch: +0.9 ms per token for Qwen3-0.6B on an RDNA3 iGPU.)
  */
-export function matvec(kind, { wg = 256, tpr = 64, mode = 'set' } = {}) {
-  const rpw = wg / tpr, sw = mode === 'swiglu';
-  const out = mode === 'add' ? 'Y[p.yoff + r] += red[li];'
-    : sw ? 'let g = red[li]; Y[p.yoff + r] = g / (1.0 + exp(-g)) * red2[li];' : 'Y[p.yoff + r] = red[li];';
+export function matvec(kind, { wg = 256, tpr = 64, mode = 'set', mt = false } = {}) {
+  const rpw = wg / tpr, sw = mode === 'swiglu', yo = mt ? 't * p.ldy + p.yoff + r' : 'p.yoff + r';
+  const out = mode === 'add' ? `Y[${yo}] += red[li];`
+    : sw ? `let g = red[li]; Y[${yo}] = g / (1.0 + exp(-g)) * red2[li];` : `Y[${yo}] = red[li];`;
+  // mt (multi-token, speculative verification, up to 4 tokens): every token of the step through the same per-row code
+  // as a decode step (same partial sums and reduction tree: bit-identical rows); the tokens share each weight load
+  // (the repeated dot16 reads of a group hit the cache)
   return /* wgsl */ `${PM}
+${mt ? `${ST}\n@group(0) @binding(4) var<uniform> st: St;` : ''}
 @group(0) @binding(0) var<uniform> p: PM;
 @group(0) @binding(1) var<storage, read> W: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> X: array<vec4<f32>>;
@@ -232,7 +236,23 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   let lane = li % ${tpr}u;
   let r = (wid.y * nw.x + wid.x) * ${rpw}u + li / ${tpr}u;
   let n16 = p.cols >> 4u;
-  var acc = 0.0;
+${mt ? `  var accs: array<f32, 4>;
+  ${sw ? 'var accs2: array<f32, 4>;' : ''}
+  let nt = min(st.ntok, 4u);
+  if (r < p.rows) {
+    for (var c = lane; c < n16; c += ${tpr}u) {
+      for (var t = 0u; t < nt; t++) {
+        let xb = ((t * p.cols) >> 2u) + (c << 2u);
+        let x = mat4x4<f32>(X[xb], X[xb + 1u], X[xb + 2u], X[xb + 3u]);
+        accs[t] += dot16(r, c, x);
+        ${sw ? 'accs2[t] += dot16b(r, c, x);' : ''}
+      }
+    }
+  }
+  for (var t = 0u; t < nt; t++) {
+  workgroupBarrier();
+  red[li] = accs[t];
+  ${sw ? 'red2[li] = accs2[t];' : ''}` : `  var acc = 0.0;
   ${sw ? 'var acc2 = 0.0;' : ''}
   if (r < p.rows) {
     for (var c = lane; c < n16; c += ${tpr}u) {
@@ -243,7 +263,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
     }
   }
   red[li] = acc;
-  ${sw ? 'red2[li] = acc2;' : ''}
+  ${sw ? 'red2[li] = acc2;' : ''}`}
   for (var s = ${tpr >> 1}u; s > 0u; s >>= 1u) {
     workgroupBarrier();
     if (lane < s) {
@@ -252,6 +272,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
     }
   }
   if (lane == 0u && r < p.rows) { ${out} }
+${mt ? '  }' : ''}
 }`;
 }
 
@@ -914,7 +935,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
  * max and one sum reduction, then thread j accumulates dims 2j, 2j+1 over the keys. st.nsplit == 1:
  * O[h] = result; else per-head partials (m, l, acc[hd]) for attn_combine (flash-decoding).
  */
-export const attnDecode = (hd, G, CH, masked = false) => /* wgsl */ `
+export const attnDecode = (hd, G, CH, masked = false, mq = false) => /* wgsl */ `
 ${ST}
 struct PA { nh: u32, nkv: u32, ctx: u32, maxsplit: u32, scale: f32, p5: u32, p6: u32, p7: u32 }
 const HD = ${hd}u;
@@ -954,15 +975,27 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   let h0 = wid.x * G;
   let sp = wid.y;
   let kvh = h0 / (p.nh / p.nkv);
-  let nk = st.pos0 + 1u;
-  let k0 = sp * st.chunk;
-  let k1 = min(nk, k0 + st.chunk);
-  for (var e = li; e < G * Q4; e += H2) { qs[e] = Q[h0 * Q4 + e]; }
+${mq ? `  // multi-query (speculative verification): token wid.z, its key split as a decode step at its position would get
+  let t = wid.z;
+  let nk = st.pos0 + t + 1u;
+  let spl = max(1u, min(p.maxsplit, (nk + 63u) / 64u));
+  let chunk = ((nk + spl - 1u) / spl + 63u) / 64u * 64u;
+  let nsplit = (nk + chunk - 1u) / chunk;
+  if (sp >= nsplit) { return; }
+  let hq = t * p.nh;
+  let mrow = t * p.p5;` : `  let nk = st.pos0 + 1u;
+  let chunk = st.chunk;
+  let nsplit = st.nsplit;
+  let hq = 0u;
+  let mrow = 0u;`}
+  let k0 = sp * chunk;
+  let k1 = min(nk, k0 + chunk);
+  for (var e = li; e < G * Q4; e += H2) { qs[e] = Q[(hq + h0) * Q4 + e]; }
   workgroupBarrier();
   let kb = kvh * p.ctx;
   var mx = vec4<f32>(-1e30);
   for (var k = k0 + li; k < k1; k += H2) {
-${masked ? `    if ((M[k >> 5u] & (1u << (k & 31u))) == 0u) {
+${masked ? `    if ((M[mrow + (k >> 5u)] & (1u << (k & 31u))) == 0u) {
 ${Array.from({ length: G }, (_, g) => `      sc[${g}u * CH + k - k0] = -1e30;`).join('\n')}
       continue;
     }` : ''}
@@ -987,13 +1020,13 @@ ${Array.from({ length: G }, (_, g) => (masked ? `    { let s = sc[${g}u * CH + k
   sm = rsum(sm, li);
 ${Array.from({ length: G }, (_, g) => `  var a${g} = vec2<f32>(0.0);`).join('\n')}
   for (var k = k0; k < k1; k++) {
-${masked ? '    if ((M[k >> 5u] & (1u << (k & 31u))) == 0u) { continue; }' : ''}
+${masked ? '    if ((M[mrow + (k >> 5u)] & (1u << (k & 31u))) == 0u) { continue; }' : ''}
     let v = unpack2x16float(V[(kb + k) * H2 + li]);
 ${Array.from({ length: G }, (_, g) => `    a${g} += sc[${g}u * CH + k - k0] * v;`).join('\n')}
   }
 ${Array.from({ length: G }, (_, g) => `  {
-    let h = h0 + ${g}u;
-    if (st.nsplit == 1u) {
+    let h = hq + h0 + ${g}u;
+    if (nsplit == 1u) {
       O[h * HD + 2u * li] = a${g}.x / sm[${g}];
       O[h * HD + 2u * li + 1u] = a${g}.y / sm[${g}];
     } else {
@@ -1105,7 +1138,7 @@ ${Array.from({ length: QB }, (_, q) => `  if (${q}u < nq) { let o = ((t0 + ${q}u
 };
 
 /** Merge the per-split attention partials of each head (decode, st.nsplit > 1). */
-export const attnCombine = (hd) => /* wgsl */ `
+export const attnCombine = (hd, mq = false) => /* wgsl */ `
 ${ST}
 struct PA { nh: u32, nkv: u32, ctx: u32, maxsplit: u32, scale: f32, p5: u32, p6: u32, p7: u32 }
 const HD = ${hd}u;
@@ -1115,12 +1148,19 @@ const HD = ${hd}u;
 @group(0) @binding(6) var<storage, read_write> Part: array<f32>;
 @compute @workgroup_size(${hd / 2})
 fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
-  let h = wid.x;
+${mq ? `  let t = wid.y;
+  let nk = st.pos0 + t + 1u;
+  let spl = max(1u, min(p.maxsplit, (nk + 63u) / 64u));
+  let chunk = ((nk + spl - 1u) / spl + 63u) / 64u * 64u;
+  let nsplit = (nk + chunk - 1u) / chunk;
+  if (nsplit == 1u) { return; }
+  let h = t * p.nh + wid.x;` : `  let nsplit = st.nsplit;
+  let h = wid.x;`}
   var mx = -1e30;
-  for (var s = 0u; s < st.nsplit; s++) { mx = max(mx, Part[(h * p.maxsplit + s) * (HD + 2u)]); }
+  for (var s = 0u; s < nsplit; s++) { mx = max(mx, Part[(h * p.maxsplit + s) * (HD + 2u)]); }
   var l = 0.0;
   var acc = vec2<f32>(0.0);
-  for (var s = 0u; s < st.nsplit; s++) {
+  for (var s = 0u; s < nsplit; s++) {
     let pb = (h * p.maxsplit + s) * (HD + 2u);
     let w = exp(Part[pb] - mx);
     l += w * Part[pb + 1u];
@@ -1180,10 +1220,11 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   var k = 0xffffffffu;
   for (var j = 0u; j < 4u; j++) {
     let i = wid.x * 1024u + j * 256u + li;
-    if (i < p.n) { let x = L[i]; if (x > v) { v = x; k = i; } }
+    if (i < p.n) { let x = L[wid.y * p.p1 + i]; if (x > v) { v = x; k = i; } }
   }
   argred(li, v, k);
-  if (li == 0u) { AM[2u * wid.x] = bitcast<u32>(bv[0]); AM[2u * wid.x + 1u] = bi[0]; }
+  let a = 2u * (wid.y * ((p.n + 1023u) / 1024u) + wid.x);
+  if (li == 0u) { AM[a] = bitcast<u32>(bv[0]); AM[a + 1u] = bi[0]; }
 }`;
 export const argmax2 = () => /* wgsl */ `
 struct PS { n: u32, p1: u32, p2: u32, p3: u32 }
@@ -1193,17 +1234,18 @@ struct PS { n: u32, p1: u32, p2: u32, p3: u32 }
 @group(0) @binding(4) var<storage, read_write> TOK: array<u32>;
 ${ARGRED}
 @compute @workgroup_size(256)
-fn main(@builtin(local_invocation_index) li: u32) {
+fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
   var v = -3.0e38;
   var k = 0xffffffffu;
   let nb = (p.n + 1023u) / 1024u;
+  let r0 = wid.y * nb;
   for (var i = li; i < nb; i += 256u) {
-    let x = bitcast<f32>(AM[2u * i]);
-    let j = AM[2u * i + 1u];
+    let x = bitcast<f32>(AM[2u * (r0 + i)]);
+    let j = AM[2u * (r0 + i) + 1u];
     if (x > v || (x == v && j < k)) { v = x; k = j; }
   }
   argred(li, v, k);
-  if (li == 0u) { R[0] = bi[0]; TOK[0] = bi[0]; }
+  if (li == 0u) { R[wid.y] = bi[0]; if (wid.y == 0u) { TOK[0] = bi[0]; } }
 }`;
 
 // ------------------------------------------------------------------ Qwen4 (qwen4exp): hyper-connections, MoE, PLE

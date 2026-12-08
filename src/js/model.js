@@ -230,7 +230,7 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   const p = { m, ctx, tmax, threads };
   const Q4X = cfg.arch === 'qwen4exp', HC = Q4X ? cfg.hc.n : 0, HR = Q4X ? cfg.hc.rank : 0, MOE = cfg.moe, PLE = cfg.ple;
   p.desc = alloc(256, 64);
-  p.layerRecs = alloc(m.nLayers * 512, 64);
+  p.layerRecs = alloc((m.nLayers + (Q4X && cfg.mtpOn && cfg.nextnLayers ? 1 : 0)) * 512, 64);
   p.prof = alloc(16 * 8, 64); // f64 per-phase timers (llm-prof build)
   p.tok = mat(m.dim, [['token_embd.weight', m.vocab]]);
   p.out = cfg.tiedEmbeddings === false ? mat(m.dim, [['output.weight', m.vocab]]) : p.tok; // lm_head
@@ -238,7 +238,7 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   p.layers = [];
   const S = m.ssm;
   let kvl = 0;
-  for (let l = 0; l < m.nLayers; l++) {
+  const mkLayer = (l, type) => {
     const b = `blk.${l}.`, ffnNorm = cfg.arch === 'qwen35' ? 'post_attention_norm.weight' : 'ffn_norm.weight';
     const common = Q4X ? {
       // Qwen4: shared expert as the dense FFN slots (gate|up, down), hyper-connection mixers, router, stacked experts
@@ -255,22 +255,30 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
       attnNorm: f32(m.dim), ffnNorm: f32(m.dim), ffnNormName: b + ffnNorm,
       gu: mat(m.dim, [[b + 'ffn_gate.weight', m.hidden], [b + 'ffn_up.weight', m.hidden]]), down: mat(m.hidden, [[b + 'ffn_down.weight', m.dim]]),
     };
-    if (m.types[l] === 'deltanet') {
+    if (type === 'deltanet') {
       // in-proj = [Wqkv (conv channels); Wz (inner); Wbeta (nV); Walpha (nV)]; states: conv [3][convDim], ssm [nV][dv][dk]
-      p.layers.push({
+      return {
         ...common, type: 1, kvl: 0,
         inproj: mat(m.dim, inprojParts(cfg, l)),
         o: mat(m.inner, [[b + 'ssm_out.weight', m.dim]]),
         conv: f32(4 * S.convDim), a: f32(S.nV), dtb: f32(S.nV), ssmNorm: f32(S.headV),
-      });
-    } else {
-      p.layers.push({
-        ...common, type: 0, kvl: kvl++,
-        qkv: mat(m.dim, [[b + 'attn_q.weight', m.nHeads * m.qstride], [b + 'attn_k.weight', m.kvdim], [b + 'attn_v.weight', m.kvdim]]),
-        qNorm: f32(m.headDim), kNorm: f32(m.headDim), o: mat(m.qdim, [[b + 'attn_output.weight', m.dim]]),
-      });
+      };
     }
-  }
+    return {
+      ...common, type: 0, kvl: kvl++,
+      qkv: mat(m.dim, [[b + 'attn_q.weight', m.nHeads * m.qstride], [b + 'attn_k.weight', m.kvdim], [b + 'attn_v.weight', m.kvdim]]),
+      qNorm: f32(m.headDim), kNorm: f32(m.headDim), o: mat(m.qdim, [[b + 'attn_output.weight', m.dim]]),
+    };
+  };
+  for (let l = 0; l < m.nLayers; l++) p.layers.push(mkLayer(l, m.types[l]));
+  // Qwen4 MTP (nextn) block, the draft model of speculative decoding (engine option speculative, cfg.mtpOn): one more
+  // attention + MoE layer (its own KV layer) after the trunk, eh_proj + norms, its hc head (src/wat/llm.wat mtp_batch)
+  const MTP = Q4X && cfg.mtpOn && cfg.nextnLayers ? (() => {
+    const l = m.nLayers, b = `blk.${l}.nextn.`;
+    return { l, L: mkLayer(l, 'attn'), eh: mat(2 * m.dim, [[b + 'eh_proj.weight', m.dim]]), hd: mat(m.hcDim, [[b + 'hc_head_down.weight', HR]]),
+      hu: mat(HR, [[b + 'hc_head_up.weight', m.hcDim]]), enorm: f32(m.dim), hnorm: f32(m.hcDim), hn: f32(m.hcDim) };
+  })() : null;
+  p.mtp = MTP;
   if (Q4X) {
     p.hcHd = mat(m.hcDim, [['output_hc_down.weight', HR]]); p.hcHu = mat(HR, [['output_hc_up.weight', m.hcDim]]); p.hcHn = f32(m.hcDim);
     if (PLE) { p.pleNk = f32(m.hcDim); p.pleNq = f32(m.hcDim); p.pleNc = f32(m.hcDim); p.pleCw = f32(m.hcDim * PLE.conv); }
@@ -278,7 +286,7 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   // QSA sparse attention (Qwen4, see the qwen4exp block of llm.wat): indexer [k_proj; q_proj] + norms per attention layer
   const QSA = qsaPlan(cfg, ctx);
   if (QSA) {
-    for (const [l, L] of p.layers.entries()) {
+    for (const [l, L] of [...p.layers, ...(MTP ? [MTP.L] : [])].entries()) {
       if (L.type) continue;
       const b = `blk.${l}.`;
       L.ix = mat(m.dim, [[b + 'indexer.k_proj.weight', QSA.D], [b + 'indexer.q_proj.weight', QSA.NH * QSA.D]]);
@@ -298,7 +306,8 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   p.snap = S ? alloc(64, 64) : 0;
   p.rope = f32(ctx * m.ropeDims);
   p.qkv = f32(pad8(Math.max(m.qkvRows, m.inprojRows))); p.att = f32(Math.max(m.qdim, m.inner)); p.proj = f32(pad8(m.dim)); p.gu = f32(pad8(2 * m.hidden));
-  p.logits = f32(pad8(m.vocab));
+  // logits; Qwen4 with MTP: up to MTP_VERIFY rows (speculative verification, $q4_heads)
+  p.logits = f32(pad8(m.vocab) * (MTP ? MTP_VERIFY : 1));
   // per-thread region: x | xb | xq | xs | scores
   const a64 = (n) => Math.ceil(n / 64) * 64;
   p.t = { xb: a64(m.dim * 4) };
@@ -334,13 +343,13 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
       alloc(P * 4 * MOE.ffExp, 64), alloc(P * MOE.ffExp / 8, 64), f32(P * m.dim), f32(tmax * m.dim)];
   }
   // KV cache [attention layer][kv_head][pos][head_dim] bf16; doubles as the load staging area when big enough
-  p.kvBytes = m.nAttn * ctx * m.kvdim * 2;
+  p.kvBytes = (m.nAttn + (MTP ? 1 : 0)) * ctx * m.kvdim * 2;
   p.kc = alloc(p.kvBytes, 4096);
   p.vc = alloc(p.kvBytes, 4096);
   if (QSA) {
     // raw indexer keys [ctx][D] f16 and pooled keys [ctx/R][D] f32 per attention layer; scores (+ 1 KB select histogram)
     // per thread, cell lists + lengths and projection / query rows per batch token
-    for (const L of p.layers) if (!L.type) { L.ixK = alloc(ctx * QSA.D * 2, 64); L.ixP = f32(Math.ceil(ctx / QSA.R) * QSA.D); }
+    for (const L of [...p.layers, ...(MTP ? [MTP.L] : [])]) if (!L.type) { L.ixK = alloc(ctx * QSA.D * 2, 64); L.ixP = f32(Math.ceil(ctx / QSA.R) * QSA.D); }
     p.qsa = alloc(64, 64);
     p.qsaScStride = Math.ceil((1024 + Math.ceil(ctx / QSA.R) * 4 + 64) / 64) * 64;
     p.qsaSc = alloc(threads * p.qsaScStride, 64);
@@ -352,6 +361,11 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   // Blob reads + repacks have per-slab costs) for 512 MB of staging
   p.stage = p.weightBytes > 4 * 1024 * MiB ? 128 * MiB : stageBytes(2 * p.kvBytes);
   p.staging = 2 * p.kvBytes >= SLOTS * p.stage ? p.kc : alloc(SLOTS * p.stage, 4096); // kc and vc are contiguous
+  if (MTP) {
+    // MTP block (q4+252) + its h in / out rows and eh rows (MTP_ROWS rows per mtp_batch call)
+    p.mtpBlk = alloc(256, 64);
+    p.mtpH = f32(MTP_ROWS * m.hcDim); p.mtpHO = f32(MTP_ROWS * m.hcDim); p.mtpEH = f32(MTP_ROWS * HC * 2 * m.dim);
+  }
   p.end = alloc(0, 64);
   return p;
 }
@@ -377,12 +391,20 @@ export function defaultCtx(cfg) {
   if (cfg.arch !== 'qwen4exp' || !cfg.indexer?.topK) return undefined;
   return cfg.indexer.off ? cfg.indexer.topK : Math.min(16384, cfg.ctxLen || 16384);
 }
+/**
+ * Default of the engine option speculative: MTP speculative decoding for models with an MTP (nextn) block (Qwen4: +15-29%
+ * greedy decode on both backends, the same tokens; +0.6 GB). Not with WebGPU expert offload (the backend skips it).
+ */
+export const defaultSpeculative = (cfg) => (cfg.arch === 'qwen4exp' && cfg.nextnLayers > 0 ? 'mtp' : false);
 /** Applies the engine's qsa option ({topK} override | false) to a model config. */
 export function applyQsa(cfg, qsa) {
   if (!cfg.indexer || qsa == null) return cfg;
   cfg.indexer = qsa === false ? { ...cfg.indexer, off: true } : { ...cfg.indexer, ...(qsa.topK ? { topK: qsa.topK } : {}) };
   return cfg;
 }
+
+/** Qwen4 MTP: rows per mtp_batch call (its eh rows use the batch activation buffers: tmax * 4 cols) and logit rows of a verification. */
+export const MTP_ROWS = 32, MTP_VERIFY = 4;
 
 /** Bytes of one Gated DeltaNet state (conv + ssm states of all recurrent layers, + the Qwen4 PLE conv history); 0 for Qwen3. */
 export function stateBytesOf(cfg) {
@@ -557,8 +579,9 @@ export function requantQ8(u8, type, cols) {
  * assign: planMemory(...).assign of a multi-memory plan (weight segment -> memory; rt.addWeightMemories(sizes.slice(1))
  * must have been called), null / omitted for one memory.
  */
-export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assign = null, onProgress = () => {}, signal, qsa } = {}) {
+export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assign = null, onProgress = () => {}, signal, qsa, mtp = false } = {}) {
   const cfg = applyQsa(modelConfig(header.metadata, header.tensors), qsa);
+  cfg.mtpOn = !!mtp;
   if (!ARCHS.includes(cfg.arch) && cfg.arch !== 'qwen4exp') throw new Error(`unsupported architecture ${cfg.arch}`);
   if (cfg.arch === 'qwen4exp' && !rt.exports.qwen4exp) throw new Error(`wasm build ${rt.buildName} has no Qwen4 MoE (qwen4exp) program`);
   if (cfg.arch === 'qwen35' && !rt.exports.qwen35) throw new Error(`wasm build ${rt.buildName} has no Qwen3.5 (Gated DeltaNet) layers`);
@@ -633,8 +656,15 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
       f32(b + 'ple_norm_conv.weight', p.pleNc, m.hcDim); f32(b + 'ple_conv1d.weight', p.pleCw, m.hcDim * cfg.ple.conv);
     }
   } else f32('output_norm.weight', p.outNorm, m.dim);
-  for (let l = 0; l < m.nLayers; l++) {
-    const L = p.layers[l], b = `blk.${l}.`;
+  const layerSets = p.layers.map((L, l) => [l, L]);
+  if (p.mtp) {
+    const b = `blk.${p.mtp.l}.nextn.`;
+    layerSets.push([p.mtp.l, p.mtp.L]);
+    q8(b + 'eh_proj.weight', m.dim, 2 * m.dim, p.mtp.eh); q8(b + 'hc_head_down.weight', cfg.hc.rank, m.hcDim, p.mtp.hd); q8(b + 'hc_head_up.weight', m.hcDim, cfg.hc.rank, p.mtp.hu);
+    f32(b + 'enorm.weight', p.mtp.enorm, m.dim); f32(b + 'hnorm.weight', p.mtp.hnorm, m.hcDim); f32(b + 'hc_head_norm.weight', p.mtp.hn, m.hcDim);
+  }
+  for (const [l, L] of layerSets) {
+    const b = `blk.${l}.`;
     if (Q4X) {
       const HR = cfg.hc.rank, HC = cfg.hc.n, M = cfg.moe;
       q8(b + 'hc_attn_down_inject.weight', HR + HC, m.hcDim, L.hcAd); q8(b + 'hc_attn_up.weight', m.hcDim, HR, L.hcAu);
@@ -759,9 +789,10 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
   };
   di.set(rec(p.tok), 44); // 176: token_embd
   di.set(rec(p.out), 48); // 192: lm_head
-  const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 128);
+  const allLayers = [...p.layers, ...(p.mtp ? [p.mtp.L] : [])];
+  const lr = new Int32Array(mem(), p.layerRecs, allLayers.length * 128);
   lr.fill(0); // records of matrices a layer doesn't have must read as empty (the arena may hold scratch data)
-  p.layers.forEach((L, l) => {
+  allLayers.forEach((L, l) => {
     const o = l * 128;
     lr.set([L.attnNorm, L.qNorm ?? 0, L.kNorm ?? 0, L.ffnNorm], o);
     if (L.qkv) lr.set(rec(L.qkv, 3), o + 4);
@@ -794,6 +825,12 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
       qf[13] = 1 / Math.sqrt(Q.D);
       q[62] = p.qsa; // 248
     } else q[62] = 0;
+    if (p.mtp) {
+      const mb = new Int32Array(mem(), p.mtpBlk, 64);
+      mb.fill(0);
+      mb.set([...rec(p.mtp.eh), ...rec(p.mtp.hd), ...rec(p.mtp.hu), p.mtp.enorm, p.mtp.hnorm, p.mtp.hn, p.layerRecs + p.mtp.l * 512, p.mtpH, p.mtpHO, p.mtpEH], 0);
+      q[63] = p.mtpBlk; // 252
+    } else q[63] = 0;
     di[63] = p.q4; // 252
   }
 
