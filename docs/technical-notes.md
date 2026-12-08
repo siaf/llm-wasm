@@ -2018,7 +2018,7 @@ default** (GPU first), the wasm CPU path holds the weights in **6 wasm memories*
 - **PLE table on the GPU** (WebGPU `gpu.pleTable`, kit `pletable=1|0`): the reads still sit between
   two steps, so the backend's speculative next step (encoded before the token is read back) stays off for Qwen4. That
   leaves ~1.4 ms of readback + CPU per token next to 13.5 ms of GPU time. With `pleTable`, the 11.5 GB table is
-  uploaded into up to 4 buffers (`src/js/webgpu-ple.js`, lazy). One `pleGather` dispatch per step computes the
+  uploaded into buffers under the binding limit (3 on Metal, 6 at D3D12's 2 GiB; `src/js/webgpu-ple.js`, lazy). One `pleGather` dispatch per step computes the
   n-gram context: this step's tokens plus a per-position token history on the GPU. It then hashes each head's row
   exactly as `pleRows` (64-bit multiply-xor as u32 pairs, bitwise mod) and dequantizes the IQ4_NL rows into PE, so
   the speculative step chains on the device.

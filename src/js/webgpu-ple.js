@@ -1,5 +1,5 @@
 // Qwen4 PLE table on the GPU (gpu.pleTable; lazy: imported by the WebGPU backend only when requested). The IQ4_NL n-gram
-// table (11.5 GB) lives in up to 4 GPU buffers and pleGather hashes + gathers each token's 16 rows, so the CPU doesn't read
+// table (11.5 GB) lives in GPU buffers under the binding limit (3 on Metal / Vulkan, 6 on D3D12) and pleGather hashes + gathers each token's 16 rows, so the CPU doesn't read
 // them between decode steps (src/js/ple.js) and the speculative next step stays on.
 import { ST } from './webgpu-kernels.js';
 
@@ -106,17 +106,19 @@ export function pleTableDecision({ mode = 'auto', bytes, fixedBytes, budgetBytes
 }
 
 /**
- * Plan + allocate the table: chunks of whole rows (a multiple of 32 rows: 256-byte aligned) under the binding limit;
+ * Plan + allocate the table: chunks of whole rows (a multiple of 32 rows: 256-byte aligned) under the binding limit, at
+ * most maxBuffers of them (the stage's storage-buffer limit minus pleGather's TOK, HIST and PE);
  * GGML type 20 = IQ4_NL. Returns { info } when off, else the active table: { chunks (byte sizes), info, code
  * (pleGather), entries (its bind group), upload() }; HIST holds the token of every position. info: { mode, on, bytes,
  * chunks?, reason } (engine.info.gpu.pleTable).
  */
-export async function setupPleTable({ header, P, maxChunk, ctx, buf, mode, ...budget }) {
+export async function setupPleTable({ header, P, maxChunk, maxBuffers = 4, ctx, buf, mode, ...budget }) {
+  if (mode === false) return { info: { mode, on: false, bytes: 0, reason: 'gpu.pleTable: false' } };
   const t = header.tensorMap.get('per_layer_token_embd.weight'), H = P.heads;
   const nRows = Number(P.offsets[H - 1] + P.vocabs[H - 1]), rb = (P.headDim / 32) * 18, bytes = nRows * rb;
   const rpc = Math.floor(maxChunk / rb / 32) * 32, n = Math.ceil(nRows / rpc);
   const bad = t?.type !== 20 || P.headDim % 32 ? 'not an IQ4_NL table'
-    : P.vocabs.some((v) => v > 2n ** 31n) || nRows >= 2 ** 32 ? 'table too large' : n > 4 ? `${n} buffers (max 4)` : null;
+    : P.vocabs.some((v) => v > 2n ** 31n) || nRows >= 2 ** 32 ? 'table too large' : n > maxBuffers ? `${n} buffers (max ${maxBuffers})` : null;
   const webkit = mode === 'auto' && (await import('./tab-memory.js')).isWebKit();
   const d = bad ? { on: false, reason: bad } : pleTableDecision({ mode, bytes, webkit, ...budget });
   if (!d.on) return { info: { mode, on: false, bytes: 0, reason: d.reason } };

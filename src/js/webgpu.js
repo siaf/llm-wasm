@@ -485,7 +485,7 @@ export async function createWebGPUBackend({
     for (const M of mats) for (const c of M.chunks) c.buf = buf(c.size, B.STORAGE | B.COPY_DST, 'w');
     // Qwen4 PLE table on the GPU (gpu.pleTable): the IQ4_NL n-gram rows are hashed + gathered by pleGather, so the CPU
     // doesn't read them between decode steps and the speculative next step stays on (+11.5 GB of GPU memory)
-    const PLT = PLE ? await (await import('./webgpu-ple.js')).setupPleTable({ header, P: PLE, maxChunk, ctx, buf, mode: pleTable, budgetBytes, budgetKnown,
+    const PLT = PLE ? await (await import('./webgpu-ple.js')).setupPleTable({ header, P: PLE, maxChunk, maxBuffers: device.limits.maxStorageBuffersPerShaderStage - 3, ctx, buf, mode: pleTable, budgetBytes, budgetKnown,
       offload: !!XO, fixedBytes: weightBytes + kvBytes + actBytes + checkpointBytes + qsaBytes }) : null;
     if (PLT?.chunks) await compile('pleGather', PLT.code);
 

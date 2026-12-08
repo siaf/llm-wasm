@@ -135,14 +135,15 @@ for (const { quant, file, weights, greedy } of QUANTS) {
 
 // gpu.pleTable (Qwen4): the PLE n-gram rows hashed + gathered on the GPU must equal the CPU reader (src/js/ple.js: gguf.js
 // pleRows + IQ4_NL dequantization) exactly - EOS cuts, image tokens, positions 0 / 1, predecessors from this step's
-// tokens and from earlier steps (HIST), 64-bit hashes, a table split over 4 buffers. No model needed.
+// tokens and from earlier steps (HIST), 64-bit hashes, a table split over 6 buffers (as under D3D12's 2 GiB binding
+// limit). No model needed.
 test('pleGather (PLE rows on the GPU) = the CPU PLE reader', { timeout: 60e3 }, async (t) => {
   if (skip) return t.skip(skip);
   const page = await openPage();
   try {
     const r = await page.evaluate(async () => {
       const { pleGather } = await import('/src/js/webgpu-ple.js'), { createPleReader } = await import('/src/js/ple.js');
-      const H = 16, HD = 128, VOC = 31, rb = 72, nRows = H * VOC, rpc = 128, nCh = Math.ceil(nRows / rpc), EOS = 7, IMG = 9;
+      const H = 16, HD = 128, VOC = 31, rb = 72, nRows = H * VOC, rpc = 96, nCh = Math.ceil(nRows / rpc), EOS = 7, IMG = 9;
       const P = { layer: 0, nGram: 3, perGram: 8, heads: H, headDim: HD, conv: 4, eos: EOS, image: IMG,
         mult: [0x9e3779b97f4a7c15n, 0xc2b2ae3d27d4eb4fn, 0xffffffff00000001n],
         offsets: Array.from({ length: H }, (_, h) => BigInt(h * VOC)), vocabs: Array(H).fill(BigInt(VOC)) };
@@ -158,7 +159,8 @@ test('pleGather (PLE rows on the GPU) = the CPU PLE reader', { timeout: 60e3 }, 
       file.set(table, base);
       const header = { tensorMap: new Map([['per_layer_token_embd.weight', { type: 20, offset: base }]]) };
       const cpu = createPleReader({ size: file.length, async readInto(o, d) { d.set(file.subarray(o, o + d.length)); } }, header, { ple: P }, 64);
-      const ad = await navigator.gpu.requestAdapter(), dev = await ad.requestDevice();
+      const ad = await navigator.gpu.requestAdapter(), dev = await ad.requestDevice({ requiredLimits: { maxStorageBuffersPerShaderStage: Math.min(ad.limits.maxStorageBuffersPerShaderStage, 10) } });
+      if (dev.limits.maxStorageBuffersPerShaderStage < nCh + 3) return { skip: `${dev.limits.maxStorageBuffersPerShaderStage} storage buffers per stage` };
       const B = GPUBufferUsage, mk = (size, u) => dev.createBuffer({ size: Math.max(16, size), usage: u });
       const chunks = Array.from({ length: nCh }, (_, c) => { const n = Math.min(nRows, (c + 1) * rpc) - c * rpc, b = mk(n * rb, B.STORAGE | B.COPY_DST); dev.queue.writeBuffer(b, 0, table, c * rpc * rb, n * rb); return b; });
       const TOK = mk(64, B.STORAGE | B.COPY_DST), HIST = mk(64 * 4, B.STORAGE), STEP = mk(48, B.UNIFORM | B.COPY_DST);
@@ -182,8 +184,10 @@ test('pleGather (PLE rows on the GPU) = the CPU PLE reader', { timeout: 60e3 }, 
         for (let i = 0; i < want.length; i++) { if (!Object.is(got[i], want[i])) worst++; n++; }
       }
       dev.destroy();
-      return { mismatches: worst, values: n };
+      return { mismatches: worst, values: n, chunks: nCh };
     });
+    if (r.skip) return t.skip(r.skip);
+    assert.equal(r.chunks, 6);
     assert.equal(r.mismatches, 0, `${r.mismatches} of ${r.values} PLE values differ`);
   } finally { await page.close(); }
 });

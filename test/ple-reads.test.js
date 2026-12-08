@@ -174,3 +174,13 @@ test('gpu.pleTable auto: on only when the whole GPU footprint fits a known budge
   assert.equal(d({ ...q4, mode: true, budgetBytes: 15 * GB, budgetKnown: true, offload: true }).on, false); // but not offloading
   assert.equal(d({ ...q4, mode: false, budgetBytes: Infinity, budgetKnown: true }).on, false); // explicit false wins
 });
+
+test('gpu.pleTable: an explicit false is reported as such; the buffer cap follows the device limit', async () => {
+  const { setupPleTable } = await import('../src/js/webgpu-ple.js');
+  const P = { heads: 16, headDim: 128, offsets: Array.from({ length: 16 }, (_, h) => BigInt(h * 10_000_000)), vocabs: Array(16).fill(10_000_000n) };
+  const header = { tensorMap: new Map([['per_layer_token_embd.weight', { type: 20, offset: 0 }]]) }; // 11.5 GB of IQ4_NL rows
+  const base = { header, P, ctx: 1024, buf: () => { throw new Error('no allocation expected'); }, budgetBytes: Infinity, budgetKnown: true, fixedBytes: 0 };
+  const twoGiB = 2 ** 31 - 4; // D3D12's binding limit: 6 chunks
+  assert.equal((await setupPleTable({ ...base, maxChunk: twoGiB, maxBuffers: 7, mode: false })).info.reason, 'gpu.pleTable: false');
+  assert.equal((await setupPleTable({ ...base, maxChunk: twoGiB, maxBuffers: 4, mode: true })).info.reason, '6 buffers (max 4)');
+});
