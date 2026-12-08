@@ -705,6 +705,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
   di.set(rec(p.tok), 44); // 176: token_embd
   di.set(rec(p.out), 48); // 192: lm_head
   const lr = new Int32Array(mem(), p.layerRecs, m.nLayers * 128);
+  lr.fill(0); // records of matrices a layer doesn't have must read as empty (the arena may hold scratch data)
   p.layers.forEach((L, l) => {
     const o = l * 128;
     lr.set([L.attnNorm, L.qNorm ?? 0, L.kNorm ?? 0, L.ffnNorm], o);

@@ -105,6 +105,45 @@ test('model descriptor clears optional architecture fields when reusing scratch 
   }
 });
 
+test('layer records clear the slots of matrices a layer does not have when reusing scratch memory', async () => {
+  const ones = (n) => new Uint8Array(new Float32Array(n).fill(1).buffer);
+  const q8 = (name, cols, rows, seed) => ({ name, dims: [cols, rows], type: GGML_TYPE.Q8_0, data: makeQ8_0(rows, cols, seed).data });
+  const { bytes } = buildGGUF({
+    kv: [
+      ['general.architecture', 8, 'qwen3'],
+      ['qwen3.block_count', 4, 1], ['qwen3.embedding_length', 4, 32], ['qwen3.attention.head_count', 4, 1],
+      ['qwen3.attention.head_count_kv', 4, 1], ['qwen3.feed_forward_length', 4, 64], ['qwen3.vocab_size', 4, 8],
+    ],
+    tensors: [
+      q8('token_embd.weight', 32, 8, 1),
+      { name: 'output_norm.weight', dims: [32], type: GGML_TYPE.F32, data: ones(32) },
+      { name: 'blk.0.attn_norm.weight', dims: [32], type: GGML_TYPE.F32, data: ones(32) },
+      { name: 'blk.0.attn_q_norm.weight', dims: [32], type: GGML_TYPE.F32, data: ones(32) },
+      { name: 'blk.0.attn_k_norm.weight', dims: [32], type: GGML_TYPE.F32, data: ones(32) },
+      { name: 'blk.0.ffn_norm.weight', dims: [32], type: GGML_TYPE.F32, data: ones(32) },
+      q8('blk.0.attn_q.weight', 32, 32, 2), q8('blk.0.attn_k.weight', 32, 32, 3), q8('blk.0.attn_v.weight', 32, 32, 4),
+      q8('blk.0.attn_output.weight', 32, 32, 5), q8('blk.0.ffn_gate.weight', 32, 64, 6), q8('blk.0.ffn_up.weight', 32, 64, 7),
+      q8('blk.0.ffn_down.weight', 64, 32, 8),
+    ],
+  });
+  const rt = await createRuntime({ build: 'llm-simd-st', initialMB: 1, maxMB: 128 });
+  const src = await openSource(bytes);
+  try {
+    const mark = rt.arena.mark();
+    rt.arena.u8(rt.arena.alloc(4096, 64), 4096).fill(0xa5);
+    rt.arena.reset(mark);
+    const model = await loadModel(rt, src, parseGGUFHeader(bytes), { ctx: 16, tmax: 1 });
+    const rec = rt.arena.i32(model.plan.layerRecs, 128);
+    // an attention layer has no Gated DeltaNet state (34..39), in-projection (40..55) or Qwen4 records (64..127)
+    for (let i = 34; i < 128; i++) if (i < 56 || i >= 64) assert.equal(rec[i], 0, `layer record word ${i}`);
+    await rt.run('forward', [model.desc, 0, 0, '$tid', '$n', rt.ctl, 0]);
+    assert.ok(rt.arena.f32(model.logits, 8).every(Number.isFinite));
+  } finally {
+    await src.close();
+    await rt.close();
+  }
+});
+
 test('f16 conversion', () => {
   assert.equal(f16ToF32(0x3c00), 1);
   assert.equal(f16ToF32(0xc000), -2);
