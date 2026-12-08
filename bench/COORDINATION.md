@@ -44,7 +44,7 @@ autotune, so other GPUs keep their current paths.
 - **Owns:** Apple / Metal WebGPU tuning chosen by adapter detection or autotune (WebGPU prefill, Qwen4 WebGPU decode);
   adaptive or auto-off MTP; Safari (automatic thread choice, the Qwen4 per-tab memory limit); ARM correctness and
   verification. Doesn't change shared WAT kernels for performance.
-- **Status:** Qwen4 WebGPU decode: `e02977a` (PLE multi-range reads, kit +22 % WebGPU / +29 % wasm) and `0885cb5` (`gpu.pleTable`, kit 60.8 → 73.8 tok/s = llama.cpp Metal 73.2), default `'auto'` `2951a52` (P-mac-1). Next: the prefill profile results file (leader request), then the Safari memory probe, MTP adaptive.
+- **Status:** Qwen4 WebGPU decode done (`e02977a` PLE multi-range reads, `0885cb5` + `2951a52` PLE table on the GPU, default `'auto'`); prefill profile results `4803fca`; Safari memory probe done (`be2292c`: ~16 GB here, WebKit 15 + 1 GB). Now: MTP adaptive / auto-off.
 - **Questions for the leader:** none.
 - **Proposals:** none open (P-mac-1 approved, in the backlog).
 
@@ -83,7 +83,7 @@ allow-list).
 | Qwen4 PLE table on the GPU, opt-in `gpu.pleTable` (`webgpu-ple.js` lazy, `webgpu.js` step / speculate condition, `engine.js` option) | `0885cb5` | author: ARM `npm test` 359 / 0 fail; kernel test = CPU reader (synthetic, 4 buffers); Qwen4 logits deep-equal | pending: `pleGather` kernel test (Radeon) | pending (after join) |
 | PLE rows: one multi-range HTTP request per decode token (`model.js` httpSource / multiSource `readMany`, `ple.js`, `scripts/serve.mjs`) | `e02977a` | author: ARM `npm test` 357 / 0 fail; Rosetta `ple-reads` 6 / 0; Chrome / Firefox / WebKit reads identical | pending | pending (after join) |
 | WebGPU Qwen4 without the MTP block (`webgpu.js`) | `df05d0c` | author | ✓ at `22ffb0f`: `npm test` 430 / 0 fail | pending (after join; expert offload) |
-| a1: Safari fit state, load-time tab-memory check (`engine.js`, `tab-memory.js`, `gpu-memory.js`, `models.js`) | `f8514fb` | ARM `npm test` ✓ at `0d8e1ad` (357 / 0 fail); pending: Safari probe / Qwen4 `tab-memory` refusal | author | pending (after join) |
+| a1: Safari fit state, load-time tab-memory check (`engine.js`, `tab-memory.js`, `gpu-memory.js`, `models.js`) | `f8514fb` | ✓ ARM `npm test` at `0d8e1ad` (357 / 0 fail); ✓ Safari 27.2: Qwen4 refused ("Doesn't fit in Safari", no tab crash), probe run (`results/kit-2026-12-08-m4-safari-memprobe.md`) | author | pending (after join) |
 
 ## Backlog
 
@@ -98,7 +98,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | WebGPU prefill tiles bk64 and bm32 as load-time autotune candidates (each device picks them only when they measure faster) | Mac | P3 | assigned | | evidence: `results/prefill-2026-12-08-m4-webgpu.md` (bk64 +3–4 % on both models, bm32 model-dependent); same-session A/B; gate applies |
 | MTP adaptive / auto-off at low acceptance | Mac | P2 | claimed | | 68 % acceptance on the kit prompt is slower than plain decoding |
 | Safari automatic thread choice | Mac | P3 | claimed | | |
-| a1: Safari fit state + Auto cap (models whose GPU + wasm footprint exceeds Safari's per-tab limit marked "Doesn't fit in Safari"; Auto budget capped; `web/safari-memory-probe.html`) | AMD | P1 | done, verifying | `f8514fb` (+ `d7ab439`: Qwen4 wasm test timeout covers the heavy-lock wait) | picker / `gpu-memory.js` / `models.js`; the Mac measures the real limit with the probe page |
+| a1: Safari fit state + Auto cap (models whose GPU + wasm footprint exceeds Safari's per-tab limit marked "Doesn't fit in Safari"; Auto budget capped; `web/safari-memory-probe.html`) | AMD | P1 | done, verifying | `f8514fb` (+ `d7ab439`: Qwen4 wasm test timeout covers the heavy-lock wait) | picker / `gpu-memory.js` / `models.js`; the Mac measures the real limit with the probe page. Mac: probe auto-start `?mode=…&start=1` added to the a1 page (`be2292c`, leader-approved, harness only). Measured limit ~16 GB on the 128 GB M4 (WebKit: 15 + 1 GB per page above 16 GB RAM, 7 + 1 GB otherwise), not ~8 GB: suggest AMD fix the `tab-memory.js` comment and the "~8 GB" text (`SAFARI_TAB_LIMIT_GB`: "~8–16 GB depending on the Mac's RAM"); keep the default budget at 6 GB (Safari can't read the RAM size) |
 | b: Firefox WebGPU decode per readback (20.2 tok/s timer-bound): cheap wait-pattern check, then N greedy steps per readback (token id kept on the GPU), GPU sampler later | AMD | P2 | in progress | | shared WebGPU decode loop (`webgpu.js` generate path); vendor-neutral, keeps per-token readback for constrained decoding; states Mac impact in the commit; gate applies. Also the kit: record wall-clock decode alongside, so timer-bound numbers (exactly 20.2 / 10.0 tok/s in Firefox) are flagged |
 | d: Firefox storage quota preflight + clear error (estimate() check, persist(), "delete other models" / "load a local file instead") | AMD | P2 | claimed | | `model-cache.js`, picker / app UI. Also the kit: OPFS `Quota exceeded` in Firefox after ~6.8 GB; request `persist()` or drop the OPFS copies of finished models between kit models |
 | `?profile=m4-gpu` bench-kit subset (~10 min, WebGPU only: Qwen3-0.6B, Qwen3.5-0.8B, Qwen4) + "Mac to-do" list in `bench/RUNS.md` | AMD | P2 | claimed | | for the Mac to validate WebGPU tuning; the Mac can change the model list |
@@ -110,7 +110,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | Subgroup reductions (matvec / softmax / norms) where `subgroups` is available | Mac | P3 | assigned | | AMD measures on the Radeon iGPU |
 | Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | declined | | resolved (leader): folded into the Mac's Qwen4 WebGPU decode item, one owner for that path |
 | Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac | P3 | assigned | | suggested by AMD |
-| Measure Safari's per-tab memory limit with `web/safari-memory-probe.html` (sets a1's Safari budget constant) | Mac | P2 | assigned | | suggested by AMD; ~1 h; a1 landed (`f8514fb`), steps in [RUNS.md](RUNS.md) "Mac to-do"; next after the Qwen4 decode item |
+| Measure Safari's per-tab memory limit with `web/safari-memory-probe.html` (sets a1's Safari budget constant) | Mac | P2 | done | `be2292c`, `results/kit-2026-12-08-m4-safari-memprobe.md` | ~16 GB WebContent footprint on the 128 GB M4 (slow probe: killed at 17.7 GB, the check samples periodically; fast runs overshoot to 18–23 GB). It matches WebKit's MemoryPressureHandler: 15 + 1 GB per page above 16 GB RAM, 7 + 1 GB otherwise, so the 6 GB default stays right for small Macs and the probe's "Use as the Safari budget" gives ~12–13 GB here. My earlier "~8 GB" (kit summary) misread a notification threshold; corrected |
 | Firefox-on-Mac checks (WebGPU decode after b, quota after d) | Mac | P3 | assigned | | suggested by AMD; after b / d land |
 
 ### Done

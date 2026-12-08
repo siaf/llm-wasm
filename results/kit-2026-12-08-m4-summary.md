@@ -60,7 +60,7 @@ The AMD Qwen4 wasm prefill figure (16 tok/s) predates main's batched MoE prefill
   - Needed no human setup: WebGPU works without flags or remote automation.
   - llm.wasm WebGPU is on par with Chrome, e.g. Qwen3-0.6B at 320.6 / 3872.
   - Safari exposes no relaxed SIMD and no multi-memory. The wasm engine therefore runs the **SIMD128** tier, at about 0.2–0.5× of Chrome, and skips models over 4 GiB (Qwen3.5-4B Q8_0, Qwen4). RUNS.md expects these skips.
-  - **Qwen4 on Safari WebGPU crashed the tab.** The system log shows `WebProcessProxy::didExceedActiveMemoryLimit … reason=ExceededMemoryLimit` once the WebContent footprint passed ~8 GB. It happened 3 times: the run, plus 2 in a retry (macOS unified log, `com.apple.WebKit:Process`). This is a Safari per-tab memory limit, so Qwen4 has no Safari result.
+  - **Qwen4 on Safari WebGPU crashed the tab.** The system log shows `WebProcessProxy::didExceedActiveMemoryLimit … reason=ExceededMemoryLimit` once the WebContent footprint passed the active memory limit. That limit is ~16 GB on this 128 GB Mac (`results/kit-2026-12-08-m4-safari-memprobe.md`); Qwen4 WebGPU needs ~24 GB. An earlier version of this line said ~8 GB, misreading the log's 8192 MB notification threshold. The crash happened 3 times: the run, plus 2 in a retry (macOS unified log, `com.apple.WebKit:Process`). This is a Safari per-tab memory limit, so Qwen4 has no Safari result.
 - **Firefox 161:**
   - wasm CPU is strong: `relaxed_signed`, multi-memory, best Qwen4 CPU decode at 42.2.
   - **WebGPU numbers are timer-bound, not compute-bound:**
