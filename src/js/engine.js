@@ -28,7 +28,10 @@ const now = () => performance.now();
  *   throws instead of falling back (and also accepts a software adapter)
  * @param {object} [o.gpu]  WebGPU options: { batch: prefill tokens per pass (256), selfTest (true), tune ('cache' | 'always' | false: kernel config
  *   autotune, cached per adapter + model shape in localStorage), matvec: {wg, tpr}, matmul: {bm, bn, bk, f16} (fixed configs),
- *   maxBinding: cap on bytes per weight buffer (tests; default: the device's binding / buffer limits) }
+ *   maxBinding: cap on bytes per weight buffer (tests; default: the device's binding / buffer limits),
+ *   budgetBytes: GPU memory budget, 'auto' (default: src/js/gpu-memory.js estimate) | bytes | Infinity - MoE models whose weights
+ *   exceed it keep the other weights + a cache of the most used experts on the GPU and the rest in RAM (expert offload),
+ *   offload: { policy: 'lfu' | 'lru', decode: 'resume' | 'sync' } }
  * @param {number|'auto'} [o.threads='auto']  worker count; 'auto' = hardwareConcurrency and the
  *   decode / prefill thread counts are auto-tuned at load (override with decodeThreads / prefillThreads)
  * @param {number} [o.ctx]  context length (default 4096, or less if memory would exceed ~2 GiB). A requested ctx
@@ -344,9 +347,11 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
     if (!r.adapter || r.reason) return fail(r.reason);
     // Qwen4 (QSA sparse attention): dense attention is exact while a token sees <= indexer.top_k keys -> default ctx 2048
     const ctxLen = Math.min(ctx ?? (cfg.indexer?.topK ? Math.min(4096, cfg.indexer.topK) : 4096), cfg.ctxLen || Infinity);
+    // GPU memory budget: MoE models keep the experts that don't fit in RAM (expert offload); other models ignore it
     const be = await mod.createWebGPUBackend({
       src, header, cfg, ctx: ctxLen, batch: gpu.batch ?? 256, onProgress, signal, adapter: r.adapter,
-      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache', stateSlots,
+      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache', stateSlots, trace: gpu.trace,
+      offload: { ...gpu.offload, budgetBytes: gpu.budgetBytes ?? 'auto' },
     });
     const g = be.info;
     const info = {
@@ -354,6 +359,7 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
       ctx: g.ctx, batch: g.batch, config: cfg, memoryBytes: 0, weightBytes: g.weightBytes, kvBytes: g.kvBytes, stateBytes: g.stateBytes,
       stateSlots: g.stateSlots, checkpointBytes: g.checkpointBytes, scratchBytes: g.activationBytes, // activations incl. the 2 live state slots
       gpuBytes: g.weightBytes + g.kvBytes + g.activationBytes + g.checkpointBytes, timings: { ...g.timings },
+      offload: g.offload, // MoE expert offload: slots, resident / host bytes, live hit rate (stats)
     };
     const engine = finishEngine({ be, tokenizer, ctxLen: g.ctx, info, template: templateFor(cfg), stateSlots });
     engine.ownsSource = !!be.ownsSource;

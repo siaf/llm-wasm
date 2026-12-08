@@ -85,7 +85,7 @@ export function adapterInfo(adapter) {
  */
 export async function createWebGPUBackend({
   src, header, cfg, ctx = 4096, batch = 256, onProgress = () => {}, signal, adapter, selfTest = true, stateSlots = 4,
-  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache',
+  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache', trace = false, offload = null,
 } = {}) {
   const t0 = now(), timings = {};
   const userProgress = onProgress;
@@ -182,6 +182,14 @@ export async function createWebGPUBackend({
     // per buffer), shared expert, the PLE key / value projections in their layer, and the final hc mixer (no output_norm)
     const Q4X = cfg.arch === 'qwen4exp', MOE = cfg.moe, PLE = cfg.ple;
     const HC = Q4X ? cfg.hc.n : 0, HR = Q4X ? cfg.hc.rank : 0, hcDim = HC * dim;
+    // expert offload (MoE weights over a GPU memory budget, src/js/webgpu-offload.js): imported only when the budget is
+    // finite - offload.budgetBytes: bytes | 'auto' (src/js/gpu-memory.js estimate: discrete GPUs of known / assumed size)
+    let gpuMem = null, budgetBytes = offload?.budgetBytes ?? Infinity;
+    if (Q4X && budgetBytes === 'auto') { gpuMem = (await import('./gpu-memory.js')).estimateGpuMemory(adapter.info ?? {}); budgetBytes = gpuMem.bytes ?? Infinity; }
+    budgetBytes = +budgetBytes || Infinity;
+    const OFFM = Q4X && (Number.isFinite(budgetBytes) || offload?.force) ? await import('./webgpu-offload.js') : null;
+    let XO = null; // the offload runtime when the experts don't fit the budget
+    const ROUTED = Q4X && (!!trace || !!OFFM); // per-layer expert ids of every token read back with each forward (be.routing())
     if (Q4X && (MOE.nExpert > 256 || (MOE.nExpert & (MOE.nExpert - 1)) || MOE.nUsed > 32 || MOE.ffShexp !== MOE.ffExp)) throw new Error(`WebGPU: MoE shape ${JSON.stringify(MOE)} not supported`);
     const hcMats = (b, w) => ({ down: mat(hcDim, [[`${b}${w}_down${b ? '_inject' : ''}.weight`, HR + (b ? HC : 0)]]), up: mat(HR, [[`${b}${w}_up.weight`, hcDim]]) });
     for (let l = 0; l < nLayers; l++) {
@@ -210,7 +218,7 @@ export async function createWebGPUBackend({
     }
     const hcHead = Q4X ? hcMats('', 'output_hc') : null;
     const lmats = (L) => [L.qkv, L.o, L.gate, L.up, L.down, ...(Q4X ? [L.hcA.down, L.hcA.up, L.hcF.down, L.hcF.up, L.router, L.ge, L.ue, L.de, ...(L.pk ? [L.pk, L.pv] : [])] : [])];
-    const mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...(hcHead ? [hcHead.down, hcHead.up] : [])];
+    let mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...(hcHead ? [hcHead.down, hcHead.up] : [])];
     let weightBytes = 0;
     for (const M of mats) for (const c of M.chunks) weightBytes += c.size;
 
@@ -238,11 +246,11 @@ export async function createWebGPUBackend({
       ...[...kinds].flatMap((k) => modes.map((mode) => { const kc = mmFor(k, c); return compile(mmKey(k, mode, kc), () => (kc.i8 ? WG.matmulI8(k, { ...kc, mode }) : WG.matmul(k, { ...kc, mode }))); }))]);
     // MoE expert matvecs (per kind of the stacked expert tensors)
     const moeKinds = new Set(Q4X ? layers.flatMap((L) => [L.ge, L.ue, L.de]).flatMap((M) => M.chunks.map((c) => c.kind)) : []);
-    const moeKey = (k, mode, c) => `moe_${WG.KIND_NAMES[k]}_${mode}_${c.wg}x${c.tpr}`;
-    const moePipes = (c) => Promise.all([...moeKinds].flatMap((k) => ['gate', 'up', 'down'].map((mode) => compile(moeKey(k, mode, c), () => WG.moeMatvec(k, { ...c, mode })))));
+    const moeKey = (k, mode, c, m = false) => `moe_${WG.KIND_NAMES[k]}_${mode}_${c.wg}x${c.tpr}${m ? '_m' : ''}`;
+    const moePipes = (c, m = false) => Promise.all([...moeKinds].flatMap((k) => ['gate', 'up', 'down'].map((mode) => compile(moeKey(k, mode, c, m), () => WG.moeMatvec(k, { ...c, mode, map: m })))));
     // prefill: expert-major (the pairs routed to an expert share each dequantized weight block)
-    const MG = { wg: 128, tpr: 4, nt: 8 }, moeGKey = (k, mode) => `moeg_${WG.KIND_NAMES[k]}_${mode}`;
-    const moeGPipes = () => Promise.all([...moeKinds].flatMap((k) => ['gate', 'up', 'down'].map((mode) => compile(moeGKey(k, mode), () => WG.moeGroupMv(k, { ...MG, mode })))));
+    const MG = { wg: 128, tpr: 4, nt: 8 }, moeGKey = (k, mode, m = false) => `moeg_${WG.KIND_NAMES[k]}_${mode}${m ? '_m' : ''}`;
+    const moeGPipes = (m = false) => Promise.all([...moeKinds].flatMap((k) => ['gate', 'up', 'down'].map((mode) => compile(moeGKey(k, mode, m), () => WG.moeGroupMv(k, { ...MG, mode, map: m })))));
     let mvCfg = { wg: mvOpt.wg ?? 256, tpr: mvOpt.tpr ?? 64 };
     const jobs = [
       compile('rmsnorm', WG.rmsnorm), compile('rope', () => WG.rope(HD, RD, QS)), compile('attn', () => WG.attnDecode(HD, AG, ACH)), compile('attnp', () => WG.attnPrefill(HD)),
@@ -252,7 +260,7 @@ export async function createWebGPUBackend({
       ...(SS ? [compile('dnConv', WG.dnConv), compile('dnNorm', () => WG.dnNorm(SS.headK)), compile('dnRecur', () => WG.dnRecur(SS.headK)),
         compile('dnGated', () => WG.dnGated(SS.headV, Q4X))] : []),
       ...(Q4X ? [compile('hcInit', WG.hcInit), compile('hcNorm', WG.hcNorm), compile('hcLo', WG.hcLo), compile('hcMix', WG.hcMix), compile('hcCombine', WG.hcCombine),
-        compile('moeRoute', () => WG.moeRoute(MOE.nExpert)), moePipes(mvCfg), compile('moeGroup', () => WG.moeGroup(MOE.nExpert)), compile('moeCombine', WG.moeCombine), moeGPipes(),
+        compile('moeRoute', () => WG.moeRoute(MOE.nExpert, ROUTED)), moePipes(mvCfg), compile('moeGroup', () => WG.moeGroup(MOE.nExpert)), compile('moeCombine', WG.moeCombine), moeGPipes(),
         ...(PLE ? [compile('pleGate', WG.pleGate), compile('pleConv', () => WG.pleConv(PLE.conv, PLE.nGram))] : [])] : []),
     ];
     const tokKinds = new Set([...tok.chunks].map((c) => c.kind));
@@ -296,7 +304,6 @@ export async function createWebGPUBackend({
     onProgress({ phase: 'compile', loaded: 1, total: 1 });
     device.pushErrorScope('out-of-memory');
     device.pushErrorScope('validation');
-    for (const M of mats) for (const c of M.chunks) c.buf = buf(c.size, B.STORAGE | B.COPY_DST, 'w');
     const normWords = alignUp(dim, 64) * 2 + alignUp(HD, 64) * 2;
     const normStride = alignUp(normWords * 4, 256);
     const NORM = buf(normStride * nLayers + alignUp(dim * 4, 256), B.STORAGE | B.COPY_DST, 'norms');
@@ -362,17 +369,37 @@ export async function createWebGPUBackend({
     const q4b = Q4X ? {
       HRES: buf(tmax * hcDim * 4, S, 'hc-res'), XN: buf(tmax * hcDim * 4, S, 'hc-xn'), LOI: buf(tmax * LDL * 4, S, 'hc-lo'), LOS: buf(tmax * HR * 4, S, 'hc-los'),
       GATE: buf(tmax * hcDim * 4, S, 'hc-gate'), OUT: buf(tmax * dim * 4, S, 'out'), OUT2: buf(tmax * dim * 4, S, 'out2'),
-      RL: buf(tmax * MOE.nExpert * 4, S, 'router'), SEL: buf(tmax * K8 * 4, S, 'moe-sel'), WTS: buf(tmax * K8 * 4, S, 'moe-w'), SG: buf(tmax * 4, S, 'shexp-gate'),
-      H8: buf(tmax * K8 * MOE.ffExp * 4, S, 'moe-h'), GRP: buf((MOE.nExpert + 1 + tmax * K8) * 4, S, 'moe-grp'), D8: buf(tmax * K8 * dim * 4, S, 'moe-d'),
+      RL: buf(tmax * MOE.nExpert * 4, S, 'router'), SEL: buf(tmax * K8 * 4, S | (OFFM ? B.COPY_SRC : 0), 'moe-sel'), WTS: buf(tmax * K8 * 4, S, 'moe-w'), SG: buf(tmax * 4, S, 'shexp-gate'),
+      H8: buf(tmax * K8 * MOE.ffExp * 4, S, 'moe-h'), GRP: buf((MOE.nExpert + 1 + tmax * K8) * 4, S | (OFFM ? B.COPY_SRC : 0), 'moe-grp'), D8: buf(tmax * K8 * dim * 4, S, 'moe-d'),
+      ...(ROUTED ? { ROUTE: buf(nLayers * tmax * K8 * 4, S | B.COPY_SRC, 'route'), ROUTERB: buf(nLayers * tmax * K8 * 4, B.MAP_READ | B.COPY_DST, 'route-rb') } : {}),
       ...(PLE ? { PE: buf(tmax * PLE.heads * PLE.headDim * 4, SD, 'ple-e'), PK: buf(tmax * hcDim * 4, S, 'ple-k'), PV: buf(tmax * dim * 4, S, 'ple-v'),
         PG: buf(tmax * hcDim * 4, S, 'ple-g'), PN: buf(tmax * hcDim * 4, S, 'ple-n') } : {}),
     } : null;
     const actBytes = (2 * tmax * dim + tmax * qkvW + tmax * qdim + tmax * attW + 3 * tmax * hid + 2 * V) * 4 + ctx * RD * 4 + 2 * stateBytes
       + (Q4X ? tmax * 4 * (7 * hcDim + LDL + HR + 3 * dim + MOE.nExpert + 3 * K8 + 1 + K8 * MOE.ffExp + K8 * dim) + (MOE.nExpert + 1) * 4 : 0);
 
+    // expert offload: plan the expert cache under the budget (every other buffer stays as it is), then the weights
+    let offPlan = null;
+    if (OFFM) {
+      const exp = new Set(layers.flatMap((L) => [L.ge, L.ue, L.de]));
+      const nonExpert = mats.filter((M) => !exp.has(M)).reduce((a, M) => a + M.chunks.reduce((b, c) => b + c.size, 0), 0);
+      offPlan = OFFM.planOffload({ layers, NE: MOE.nExpert, ff: MOE.ffExp, dim, gpuLayout, maxChunk, budgetBytes,
+        fixedBytes: nonExpert + kvBytes + actBytes + checkpointBytes, minSlots: offload.minSlots, force: offload.force });
+      if (offPlan.active) {
+        mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...(hcHead ? [hcHead.down, hcHead.up] : [])];
+        weightBytes = mats.reduce((a, M) => a + M.chunks.reduce((b, c) => b + c.size, 0), 0);
+        XO = await OFFM.createOffload({
+          device, queue, layers, NE: MOE.nExpert, K8, nLayers, buf, bg, src, q4b, V, LOGITS, RES, LOGRB, get logitsArr() { return logitsArr; }, hasTs: features.includes('timestamp-query'),
+        }, offPlan, offload);
+        await Promise.all([moePipes(mvCfg, true), moeGPipes(true)]);
+      }
+    }
+    for (const M of mats) for (const c of M.chunks) c.buf = buf(c.size, B.STORAGE | B.COPY_DST, 'w');
+
     // ------------------------------------------------------------ weights
     t = now();
-    const up = await uploadWeights();
+    const up = await uploadWeights(XO ? offPlan.hostBytes : 0);
+    if (XO) await XO.load((done) => onProgress({ phase: 'load', loaded: up.total - offPlan.hostBytes + done, total: up.total }), signal);
     timings.uploadMs = now() - t;
     Object.assign(timings, up.timings);
     // RoPE table: row pos = [cos(pos*f_i) | sin(pos*f_i)], f_i = theta^(-2i/rd) (as model.js; rd = rotary dims)
@@ -388,7 +415,7 @@ export async function createWebGPUBackend({
     const tuning = await autotune();
     const mmSmall = { ...mmCfg, bn: Math.min(mmCfg.bn, 32) };
     await mmPipes(mmSmall);
-    if (Q4X) await moePipes(mvCfg);
+    if (Q4X) await moePipes(mvCfg, !!XO);
     timings.tuneMs = now() - t;
 
     // ------------------------------------------------------------ programs
@@ -506,16 +533,17 @@ export async function createWebGPUBackend({
         name: 'hc', pipe: pipes.hcCombine, size: (T) => [Math.ceil(dim / 256), T, 1],
         bg: bg(pipes.hcCombine, { 0: P.slot([dim, HC, HR, LDL, has2, 0, 0, 0]), 1: Qb.HRES, 2: Qb.OUT, 3: Qb.LOI, 4: STEP, 5: Qb.OUT2, 6: Qb.SG }),
       });
-      const experts = (mode, M, Xb, Yb, n) => M.chunks.map((c, i) => {
-        const p = pipes[moeKey(c.kind, mode, mvCfg)], e = { 0: P.slot([n, c.cols, c.soff, c.row0 / n, c.rows / n, K8, i === 0 ? 1 : 0, 0]), 1: c.buf, 2: Xb, 3: Yb, 4: STEP, 5: Qb.SEL };
+      const experts = (mode, M, Xb, Yb, n, l) => M.chunks.map((c, i) => {
+        const p = pipes[moeKey(c.kind, mode, mvCfg, !!XO)], e = { 0: P.slot([n, c.cols, c.soff, c.row0 / n, c.rows / n, K8, i === 0 ? 1 : 0, XO ? XO.mapOff(l) : 0]), 1: c.buf, 2: Xb, 3: Yb, 4: STEP, 5: Qb.SEL };
         if (mode === 'down') e[6] = Qb.WTS;
+        if (XO) e[7] = XO.MAP;
         return { name: 'moe', pipe: p, bg: bg(p, e), size: (T) => [Math.ceil((mode === 'down' ? n : K8 * n) / rpw), T, 1] };
       });
       const pGrp = decode ? null : P.slot([MOE.nExpert, K8, 0, 0]), pComb = decode ? null : P.slot([dim, K8, 0, 0]);
-      const grouped = (mode, M, Xb, Yb, n) => M.chunks.map((c) => {
-        const p = pipes[moeGKey(c.kind, mode)];
+      const grouped = (mode, M, Xb, Yb, n, l) => M.chunks.map((c) => {
+        const p = pipes[moeGKey(c.kind, mode, !!XO)];
         return { name: 'moe', pipe: p, size: () => [Math.ceil(n / (MG.wg / MG.tpr)), c.rows / n, 1],
-          bg: bg(p, { 0: P.slot([n, c.cols, c.soff, c.row0 / n, c.rows / n, K8, MOE.nExpert + 1, 0]), 1: c.buf, 2: Xb, 3: Yb, 5: Qb.GRP }) };
+          bg: bg(p, { 0: P.slot([n, c.cols, c.soff, c.row0 / n, c.rows / n, K8, MOE.nExpert + 1, XO ? XO.invOff(l) : 0]), 1: c.buf, 2: Xb, 3: Yb, 5: Qb.GRP, ...(XO ? { 6: XO.MAP } : {}) }) };
       });
       layers.forEach((L, l) => {
         if (L.pk) {
@@ -546,11 +574,18 @@ export async function createWebGPUBackend({
         recs.push(...mix(L.qp.f, L.hcF));
         recs.push(...lin('router', L.router, XB, Qb.RL, dim, MOE.nExpert));
         recs.push({ name: 'router', pipe: pipes.moeRoute, size: (T) => [T, 1, 1],
-          bg: bg(pipes.moeRoute, { 0: P.slot([MOE.nExpert, K8, dim, L.qp.sg]), 1: Qb.RL, 2: Qb.SEL, 3: Qb.WTS, 4: STEP, 5: XB, 6: SP, 7: Qb.SG }) });
-        if (decode) recs.push(...experts('gate', L.ge, XB, Qb.H8, MOE.ffExp), ...experts('up', L.ue, XB, Qb.H8, MOE.ffExp), ...experts('down', L.de, Qb.H8, Qb.OUT, dim));
+          bg: bg(pipes.moeRoute, { 0: P.slot([MOE.nExpert, K8, dim, L.qp.sg, l, 0, 0, 0]), 1: Qb.RL, 2: Qb.SEL, 3: Qb.WTS, 4: STEP, 5: XB, 6: SP, 7: Qb.SG, ...(ROUTED ? { 8: Qb.ROUTE } : {}) }) });
+        if (XO && decode) {
+          // expert offload: miss check / sync point; on a miss the check also enables router predictions for the next
+          // layers from this layer's input (pre-gating: their likely experts are uploaded with this layer's misses)
+          recs.push({ hook: 'check', l });
+          for (let k = 1; k <= XO.predict && l + k < nLayers; k++) recs.push(...mvRecs('pred', layers[l + k].router, XB, XO.PRED, 'set', (k - 1) * MOE.nExpert).map((r) => ({ ...r, pred: true })));
+        }
+        if (decode) recs.push(...experts('gate', L.ge, XB, Qb.H8, MOE.ffExp, l), ...experts('up', L.ue, XB, Qb.H8, MOE.ffExp, l), ...experts('down', L.de, Qb.H8, Qb.OUT, dim, l));
         else {
           recs.push({ name: 'moe', pipe: pipes.moeGroup, size: () => [1, 1, 1], bg: bg(pipes.moeGroup, { 0: pGrp, 1: Qb.SEL, 2: Qb.GRP, 4: STEP }) });
-          recs.push(...grouped('gate', L.ge, XB, Qb.H8, MOE.ffExp), ...grouped('up', L.ue, XB, Qb.H8, MOE.ffExp), ...grouped('down', L.de, Qb.H8, Qb.D8, dim));
+          const g = [...grouped('gate', L.ge, XB, Qb.H8, MOE.ffExp, l), ...grouped('up', L.ue, XB, Qb.H8, MOE.ffExp, l), ...grouped('down', L.de, Qb.H8, Qb.D8, dim, l)];
+          if (XO) recs.push({ hook: 'pre', l, round: g }); else recs.push(...g);
           recs.push({ name: 'moe', pipe: pipes.moeCombine, size: (T) => [Math.ceil(dim / 256), T, 1], bg: bg(pipes.moeCombine, { 0: pComb, 1: Qb.D8, 3: Qb.OUT, 4: STEP, 6: Qb.WTS }) });
         }
         if (decode && fusedSwiglu(L)) {
@@ -572,6 +607,7 @@ export async function createWebGPUBackend({
     }
     const progDecode = (Q4X ? programQ4 : program)(true), progPrefill = (Q4X ? programQ4 : program)(false);
     P.flush();
+    if (XO) await XO.prepare(progDecode, progPrefill, compile);
     await queue.onSubmittedWorkDone();
     const verr = await device.popErrorScope(), oom = await device.popErrorScope(); // LIFO
     if (verr) throw new Error(`WebGPU validation error during setup: ${verr.message}`);
@@ -579,7 +615,7 @@ export async function createWebGPUBackend({
 
     // ------------------------------------------------------------ forward
     const logitsArr = new Float32Array(V);
-    let lastArgmax = -1;
+    let lastArgmax = -1, lastRoute = null;
     const hasTs = features.includes('timestamp-query');
     let prof = null; // per-kernel GPU ms accumulated while profiling
     const nq = Math.max(progDecode.length, progPrefill.length);
@@ -587,6 +623,7 @@ export async function createWebGPUBackend({
     const QRES = hasTs ? buf(16 * nq, B.QUERY_RESOLVE | B.COPY_SRC, 'ts') : null;
     const QRB = hasTs ? buf(16 * nq, B.MAP_READ | B.COPY_DST, 'ts-rb') : null;
     const counters = { forwards: 0, encodeMs: 0, waitMs: 0, speculated: 0, specHits: 0 };
+    if (XO) { counters.offload = XO.stats; XO.info.residentBytes = weightBytes + kvBytes + actBytes + checkpointBytes; }
     const resRB = [RESRB, buf(16, B.MAP_READ | B.COPY_DST, 'res-rb2')];
     let rbi = 0;
 
@@ -610,6 +647,7 @@ export async function createWebGPUBackend({
       const ns = decode ? Math.ceil(nk / chunk) : 1;
       const sn = [0, 1, 2].map((k) => snaps[k] ?? { pos: 0, slot: 0 });
       queue.writeBuffer(STEP, 0, Uint32Array.of(pos0, T, ns, chunk, snaps.length, ...sn.map((x) => x.pos - pos0), ...sn.map((x) => x.slot), 0));
+      if (XO) { counters.forwards++; return XO.run(T, ns, want); }
       const enc = device.createCommandEncoder();
       const timed = !!prof;
       let pass = timed ? null : enc.beginComputePass();
@@ -635,11 +673,18 @@ export async function createWebGPUBackend({
       }
       const rb = want === 'logits' ? LOGRB : want === 'argmax' ? resRB[rbi++ & 1] : null;
       if (rb) enc.copyBufferToBuffer(want === 'logits' ? LOGITS : RES, 0, rb, 0, want === 'logits' ? V * 4 : 16);
+      const routeN = ROUTED ? nLayers * T * K8 : 0;
+      if (routeN) enc.copyBufferToBuffer(q4b.ROUTE, 0, q4b.ROUTERB, 0, routeN * 4);
       queue.submit([enc.finish()]);
       counters.encodeMs += now() - te;
       counters.forwards++;
       return (async () => {
         if (rb) await rb.mapAsync(GPUMapMode.READ);
+        if (routeN) {
+          await q4b.ROUTERB.mapAsync(GPUMapMode.READ);
+          lastRoute = new Uint32Array(q4b.ROUTERB.getMappedRange(0, routeN * 4).slice(0));
+          q4b.ROUTERB.unmap();
+        }
         let res;
         if (want === 'logits') logitsArr.set(new Float32Array(rb.getMappedRange()));
         else if (want === 'argmax') res = new Uint32Array(rb.getMappedRange())[0];
@@ -682,7 +727,7 @@ export async function createWebGPUBackend({
       }
       // no speculation while profiling: two in-flight timed submits would share the query buffers; nor with PLE
       // n-gram embeddings (the next token's rows are fetched on the CPU from the file)
-      if (want === 'argmax' && !prof && !PLE) speculate(pos0 + tokens.length);
+      if (want === 'argmax' && !prof && !PLE && !XO) speculate(pos0 + tokens.length);
       const v = await r;
       if (want === 'argmax') lastArgmax = v;
       counters.waitMs += now() - tw;
@@ -709,6 +754,8 @@ export async function createWebGPUBackend({
       },
       ctx, batch: tmax, weightBytes, kvBytes, stateBytes, stateSlots: nSlots, checkpointBytes, activationBytes: actBytes, maxBindingBytes: maxChunk,
       chunks: mats.reduce((a, M) => a + M.chunks.length, 0), bytesRead: up.bytesRead, timings, tuning,
+      // expert offload: the live cache state (slots, hit rate, uploads) or, with a budget the model fits, { active: false }
+      offload: XO ? XO.info : OFFM ? { active: false, budgetBytes, expertBytes: offPlan?.expertBytes } : null, gpuMemory: gpuMem,
     };
     if (SS) info.kernels.deltanet = 'conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots';
     timings.totalMs = now() - t0;
@@ -760,17 +807,20 @@ export async function createWebGPUBackend({
       },
       logits: () => logitsArr,
       argmax: () => lastArgmax,
+      /** gpu.trace (MoE): expert ids of the last forward, [layer][token][k] (Uint32Array) */
+      routing: () => lastRoute,
       argmaxOnDevice: true,
       counters,
       /** Per-kernel GPU time (ms, timestamp queries) of the forwards run inside fn(); null without timestamp-query. */
       async profile(fn) {
-        if (!hasTs) return null;
+        if (!hasTs || XO) return null;
         await drop();
         prof = {};
         try { await fn(); await drop(); return prof; } finally { prof = null; }
       },
       async close() {
         await drop().catch(() => {});
+        XO?.destroy();
         try { device.destroy(); } catch { /* ignore */ }
         if (PLE) await src.close();
       },
@@ -779,9 +829,9 @@ export async function createWebGPUBackend({
     return api;
 
     // ------------------------------------------------------------ weight upload
-    async function uploadWeights() {
+    async function uploadWeights(extra = 0) {
       const pieces = [];
-      let total = 0;
+      let total = extra;
       for (const M of mats) {
         for (const pt of M.parts) {
           const rb = ggufRowBytes(pt.t.type, M.cols), maxRows = Math.max(8, Math.floor(STAGE / rb / 8) * 8);
@@ -910,7 +960,7 @@ export async function createWebGPUBackend({
         for (let i = 0; i < n; i++) f[i] = f16ToF32(raw[2 * i] | (raw[2 * i + 1] << 8));
         queue.writeBuffer(dst, off, f);
       }
-      return { bytesRead: loaded, timings: tm };
+      return { bytesRead: loaded, timings: tm, total };
     }
     function nwgL(n) { return n <= 65535 ? [n, 1, 1] : [65535, Math.ceil(n / 65535), 1]; }
 
@@ -1079,8 +1129,8 @@ export async function createWebGPUBackend({
           if (kind === WG.KIND_F32) continue;
           const type = KT[kind], raw = randomRows(type, rows, cols, rnd), n = WG.KIND_NAMES[kind];
           const L = gpuLayout(kind, rows, cols), qb = alignUp(L.q, 16), nb = cols / 32, ns = cols / 256;
-          const W = buf(qb + L.s, B.STORAGE | B.COPY_DST, 'test-w'), Y1 = buf(rows * 4, B.STORAGE | B.COPY_SRC, 'test-y1');
-          const Y2 = buf(T * rows * 4, B.STORAGE | B.COPY_SRC, 'test-y2'), RB = buf(T * rows * 4 + rows * 4, B.MAP_READ | B.COPY_DST, 'test-rb');
+          const W = buf(qb + L.s, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'test-w'), Y1 = buf(rows * 4, B.STORAGE | B.COPY_SRC, 'test-y1');
+          const Y2 = buf(T * rows * 4, B.STORAGE | B.COPY_SRC, 'test-y2'), RB = buf(T * rows * 4 + rows * 4 + qb + L.s, B.MAP_READ | B.COPY_DST, 'test-rb');
           made.push(W, Y1, Y2, RB);
           const enc = device.createCommandEncoder(), pass = enc.beginComputePass();
           if (RAW_KINDS.has(kind)) queue.writeBuffer(W, 0, raw);
@@ -1107,10 +1157,18 @@ export async function createWebGPUBackend({
           LP.flush();
           enc.copyBufferToBuffer(Y1, 0, RB, 0, rows * 4);
           enc.copyBufferToBuffer(Y2, 0, RB, rows * 4, T * rows * 4);
+          const lay = OFFM && !RAW_KINDS.has(kind) && OFFM.hostLayoutKinds.has(kind); // expert offload: host-side layout == GPU repack
+          if (lay) enc.copyBufferToBuffer(W, 0, RB, (T + 1) * rows * 4, alignUp(qb + L.s, 4));
           queue.submit([enc.finish()]);
           await RB.mapAsync(GPUMapMode.READ);
           const got = new Float32Array(RB.getMappedRange().slice(0));
           RB.unmap();
+          if (lay) {
+            const hq = new Uint8Array(L.q), hs = new Uint8Array(L.s), w8 = new Uint8Array(got.buffer, (T + 1) * rows * 4);
+            OFFM.hostLayout(kind, raw, null, hq, 0, hs, 0);
+            for (let i = 0; i < L.q; i++) if (hq[i] !== w8[i]) return { ok: false, reason: `${n} host layout byte ${i}` };
+            for (let i = 0; i < L.s; i++) if (hs[i] !== w8[qb + i]) return { ok: false, reason: `${n} host layout scale byte ${i}` };
+          }
           const rb = ggufRowBytes(type, cols), w = new Float32Array(cols);
           for (let r = 0; r < rows; r++) {
             dequantRow(type, raw, r * rb, cols, w);

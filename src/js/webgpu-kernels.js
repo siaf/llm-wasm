@@ -1291,9 +1291,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
  * MoE router: softmax over the ne expert logits RL[t] (one workgroup of ne <= 256 threads per token), the top k
  * (ties: lower index first) -> SEL[t][k], weights renormalized to sum 1 (sum clamped at 6.1e-5, llama.cpp).
  */
-export const moeRoute = (ne) => /* wgsl */ `
+export const moeRoute = (ne, route = false) => /* wgsl */ `
 ${ST}
-struct PR2 { ne: u32, k: u32, dim: u32, sg: u32 }
+struct PR2 { ne: u32, k: u32, dim: u32, sg: u32, ro: u32, p5: u32, p6: u32, p7: u32 }
 @group(0) @binding(0) var<uniform> p: PR2;
 @group(0) @binding(1) var<storage, read> RL: array<f32>;
 @group(0) @binding(2) var<storage, read_write> SEL: array<u32>;
@@ -1302,6 +1302,7 @@ struct PR2 { ne: u32, k: u32, dim: u32, sg: u32 }
 @group(0) @binding(5) var<storage, read> X: array<f32>;
 @group(0) @binding(6) var<storage, read> SP: array<f32>;
 @group(0) @binding(7) var<storage, read_write> SG: array<f32>;
+${route ? '@group(0) @binding(8) var<storage, read_write> ROUTE: array<u32>;' : ''}
 ${RED('rmax', ne, (a, b) => `max(${a}, ${b})`)}
 ${RED('rsum', ne, (a, b) => `${a} + ${b}`)}
 var<workgroup> pr: array<f32, ${ne}>;
@@ -1329,7 +1330,8 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
     var s = 0.0;
     for (var j = 0u; j < p.k; j++) { s += wwt[j]; }
     SEL[t * p.k + li] = wsel[li];
-    WTS[t * p.k + li] = wwt[li] / max(s, 6.103515625e-5);
+    WTS[t * p.k + li] = wwt[li] / max(s, 6.103515625e-5);${route ? `
+    ROUTE[(p.ro * st.ntok + t) * p.k + li] = wsel[li];` : ''}
   }
 }`;
 
@@ -1339,10 +1341,12 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
  * 'up': H[t][slot][r] = silu(H[t][slot][r]) * (W_e[r] . X[t]); 'down' (X = H): Y[t][r] (=, += unless p.first)
  * sum_slot WTS[t][slot] * W_e[r] . H[t][slot].
  */
-export function moeMatvec(kind, { wg = 256, tpr = 64, mode = 'gate' } = {}) {
+export function moeMatvec(kind, { wg = 256, tpr = 64, mode = 'gate', map = false } = {}) {
   const rpw = wg / tpr, down = mode === 'down';
+  // map (expert offload): W holds cache slots; MAP[p.mo + expert] = its slot (0xffffffff: not resident)
+  const slotOf = (x) => (map ? `MAP[p.mo + ${x}]` : x);
   return /* wgsl */ `${ST}
-struct PE { n: u32, cols: u32, soff: u32, e0: u32, ne: u32, k: u32, first: u32, p7: u32 }
+struct PE { n: u32, cols: u32, soff: u32, e0: u32, ne: u32, k: u32, first: u32, mo: u32 }
 @group(0) @binding(0) var<uniform> p: PE;
 @group(0) @binding(1) var<storage, read> W: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> X: array<vec4<f32>>;
@@ -1350,6 +1354,7 @@ struct PE { n: u32, cols: u32, soff: u32, e0: u32, ne: u32, k: u32, first: u32, 
 @group(0) @binding(4) var<uniform> st: St;
 @group(0) @binding(5) var<storage, read> SEL: array<u32>;
 ${down ? '@group(0) @binding(6) var<storage, read> WTS: array<f32>;' : ''}
+${map ? '@group(0) @binding(7) var<storage, read> MAP: array<u32>;' : ''}
 ${COMMON}
 ${kindFns(kind, 'W', '')}
 var<workgroup> red: array<f32, ${wg}>;
@@ -1363,7 +1368,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
 ${down ? `  let r = wid.x * ${rpw}u + li / ${tpr}u;
   if (r < p.n) {
     for (var slot = 0u; slot < p.k; slot++) {
-      let e = SEL[t * p.k + slot] - p.e0;
+      let e = ${slotOf('SEL[t * p.k + slot]')} - p.e0;
       if (e < p.ne) {
         var a = 0.0;
         let xr = (t * p.k + slot) * (p.cols >> 2u);
@@ -1378,7 +1383,7 @@ ${down ? `  let r = wid.x * ${rpw}u + li / ${tpr}u;
   let slot = rr / p.n;
   let r = rr % p.n;
   var e = 0xffffffffu;
-  if (slot < p.k) { e = SEL[t * p.k + slot] - p.e0; }
+  if (slot < p.k) { e = ${slotOf('SEL[t * p.k + slot]')} - p.e0; }
   if (e < p.ne) {
     let xr = t * (p.cols >> 2u);
     for (var c = lane; c < n16; c += ${tpr}u) {
@@ -1442,16 +1447,18 @@ fn main(@builtin(local_invocation_index) li: u32) {
  * mode 'gate': Y[q][r] = W_e[r] . X[t]; 'up': Y[q][r] = silu(Y[q][r]) * (W_e[r] . X[t]); 'down' (X = H):
  * Y[q][r] = W_e[r] . X[q] (unweighted; moeCombine sums the slots).
  */
-export function moeGroupMv(kind, { wg = 128, tpr = 4, mode = 'gate', nt = 8 } = {}) {
+export function moeGroupMv(kind, { wg = 128, tpr = 4, mode = 'gate', nt = 8, map = false } = {}) {
   const rpw = wg / tpr, down = mode === 'down';
   const unroll = (f) => Array.from({ length: nt }, (_, j) => f(j)).join('\n');
+  // map (expert offload): W holds cache slots; INV[p.mo + slot] = the expert in it for this pass (0xffffffff: none)
   return /* wgsl */ `${ST}
-struct PE { n: u32, cols: u32, soff: u32, e0: u32, ne: u32, k: u32, lb: u32, p7: u32 }
+struct PE { n: u32, cols: u32, soff: u32, e0: u32, ne: u32, k: u32, lb: u32, mo: u32 }
 @group(0) @binding(0) var<uniform> p: PE;
 @group(0) @binding(1) var<storage, read> W: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> X: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> Y: array<f32>;
 @group(0) @binding(5) var<storage, read> GRP: array<u32>;
+${map ? '@group(0) @binding(6) var<storage, read> INV: array<u32>;' : ''}
 ${COMMON}
 ${kindFns(kind, 'W', '')}
 var<workgroup> red: array<f32, ${wg * nt}>;
@@ -1461,7 +1468,12 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   let lane = li % ${tpr}u;
   let r = wid.x * ${rpw}u + li / ${tpr}u;
   let e = wid.y;
-  if (li == 0u) { wo = vec2<u32>(GRP[p.e0 + e], GRP[p.e0 + e + 1u]); }
+  if (li == 0u) {${map ? `
+    let x = INV[p.mo + p.e0 + e];
+    wo = vec2<u32>(0u, 0u);
+    if (x < p.lb - 1u) { wo = vec2<u32>(GRP[x], GRP[x + 1u]); }` : `
+    wo = vec2<u32>(GRP[p.e0 + e], GRP[p.e0 + e + 1u]);`}
+  }
   let o = workgroupUniformLoad(&wo);
   let n16 = p.cols >> 4u;
   for (var b = o.x; b < o.y; b += ${nt}u) {
