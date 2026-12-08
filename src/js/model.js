@@ -58,6 +58,16 @@ function multiSource(parts) {
       }
       await Promise.all(jobs);
     },
+    // [{offset, dst}]: those within an HTTP part go to its readMany (one request per part)
+    ...(parts.some((p) => p.readMany) ? {
+      async readMany(reqs) {
+        const by = parts.map(() => []);
+        await Promise.all(reqs.map((q) => {
+          const i = bases.findLastIndex((b) => b <= q.offset);
+          return parts[i].readMany && q.offset + q.dst.length <= bases[i] + parts[i].size ? by[i].push({ offset: q.offset - bases[i], dst: q.dst }) : this.readInto(q.offset, q.dst);
+        }).concat(by.map((qs, i) => qs.length && parts[i].readMany(qs))));
+      },
+    } : {}),
     async close() { await Promise.all(parts.map((p) => p.close())); },
   };
 }
@@ -117,7 +127,8 @@ export async function httpSource(url, { fetch = globalThis.fetch, concurrency = 
   const acquire = () => (active < concurrency ? (active++, Promise.resolve()) : new Promise((r) => waiting.push(r)));
   const release = () => { const next = waiting.shift(); if (next) next(); else active--; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  return {
+  let multi = true, multiFails = 0; // the server answers multi-range requests with multipart/byteranges (until it doesn't)
+  const src = {
     size, name,
     async readInto(offset, dst) {
       const range = `bytes=${offset}-${offset + dst.length - 1}`;
@@ -140,8 +151,41 @@ export async function httpSource(url, { fetch = globalThis.fetch, concurrency = 
         }
       } finally { release(); }
     },
+    /**
+     * Read several small ranges ([{offset, dst}], e.g. one token's 16 PLE rows) with one multi-range request: one
+     * round trip instead of one request each (queued 6 at a time by the browser). Servers that ignore multi-range
+     * requests (HTTP 200: the whole file - aborted) or fail get per-range readInto calls, also for later batches.
+     */
+    async readMany(reqs) {
+      const rest = multi && reqs.length > 1 ? await readMulti(reqs).catch(() => { if (++multiFails >= 3) multi = false; return reqs; }) : reqs;
+      await Promise.all(rest.map((q) => src.readInto(q.offset, q.dst)));
+    },
     close() {},
   };
+  // one multi-range request: the requests it didn't serve (all of them, and no more such requests, when the server
+  // ignores multi-range requests: HTTP 200 = the whole file, aborted)
+  async function readMulti(reqs) {
+    const ac = new AbortController();
+    await acquire();
+    try {
+      const r = await fetch(url, { headers: { Range: 'bytes=' + reqs.map((q) => `${q.offset}-${q.offset + q.dst.length - 1}`).join(',') }, signal: ac.signal });
+      if (r.status !== 206 || !/^multipart\/byteranges/i.test(r.headers.get('Content-Type'))) { ac.abort(); multi = false; return reqs; }
+      // multipart/byteranges body: per part, headers (Content-Range among them), a blank line, then the bytes; a
+      // single-byte decoding keeps string indices = byte offsets
+      const b = new Uint8Array(await r.arrayBuffer()), s = new TextDecoder('windows-1252').decode(b), parts = [];
+      const re = /content-range: *bytes (\d+)-(\d+)\/[^\r]*\r\n(?:[^\r\n]+\r\n)*\r\n/gi;
+      for (let m; (m = re.exec(s));) {
+        const start = Number(m[1]), d0 = re.lastIndex;
+        parts.push({ start, data: b.subarray(d0, (re.lastIndex = d0 + Number(m[2]) - start + 1)) });
+      }
+      return reqs.filter((q) => {
+        const p = parts.find((x) => x.start <= q.offset && q.offset + q.dst.length <= x.start + x.data.length);
+        if (p) q.dst.set(p.data.subarray(q.offset - p.start, q.offset - p.start + q.dst.length));
+        return !p;
+      });
+    } finally { release(); }
+  }
+  return src;
 }
 
 /** Error for a failed model-file read: names the file and byte range; err.code 'model-read' lets the UI offer recovery. */

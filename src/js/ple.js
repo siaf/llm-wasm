@@ -23,15 +23,18 @@ export function createPleReader(src, header, cfg, ctx, { cacheRows = 65536, conc
       const last = ranges.at(-1);
       if (last && (r - last.end) * rb <= gap) { last.end = r; last.rows.push(r); } else ranges.push({ start: r, end: r, rows: [r] });
     }
+    // sources with readMany (HTTP: one multi-range request) take up to 64 ranges per call, e.g. a decode token's 16 rows
+    const per = src.readMany ? 64 : 1, batches = [];
+    for (let i = 0; i < ranges.length; i += per) batches.push(ranges.slice(i, i + per));
     let next = 0;
     const worker = async () => {
-      while (next < ranges.length) {
-        const g = ranges[next++], raw = new Uint8Array((g.end - g.start + 1) * rb);
-        await src.readInto(t.offset + g.start * rb, raw);
-        for (const r of g.rows) got.set(r, dequantRow(t.type, raw, (r - g.start) * rb, P.headDim));
+      while (next < batches.length) {
+        const gs = batches[next++].map((g) => ({ g, offset: t.offset + g.start * rb, dst: new Uint8Array((g.end - g.start + 1) * rb) }));
+        await (gs.length > 1 ? src.readMany(gs.map(({ offset, dst }) => ({ offset, dst }))) : src.readInto(gs[0].offset, gs[0].dst));
+        for (const { g, dst } of gs) for (const r of g.rows) got.set(r, dequantRow(t.type, dst, (r - g.start) * rb, P.headDim));
       }
     };
-    await Promise.all(Array.from({ length: Math.min(concurrency, ranges.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(concurrency, batches.length) }, worker));
     return got;
   }
   // (row, offset in the output) of every head of tokens at pos0..; records the tokens by position

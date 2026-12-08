@@ -3,6 +3,11 @@
 // retried when transient, and fail with an error that names the file and range.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import net from 'node:net';
 import { createPleReader } from '../src/js/ple.js';
 import { httpSource } from '../src/js/model.js';
 import { GGML_TYPE, pleRows } from '../src/js/gguf.js';
@@ -109,4 +114,49 @@ test('httpSource read errors name the file and range (no bare "Failed to fetch")
     assert.match(e.message, new RegExp(`bytes ${base}-${base + rb - 1}`));
     return true;
   });
+});
+
+// A decode token's 16 PLE rows used to be 16 HTTP Range requests, queued 6 at a time by the browser (~4-7 ms per token
+// on localhost, serial with the forward): one multi-range request (multipart/byteranges) per token instead.
+test('httpSource.readMany: one multi-range request against the dev server; PLE decode rows in one request', { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'llmwasm-ranges-'));
+  writeFileSync(join(dir, 'm.gguf'), file);
+  const port = await new Promise((r) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const server = spawn(process.execPath, [join(import.meta.dirname, '..', 'scripts', 'serve.mjs'), String(port), '--models-dir', dir], { stdio: ['ignore', 'pipe', 'inherit'] });
+  try {
+    await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes('http://')) r(); }));
+    let gets = 0;
+    const counted = (u, o) => { if (o?.method !== 'HEAD') gets++; return fetch(u, o); };
+    const src = await httpSource(`http://127.0.0.1:${port}/models/m.gguf`, { fetch: counted });
+    const offs = [base, base + 7 * rb + 3, base + 900 * rb, file.length - 5];
+    const reqs = offs.map((offset, i) => ({ offset, dst: new Uint8Array(i === 3 ? 5 : rb) }));
+    await src.readMany(reqs);
+    assert.equal(gets, 1);
+    for (const q of reqs) assert.deepEqual(q.dst, file.subarray(q.offset, q.offset + q.dst.length));
+    const plain = { size: file.length, async readInto(o, d) { d.set(file.subarray(o, o + d.length)); } };
+    const want = await createPleReader(plain, header, cfg, 2048).embed([4321], 9);
+    gets = 0;
+    const got = await createPleReader(src, header, cfg, 2048).embed([4321], 9);
+    assert.equal(gets, 1);
+    assert.deepEqual(got, want);
+  } finally { server.kill(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('httpSource.readMany falls back to single ranges when the server ignores multi-range requests (HTTP 200)', async () => {
+  let multi = 0, aborted = 0;
+  const fetch = async (url, opts = {}) => {
+    if (opts.method === 'HEAD') return new Response(null, { status: 200, headers: { 'Content-Length': String(file.length), 'Accept-Ranges': 'bytes' } });
+    const r = opts.headers.Range;
+    if (r.includes(',')) { multi++; opts.signal?.addEventListener('abort', () => aborted++); return new Response(file.slice(), { status: 200 }); }
+    const [, a, b] = /bytes=(\d+)-(\d+)/.exec(r);
+    return new Response(file.slice(Number(a), Number(b) + 1), { status: 206 });
+  };
+  const src = await httpSource('http://127.0.0.1:1/models/x/model.gguf', { fetch });
+  for (let k = 0; k < 2; k++) {
+    const reqs = [base + k, base + 50 * rb, base + 400 * rb].map((offset) => ({ offset, dst: new Uint8Array(rb) }));
+    await src.readMany(reqs);
+    for (const q of reqs) assert.deepEqual(q.dst, file.subarray(q.offset, q.offset + rb));
+  }
+  assert.equal(multi, 1, 'multi-range requests stop after the server ignored one');
+  assert.equal(aborted, 1, 'the whole-file response is aborted');
 });

@@ -1943,7 +1943,11 @@ default** (GPU first), the wasm CPU path holds the weights in **6 wasm memories*
   (relaxed SIMD with the sign trick on the 16-entry non-linear table via `i8x16.swizzle`, SIMD128, scalar; decode,
   4-token prefill, repack, embedding; new quant set `q4x`) and WGSL (repacked 136 → 144 B super-blocks). The n-gram
   table is never loaded: `src/js/ple.js` reads the 16 rows of a token (72 B each) from the file through a row
-  cache, on both backends.
+  cache, on both backends. A row is needed only once its token is known, so the read sits between two forwards.
+  On a same-origin URL source, those reads go out as one multi-range request per token
+  (`httpSource.readMany`, `multipart/byteranges`, served by `scripts/serve.mjs`) instead of 16 Range requests queued
+  6 at a time by the browser. Servers that ignore multi-range requests get single ranges. On the M4 Max, cold rows
+  per token took 4–7 ms → ~1 ms, and kit decode went 50 → 61 tok/s (WebGPU) and 34–45 → 52 tok/s (wasm).
 - **wasm** (`llm-qwen4exp-q4x.wasm`, 64 KB, behind `;;#if qwen4exp` so other modules don't grow): the layer program
   `$q4_token` — hyper-connection mix / combine, router + top 8 + per-expert gate|up / down matvecs over the selected
   rows only (one 16-segment record list per thread, threaded through the usual `$mv`), the gated shared expert,

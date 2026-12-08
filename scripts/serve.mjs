@@ -6,6 +6,7 @@
 // (saved results of a label, for resuming) serve the benchmark kit (web/bench-kit.html).
 import { createServer } from 'node:http';
 import { createReadStream, statSync, readdirSync, readFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join, extname, normalize, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -129,6 +130,34 @@ createServer((req, res) => {
   headers['Last-Modified'] = st.mtime.toUTCString();
   const ifRange = req.headers['if-range'];
   const rangeOk = !ifRange || ifRange === headers['ETag'] || ifRange === headers['Last-Modified'];
+  // several ranges (bytes=a-b,c-d,...: Qwen4's per-token PLE rows, src/js/model.js readMany): one multipart/byteranges
+  // response instead of one request per row (browsers run at most 6 HTTP/1.1 requests per host at a time)
+  const multi = rangeOk && /^bytes=\d+-\d+(,\s*\d+-\d+)+$/.test(req.headers.range || '') ? req.headers.range.slice(6).split(',').map((s) => s.trim().split('-').map(Number)) : null;
+  if (multi && multi.length <= 256 && multi.every(([a, b]) => a <= b && a < st.size)) {
+    const boundary = `llmwasm${Date.now().toString(36)}`, ct = headers['Content-Type'];
+    const parts = multi.map(([a, b]) => [a, Math.min(b, st.size - 1)]);
+    const heads = parts.map(([a, b]) => `\r\n--${boundary}\r\nContent-Type: ${ct}\r\nContent-Range: bytes ${a}-${b}/${st.size}\r\n\r\n`);
+    const tail = `\r\n--${boundary}--\r\n`;
+    const len = heads.reduce((n, h, i) => n + Buffer.byteLength(h) + parts[i][1] - parts[i][0] + 1, Buffer.byteLength(tail));
+    res.writeHead(206, { ...headers, 'Content-Type': `multipart/byteranges; boundary=${boundary}`, 'Content-Length': len });
+    if (req.method === 'HEAD') { res.end(); return; }
+    (async () => {
+      const fh = await open(file, 'r');
+      try {
+        for (const [i, [a, b]] of parts.entries()) {
+          res.write(heads[i]);
+          for (let o = a; o <= b;) {
+            const buf = Buffer.alloc(Math.min(b - o + 1, 1 << 20)), { bytesRead } = await fh.read(buf, 0, buf.length, o);
+            if (!bytesRead) throw new Error('short read');
+            if (!res.write(buf.subarray(0, bytesRead))) await new Promise((r) => res.once('drain', r));
+            o += bytesRead;
+          }
+        }
+        res.end(tail);
+      } finally { await fh.close(); }
+    })().catch(() => res.destroy());
+    return;
+  }
   const range = rangeOk && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   if (range && (range[1] || range[2])) {
     const start = range[1] ? Number(range[1]) : Math.max(0, st.size - Number(range[2]));
