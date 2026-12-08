@@ -3,13 +3,15 @@
 // perplexity on a fixed text, tool-call eval.
 //
 //   npm run bench:quant -- --models models/Qwen3-0.6B-Q8_0.gguf,models/Qwen3-0.6B-Q4_K_M.gguf,...
-//     [--threads 4,auto] [--runs 3] [--gen 128] [--ctx 4096] [--prompt-file bench/prompts/prompt-128.txt]
+//     [--threads 4,auto,gpu] [--runs 3] [--gen 128] [--ctx 4096] [--prompt-file bench/prompts/prompt-128.txt]
 //     [--ppl-text bench/ppl/alice-ch1-2.txt] [--ppl-ctx 512] [--ppl-threads 8]
-//     [--skip speed,ppl,llamappl,tools] [--idle 0.1] [--out results/quant-<date>.json]
+//     [--skip speed,ppl,llamappl,tools] [--idle 0.1] [--out results/quant-<date>.json] [--update earlier.json]
 //
 // - speed: Chromium, one fresh browser per run (scripts/lib/engines/browser.mjs, the compare.mjs
 //   adapter: model from a local File, warm-up, raw 128-token prompt, greedy, EOS ignored); runs are
 //   interleaved (run r: every model x every thread count) and wait for an idle machine; medians.
+//   Thread count 'gpu' = the WebGPU backend in the installed Chrome (compare.mjs's llmwasm-webgpu engine; skipped
+//   with a note when that browser has no hardware adapter).
 //   Memory: the renderer's peak working set (holds the wasm memory and the workers) and the wasm
 //   memory itself (weights + KV cache at --ctx + scratch).
 // - ppl: our engine in Node, llama-perplexity's method (scripts/lib/perplexity.mjs): n_ctx-token
@@ -19,14 +21,14 @@
 //   as a check of our number (differences: Q8_K vs per-32 activation quantization for K-quants, f16 vs
 //   bf16 KV cache).
 // - tools: scripts/tool-eval.mjs, 24 prompts, constrained decoding, thinking off, TOOL_SYSTEM_PROMPT.
-import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { dirname, join, basename } from 'node:path';
 import { root, parseArgs, list, stats, sleep, startServer, resolveModel, machineInfo, fmt, fmtStat, today, waitForIdle } from './lib/common.mjs';
 import { createBrowserEngine } from './lib/engines/browser.mjs';
 import { perplexity } from './lib/perplexity.mjs';
 import { openSource, readHeader, planMemory } from '../src/js/model.js';
-import { qwen3Config } from '../src/js/gguf.js';
+import { modelConfig } from '../src/js/gguf.js';
 import { quantSetFor, headerKinds, buildFileName } from '../src/js/quants.js';
 
 const a = parseArgs();
@@ -34,13 +36,15 @@ const defaults = ['Qwen3-0.6B-Q8_0', 'Qwen3-0.6B-Q6_K', 'Qwen3-0.6B-Q4_K_M', 'Qw
   .map((m) => `models/${m}.gguf`).filter((m) => existsSync(resolveModel(m)));
 const opts = {
   models: list(a.models, defaults).map(resolveModel),
-  threads: list(a.threads, ['4', 'auto']).map((t) => (t === 'auto' ? 'auto' : Number(t))),
+  threads: list(a.threads, ['4', 'auto', 'gpu']).map((t) => (t === 'auto' || t === 'gpu' ? t : Number(t))),
   runs: Number(a.runs ?? 3), gen: Number(a.gen ?? 128), ctx: Number(a.ctx ?? 4096),
   promptFile: resolveModel(a['prompt-file'] ?? 'bench/prompts/prompt-128.txt'),
   pplText: resolveModel(a['ppl-text'] ?? 'bench/ppl/alice-ch1-2.txt'), pplCtx: Number(a['ppl-ctx'] ?? 512),
   pplThreads: Number(a['ppl-threads'] ?? 8), skip: list(a.skip, []), idle: Number(a.idle ?? 0.1),
 };
-const out = resolveModel(a.out ?? `results/quant-${today()}.json`);
+// --update old.json: merge this run into an earlier result (see the report section); partial results go to old-partial.json
+const OLD = a.update ? JSON.parse(readFileSync(resolveModel(a.update), 'utf8')) : null;
+let out = resolveModel(a.out ?? (a.update ? a.update.replace(/\.json$/, '-partial.json') : `results/quant-${today()}.json`));
 const log = (s) => console.log(s);
 const save = () => { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify(R, null, 1)); };
 const R = { date: new Date().toISOString(), opts: { ...opts, models: opts.models.map((m) => basename(m)) }, machine: machineInfo(), models: {} };
@@ -50,13 +54,13 @@ for (const model of opts.models) {
   const src = await openSource(model);
   const header = await readHeader(src);
   await src.close();
-  const cfg = qwen3Config(header.metadata, header.tensors);
+  const cfg = modelConfig(header.metadata, header.tensors);
   const mix = {};
   for (const t of header.tensors) if (t.dims.length >= 2) mix[t.typeName] = (mix[t.typeName] ?? 0) + t.nbytes;
   const plan = planMemory(cfg, { ctx: opts.ctx, threads: 16 });
   R.models[basename(model)] = {
-    file: basename(model), bytes: statSync(model).size, quant: cfg.fileType, typeBytes: mix,
-    module: buildFileName({ set: quantSetFor(headerKinds(header)) }), weightBytes: plan.weights,
+    file: basename(model), bytes: statSync(model).size, quant: /-((?:UD-)?I?Q\d\w*?)\.gguf$/i.exec(basename(model))?.[1] ?? cfg.fileType, typeBytes: mix,
+    module: buildFileName({ set: quantSetFor(headerKinds(header), cfg.arch), arch: cfg.arch }), weightBytes: plan.weights,
     params: header.tensors.reduce((s, t) => s + t.nelements, 0), runs: [],
   };
   log(`${basename(model)}: ${cfg.fileType}, ${(statSync(model).size / 2 ** 20).toFixed(0)} MiB, matrices ${Object.entries(mix).map(([k, v]) => `${k} ${(v / 2 ** 20).toFixed(0)} MiB`).join(', ')}`);
@@ -67,17 +71,25 @@ if (!opts.skip.includes('speed')) {
   const prompt = readFileSync(opts.promptFile, 'utf8');
   const server = await startServer();
   const eng = createBrowserEngine('llmwasm', { origin: server.origin, onLog: (s) => a.verbose && log('    ' + s) });
+  const gpuEng = createBrowserEngine('llmwasm-webgpu', { origin: server.origin, onLog: (s) => a.verbose && log('    ' + s) });
+  if (opts.threads.includes('gpu')) {
+    const p = await gpuEng.probe();
+    R.gpu = p;
+    if (!p.available) { log(`  WebGPU skipped: ${p.reason}`); opts.threads = opts.threads.filter((t) => t !== 'gpu'); }
+    else log(`  WebGPU: ${JSON.stringify(p.adapter)}`);
+  }
   try {
     for (let r = 0; r < opts.runs; r++) {
       for (const model of opts.models) {
         for (const threads of opts.threads) {
           const idle = await waitForIdle({ threshold: opts.idle });
           let res;
-          try { res = await eng.bench({ model, threads, prompt, gen: opts.gen, ctx: opts.ctx }); } catch (e) { res = { error: String(e?.stack || e) }; }
+          const E = threads === 'gpu' ? gpuEng : eng;
+          try { res = await E.bench({ model, threads: threads === 'gpu' ? 'auto' : threads, prompt, gen: opts.gen, ctx: opts.ctx }); } catch (e) { res = { error: String(e?.stack || e) }; }
           const M = R.models[basename(model)];
           M.runs.push({ run: r, threads, idle, ...res, samples: undefined, memory: res.memory && { ...res.memory, samples: undefined } });
           log(`  run ${r + 1} ${basename(model).padEnd(24)} t=${String(threads).padEnd(4)} ${res.error ? 'ERROR ' + res.error.split('\n')[0]
-            : `prefill ${fmt(res.prefillTokS, 1)}, decode ${fmt(res.decodeTokS, 1)} tok/s, peak ${fmt(res.memory?.rendererPeakWs / 2 ** 20)} MiB, ${res.info?.build}`}`);
+            : `prefill ${fmt(res.prefillTokS, 1)}, decode ${fmt(res.decodeTokS, 1)} tok/s, peak ${fmt(res.memory?.rendererPeakWs / 2 ** 20)} MiB, ${res.info?.build ?? res.info?.backend}`}`);
           save();
           await sleep(1000);
         }
@@ -139,6 +151,21 @@ if (!opts.skip.includes('tools')) {
 }
 
 // ---------------------------------------------------------------- report
+// --update old.json: merge this run into an earlier result (its other models / thread counts / PPL are kept; the
+// measured thread counts of the measured models replace the old runs) and re-render it
+if (OLD) {
+  const old = OLD;
+  for (const [name, M] of Object.entries(R.models)) {
+    const O = old.models[name];
+    if (!O) { old.models[name] = M; continue; }
+    O.runs = [...O.runs.filter((x) => !opts.threads.includes(x.threads)), ...M.runs];
+    for (const k of ['ppl', 'llamaPpl', 'tools']) if (M[k]) O[k] = M[k];
+  }
+  Object.assign(R, old, { models: old.models });
+  opts.threads = old.opts.threads;
+  rmSync(out, { force: true });
+  out = resolveModel(a.update);
+}
 for (const M of Object.values(R.models)) {
   M.summary = {};
   for (const t of opts.threads) {
@@ -156,13 +183,14 @@ const md = markdown(R);
 writeFileSync(out.replace(/\.json$/, '.md'), md);
 log('\n' + md + `\nwrote ${out} (+ .md)`);
 
+function modelName(file) { return file.replace(/-(?:UD-)?I?Q\d.*$/i, ''); }
 function markdown(R) {
   const MiB = (b) => (b == null ? '–' : (b / 2 ** 20).toFixed(0));
   const T = opts.threads;
   const L = [];
   L.push(`# Quantization comparison (${R.date.slice(0, 10)})`, '');
   L.push(`Machine: ${R.machine.cpu} (${R.machine.logicalCpus} logical CPUs), ${(R.machine.ramBytes / 2 ** 30).toFixed(0)} GB RAM, ${R.machine.os}; Node ${R.machine.node}.`);
-  L.push(`Speed: Chromium (fresh browser per run, model from a local File), \`${basename(opts.promptFile)}\` (raw, 128 tokens), ${opts.gen} greedy tokens, EOS ignored, ctx ${opts.ctx}, median of ${opts.runs} runs (min–max), threads ${T.join(' / ')} (auto = autotuned; used decode/prefill threads in the JSON). `
+  L.push(`Speed: Chromium (fresh browser per run, model from a local File), \`${basename(opts.promptFile)}\` (raw, 128 tokens), ${opts.gen} greedy tokens, EOS ignored, ctx ${opts.ctx}, median of ${opts.runs} runs (min–max), threads ${T.join(' / ')} (auto = autotuned; used decode/prefill threads in the JSON${T.includes('gpu') ? `; gpu = the WebGPU backend in the installed Chrome, ${R.gpu?.adapter ? `adapter ${R.gpu.adapter.vendor} ${R.gpu.adapter.architecture}` : ''}` : ''}). `
     + `Peak = the Chromium renderer's peak working set; wasm = the engine's wasm memory (weights + KV cache at ctx ${opts.ctx} + scratch). `
     + `PPL: \`${basename(opts.pplText)}\` (Alice in Wonderland ch. I–II, public domain), n_ctx ${opts.pplCtx}, second half of each chunk scored, as llama-perplexity; ours in Node, llama.cpp = its llama-perplexity on the same file. `
     + 'Tools: scripts/tool-eval.mjs, 24 prompts, constrained, thinking off, tool system prompt (selection / args accuracy).', '');
@@ -170,11 +198,11 @@ function markdown(R) {
   L.push('|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|');
   for (const M of Object.values(R.models)) {
     const s = (t) => M.summary[t];
-    const name = M.file.replace(/-Q.*$/i, '');
+    const name = modelName(M.file);
     L.push(`| ${name} | ${M.quant} | ${MiB(M.bytes)} | \`${s(T[0])?.build ?? M.module}\` (${((s(T[0])?.wasmBytes ?? 0) / 1024).toFixed(1)} KB) | ${MiB(M.weightBytes)} | ${MiB(s(T[0])?.wasmMemory)} | ${fmtStat(s(T[0])?.rendererPeak, 0, 2 ** 20)} | ${T.map((t) => fmtStat(s(t)?.prefillTokS)).join(' / ')} | ${T.map((t) => fmtStat(s(t)?.decodeTokS, 1)).join(' / ')} | ${M.ppl ? `${M.ppl.ppl.toFixed(3)} ± ${M.ppl.pplErr.toFixed(2)}` : '–'} | ${M.llamaPpl?.ppl ? `${M.llamaPpl.ppl.toFixed(3)} ± ${M.llamaPpl.pplErr.toFixed(2)}` : '–'} | ${M.tools?.selectionAcc != null ? `${(100 * M.tools.selectionAcc).toFixed(0)}% / ${(100 * M.tools.argsAcc).toFixed(0)}%` : '–'} |`);
   }
   // relative to the Q8_0 file of the same model
-  const base = (M) => Object.values(R.models).find((x) => x.quant === 'Q8_0' && x.file.replace(/-Q.*$/i, '') === M.file.replace(/-Q.*$/i, ''));
+  const base = (M) => Object.values(R.models).find((x) => x.quant === 'Q8_0' && modelName(x.file) === modelName(M.file));
   const rel = Object.values(R.models).filter((M) => M.quant !== 'Q8_0' && base(M));
   if (rel.length) {
     L.push('', `Relative to the same model's Q8_0 file (medians): file size, decode and prefill speed, PPL.`, '');
@@ -182,7 +210,7 @@ function markdown(R) {
     L.push('|---|---|---:|---:|---:|---:|');
     for (const M of rel) {
       const B = base(M), r = (f) => T.map((t) => { const x = f(M.summary[t]), y = f(B.summary[t]); return x && y ? (x / y).toFixed(2) + '×' : '–'; }).join(' / ');
-      L.push(`| ${M.file.replace(/-Q.*$/i, '')} | ${M.quant} | ${(M.bytes / B.bytes).toFixed(2)}× | ${r((s) => s?.decodeTokS?.median)} | ${r((s) => s?.prefillTokS?.median)} | ${M.ppl && B.ppl ? `${(100 * (M.ppl.ppl / B.ppl.ppl - 1)).toFixed(1)}%` : '–'} |`);
+      L.push(`| ${modelName(M.file)} | ${M.quant} | ${(M.bytes / B.bytes).toFixed(2)}× | ${r((s) => s?.decodeTokS?.median)} | ${r((s) => s?.prefillTokS?.median)} | ${M.ppl && B.ppl ? `${(100 * (M.ppl.ppl / B.ppl.ppl - 1)).toFixed(1)}%` : '–'} |`);
     }
   }
   L.push('', 'Weight bytes by type (matrices):', '');
