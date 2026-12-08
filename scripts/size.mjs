@@ -65,8 +65,9 @@ const aLowName = largest(Object.keys(wasmVariants).filter((f) => /^llm-qwen35?-\
 const aLow = aLowName ? wasmVariants[aLowName] : { raw: 0, gzip: 0, brotli: 0 };
 
 // (b) minimal runtime JS alone; main-thread runtime + the worker script are separate entry points (tab-memory.js:
-// loaded only on WebKit-UA browsers, like the WebGPU / vision / MTP modules only when used)
-const rt = await bundle(['src/js/engine.js', 'src/js/worker.js'], { external: ['/webgpu\\.js', '/vision[\\w-]*\\.js', '/speculative\\.js', '/tab-memory\\.js'] });
+// loaded only on WebKit-UA browsers; storage-quota.js: only when a download starts; like the WebGPU / vision / MTP modules
+// only when used)
+const rt = await bundle(['src/js/engine.js', 'src/js/worker.js'], { external: ['/webgpu\\.js', '/vision[\\w-]*\\.js', '/speculative\\.js', '/tab-memory\\.js', '/storage-quota\\.js'] });
 const js = sum(rt.files);
 const b = sum([a, js]);
 const forbidden = rt.inputs.filter((p) => /reference|bench|picker|models\.js$|mcp|agent|tools\//.test(p));

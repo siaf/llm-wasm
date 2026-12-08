@@ -13,6 +13,7 @@
 
 import { MODELS, PROFILES, modelBytes, modelUrl } from './bench-kit-profiles.js';
 import { estimateGpuMemory } from '../src/js/gpu-memory.js';
+import { deleteCachedModel, storageInfo } from '../src/js/model-cache.js';
 
 const $ = (id) => document.getElementById(id);
 const q = new URLSearchParams(location.search);
@@ -334,6 +335,12 @@ async function main() {
   if ($('resume').checked && q.get('resume') !== '0') {
     try { prevDocs = (await (await fetch(`/api/bench-results?label=${encodeURIComponent(ctx.label)}`)).json()).results ?? []; } catch { /* static hosting */ }
   }
+  // storage: each engine copies a model into this browser's OPFS on its first visit; Firefox gives a fresh profile's site
+  // ~10 % of the disk (Quota exceeded after ~6.8 GB on the M4 run). Ask for persistent storage (Firefox: a prompt - Allow)
+  // and drop llm.wasm's copy of every finished model (keep=1 keeps them)
+  const persisted = await navigator.storage?.persist?.().catch(() => false);
+  const st0 = await storageInfo();
+  log(`storage: ${st0?.quota ? `${(st0.usage / 1e9).toFixed(1)} GB used of ${(st0.quota / 1e9).toFixed(1)} GB` : 'unknown'}, persistent: ${persisted ? 'yes' : 'no'}${q.get('keep') === '1' ? ', keeping model copies' : ''}`);
   const runnable = plan.filter((p) => p.present);
   const t0 = performance.now();
   let stepsDone = 0;
@@ -360,6 +367,11 @@ async function main() {
     } catch (err) {
       setStatus(i, 'st-error', `error: ${err}`);
       log(`${p.name}: ERROR ${err?.stack ?? err}`);
+    }
+    if (q.get('keep') !== '1') {
+      await deleteCachedModel(p.url).catch(() => {});
+      const st = await storageInfo();
+      if (st?.quota) log(`${p.name}: OPFS copy deleted; storage ${(st.usage / 1e9).toFixed(1)} GB used of ${(st.quota / 1e9).toFixed(1)} GB`);
     }
     estDone += p.estMin;
     $('progress').value = Math.min(1, estDone / Math.max(1, estTotal));

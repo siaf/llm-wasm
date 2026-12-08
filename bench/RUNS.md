@@ -94,6 +94,14 @@ Same kit folder, `./start-bench.sh` running; send back the new `results/kit-*.js
    before (10.0 tok/s) / after is only measurable on the Mac. Optionally also Safari (does it poll on a timer too? the log
    shows `mapPoll` and the flag).
 
+3. **Firefox storage quota (~15 min).** In a **fresh** Firefox profile (`about:profiles` → Create a New Profile, or
+   `firefox -P`): (a) open <http://localhost:8080/?autoload=0>, model picker → Other sources → paste
+   `https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf`
+   → Download. Expected within a second, nothing downloaded: *"Not enough storage: this model needs 24 GB, this browser
+   allows this site Y GB …"* with **Delete other downloaded models** / **Grant persistent storage** / **Load from a local
+   file instead**; press Grant (Firefox's prompt: Allow) and note what the message says then (and Y before / after). (b) the kit asks for persistent storage at Start (Allow) and deletes each model's OPFS copy when it's done
+   (log: `storage: … GB used of … GB`): the `m4` profile's Qwen3.5-4B Q8_0 should no longer hit `Quota exceeded`.
+
 ## Any other machine — profile `minimal`
 
 `node scripts/get-models.mjs --machine minimal` (1.66 GB), start the server, open

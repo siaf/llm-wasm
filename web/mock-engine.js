@@ -34,8 +34,15 @@ export async function listCachedModels() {
   return Object.entries(cache()).map(([url, m]) => ({ url, size: m.size, downloaded: m.size, complete: true, date: m.date, lastUsed: m.lastUsed }))
     .sort((a, b) => b.lastUsed - a.lastUsed);
 }
-export async function storageInfo() { return { usage: Object.values(cache()).reduce((n, m) => n + m.size, 1.2e6), quota: 120e9, persisted: false }; }
-export async function requestPersistence() { return true; }
+// mockquota=<GB>: the site's storage quota (estimate()); persistent storage (requestPersistence) multiplies it by 4;
+// mockquotaerr=1: the first download fails like a write hitting the quota (QuotaExceededError)
+const QUOTA = params.get('mockquota') ? Number(params.get('mockquota')) * 1e9 : 120e9;
+const persisted = () => sessionStorage.getItem('llmwasm.mock.persisted') === '1';
+const estimate = async () => ({ usage: Object.values(cache()).reduce((n, m) => n + m.size, 1.2e6), quota: QUOTA * (persisted() ? 4 : 1) });
+let quotaErrNext = params.get('mockquotaerr') === '1';
+export async function storageInfo() { return { ...(await estimate()), persisted: persisted() }; }
+export async function requestPersistence() { sessionStorage.setItem('llmwasm.mock.persisted', '1'); return true; }
+export async function checkQuota(bytes, opts = {}) { return (await import('../src/js/model-cache.js')).checkQuota(bytes, { ...opts, estimate }); }
 
 /** GPU memory estimate (app.js: Settings -> GPU memory budget 'Auto'): mockgpumem=<GB> (a discrete GPU of that size) | unified. */
 export async function gpuMemory() {
@@ -64,6 +71,11 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
     for (let k = 1; k <= steps; k++) {
       await sleep(40);
       if (failNext && k === 12) { failNext = false; throw new Error('model download failed: network error (mock)'); }
+      if (quotaErrNext && k === 20) {
+        quotaErrNext = false;
+        const { quotaVerdict, quotaError } = await import('../src/js/storage-quota.js');
+        throw quotaError({ ...quotaVerdict(total, await estimate()), ok: false }, new DOMException('The current transaction exceeded its quota limitations.', 'QuotaExceededError'));
+      }
       onProgress({ phase: 'download', loaded: Math.round(total * k / steps), total, cached: false });
     }
     const c = cache();

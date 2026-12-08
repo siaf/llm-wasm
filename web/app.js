@@ -147,7 +147,7 @@ async function loadBackend() {
       return {
         mock: false, createEngine: eng.createEngine, detectFeatures: feat.detectFeatures,
         getCachedModel: cache.getCachedModel, deleteCachedModel: cache.deleteCachedModel, listCachedModels: cache.listCachedModels,
-        storageInfo: cache.storageInfo, requestPersistence: cache.requestPersistence,
+        storageInfo: cache.storageInfo, requestPersistence: cache.requestPersistence, checkQuota: cache.checkQuota,
         // GPU memory estimate of the adapter (src/js/gpu-memory.js): Settings -> GPU memory budget 'Auto' and the picker's fit
         async gpuMemory() {
           const a = await navigator.gpu?.requestAdapter?.().catch(() => null);
@@ -504,6 +504,12 @@ async function loadModel(src = source) {
     const opts = { model: src.kind === 'file' ? src.file : src.url, backend: settings.backend, threads: settings.threads === 'auto' ? 'auto' : Number(settings.threads), onProgress, gpu: { budgetBytes: gpuBudget() } };
     if (src.tabOverride) opts.tabMemory = false; // "Load anyway" over Safari's per-tab memory limit
     if (effectiveCtx()) opts.ctx = effectiveCtx();
+    // storage preflight before a download starts (the whole model, split parts included; fetchModel checks each file too)
+    if (src.kind === 'url' && !isCached && !isLocalUrl(src) && src.size && backend.checkQuota) {
+      const abs = new URL(src.url, location.href).href;
+      const have = (await backend.listCachedModels?.().catch(() => []) ?? []).find((c) => c.url === abs)?.downloaded ?? 0;
+      await backend.checkQuota(src.size, { have });
+    }
     if (src.kind === 'url') backend.requestPersistence?.().catch?.(() => {});
     engine = await backend.createEngine(opts);
     loadedWith = { backend: settings.backend, threads: settings.threads, gpuMemory: settings.gpuMemory, ctx: ctxSetting(src), source: src };
@@ -536,8 +542,13 @@ async function loadModel(src = source) {
     const raw = String(e?.message || e);
     const noGpu = isGpuError(raw) && settings.backend === 'webgpu';
     const overTab = e?.code === 'tab-memory';
-    $('error-text').textContent = overTab ? `${raw.split(':')[0]}. Loading it anyway may crash this tab.` : describeLoadError(raw, src);
+    const quota = e?.code === 'quota';
+    $('error-text').textContent = overTab ? `${raw.split(':')[0]}. Loading it anyway may crash this tab.`
+      : quota ? `${raw} Free space by deleting other downloaded models, let the browser keep more (persistent storage), or load the model from a file on your disk.`
+        : describeLoadError(raw, src);
     $('error-raw').textContent = raw;
+    $('quota-actions').hidden = !quota;
+    $('quota-status').textContent = '';
     // the cache commits 32 MiB chunks, so an interrupted download resumes from the last full chunk
     const resumeAt = src.kind === 'url' && !prog.cached && !prog.downloadDone ? Math.floor(prog.downloaded / (32 * 2 ** 20)) * 32 * 2 ** 20 : 0;
     $('retry-btn').textContent = resumeAt > 0 ? `Try again (resumes at ${fmtBytes(resumeAt)})` : 'Try again';
@@ -1161,6 +1172,21 @@ $('use-cpu-btn').addEventListener('click', () => {
 $('back-btn').addEventListener('click', () => { delete $('onboard').dataset.forced; showView(); prompt.focus(); });
 $('error-sources').addEventListener('click', () => openPicker());
 $('choose-model').addEventListener('click', () => openPicker());
+// storage quota error (Firefox): free space, ask for persistent storage, or use a local file
+$('quota-delete-btn').addEventListener('click', () => openPicker('pk-cached'));
+$('quota-file-btn').addEventListener('click', () => openPicker('pk-other'));
+$('quota-persist-btn').addEventListener('click', async () => {
+  const granted = await backend.requestPersistence?.().catch(() => false);
+  let fits = false;
+  if (granted && source.kind === 'url' && source.size) fits = !!(await backend.checkQuota?.(source.size).then(() => true, () => false));
+  const msg = !granted ? 'The browser declined persistent storage (Firefox asks in a prompt next to the address bar; it may also refuse for sites you rarely visit).'
+    : fits ? 'Persistent storage granted: the model fits now. Press Try again.'
+      : 'Persistent storage granted, but the model still doesn\'t fit: delete other downloaded models or load a local file.';
+  $('quota-status').textContent = msg;
+  announce(msg);
+  refreshStorage();
+  if (fits) $('retry-btn').focus();
+});
 
 function openPicker(section) {
   if (!picker) { alert('The model picker could not be loaded.'); return; }

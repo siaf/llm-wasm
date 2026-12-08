@@ -100,6 +100,12 @@
             <button type="button" id="override-btn" class="btn danger" hidden>Load anyway (may crash this tab)</button>
             <button type="button" id="error-sources" class="btn">Choose another model</button>
           </div>
+          <div class="row" id="quota-actions" hidden>
+            <button type="button" id="quota-delete-btn" class="btn">Delete other downloaded models</button>
+            <button type="button" id="quota-persist-btn" class="btn">Grant persistent storage</button>
+            <button type="button" id="quota-file-btn" class="btn">Load from a local file instead</button>
+          </div>
+          <p class="hint" id="quota-status" role="status"></p>
         </div>
 
         <p class="storage" id="storage-line" hidden>

@@ -144,6 +144,8 @@ export async function fetchModel(url, { onProgress = () => {}, signal, verify } 
     if (validator) headers['If-Range'] = validator;
   }
   let res = await fetch(absUrl, { signal, headers });
+  // storage preflight once the size is known: nothing is written when the model can't fit
+  const preflight = async (have) => { try { await checkQuota(total, { have }); } catch (e) { res.body?.cancel().catch(() => {}); throw e; } };
   let total;
   if (start > 0 && res.status === 206) {
     const cr = parseContentRange(res.headers.get('Content-Range'));
@@ -165,12 +167,14 @@ export async function fetchModel(url, { onProgress = () => {}, signal, verify } 
       url: absUrl, size: total, chunk: CHUNK, complete: false,
       etag: res.headers.get('ETag') || '', lastModified: res.headers.get('Last-Modified') || '',
     };
-    if (dir && total) await writeMeta(dir, key, meta);
+    if (dir && total) await preflight(0);
+    if (dir && total) await writeMeta(dir, key, meta).catch(async (e) => { throw await (await SQ()).asQuota(e, total, 0); });
   }
   if (!res.ok) throw new Error(`model download failed: HTTP ${res.status}`);
 
   // Without OPFS (or unknown size) keep chunks in memory.
   const useOpfs = !!dir && total > 0;
+  if (useOpfs && start > 0) await preflight(start);
   const mem = [];
   let loaded = start;
   let idx = files.length;
@@ -211,7 +215,8 @@ export async function fetchModel(url, { onProgress = () => {}, signal, verify } 
     await flush();
   } catch (e) {
     reader.cancel().catch(() => {});
-    throw e;
+    // the estimate passed but a write hit the quota (other tabs, browser overhead): the same actionable error
+    throw useOpfs ? await (await SQ()).asQuota(e, total, files.reduce((n, f) => n + f.size, 0)) : e;
   }
 
   const blob = new Blob(useOpfs ? files : mem);
@@ -232,6 +237,11 @@ export async function storageInfo() {
     return { usage: e.usage, quota: e.quota, persisted };
   } catch { return null; }
 }
+
+// storage quota checks (src/js/storage-quota.js): loaded only when a download starts
+const SQ = () => import('./storage-quota.js');
+/** Preflight: throws error.code 'quota' ("needs X GB, this browser allows Y") when a download of `bytes` can't fit. */
+export const checkQuota = async (...a) => (await SQ()).checkQuota(...a);
 
 /** Ask the browser not to evict the cached model under storage pressure. */
 export async function requestPersistence() {

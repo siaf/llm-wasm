@@ -614,6 +614,7 @@ export function createPicker(ui) {
     const done = refresh();
     if (focusSection) {
       jump(focusSection);
+      $(focusSection)?.querySelector('h3')?.focus({ preventScroll: true });
       done.then(() => jump(focusSection)); // the lists above it change height once they're filled in
     }
   }

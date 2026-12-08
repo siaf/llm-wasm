@@ -405,6 +405,51 @@ test('Safari: Qwen4 doesn\'t fit (per-tab memory limit), Auto GPU budget capped,
   await ctx.close();
 });
 
+test('storage quota (Firefox): preflight "needs X GB, this browser allows Y", persistent storage, delete others, local file; QuotaExceededError mid-download', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const HF06 = { modelUrl: 'https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf', modelInfo: { name: 'Qwen3-0.6B', size: 639446688 } };
+  const pinHf = (ctx) => ctx.addInitScript((s) => { try { if (!localStorage.getItem('llmwasm.settings.v1')) localStorage.setItem('llmwasm.settings.v1', JSON.stringify(s)); } catch { /* */ } }, HF06);
+  // 1. the site may store 0.5 GB: refused before the download starts
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  await pinHf(ctx);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${base}/?mock=1&mockspeed=8&mockquota=0.5`);
+  await page.waitForSelector('body[data-ready="1"]');
+  await page.click('#load-btn');
+  await page.waitForSelector('#load-error:not([hidden])', { timeout: 20000 });
+  assert.match(await page.textContent('#error-text'), /^Not enough storage: this model needs 0\.7 GB, this browser allows this site 0\.5 GB\. Free space by deleting other downloaded models/);
+  assert.equal(await page.isVisible('#quota-actions'), true);
+  assert.equal(await page.evaluate(() => localStorage.getItem('llmwasm.mock.cached')), null, 'nothing downloaded');
+  // "Grant persistent storage": the mock quadruples the quota -> fits now; Try again loads it
+  await page.click('#quota-persist-btn');
+  await page.waitForFunction(() => /fits now/.test(document.getElementById('quota-status').textContent));
+  await page.click('#retry-btn');
+  await page.waitForSelector('#empty:not([hidden])', { timeout: 30000 });
+  // the other buttons open the picker at "Downloaded in this browser" / "Other sources"
+  await ctx.close();
+  const c2 = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  await pinHf(c2);
+  const p2 = await c2.newPage();
+  p2.on('pageerror', (e) => errors.push(e.message));
+  await p2.goto(`${base}/?mock=1&mockspeed=8&mockquotaerr=1`);
+  await p2.waitForSelector('body[data-ready="1"]');
+  await p2.click('#load-btn');
+  await p2.waitForSelector('#load-error:not([hidden])', { timeout: 20000 });
+  assert.match(await p2.textContent('#error-text'), /^Not enough storage: this model needs 0\.7 GB, this browser allows this site \d+ GB\./); // the mock's quota (the load asked for persistence)
+  assert.match(await p2.textContent('#error-raw'), /^Not enough storage/);
+  await p2.click('#quota-delete-btn');
+  await p2.waitForSelector('#picker[open]');
+  await p2.waitForFunction(() => document.activeElement?.id === 'pk-cached-h');
+  await p2.keyboard.press('Escape');
+  await p2.click('#quota-file-btn');
+  await p2.waitForSelector('#picker[open]');
+  await p2.waitForFunction(() => document.activeElement?.id === 'pk-other-h');
+  assert.deepEqual(errors, []);
+  await c2.close();
+});
+
 test('not cross-origin isolated: warning banner, threads disabled', { timeout: 60000 }, async (t) => {
   if (skip) return t.skip(skip);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });

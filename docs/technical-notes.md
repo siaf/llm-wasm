@@ -2943,6 +2943,32 @@ Observations:
   path, not yet profiled); ctx drives the KV cache (56 MiB at 512 vs 448 MiB at 4096).
 - *Native* engines mmap the file: weights are shared page-cache memory, load is 0.01–0.3 s.
 
+### Storage quota (Firefox)
+
+On the M4 kit run Firefox refused Qwen3.5-4B Q8_0 with `Quota exceeded`: a fresh Firefox profile gives a site about
+10 % of the disk (more once persistent storage is granted), and the earlier models' OPFS copies (~6.8 GB) were still
+there. Now (`src/js/storage-quota.js`, imported only when a download starts):
+
+- **Preflight.** `fetchModel` compares the file size + a margin (64 MiB + 2 %) with `quota − usage` of
+  `navigator.storage.estimate()` (a partial download of the same file counts as already stored) once the response
+  headers give the size, before anything is written; the chat page does the same with the catalog size before it starts
+  (both parts of a split model). Over it: `error.code === 'quota'`, message *"Not enough storage: this model needs
+  X GB, this browser allows this site Y GB (Z GB already used by other downloaded models)."*
+- **During the download** a `QuotaExceededError` from an OPFS write (or the meta file) becomes the same error.
+- **Chat page:** the load error shows that message with three buttons: **Delete other downloaded models** (opens the
+  picker at "Downloaded in this browser"), **Grant persistent storage** (`navigator.storage.persist()`; says whether
+  the model fits now — Firefox asks in a prompt), **Load from a local file instead** (the picker's "Other sources").
+- **Benchmark kit:** asks for persistent storage at Start and deletes llm.wasm's OPFS copy of each model when its runs
+  are done (`&keep=1` keeps them); the log shows the storage use after each model.
+
+Tests: `test/model-cache.test.js` (the verdict / message in Node; in Chromium a mocked 50 MB quota refuses the download
+with nothing written, and an injected `QuotaExceededError` on the second chunk write gives the same error, then the
+download completes); `test/ui.test.js` (mock engine, `mockquota=0.5`: the message, persistent storage → fits → loads;
+`mockquotaerr=1`: the error mid-download, the buttons open the picker sections). Real Firefox 160 here with a 400 MB storage
+limit (pref `dom.quotaManager.temporaryStorage.fixedLimit`; the site gets 82 MB): `fetchModel` and the chat page refuse
+Qwen3-0.6B Q8_0 with *"… needs 0.7 GB, this browser allows this site 0.1 GB."*, the three buttons show, nothing is written.
+The persistent-storage prompt and the kit run in Firefox: on the Mac to-do list.
+
 ## Results (M2, end to end)
 
 

@@ -13,6 +13,87 @@ try { ({ chromium } = await import('playwright')); } catch {}
 
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 
+test('storage quota: verdict, preflight error message, QuotaExceededError recognized', async () => {
+  const { quotaVerdict, checkQuota, quotaError, isQuotaError } = await import('../src/js/storage-quota.js');
+  const GB = 1e9;
+  // unknown quota: never blocks
+  assert.equal(quotaVerdict(5 * GB, {}).ok, true);
+  // fits / doesn't fit, with a margin (64 MiB + 2 %)
+  assert.equal(quotaVerdict(4 * GB, { quota: 10 * GB, usage: 5 * GB }).ok, true);
+  const v = quotaVerdict(4.8 * GB, { quota: 10 * GB, usage: 5.2 * GB });
+  assert.equal(v.ok, false);
+  assert.equal(v.need, Math.ceil(4.8 * GB + 64 * 2 ** 20 + 0.02 * 4.8 * GB));
+  assert.equal(v.available, 4.8 * GB);
+  // a partial download of this model is in the usage: only the rest has to fit
+  assert.equal(quotaVerdict(4.8 * GB, { quota: 10 * GB, usage: 7.2 * GB }, { have: 3 * GB }).ok, true);
+  await assert.rejects(checkQuota(4.8 * GB, { estimate: async () => ({ quota: 10 * GB, usage: 6.8 * GB }) }), (e) => {
+    assert.equal(e.code, 'quota');
+    assert.equal(e.message, 'Not enough storage: this model needs 5.0 GB, this browser allows this site 10 GB (6.8 GB already used by other downloaded models).');
+    assert.equal(e.quota.quota, 10 * GB);
+    return true;
+  });
+  assert.equal((await checkQuota(1 * GB, { estimate: async () => ({ quota: 10 * GB, usage: 0 }) })).ok, true);
+  assert.equal(await checkQuota(1 * GB, { estimate: async () => { throw new Error('no estimate'); } }), null);
+  assert.equal(quotaError(quotaVerdict(36 * GB, { quota: 10.7 * GB, usage: 0 })).message, 'Not enough storage: this model needs 37 GB, this browser allows this site 11 GB.');
+  assert.equal(isQuotaError(new DOMException('The current transaction exceeded its quota limitations.', 'QuotaExceededError')), true);
+  assert.equal(isQuotaError(new Error('network error')), false);
+});
+
+test('OPFS model cache: quota preflight refuses the download; a QuotaExceededError while writing becomes the same error', { skip: !chromium, timeout: 60_000 }, async () => {
+  const dir = join(root, 'results');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'cache-quota-test.bin');
+  writeFileSync(file, randomBytes(70 * 1024 * 1024));
+  const port = 20000 + Math.floor(Math.random() * 1000);
+  const server = spawn(process.execPath, [join(root, 'scripts', 'serve.mjs'), String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((res, rej) => {
+    server.stdout.on('data', (d) => { if (String(d).includes('dev server')) res(); });
+    server.on('exit', (c) => rej(new Error(`server exited ${c}`)));
+  });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(`http://localhost:${port}/scripts/serve.mjs`);
+    const r = await page.evaluate(async () => {
+      const m = await import('/src/js/model-cache.js');
+      const url = '/results/cache-quota-test.bin', est = navigator.storage.estimate.bind(navigator.storage);
+      const out = {};
+      // 1. the site allows 50 MB: refused before anything is written
+      navigator.storage.estimate = async () => ({ quota: 50e6, usage: 1e6 });
+      let progress = 0;
+      try { await m.fetchModel(url, { onProgress: () => progress++ }); } catch (e) { out.pre = { code: e.code, msg: e.message, progress }; }
+      out.preCached = (await m.listCachedModels()).filter((c) => c.url.endsWith('cache-quota-test.bin')).map((c) => c.downloaded);
+      // 2. the estimate passes (the real one), the second chunk write throws QuotaExceededError
+      navigator.storage.estimate = est;
+      const write = FileSystemWritableFileStream.prototype.write;
+      let n = 0;
+      FileSystemWritableFileStream.prototype.write = function (d) {
+        if (d?.byteLength > 1e6 && ++n === 2) return Promise.reject(new DOMException('The current transaction exceeded its quota limitations.', 'QuotaExceededError'));
+        return write.call(this, d);
+      };
+      try { await m.fetchModel(url); } catch (e) { out.write = { code: e.code, msg: e.message, cause: e.cause?.name }; }
+      FileSystemWritableFileStream.prototype.write = write;
+      // 3. after that, a normal download resumes and completes
+      const b = await m.fetchModel(url);
+      out.size = b.size;
+      await m.deleteCachedModel(url);
+      return out;
+    });
+    assert.equal(r.pre.code, 'quota');
+    assert.equal(r.pre.progress, 0, 'no byte downloaded');
+    assert.match(r.pre.msg, /^Not enough storage: this model needs 0\.1 GB, this browser allows this site 0\.1 GB\.$/);
+    assert.deepEqual(r.preCached, [], 'nothing written');
+    assert.equal(r.write.code, 'quota');
+    assert.equal(r.write.cause, 'QuotaExceededError');
+    assert.match(r.write.msg, /^Not enough storage: this model needs 0\.1 GB, this browser allows this site/);
+    assert.equal(r.size, 70 * 1024 * 1024);
+  } finally {
+    await browser.close();
+    server.kill();
+    rmSync(file, { force: true });
+  }
+});
+
 test('OPFS model cache: abort, resume, verify, cached reload, changed file', { skip: !chromium, timeout: 120_000 }, async () => {
   const dir = join(root, 'results');
   mkdirSync(dir, { recursive: true });
