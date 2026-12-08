@@ -160,3 +160,17 @@ test('httpSource.readMany falls back to single ranges when the server ignores mu
   assert.equal(multi, 1, 'multi-range requests stop after the server ignored one');
   assert.equal(aborted, 1, 'the whole-file response is aborted');
 });
+
+test('gpu.pleTable auto: on only when the whole GPU footprint fits a known budget; never offloading or in Safari', async () => {
+  const { pleTableDecision: d } = await import('../src/js/webgpu-ple.js');
+  const GB = 2 ** 30, q4 = { bytes: 11.5 * GB, fixedBytes: 24 * GB }; // Qwen4: ~24 GB resident + the table
+  assert.equal(d({ ...q4, budgetBytes: 48 * GB, budgetKnown: true }).on, true); // fits with headroom
+  assert.equal(d({ ...q4, budgetBytes: 38 * GB, budgetKnown: true }).on, false); // 35.5 GB > 90 % of 38
+  assert.equal(d({ ...q4, budgetBytes: Infinity, budgetKnown: true }).on, true); // explicit "no limit"
+  assert.equal(d({ ...q4, budgetBytes: Infinity, budgetKnown: false }).on, false); // unified / unknown estimate
+  assert.equal(d({ ...q4, budgetBytes: 15 * GB, budgetKnown: true, offload: true }).on, false); // 4090: expert offload
+  assert.equal(d({ ...q4, budgetBytes: Infinity, budgetKnown: true, webkit: true }).on, false); // Safari
+  assert.equal(d({ ...q4, mode: true, budgetBytes: 30 * GB, budgetKnown: true }).on, true); // explicit true wins
+  assert.equal(d({ ...q4, mode: true, budgetBytes: 15 * GB, budgetKnown: true, offload: true }).on, false); // but not offloading
+  assert.equal(d({ ...q4, mode: false, budgetBytes: Infinity, budgetKnown: true }).on, false); // explicit false wins
+});

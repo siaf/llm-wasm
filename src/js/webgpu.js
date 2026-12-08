@@ -85,7 +85,7 @@ export function adapterInfo(adapter) {
  */
 export async function createWebGPUBackend({
   src, header, cfg, ctx = 4096, batch = 256, onProgress = () => {}, signal, adapter, selfTest = true, stateSlots = 4,
-  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache', trace = false, offload = null, qsa = null, pleTable = false,
+  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache', trace = false, offload = null, qsa = null, pleTable = 'auto',
 } = {}) {
   const t0 = now(), timings = {};
   const userProgress = onProgress;
@@ -184,8 +184,8 @@ export async function createWebGPUBackend({
     const HC = Q4X ? cfg.hc.n : 0, HR = Q4X ? cfg.hc.rank : 0, hcDim = HC * dim;
     // expert offload (MoE weights over a GPU memory budget, src/js/webgpu-offload.js): imported only when the budget is
     // finite - offload.budgetBytes: bytes | 'auto' (src/js/gpu-memory.js estimate: discrete GPUs of known / assumed size)
-    let gpuMem = null, budgetBytes = offload?.budgetBytes ?? Infinity;
-    if (Q4X && budgetBytes === 'auto') { gpuMem = (await import('./gpu-memory.js')).estimateGpuMemory(adapter.info ?? {}); budgetBytes = gpuMem.bytes ?? Infinity; }
+    let gpuMem = null, budgetBytes = offload?.budgetBytes, budgetKnown = budgetBytes != null && budgetBytes !== 'auto';
+    if (Q4X && budgetBytes === 'auto') { gpuMem = (await import('./gpu-memory.js')).estimateGpuMemory(adapter.info ?? {}); budgetBytes = gpuMem.bytes ?? Infinity; budgetKnown = gpuMem.bytes > 0; }
     budgetBytes = +budgetBytes || Infinity;
     const OFFM = Q4X && (Number.isFinite(budgetBytes) || offload?.force) ? await import('./webgpu-offload.js') : null;
     let XO = null; // the offload runtime when the experts don't fit the budget
@@ -422,8 +422,8 @@ export async function createWebGPUBackend({
     for (const M of mats) for (const c of M.chunks) c.buf = buf(c.size, B.STORAGE | B.COPY_DST, 'w');
     // Qwen4 PLE table on the GPU (gpu.pleTable): the IQ4_NL n-gram rows are hashed + gathered by pleGather, so the CPU
     // doesn't read them between decode steps and the speculative next step stays on (+11.5 GB of GPU memory)
-    const PLT = PLE && pleTable ? (await import('./webgpu-ple.js')).setupPleTable({ header, P: PLE, maxChunk, budgetBytes, XO, ctx, buf,
-      fixedBytes: weightBytes + kvBytes + actBytes + checkpointBytes + qsaBytes }) : null;
+    const PLT = PLE ? await (await import('./webgpu-ple.js')).setupPleTable({ header, P: PLE, maxChunk, ctx, buf, mode: pleTable, budgetBytes, budgetKnown,
+      offload: !!XO, fixedBytes: weightBytes + kvBytes + actBytes + checkpointBytes + qsaBytes }) : null;
     if (PLT?.chunks) await compile('pleGather', PLT.code);
 
     // ------------------------------------------------------------ weights
@@ -858,7 +858,7 @@ export async function createWebGPUBackend({
       chunks: mats.reduce((a, M) => a + M.chunks.length, 0), bytesRead: up.bytesRead, timings, tuning,
       // expert offload: the live cache state (slots, hit rate, uploads) or, with a budget the model fits, { active: false }
       offload: XO ? XO.info : OFFM ? { active: false, budgetBytes, expertBytes: offPlan?.expertBytes } : null, gpuMemory: gpuMem,
-      pleTable: PLT?.info, // gpu.pleTable: { bytes, chunks } when the n-gram table is on the GPU, else { bytes: 0, reason }
+      pleTable: PLT?.info, // gpu.pleTable (Qwen4): { mode, on, bytes, chunks?, reason } (webgpu-ple.js pleTableDecision)
     };
     if (SS) info.kernels.deltanet = 'conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots';
     if (QSA) {

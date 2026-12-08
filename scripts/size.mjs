@@ -100,7 +100,7 @@ const h = sum(qsaBundle.files);
 const mtpBundle = await bundle(['src/js/speculative.js', 'src/js/webgpu-mtp.js'], { splitting: true, external: ['/sampler\\.js', '/webgpu-kernels\\.js'] });
 const i = sum(mtpBundle.files);
 // (j): the Qwen4 PLE table on the GPU (gpu.pleTable): the row hash + gather kernel and the table upload
-const pleBundle = await bundle(['src/js/webgpu-ple.js'], { external: ['/webgpu-kernels\\.js'] });
+const pleBundle = await bundle(['src/js/webgpu-ple.js'], { external: ['/webgpu-kernels\\.js', '/tab-memory\\.js'] });
 const j = sum(pleBundle.files);
 
 const report = { aName, a, a35Name, a35, a4Name, a4, aLowName, aLow, all, js, b, c, d, e, f, g, h, i, j, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };

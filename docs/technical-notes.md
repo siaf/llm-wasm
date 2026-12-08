@@ -1948,7 +1948,7 @@ default** (GPU first), the wasm CPU path holds the weights in **6 wasm memories*
   (`httpSource.readMany`, `multipart/byteranges`, served by `scripts/serve.mjs`) instead of 16 Range requests queued
   6 at a time by the browser. Servers that ignore multi-range requests get single ranges. On the M4 Max, cold rows
   per token took 4–7 ms → ~1 ms, and kit decode went 50 → 61 tok/s (WebGPU) and 34–45 → 52 tok/s (wasm).
-- **PLE table on the GPU** (WebGPU, opt-in `gpu: { pleTable: true }`, kit `pletable=1`): the reads still sit between
+- **PLE table on the GPU** (WebGPU `gpu.pleTable`, kit `pletable=1|0`): the reads still sit between
   two steps, so the backend's speculative next step (encoded before the token is read back) stays off for Qwen4. That
   leaves ~1.4 ms of readback + CPU per token next to 13.5 ms of GPU time. With `pleTable`, the 11.5 GB table is
   uploaded into up to 4 buffers (`src/js/webgpu-ple.js`, lazy). One `pleGather` dispatch per step computes the
@@ -1956,8 +1956,12 @@ default** (GPU first), the wasm CPU path holds the weights in **6 wasm memories*
   exactly as `pleRows` (64-bit multiply-xor as u32 pairs, bitwise mod) and dequantizes the IQ4_NL rows into PE, so
   the speculative step chains on the device.
   - Results equal the CPU path bit for bit (logits, greedy, MTP).
-  - Costs: +11.5 GB of GPU memory and ~5 s of load. It is off with expert offload, or when the table doesn't fit
-    the budget.
+  - Costs: +11.5 GB of GPU memory and ~5 s of load.
+  - Default `'auto'`: on only when the whole GPU footprint fits a known budget with 10 % headroom. A known budget is
+    an explicit `gpu.budgetBytes`, including "no limit", or an adapter size estimate. So by default it is on only on
+    large-VRAM or large unified-memory GPUs given a budget.
+  - Off under expert offload, in Safari, and with an unknown GPU memory size (unified memory without a set budget,
+    or AMD); `true` / `false` override. The outcome and its reason are in `info.gpu.pleTable`.
   - Kit on the M4 Max, MTP off, median decode: 60.8 → 73.8 tok/s, now at llama.cpp Metal's 73.2; prefill 430 → 410.
   - Kit, MTP on: 56.9 → 65.5 tok/s; prefill 418 → 422.
   - Data: `results/kit-2026-12-08-m4-ple-table.md`.

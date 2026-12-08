@@ -88,23 +88,42 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
 };
 
 /**
- * Plan + allocate the table: chunks of whole rows (a multiple of 32 rows: 256-byte aligned) under the binding limit;
- * GGML type 20 = IQ4_NL. Not with expert offload (no speculative steps there) or when the table doesn't fit the GPU
- * memory budget next to everything else (fixedBytes). Returns { reason, info } or the active table: { chunks (byte
- * sizes), info, code (pleGather), entries (its bind group), upload() }; HIST holds the token of every position.
+ * gpu.pleTable: true | false | 'auto' (default). 'auto' turns the table on only when the whole GPU footprint (resident
+ * weights, KV, scratch, checkpoints + the table: fixedBytes + bytes) fits the GPU memory budget with 10 % headroom, the
+ * budget being known: an explicit gpu.budgetBytes (Infinity = "no limit") or an adapter estimate of a size
+ * (src/js/gpu-memory.js: memory heaps, assumed discrete size). Unified / unknown estimates (no size) keep the CPU path
+ * (set the budget to opt in). Never under expert offload (VRAM is the constraint there; its program has no table record)
+ * or in WebKit (Safari's per-tab memory limit counts GPU buffers). true: on unless offloading. Returns { on, reason }.
  */
-export function setupPleTable({ header, P, maxChunk, budgetBytes, XO, ctx, buf, fixedBytes }) {
+export function pleTableDecision({ mode = 'auto', bytes, fixedBytes, budgetBytes, budgetKnown, offload, webkit }) {
+  if (mode === false) return { on: false, reason: 'gpu.pleTable: false' };
+  if (offload) return { on: false, reason: 'expert offload' };
+  if (mode === true) return { on: true, reason: 'gpu.pleTable: true' };
+  if (webkit) return { on: false, reason: "WebKit: the tab's memory limit" };
+  if (!budgetKnown) return { on: false, reason: 'GPU memory size unknown (set gpu.budgetBytes)' };
+  if (fixedBytes + bytes > 0.9 * budgetBytes) return { on: false, reason: 'over the GPU memory budget (with 10 % headroom)' };
+  return { on: true, reason: Number.isFinite(budgetBytes) ? 'fits the GPU memory budget' : 'no GPU memory limit set' };
+}
+
+/**
+ * Plan + allocate the table: chunks of whole rows (a multiple of 32 rows: 256-byte aligned) under the binding limit;
+ * GGML type 20 = IQ4_NL. Returns { info } when off, else the active table: { chunks (byte sizes), info, code
+ * (pleGather), entries (its bind group), upload() }; HIST holds the token of every position. info: { mode, on, bytes,
+ * chunks?, reason } (engine.info.gpu.pleTable).
+ */
+export async function setupPleTable({ header, P, maxChunk, ctx, buf, mode, ...budget }) {
   const t = header.tensorMap.get('per_layer_token_embd.weight'), H = P.heads;
   const nRows = Number(P.offsets[H - 1] + P.vocabs[H - 1]), rb = (P.headDim / 32) * 18, bytes = nRows * rb;
   const rpc = Math.floor(maxChunk / rb / 32) * 32, n = Math.ceil(nRows / rpc);
-  const reason = t?.type !== 20 || P.headDim % 32 ? 'not an IQ4_NL table' : XO ? 'expert offload'
-    : P.vocabs.some((v) => v > 2n ** 31n) || nRows >= 2 ** 32 ? 'table too large' : n > 4 ? `${n} buffers (max 4)`
-      : fixedBytes + bytes > budgetBytes ? 'over the GPU memory budget' : null;
-  if (reason) return { reason, info: { bytes: 0, reason } };
+  const bad = t?.type !== 20 || P.headDim % 32 ? 'not an IQ4_NL table'
+    : P.vocabs.some((v) => v > 2n ** 31n) || nRows >= 2 ** 32 ? 'table too large' : n > 4 ? `${n} buffers (max 4)` : null;
+  const webkit = mode === 'auto' && (await import('./tab-memory.js')).isWebKit();
+  const d = bad ? { on: false, reason: bad } : pleTableDecision({ mode, bytes, webkit, ...budget });
+  if (!d.on) return { info: { mode, on: false, bytes: 0, reason: d.reason } };
   const U = GPUBufferUsage, chunks = Array.from({ length: n }, (_, c) => (Math.min(nRows, (c + 1) * rpc) - c * rpc) * rb);
   const bufs = chunks.map((size) => buf(size, U.STORAGE | U.COPY_DST, 'ple-table')), HIST = buf(ctx * 4, U.STORAGE, 'ple-hist');
   return {
-    chunks, info: { bytes, chunks: n }, code: () => pleGather(P, rpc, n),
+    chunks, info: { mode, on: true, bytes, chunks: n, reason: d.reason }, code: () => pleGather(P, rpc, n),
     // pleGather's bindings: TOK, HIST, PE, the step uniform, the table chunks
     entries: (TOK, PE, STEP) => ({ 1: TOK, 2: HIST, 3: PE, 4: STEP, ...Object.fromEntries(bufs.map((b, c) => [5 + c, b])) }),
     // read the table from the model source in 64 MB pieces (4 in flight) into the chunk buffers

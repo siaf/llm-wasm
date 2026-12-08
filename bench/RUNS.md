@@ -100,7 +100,7 @@ A custom model: profile `custom` (any `/models/...` URL, engines, threads, runs)
   and pass `--models-dir <dir>` to native-bench); `--only` / `--skip <model ids>`; `--verify [--sha256]` checks files.
 - Page URL parameters: `profile`, `machine` (machine label), `label` (run label), `budget` (`auto` | `none` | GB),
   `models` (ids, comma-separated), `runs`, `threads`, `regimes=0`, `vision=0`, `resume=0`, `auto=1` (start at once),
-  `spec=0` (llm.wasm without speculative decoding: Qwen4's MTP draft is on by default), `pletable=1` (llm.wasm WebGPU with Qwen4's
-  n-gram table on the GPU, `gpu.pleTable`: +11.5 GB of GPU memory, no CPU row reads between decode steps).
+  `spec=0` (llm.wasm without speculative decoding: Qwen4's MTP draft is on by default), `pletable=1` | `0` (llm.wasm WebGPU with
+  Qwen4's n-gram table on the GPU or not, `gpu.pleTable`; default `auto`: on when it fits a known budget, e.g. `m4`).
 - `native-bench.mjs`: `--models <ids>`, `--n-cpu-moe 16,20,30`, `--backend cpu|cuda|cuda13|vulkan|metal`, `--quick`
   (1 rep, no depth / batched runs), `--reps n`.

@@ -33,8 +33,9 @@ const now = () => performance.now();
  *   budgetBytes: GPU memory budget, 'auto' (default: src/js/gpu-memory.js estimate) | bytes | Infinity - MoE models whose weights
  *   exceed it keep the other weights + a cache of the most used experts on the GPU and the rest in RAM (expert offload),
  *   offload: { policy: 'lfu' | 'lru', decode: 'resume' | 'sync' },
- *   pleTable: Qwen4 - true: the 11.5 GB n-gram (PLE) table on the GPU when it fits the budget (no CPU row reads between
- *   decode steps, speculative next step on; info.gpu.pleTable) }
+ *   pleTable: Qwen4's 11.5 GB n-gram (PLE) table on the GPU (no CPU row reads between decode steps, speculative next
+ *   step on): 'auto' (default: when everything fits a known GPU memory budget with 10 % headroom; not under expert
+ *   offload or in Safari) | true | false; the outcome + reason in info.gpu.pleTable }
  * @param {number|'auto'} [o.threads='auto']  worker count; 'auto' = hardwareConcurrency and the
  *   decode / prefill thread counts are auto-tuned at load (override with decodeThreads / prefillThreads)
  * @param {number} [o.ctx]  context length (default 4096, or less if memory would exceed ~2 GiB; Qwen4: 16384). A requested ctx

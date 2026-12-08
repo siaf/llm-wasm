@@ -501,18 +501,24 @@ describe('WebGPU Qwen4-35B-A3B (MoE)', { skip: Q4_PARTS.every((p) => existsSync(
 
   test('gpu.pleTable: logits identical to the CPU PLE row reads; speculative decode steps', { timeout: 300e3 }, async (t) => {
     if (skip) return t.skip(skip);
+    const auto = await page.evaluate(() => window.engines.gpu.info.gpu.pleTable); // default 'auto': the outcome + its reason
+    assert.equal(auto.mode, 'auto');
+    assert.equal(typeof auto.reason, 'string');
     const ids = fx.positions.map((p) => p.top5.map((e) => e.id));
+    await page.evaluate(() => window.unload('gpu'));
+    const off = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 1024, speculative: false, gpu: { pleTable: false } }));
+    assert.deepEqual(off.gpu.pleTable, { mode: false, on: false, bytes: 0, reason: 'gpu.pleTable: false' });
     const cpu = await page.evaluate(([tok, at]) => window.seq('gpu', tok, at), [fx.tokens, ids]);
     await page.evaluate(() => window.unload('gpu'));
     const i = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 1024, speculative: false, gpu: { pleTable: true } }));
-    if (!i.gpu.pleTable?.chunks) return t.skip(`PLE table not on the GPU: ${i.gpu.pleTable?.reason}`);
+    if (!i.gpu.pleTable?.on) return t.skip(`PLE table not on the GPU: ${i.gpu.pleTable?.reason}`);
     const gpu = await page.evaluate(([tok, at]) => window.seq('gpu', tok, at), [fx.tokens, ids]);
     assert.deepEqual(gpu, cpu);
     const r = await page.evaluate(() => window.gen('gpu', 'def fibonacci(n):', { raw: true, temperature: 0, maxTokens: 24 }));
     assert.equal(r.text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)');
     const c = await page.evaluate(() => window.engines.gpu.raw.be.counters);
     assert.ok(c.specHits > 0, `speculative hits ${c.specHits}`);
-    console.log(`Qwen4 pleTable: ${(i.gpu.pleTable.bytes / 2 ** 30).toFixed(1)} GiB in ${i.gpu.pleTable.chunks} buffers (${(i.gpu.timings.pleTableMs / 1000).toFixed(1)} s); decode ${r.stats.decodeTokS.toFixed(1)} tok/s, ${c.specHits} speculative hits`);
+    console.log(`Qwen4 pleTable (default here: ${auto.on ? 'on' : 'off'}, ${auto.reason}): ${(i.gpu.pleTable.bytes / 2 ** 30).toFixed(1)} GiB in ${i.gpu.pleTable.chunks} buffers (${(i.gpu.timings.pleTableMs / 1000).toFixed(1)} s); decode ${r.stats.decodeTokS.toFixed(1)} tok/s, ${c.specHits} speculative hits`);
     await page.evaluate(() => window.unload('gpu'));
   });
 

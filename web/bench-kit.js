@@ -160,8 +160,8 @@ async function openEngine(engine) {
 }
 // ?spec=0: llm.wasm without speculative decoding (Qwen4 MTP is on by default; llama-bench's baseline is non-speculative)
 const specOpt = () => (q.get('spec') === '0' ? { speculative: false } : {});
-// ?pletable=1: llm.wasm WebGPU with Qwen4's n-gram (PLE) table on the GPU (gpu.pleTable: +11.5 GB of GPU memory)
-const gpuOpt = () => ({ ...(budgetSetting() === 'auto' ? {} : { budgetBytes: budgetBytes() }), ...(q.get('pletable') === '1' ? { pleTable: true } : {}) });
+// ?pletable=1 | 0: llm.wasm WebGPU with Qwen4's n-gram (PLE) table on the GPU or not (gpu.pleTable; default 'auto')
+const gpuOpt = () => ({ ...(budgetSetting() === 'auto' ? {} : { budgetBytes: budgetBytes() }), ...(q.has('pletable') ? { pleTable: q.get('pletable') === '1' } : {}) });
 const loadOpts = (e) => (e === 'llmwasm' ? { backend: 'wasm', ...specOpt() } : e === 'llmwasm-webgpu' ? { backend: 'webgpu', ...specOpt(), ...(Object.keys(gpuOpt()).length ? { gpu: gpuOpt() } : {}) } : {});
 
 /** Expert offload plan + decode-only cache stats (counters at the first generated token -> at the end). */
