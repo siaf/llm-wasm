@@ -485,6 +485,128 @@
     "GPU": 0.5,
     "Renderer": 37
    }
+  },
+  {
+   "quant": "UD-Q5_K_XL",
+   "fileGB": 43.2,
+   "backend": "webgpu",
+   "loads": true,
+   "loadS": 16.4,
+   "build": "webgpu",
+   "wasmMemories": null,
+   "ctx": 16384,
+   "pleTableOnGpu": false,
+   "pleTableReason": "not an IQ4_NL table",
+   "teacherForced": {
+    "metal": {
+     "agree": 141,
+     "of": 144,
+     "maxGap": 0.433
+    },
+    "cpu": {
+     "agree": 139,
+     "of": 144,
+     "maxGap": 0.434
+    }
+   },
+   "adaptiveGreedyEqualsPlain": true,
+   "smoke": {
+    "prefillPp128": 323.4,
+    "decodeSpecOff": 55.9,
+    "decodeAdaptive": 55.4,
+    "runs": [
+     {
+      "spec": false,
+      "prefill": 278.1,
+      "decode": 54.1,
+      "promptTokens": 128
+     },
+     {
+      "spec": false,
+      "prefill": 323.4,
+      "decode": 55.9,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 316.4,
+      "decode": 55.1,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 330.4,
+      "decode": 55.4,
+      "promptTokens": 128
+     }
+    ]
+   },
+   "peakFootprintGB": {
+    "GPU": 27,
+    "Renderer": 4.6
+   },
+   "note": "after the Q5_1 n-gram table support (follow-up commit)"
+  },
+  {
+   "quant": "UD-Q5_K_XL",
+   "fileGB": 43.2,
+   "backend": "wasm",
+   "loads": true,
+   "loadS": 40.2,
+   "build": "llm-qwen4exp-q4x",
+   "wasmMemories": 8,
+   "ctx": 16384,
+   "pleTableOnGpu": null,
+   "pleTableReason": null,
+   "teacherForced": {
+    "metal": {
+     "agree": 137,
+     "of": 144,
+     "maxGap": 0.596
+    },
+    "cpu": {
+     "agree": 136,
+     "of": 144,
+     "maxGap": 0.268
+    }
+   },
+   "adaptiveGreedyEqualsPlain": true,
+   "smoke": {
+    "prefillPp128": 171.9,
+    "decodeSpecOff": 40.6,
+    "decodeAdaptive": 41.8,
+    "runs": [
+     {
+      "spec": false,
+      "prefill": 150.1,
+      "decode": 38.1,
+      "promptTokens": 128
+     },
+     {
+      "spec": false,
+      "prefill": 171.9,
+      "decode": 40.6,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 170.5,
+      "decode": 41.6,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 172.2,
+      "decode": 41.8,
+      "promptTokens": 128
+     }
+    ]
+   },
+   "peakFootprintGB": {
+    "GPU": 0.5,
+    "Renderer": 27
+   },
+   "note": "after the Q5_1 n-gram table support (follow-up commit)"
   }
  ]
 }

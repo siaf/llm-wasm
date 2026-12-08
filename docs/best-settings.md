@@ -50,7 +50,8 @@ same session (`results/kit-2026-12-08-m4-consolidated-summary.md`), unless the r
   RAM and the GPU working set (~107 GiB on this Mac) are.
 - Skip **UD-Q8_K_XL**: WebGPU stores its BF16 matrices as f32 (−35 % decode), and wasm turns them into Q8_0. Skip
   **BF16**: it needs about 180 GB on the GPU and only re-quantizes to Q8_0 on the CPU.
-- **UD-Q5_K_XL** fails at the first token: its n-gram table is Q5_1, which is not supported.
+- **UD-Q5_K_XL** (Q5_1 n-gram table) runs on both backends too, smoke decode 56 tok/s on WebGPU. It is slower than Q8_0
+  there, so it's no reason to pick it over Q8_0.
 - See `results/quant-2026-12-08-m4-qwen4-largest.md` for the details.
 
 **Other browsers on the Mac**

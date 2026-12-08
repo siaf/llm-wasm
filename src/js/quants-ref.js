@@ -19,6 +19,9 @@ export function scaleMinK4(u8, o, j) {
 /** Q3_K's 6-bit scale j (0..15, unsigned, + 32 bias) from the 12 scale bytes at o (llama.cpp's kmask1 / kmask2 unpacking). */
 export const q3Scale = (u8, o, j) => ((u8[o + (j & 7)] >> (4 * (j >> 3))) & 15) | (((u8[o + 8 + (j & 3)] >> (2 * (j >> 2))) & 3) << 4);
 
+/** GGML types dequantRow reads (F32, F16, Q4_0, Q4_1, Q5_1, Q8_0, Q2_K .. Q6_K, IQ4_NL, IQ4_XS, BF16). */
+export const DEQUANT_ROW_TYPES = new Set([0, 1, 2, 3, 7, 8, 10, 11, 12, 13, 14, 20, 23, 30]);
+
 /** Dequantize n values of a GGUF tensor of `type` starting at byte offset `off` (n a multiple of the block size). */
 export function dequantRow(type, u8, off, n, out = new Float32Array(n)) {
   switch (type) {
@@ -45,6 +48,16 @@ export function dequantRow(type, u8, off, n, out = new Float32Array(n)) {
         for (let j = 0; j < 16; j++) {
           out[b * 32 + j] = f(f((u8[o + 4 + j] & 0xf) * d) + m);
           out[b * 32 + j + 16] = f(f((u8[o + 4 + j] >> 4) * d) + m);
+        }
+      }
+      return out;
+    case 7: // Q5_1: y = q * d + m, q = 4 low bits from qs plus a fifth bit from the 32-bit qh (bit j / j + 16)
+      for (let b = 0; b < n / 32; b++) {
+        const o = off + b * 24, d = h16(u8, o), m = h16(u8, o + 2);
+        const qh = (u8[o + 4] | (u8[o + 5] << 8) | (u8[o + 6] << 16) | (u8[o + 7] << 24)) >>> 0;
+        for (let j = 0; j < 16; j++) {
+          out[b * 32 + j] = f(f(((u8[o + 8 + j] & 0xf) | (((qh >>> j) & 1) << 4)) * d) + m);
+          out[b * 32 + j + 16] = f(f(((u8[o + 8 + j] >> 4) | (((qh >>> (j + 16)) & 1) << 4)) * d) + m);
         }
       }
       return out;

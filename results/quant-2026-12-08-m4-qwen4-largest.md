@@ -27,7 +27,7 @@ The only open-weight Qwen4 is Qwen4-35B-A3B. "Largest" therefore means its highe
 | WebGPU (Metal) | `maxBufferSize` = `maxStorageBufferBindingSize` = 4 GiB − 4 per buffer (weights are chunked) | Dawn created **104 GiB** of 2 GiB buffers without an error (backing committed lazily). Metal `recommendedMaxWorkingSetSize` 115.4 GB (107.5 GiB), `maxBufferLength` 86.6 GB | the working set (~100 GiB in practice, shared with everything else in RAM). Q8_0 needs 37 GB; UD-Q8_K_XL 44 GB |
 | WebGPU | BF16 / F16 / F32 matrices are stored as f32 (4 bytes per weight) | UD-Q8_K_XL's 45 BF16 `attn_qkv_gate` matrices: +7 GB and −35 % decode vs Q8_0 | yes, for BF16 models (about 180 GB) |
 | WebGPU | GPU n-gram (PLE) table (`gpu.pleTable`, `webgpu-ple.js`): IQ4_NL tables only | Q6_K / Q8_0 tables (Q8_0, 21.8 GB) stay on the CPU path ("not an IQ4_NL table") | not for size; costs decode speed (see proposals) |
-| both | PLE table types read by the CPU path (`ple.js`, `quants-ref.js` `dequantRow`): F32, F16, BF16, Q8_0, Q4_0, Q4_1, the K-quants, IQ4_NL, IQ4_XS | **UD-Q5_K_XL** stores the table as **Q5_1**. The model loads (the plan skips the table), then the first token fails with "dequantRow: unsupported type Q5_1" (reproduced with the real header and a few HTTP range reads) | yes, for UD-Q5_K_XL |
+| both | PLE table types read by the CPU path (`ple.js`, `quants-ref.js` `dequantRow`): F32, F16, BF16, Q8_0, Q4_0, Q4_1, the K-quants, IQ4_NL, IQ4_XS | **UD-Q5_K_XL** stores the table as **Q5_1**. The model loaded (the plan skips the table), then the first token failed with "dequantRow: unsupported type Q5_1" (reproduced with the real header and a few HTTP range reads) | was, for UD-Q5_K_XL: **fixed** in the follow-up below |
 | Safari | no WebAssembly multi-memory (wasm limited to one 4 GiB memory); tab killed above ~16 GB | — | yes: no Qwen4 quant fits |
 
 ## Tested quants (Chrome 158)
@@ -83,7 +83,7 @@ One 21.8 GB download serves all three.
 ## Not run
 
 - **BF16** (113 GB): no gain on either backend, as explained above.
-- **UD-Q5_K_XL** (43 GB): fails at the first token (Q5_1 n-gram table).
+- **UD-Q5_K_XL** (43 GB): failed at the first token (Q5_1 n-gram table). Fixed and tested in the follow-up below.
 - **Smaller UD quants** (IQ1–IQ3, Q2_K / Q3_K XL): use matrix types outside the Qwen4 wasm build. Out of scope for
   "largest".
 - **Qwen3.8-Flash-Next** (125B-A6B, about 180B stored, 512 experts): a new architecture, not implemented. Size
@@ -102,3 +102,23 @@ One 21.8 GB download serves all three.
 2. **GPU n-gram table for Q8_0 tables** (`webgpu-ple.js`): extend `pleGather` from IQ4_NL to Q8_0, with an auto
    footprint check. On UD-Q4_K_M the GPU table gave +21 % decode (60.8 → 73.8, `results/kit-2026-12-08-m4-ple-table.md`).
    For Q8_0 / Q6_K it would add 21.8 GB on the GPU: 59 GB total, within the budget.
+
+## Follow-up (same day): n-gram table type check and Q5_1 (leader-approved proposal 1)
+
+**The change.**
+- `checkPleTable` (`src/js/ple.js`) runs while `engine.js` reads the header, for both backends. An unsupported table
+  type now fails in about 0.2 s, naming the type and listing the supported ones, instead of after loading 23–43 GB.
+  Verified with the local UD-Q4_K_M after removing IQ4_NL from the supported set: it failed after 163 ms, before
+  any load phase.
+- `dequantRow` reads Q5_1.
+- Tests:
+  - `test/qwen4.test.js`: 5 real rows of the UD-Q5_K_XL table against gguf-py,
+    `test/fixtures/q51-dequant-oracle.json`. A mutated high-bit index fails it.
+  - `test/ple-reads.test.js`: the type check, and a Q5_1 table read through the PLE reader.
+
+**UD-Q5_K_XL results** (43.2 GB, SHA-256 matches; same method as above):
+
+| quant | file GB | backend | loads | teacher-forced vs llama.cpp Metal (top-1, max gap) | vs llama.cpp CPU (top-1, max gap) | prefill pp128 | decode tok/s, MTP off / adaptive | peak GB | load s |
+|---|---:|---|---|---|---|---:|---:|---:|---:|
+| UD-Q5_K_XL | 43.2 | WebGPU | yes, PLE on CPU | 141/144, 0.43 | 139/144, 0.43 | 323 | 55.9 / 55.4 | 27 | 16 |
+| UD-Q5_K_XL | 43.2 | wasm | yes, 8 memories | 137/144, 0.60 | 136/144, 0.27 | 172 | 40.6 / 41.8 | 27 | 40 |

@@ -123,3 +123,10 @@ Run the same model across variants (Q8_0 vs Q6_K vs Q5_K_M vs Q4_K_M …) and re
 
 - Apple Silicon (M4): WebGPU backend likely fastest (unified memory); test Chrome, Safari, Firefox via the pack script.
 - Multi-memory split for models > 4 GB at Q8.
+- **GPU n-gram table for Q8_0 / Q6_K Qwen4 files** (parked by the leader on 2026-12-08: the recommended Qwen4 is
+  UD-Q4_K_M, and Q8_0 users on 128 GB machines are a niche). Today `gpu.pleTable` (`src/js/webgpu-ple.js`, `pleGather`)
+  keeps only IQ4_NL tables on the GPU; the Q8_0 table shared by the UD-Q6_K, Q8_0 and UD-Q8_K_XL files (21.8 GB) is
+  read on the CPU per token. A Q8_0 dequant in `pleGather` plus the same auto footprint check would put Q8_0 at
+  about 59 GB of GPU memory. Expected gain: like UD-Q4_K_M's table (+21 % decode on the M4,
+  `results/kit-2026-12-08-m4-ple-table.md`). Q8_0 on WebGPU already decodes at 68 tok/s with the CPU path
+  (`results/quant-2026-12-08-m4-qwen4-largest.md`).

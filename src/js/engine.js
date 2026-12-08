@@ -99,6 +99,7 @@ export async function createEngine({
     const cfg = applyQsa(qwen3Config(header.metadata, header.tensors), qsa);
     // Qwen4 MTP block as the draft model of speculative decoding (loaded only then: +0.6 GB)
     cfg.mtpOn = cfg.arch === 'qwen4exp' && cfg.nextnLayers > 0 && (speculative ?? defaultSpeculative(cfg)) === 'mtp';
+    if (cfg.ple && cfg.arch === 'qwen4exp') (await import('./ple.js')).checkPleTable(header); // fail before loading weights
     const tokenizer = Tokenizer.fromGGUF(header.metadata);
     const slots = stateCheckpoints ?? defaultStateSlots(cfg); // recurrent-state checkpoints (Qwen3.5)
     const planSlots = slots + (cfg.mtpOn ? 1 : 0); // + the speculative-decoding rollback slot

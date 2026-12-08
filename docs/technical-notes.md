@@ -967,7 +967,9 @@ bit-identical to before step 2.
 **Limitations / known issues**
 - Supported (now): every K-quant, Q4_0 / Q4_1, IQ4_XS / IQ4_NL and Q8_0 matrices (F32 / F16 / BF16 matrices are
   re-quantized to Q8_0 on wasm); IQ1 / IQ2 / IQ3 codebook quants and Q5_0 / Q5_1 are rejected by the header check with
-  the reason, F16 / BF16 files by their name (at step 2: Q8_0, Q6_K, Q4_K_M, Q4_0 only).
+  the reason, F16 / BF16 files by their name (at step 2: Q8_0, Q6_K, Q4_K_M, Q4_0 only). Qwen4's n-gram table
+  (`per_layer_token_embd`, read row by row on the CPU, `src/js/ple.js`) also accepts Q5_1 (UD-Q5_K_XL); an unsupported
+  table type is rejected while the header is read (`checkPleTable`).
 - Greedy text of 4-bit files diverges from llama.cpp's earlier than for Q8_0 (0.6B Q4_K_M: at the
   first generated token of the compare prompt; 1.7B: token 17; Q8_0: identical for 64 tokens). Both
   are within int8-activation noise of the f32 reference (llama.cpp quantizes K-quant activations per

@@ -25,6 +25,15 @@ test('IQ4_XS and IQ4_NL rows dequantize exactly as llama.cpp (gguf-py oracle)', 
   }
 });
 
+test('Q5_1 rows (UD-Q5_K_XL n-gram table) dequantize exactly as llama.cpp (gguf-py oracle)', () => {
+  const fx = JSON.parse(readFileSync('test/fixtures/q51-dequant-oracle.json', 'utf8'));
+  assert.ok(fx.rows.length >= 5 && fx.rows.every((r) => r.type === 7));
+  for (const r of fx.rows) {
+    const bytes = Uint8Array.from(r.hex.match(/../g), (h) => parseInt(h, 16));
+    assert.deepEqual(Array.from(dequantRow(7, bytes, 0, r.values.length)), r.values.map((v) => Math.fround(v)), `row ${r.row}`);
+  }
+});
+
 test('split GGUF names', () => {
   const s = splitName('Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf');
   assert.equal(s.index, 0);

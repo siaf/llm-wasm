@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import net from 'node:net';
-import { createPleReader } from '../src/js/ple.js';
+import { createPleReader, checkPleTable } from '../src/js/ple.js';
 import { httpSource } from '../src/js/model.js';
 import { GGML_TYPE, pleRows } from '../src/js/gguf.js';
 import { ggufRowBytes, dequantRow } from '../src/js/quants-ref.js';
@@ -183,4 +183,33 @@ test('gpu.pleTable: an explicit false is reported as such; the buffer cap follow
   const twoGiB = 2 ** 31 - 4; // D3D12's binding limit: 6 chunks
   assert.equal((await setupPleTable({ ...base, maxChunk: twoGiB, maxBuffers: 7, mode: false })).info.reason, 'gpu.pleTable: false');
   assert.equal((await setupPleTable({ ...base, maxChunk: twoGiB, maxBuffers: 4, mode: true })).info.reason, '6 buffers (max 4)');
+});
+
+test('unsupported n-gram table types fail before any read, with the type named; Q5_1 tables are read', async () => {
+  let reads = 0;
+  const src = { size: file.length, async readInto() { reads++; } };
+  const q50 = { tensorMap: new Map([['per_layer_token_embd.weight', { type: 6, offset: base }]]) }; // Q5_0: no dequantRow
+  assert.throws(() => checkPleTable(q50), /Q5_0 n-gram tables are not supported \(supported: .*Q5_1/);
+  assert.throws(() => createPleReader(src, q50, cfg, 64), /Q5_0 n-gram tables are not supported/);
+  assert.equal(reads, 0);
+  // Q5_1 (UD-Q5_K_XL): rows of 24-byte blocks, d = 1, m = -16, q = 5-bit index -> y = q - 16
+  const rb51 = ggufRowBytes(7, HD), f51 = new Uint8Array(rows * rb51);
+  for (let r = 0; r < rows; r++) for (let b = 0; b < HD / 32; b++) {
+    const o = r * rb51 + b * 24;
+    f51.set([0x00, 0x3c, 0x00, 0xcc, (r + b) & 0xff, 0x0f, 0xf0, 0x5a], o); // d 1.0, m -16.0, qh
+    for (let i = 0; i < 16; i++) f51[o + 8 + i] = (r * 7 + b + i * 3) & 0xff;
+  }
+  const src51 = { size: f51.length, async readInto(offset, dst) { dst.set(f51.subarray(offset, offset + dst.length)); } };
+  const h51 = { tensorMap: new Map([['per_layer_token_embd.weight', { type: 7, offset: 0 }]]) };
+  assert.equal(checkPleTable(h51).type, 7);
+  const tokens = [5, 9, 3];
+  const got = await createPleReader(src51, h51, cfg, 64).embed(tokens, 0);
+  for (let i = 0; i < tokens.length; i++) {
+    const prev = [i - 1, i - 2].map((p) => (p >= 0 ? tokens[p] : -1));
+    pleRows(ple, tokens[i], prev).forEach((r, h) => {
+      const row = dequantRow(7, f51, r * rb51, HD);
+      assert.ok(row.every((v) => Number.isInteger(v) && v >= -16 && v <= 15));
+      assert.deepEqual(got.subarray((i * HEADS + h) * HD, (i * HEADS + h + 1) * HD), row);
+    });
+  }
 });

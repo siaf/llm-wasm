@@ -1,7 +1,19 @@
 // PLE (per-layer n-gram embeddings, Qwen4 / qwen4exp): each token's 16 hashed rows of the IQ4_NL table
 // per_layer_token_embd (11 GB, never loaded whole) are read from the model file on demand. Used by both backends.
-import { pleRows } from './gguf.js';
-import { dequantRow, ggufRowBytes } from './quants-ref.js';
+import { pleRows, GGML_TYPES } from './gguf.js';
+import { dequantRow, ggufRowBytes, DEQUANT_ROW_TYPES } from './quants-ref.js';
+
+/** The n-gram table tensor, if its type can be read row by row; else throws. engine.js checks it while reading the header,
+ *  so an unsupported table fails before the weights load, not at the first token. */
+export function checkPleTable(header) {
+  const t = header.tensorMap.get('per_layer_token_embd.weight');
+  if (!t) throw new Error('missing tensor per_layer_token_embd.weight');
+  if (!DEQUANT_ROW_TYPES.has(t.type)) {
+    const names = [...DEQUANT_ROW_TYPES].map((k) => GGML_TYPES[k].name).join(', ');
+    throw new Error(`per_layer_token_embd.weight: ${GGML_TYPES[t.type]?.name ?? `type ${t.type}`} n-gram tables are not supported (supported: ${names})`);
+  }
+  return t;
+}
 
 /**
  * @param src model source ({ readInto(offset, u8) }, open while generating)
@@ -10,8 +22,7 @@ import { dequantRow, ggufRowBytes } from './quants-ref.js';
  *   prefetch reads the rows of the next positions into the cache, e.g. while the previous batch computes)
  */
 export function createPleReader(src, header, cfg, ctx, { cacheRows = 65536, concurrency = 6, gap = 64 * 1024 } = {}) {
-  const P = cfg.ple, t = header.tensorMap.get('per_layer_token_embd.weight');
-  if (!t) throw new Error('missing tensor per_layer_token_embd.weight');
+  const P = cfg.ple, t = checkPleTable(header);
   const rb = ggufRowBytes(t.type, P.headDim), width = P.heads * P.headDim;
   const tokAt = new Int32Array(ctx).fill(-1), cache = new Map();
   // Every prompt token needs 16 hashed rows, so a prefill would otherwise issue thousands of reads at once (one HTTP
