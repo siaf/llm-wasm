@@ -41,3 +41,5 @@ results/*
 !results/subgroup-*.md
 !results/readback-*.json
 !results/readback-*.md
+!results/eval-*.json
+!results/eval-*.md

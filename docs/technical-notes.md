@@ -493,6 +493,8 @@ XHR / WebSocket / nested worker / `Atomics.wait` all fail and no request reaches
 `postMessage` results, timeout, huge output, host prototype pollution, no iframe left behind; the
 Run / Don't run flow in a chat; and the memory bomb in installed Chrome).
 
+Model-quality task benchmarks (GSM8K, MMLU, ARC, IFEval via lm-evaluation-harness) and KL / top-1 fidelity vs llama.cpp: [evals.md](evals.md).
+
 **Eval** (`npm run eval:tools -- [--n 24] [--model …] [--thinking] [--system none|default|v1|<text>] [--toolset v1|v2|v2js|js] [--subset all|orig|arith] [--threads N] [--ctx N] [--configs unconstrained,constrained] [--dry-run]`; the arithmetic prompts are described [below](#arithmetic-and-dates-date_math-the-tool-prompt-and-run_js-eval); the table here is the original run: toolset v1, the v1 prompt):
 `bench/tool-eval.json` has 24 fixed prompts over 8 tools: calculator, time zones, weather with a
 unit enum, order ids, currency (number + 2 enums), timer (integer + optional label), email (3

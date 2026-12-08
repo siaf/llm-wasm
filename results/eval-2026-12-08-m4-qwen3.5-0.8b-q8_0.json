@@ -1,0 +1,4241 @@
+{
+ "kind": "llm-wasm-eval",
+ "date": "2026-12-08T21:27:52.151Z",
+ "label": "m4",
+ "model": "Qwen3.5-0.8B-Q8_0",
+ "file": "Qwen3.5-0.8B-Q8_0.gguf",
+ "suite": "smoke",
+ "commit": "60b2afd",
+ "lmEval": "0.4.13",
+ "settings": {
+  "greedy": true,
+  "thinking": false,
+  "chatTemplate": "GGUF template (llm.wasm: src/js/tools-template.js; llama-server --jinja)",
+  "fewshotAsMultiturn": true,
+  "seed": 1234,
+  "ctx": 8192,
+  "threads": 6,
+  "ngl": 0,
+  "backend": "wasm",
+  "tasks": {
+   "gsm8k_cot_llama": 20,
+   "arc_challenge_chat": 20,
+   "mmlu_llama": 1,
+   "ifeval": 10
+  },
+  "loglik": {
+   "arc_challenge": 20
+  }
+ },
+ "machine": {
+  "cpu": "Apple M4 Max",
+  "logicalCpus": 16,
+  "ramBytes": 137438953472,
+  "os": "Darwin 27.2.0",
+  "node": "v22.14.0",
+  "batteryStatus": null,
+  "date": "2026-12-08T21:27:52.194Z"
+ },
+ "engines": {
+  "llmwasm": {
+   "info": {
+    "engine": "llm.wasm",
+    "status": "ok",
+    "model": "Qwen3.5-0.8B-Q8_0",
+    "backend": "wasm",
+    "ctx": 8192,
+    "template": "qwen35",
+    "threads": 6,
+    "build": "llm-qwen35-q8"
+   },
+   "loadSeconds": 0.515,
+   "tasks": {
+    "gsm8k_cot_llama": {
+     "type": "chat",
+     "limit": 20,
+     "seconds": 26.839,
+     "metrics": {
+      "exact_match,strict-match": 0.25,
+      "exact_match,flexible-extract": 0.25
+     },
+     "stderr": {
+      "exact_match_stderr,strict-match": 0.09933992677987828,
+      "exact_match_stderr,flexible-extract": 0.09933992677987828
+     },
+     "n": 20,
+     "configs": {
+      "gsm8k_cot_llama": {
+       "num_fewshot": 8,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "<|eot_id|>",
+         "<|start_header_id|>user<|end_header_id|>",
+         "Q:",
+         "</s>",
+         "<|im_end|>"
+        ]
+       }
+      }
+     },
+     "version": "0.4.13",
+     "samples": [
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 0,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "ec4ffb1b6a48",
+       "len": 272,
+       "head": "Janet lays 16 eggs per day. She eats 3 for breakfast, so she has 16 - 3 = 13 egg"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 1,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "24156999ef20",
+       "len": 224,
+       "head": "The robe requires 2 bolts of blue fiber. Since it uses half that amount of white"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 2,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "37099434894a",
+       "len": 628,
+       "head": "Josh bought the house for $80,000. He put in $50,000 for repairs, so the total c"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 3,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "e14b35922811",
+       "len": 124,
+       "head": "James runs 3 sprints a week. Each sprint is 60 meters. So, in one week, he runs "
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 4,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b316565c51ff",
+       "len": 178,
+       "head": "Wendi feeds 20 chickens. In the morning, she gives 15 cups. In the afternoon, sh"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 5,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1fffb9fee418",
+       "len": 184,
+       "head": "Kylar wants to buy 16 glasses. The first 15 glasses cost $5 each, totaling $75. "
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 6,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "ebc7fa89b822",
+       "len": 358,
+       "head": "Toulouse has twice as many sheep as Charleston. If Charleston has 4 times as man"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 7,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "ee035f49d1e1",
+       "len": 378,
+       "head": "Carla starts with a download speed of 2 GB/minute.\nFirst, she downloads 40% of t"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 8,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1602c8c5c63a",
+       "len": 364,
+       "head": "John drives for 3 hours at 60 mph, covering 180 miles. He then spends 2 hours in"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 9,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9de657b08857",
+       "len": 274,
+       "head": "Eliza's regular hourly rate is $10. For the first 40 hours, she earns $10 * 40 ="
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 10,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "18c5e417688e",
+       "len": 778,
+       "head": "First, we calculate the number of downloads in the first month, which is given a"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 11,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "29bb809e03ed",
+       "len": 587,
+       "head": "Toula bought 3 dozen donuts, 2 dozen mini cupcakes, and 6 dozen mini cheesecakes"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 12,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "fadc5d123d31",
+       "len": 460,
+       "head": "Carlos needs to earn at least $90 to start making money.\nFirst, let's calculate "
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 13,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "ca3af6e72d06",
+       "len": 715,
+       "head": "Melanie started with 5 vacuum cleaners. She sold 1/3 of them, which is 5 / 3 = 1"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 14,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "0af4b35dc0b0",
+       "len": 801,
+       "head": "First, we calculate the number of students enrolled in contemporary dance. There"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 15,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "747717df1be4",
+       "len": 616,
+       "head": "To determine the profit, we first need to calculate the total profit for each op"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 16,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "392c358ba0ef",
+       "len": 218,
+       "head": "There were originally 80 miles traveled by each train on the first day. On the s"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 17,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "a738b1723892",
+       "len": 349,
+       "head": "Jill earns $20 per hour for teaching and $30 per hour for cheerleading. First, w"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 18,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "643ebdf02e9f",
+       "len": 250,
+       "head": "Claire makes 3 eggs per morning. There are 4 weeks, which is 4 * 7 = 28 days. So"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 19,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "13707270f829",
+       "len": 523,
+       "head": "Marissa walked 4 miles in the first hour, so her average speed for that part is "
+      }
+     ]
+    },
+    "arc_challenge_chat": {
+     "type": "chat",
+     "limit": 20,
+     "seconds": 9.066,
+     "metrics": {
+      "exact_match,remove_whitespace": 0.65
+     },
+     "stderr": {
+      "exact_match_stderr,remove_whitespace": 0.10942433098048308
+     },
+     "n": 20,
+     "configs": {
+      "arc_challenge_chat": {
+       "num_fewshot": 0,
+       "generation_kwargs": {
+        "max_gen_toks": 100,
+        "until": [
+         "\n\n",
+         "."
+        ]
+       }
+      }
+     },
+     "version": "0.4.13",
+     "samples": [
+      {
+       "task": "arc_challenge_chat",
+       "doc": 0,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 1,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 2,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 3,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 4,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 5,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 6,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 7,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 8,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 9,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 10,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 11,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 12,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 13,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 14,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 15,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 16,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 17,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 18,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 19,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      }
+     ]
+    },
+    "mmlu_llama": {
+     "type": "chat",
+     "limit": 1,
+     "seconds": 126.196,
+     "metrics": {
+      "exact_match,strict_match": 0.5789473684210527
+     },
+     "stderr": {},
+     "n": 57,
+     "configs": {
+      "mmlu_llama_abstract_algebra": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_anatomy": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_astronomy": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_business_ethics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_clinical_knowledge": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_biology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_chemistry": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_computer_science": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_mathematics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_medicine": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_physics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_computer_security": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_conceptual_physics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_econometrics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_electrical_engineering": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_elementary_mathematics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_formal_logic": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_global_facts": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_biology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_chemistry": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_computer_science": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_european_history": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_geography": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_government_and_politics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_macroeconomics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_mathematics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_microeconomics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_physics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_psychology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_statistics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_us_history": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_world_history": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_human_aging": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_human_sexuality": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_international_law": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_jurisprudence": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_logical_fallacies": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_machine_learning": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_management": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_marketing": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_medical_genetics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_miscellaneous": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_moral_disputes": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_moral_scenarios": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_nutrition": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_philosophy": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_prehistory": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_professional_accounting": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_professional_law": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_professional_medicine": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_professional_psychology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_public_relations": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_security_studies": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_sociology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_us_foreign_policy": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_virology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_world_religions": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      }
+     },
+     "version": "0.4.13",
+     "samples": [
+      {
+       "task": "mmlu_llama_abstract_algebra",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_anatomy",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_astronomy",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_business_ethics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_clinical_knowledge",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_college_biology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_college_chemistry",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_college_computer_science",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_college_mathematics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_college_medicine",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_college_physics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_computer_security",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_conceptual_physics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_econometrics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_electrical_engineering",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_elementary_mathematics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_formal_logic",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_global_facts",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_high_school_biology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_high_school_chemistry",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_high_school_computer_science",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_high_school_european_history",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_high_school_geography",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_high_school_government_and_politics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_high_school_macroeconomics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_high_school_mathematics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_high_school_microeconomics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_high_school_physics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_high_school_psychology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_high_school_statistics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_high_school_us_history",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_high_school_world_history",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_human_aging",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_human_sexuality",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_international_law",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_jurisprudence",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_logical_fallacies",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_machine_learning",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_management",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_marketing",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_medical_genetics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_miscellaneous",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_moral_disputes",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_moral_scenarios",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_nutrition",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_philosophy",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_prehistory",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_professional_accounting",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_professional_law",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_professional_medicine",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_professional_psychology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_public_relations",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_security_studies",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_sociology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_us_foreign_policy",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_virology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_world_religions",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      }
+     ]
+    },
+    "ifeval": {
+     "type": "chat",
+     "limit": 10,
+     "seconds": 25.648,
+     "metrics": {
+      "prompt_level_strict_acc,none": 0.6,
+      "inst_level_strict_acc,none": 0.6111111111111112,
+      "prompt_level_loose_acc,none": 0.6,
+      "inst_level_loose_acc,none": 0.6111111111111112
+     },
+     "stderr": {
+      "prompt_level_strict_acc_stderr,none": 0.16329931618554522,
+      "prompt_level_loose_acc_stderr,none": 0.16329931618554522
+     },
+     "n": 10,
+     "configs": {
+      "ifeval": {
+       "num_fewshot": 0,
+       "generation_kwargs": {
+        "until": [],
+        "do_sample": false,
+        "temperature": 0,
+        "max_gen_toks": 1280
+       }
+      }
+     },
+     "version": "0.4.13",
+     "samples": [
+      {
+       "task": "ifeval",
+       "doc": 0,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": false,
+        "inst_level_strict_acc": [
+         true,
+         true,
+         false
+        ],
+        "prompt_level_loose_acc": false,
+        "inst_level_loose_acc": [
+         true,
+         true,
+         false
+        ]
+       },
+       "hash": "fb7962887b1d",
+       "len": 1622,
+       "head": "This historical figure represents a significant moment in the medieval Italian p"
+      },
+      {
+       "task": "ifeval",
+       "doc": 1,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true
+        ]
+       },
+       "hash": "27ad71cb28ba",
+       "len": 5826,
+       "head": "welcome to the land of the shadowed and the bright\nwhere the stars dance above t"
+      },
+      {
+       "task": "ifeval",
+       "doc": 2,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true
+        ]
+       },
+       "hash": "4029e40a0384",
+       "len": 1332,
+       "head": "[Name]\n[City, State, Zip Code]\n[Phone Number]\n[Email Address]\n[LinkedIn Profile "
+      },
+      {
+       "task": "ifeval",
+       "doc": 3,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true,
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true,
+         true
+        ]
+       },
+       "hash": "4dd78ac32249",
+       "len": 959,
+       "head": "Write an email to my boss telling him that I am quitting. The email must contain"
+      },
+      {
+       "task": "ifeval",
+       "doc": 4,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true
+        ]
+       },
+       "hash": "6b62a1387cab",
+       "len": 24,
+       "head": "what toy guns are these?"
+      },
+      {
+       "task": "ifeval",
+       "doc": 5,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true
+        ]
+       },
+       "hash": "5e845b93b0cd",
+       "len": 366,
+       "head": "* The woman in the ball gown is holding a champagne flute, her eyes sparkling wi"
+      },
+      {
+       "task": "ifeval",
+       "doc": 6,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": false,
+        "inst_level_strict_acc": [
+         false,
+         true
+        ],
+        "prompt_level_loose_acc": false,
+        "inst_level_loose_acc": [
+         false,
+         true
+        ]
+       },
+       "hash": "4b070c056f23",
+       "len": 1048,
+       "head": "PARAGRAPH 1\nThis sentence presents a fundamental contradiction between legal eth"
+      },
+      {
+       "task": "ifeval",
+       "doc": 7,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": false,
+        "inst_level_strict_acc": [
+         false,
+         true,
+         false
+        ],
+        "prompt_level_loose_acc": false,
+        "inst_level_loose_acc": [
+         false,
+         true,
+         false
+        ]
+       },
+       "hash": "782eb0567bc0",
+       "len": 4438,
+       "head": "\"MATTHIAS ALGIEERS\nPROFESSIONAL SUMMARY\nSTRONG EXECUTIVE WITH EXCELLENT TECHNICA"
+      },
+      {
+       "task": "ifeval",
+       "doc": 8,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true
+        ]
+       },
+       "hash": "814d66960f07",
+       "len": 309,
+       "head": "hey, i need you to go and vote today. i am really excited to see what you think "
+      },
+      {
+       "task": "ifeval",
+       "doc": 9,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": false,
+        "inst_level_strict_acc": [
+         false,
+         false,
+         false
+        ],
+        "prompt_level_loose_acc": false,
+        "inst_level_loose_acc": [
+         false,
+         false,
+         false
+        ]
+       },
+       "hash": "b0735894e5f8",
+       "len": 1805,
+       "head": "Dear Team,\n\nWe are thrilled to invite you all to a special gathering where we wi"
+      }
+     ]
+    },
+    "arc_challenge": {
+     "type": "loglik",
+     "limit": 20,
+     "seconds": 19.405,
+     "metrics": {
+      "acc,none": 0.15,
+      "acc_norm,none": 0.2
+     },
+     "stderr": {
+      "acc_stderr,none": 0.08191780219091253,
+      "acc_norm_stderr,none": 0.0917662935482247
+     },
+     "n": 20,
+     "configs": {
+      "arc_challenge": {
+       "num_fewshot": 0
+      }
+     },
+     "version": "0.4.13",
+     "samples": [
+      {
+       "task": "arc_challenge",
+       "doc": 0,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "6dd3c4c44921",
+       "len": 109,
+       "head": "-20.57747947883651||False||-26.043981932404904||False||-22.319626851815688||Fals"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 1,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "20b64363ebcb",
+       "len": 108,
+       "head": "-21.687755369058756||False||-23.33131362297946||False||-28.56238076914182||False"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 2,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "d22cc1e96915",
+       "len": 107,
+       "head": "-29.74078267335001||False||-12.65900773108919||False||-21.166057938891743||False"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 3,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 1
+       },
+       "hash": "6a121e053694",
+       "len": 110,
+       "head": "-12.548934245440996||False||-17.887175630176227||False||-30.614038879709714||Fal"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 4,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "53de086dbf44",
+       "len": 107,
+       "head": "-19.56512579361829||False||-16.89483990965394||False||-17.367763793904675||False"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 5,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "7674dbe412fd",
+       "len": 109,
+       "head": "-36.617199629941666||False||-32.777296994848996||False||-24.156538867973776||Fal"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 6,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "48915d26d670",
+       "len": 109,
+       "head": "-46.641178871651704||False||-21.41394166540011||False||-29.210683123539877||Fals"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 7,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "0e4caf92e725",
+       "len": 110,
+       "head": "-21.833658055390064||False||-22.628128925986477||False||-25.946747591675237||Fal"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 8,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "da35515c6600",
+       "len": 108,
+       "head": "-16.34480873785749||False||-27.275602038934917||False||-32.76812076901258||False"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 9,
+       "filter": "none",
+       "score": {
+        "acc": 1,
+        "acc_norm": 1
+       },
+       "hash": "7758466ac028",
+       "len": 107,
+       "head": "-6.524749634988154||False||-9.93209922147497||False||-10.795987962014522||False|"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 10,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "e840ac696c1c",
+       "len": 107,
+       "head": "-18.87290629438408||False||-13.8709065120699||False||-12.247131847609428||False|"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 11,
+       "filter": "none",
+       "score": {
+        "acc": 1,
+        "acc_norm": 1
+       },
+       "hash": "34cf91559167",
+       "len": 110,
+       "head": "-17.851362958457564||False||-20.634452755688756||False||-29.841919818579964||Fal"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 12,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "69c35f01c76a",
+       "len": 108,
+       "head": "-10.671567039603243||False||-8.71156006583334||False||-10.409878701486367||False"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 13,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "db262ea6fd62",
+       "len": 108,
+       "head": "-16.049677237359656||False||-22.23855457168032||False||-20.890856402860482||Fals"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 14,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "3a043bea2169",
+       "len": 104,
+       "head": "-6.24595752276899||False||-4.69792285480024||False||-7.013224929903508||False||-"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 15,
+       "filter": "none",
+       "score": {
+        "acc": 1,
+        "acc_norm": 1
+       },
+       "hash": "9dde4c379bd4",
+       "len": 105,
+       "head": "-5.333649738381382||False||-7.38430798976793||False||-8.955577865406735||False||"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 16,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "0fa7b4f58b21",
+       "len": 107,
+       "head": "-32.660441308546424||False||-27.45251128945806||False||-32.10841524278635||False"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 17,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "867be2551e18",
+       "len": 108,
+       "head": "-13.306487744983706||False||-11.159596047801422||False||-11.09381633984875||Fals"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 18,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "85b476e33dd9",
+       "len": 109,
+       "head": "-19.963923090039813||False||-20.460880868970477||False||-18.93061959288449||Fals"
+      },
+      {
+       "task": "arc_challenge",
+       "doc": 19,
+       "filter": "none",
+       "score": {
+        "acc": 0,
+        "acc_norm": 0
+       },
+       "hash": "90fc7ed943e1",
+       "len": 107,
+       "head": "-14.46080626364392||False||-25.43976548668813||False||-22.647108769340708||False"
+      }
+     ]
+    }
+   }
+  },
+  "llamacpp": {
+   "info": {
+    "engine": "llama.cpp llama-server",
+    "version": "b13041 56354d960",
+    "ngl": 0,
+    "threads": 6,
+    "ctx": 8192
+   },
+   "loadSeconds": 1.033,
+   "tasks": {
+    "gsm8k_cot_llama": {
+     "type": "chat",
+     "limit": 20,
+     "seconds": 24.244,
+     "metrics": {
+      "exact_match,strict-match": 0.25,
+      "exact_match,flexible-extract": 0.25
+     },
+     "stderr": {
+      "exact_match_stderr,strict-match": 0.09933992677987828,
+      "exact_match_stderr,flexible-extract": 0.09933992677987828
+     },
+     "n": 20,
+     "configs": {
+      "gsm8k_cot_llama": {
+       "num_fewshot": 8,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "<|eot_id|>",
+         "<|start_header_id|>user<|end_header_id|>",
+         "Q:",
+         "</s>",
+         "<|im_end|>"
+        ]
+       }
+      }
+     },
+     "version": "0.4.13",
+     "samples": [
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 0,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "ec0b3870cf0f",
+       "len": 319,
+       "head": "Janet lays 16 eggs per day. She eats 3 for breakfast, so she has 16 - 3 = 13 egg"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 1,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "24156999ef20",
+       "len": 224,
+       "head": "The robe requires 2 bolts of blue fiber. Since it uses half that amount of white"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 2,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "47c20325e7f7",
+       "len": 578,
+       "head": "Josh bought the house for $80,000. He put in $50,000 for repairs, so the total c"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 3,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "e14b35922811",
+       "len": 124,
+       "head": "James runs 3 sprints a week. Each sprint is 60 meters. So, in one week, he runs "
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 4,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b316565c51ff",
+       "len": 178,
+       "head": "Wendi feeds 20 chickens. In the morning, she gives 15 cups. In the afternoon, sh"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 5,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "7ded2948e1e3",
+       "len": 188,
+       "head": "Kylar wants to buy 16 glasses. The first 15 glasses cost $5 each, which is $150."
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 6,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "ebc7fa89b822",
+       "len": 358,
+       "head": "Toulouse has twice as many sheep as Charleston. If Charleston has 4 times as man"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 7,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "206437602907",
+       "len": 499,
+       "head": "Carla starts with a download speed of 2 GB/minute.\nFirst, she downloads 40% of t"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 8,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "8b28db17b089",
+       "len": 441,
+       "head": "John drives for 3 hours at 60 mph. Distance = 60 * 3 = 180 miles.\nHe turns aroun"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 9,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "4ecdd27c53ac",
+       "len": 254,
+       "head": "Eliza's regular hourly rate is $10. For the first 40 hours, she earns $10 * 40 ="
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 10,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "a81c24fee0c7",
+       "len": 496,
+       "head": "First, we calculate the downloads in the first month, which is given as 60.\nNext"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 11,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "68a9eebb3777",
+       "len": 580,
+       "head": "Toula bought 3 dozen donuts, 2 dozen mini cupcakes, and 6 dozen mini cheesecakes"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 12,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b0e8dfea6640",
+       "len": 624,
+       "head": "Carlos needs to earn at least $90 to start making money.\nFirst, let's calculate "
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 13,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "ca3af6e72d06",
+       "len": 715,
+       "head": "Melanie started with 5 vacuum cleaners. She sold 1/3 of them, which is 5 / 3 = 1"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 14,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "0af4b35dc0b0",
+       "len": 801,
+       "head": "First, we calculate the number of students enrolled in contemporary dance. There"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 15,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "665861ad6ccf",
+       "len": 543,
+       "head": "To determine the profit, we first need to calculate the profit for each purchase"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 16,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "6e5ef6bca33a",
+       "len": 213,
+       "head": "There were originally 80 miles traveled by each train on the first day. On the s"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 17,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "531262452e56",
+       "len": 360,
+       "head": "Jill earns $20 per hour for teaching and $30 per hour for cheerleading. First, w"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 18,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "643ebdf02e9f",
+       "len": 250,
+       "head": "Claire makes 3 eggs per morning. There are 4 weeks, which is 4 * 7 = 28 days. So"
+      },
+      {
+       "task": "gsm8k_cot_llama",
+       "doc": 19,
+       "filter": "strict-match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "847b6219831e",
+       "len": 551,
+       "head": "Marissa walked 4 miles in the first hour, so her average speed for that part is "
+      }
+     ]
+    },
+    "arc_challenge_chat": {
+     "type": "chat",
+     "limit": 20,
+     "seconds": 7.79,
+     "metrics": {
+      "exact_match,remove_whitespace": 0.65
+     },
+     "stderr": {
+      "exact_match_stderr,remove_whitespace": 0.10942433098048308
+     },
+     "n": 20,
+     "configs": {
+      "arc_challenge_chat": {
+       "num_fewshot": 0,
+       "generation_kwargs": {
+        "max_gen_toks": 100,
+        "until": [
+         "\n\n",
+         "."
+        ]
+       }
+      }
+     },
+     "version": "0.4.13",
+     "samples": [
+      {
+       "task": "arc_challenge_chat",
+       "doc": 0,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 1,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 2,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 3,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 4,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 5,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 6,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 7,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 8,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 9,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 10,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 11,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 12,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 13,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 14,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 15,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 16,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 17,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 18,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "arc_challenge_chat",
+       "doc": 19,
+       "filter": "remove_whitespace",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      }
+     ]
+    },
+    "mmlu_llama": {
+     "type": "chat",
+     "limit": 1,
+     "seconds": 93.541,
+     "metrics": {
+      "exact_match,strict_match": 0.5789473684210527
+     },
+     "stderr": {},
+     "n": 57,
+     "configs": {
+      "mmlu_llama_abstract_algebra": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_anatomy": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_astronomy": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_business_ethics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_clinical_knowledge": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_biology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_chemistry": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_computer_science": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_mathematics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_medicine": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_college_physics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_computer_security": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_conceptual_physics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_econometrics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_electrical_engineering": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_elementary_mathematics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_formal_logic": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_global_facts": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_biology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_chemistry": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_computer_science": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_european_history": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_geography": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_government_and_politics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_macroeconomics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_mathematics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_microeconomics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_physics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_psychology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_statistics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_us_history": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_high_school_world_history": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_human_aging": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_human_sexuality": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_international_law": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_jurisprudence": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_logical_fallacies": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_machine_learning": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_management": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_marketing": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_medical_genetics": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_miscellaneous": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_moral_disputes": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_moral_scenarios": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_nutrition": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_philosophy": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_prehistory": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_professional_accounting": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_professional_law": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_professional_medicine": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_professional_psychology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_public_relations": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_security_studies": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_sociology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_us_foreign_policy": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_virology": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      },
+      "mmlu_llama_world_religions": {
+       "num_fewshot": 5,
+       "generation_kwargs": {
+        "do_sample": false,
+        "until": [
+         "."
+        ],
+        "max_gen_toks": 10
+       }
+      }
+     },
+     "version": "0.4.13",
+     "samples": [
+      {
+       "task": "mmlu_llama_abstract_algebra",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_anatomy",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_astronomy",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_business_ethics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_clinical_knowledge",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_college_biology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_college_chemistry",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_college_computer_science",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_college_mathematics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_college_medicine",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_college_physics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_computer_security",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_conceptual_physics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_econometrics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_electrical_engineering",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_elementary_mathematics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_formal_logic",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_global_facts",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_high_school_biology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_high_school_chemistry",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_high_school_computer_science",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_high_school_european_history",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_high_school_geography",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_high_school_government_and_politics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_high_school_macroeconomics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_high_school_mathematics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_high_school_microeconomics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_high_school_physics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_high_school_psychology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_high_school_statistics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_high_school_us_history",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_high_school_world_history",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_human_aging",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_human_sexuality",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_international_law",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_jurisprudence",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_logical_fallacies",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_machine_learning",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_management",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_marketing",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_medical_genetics",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_miscellaneous",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_moral_disputes",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_moral_scenarios",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_nutrition",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_philosophy",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_prehistory",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_professional_accounting",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_professional_law",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_professional_medicine",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_professional_psychology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "1e16ce39abad",
+       "len": 2,
+       "head": " D"
+      },
+      {
+       "task": "mmlu_llama_public_relations",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_security_studies",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_sociology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      },
+      {
+       "task": "mmlu_llama_us_foreign_policy",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 1
+       },
+       "hash": "9be667a29620",
+       "len": 2,
+       "head": " A"
+      },
+      {
+       "task": "mmlu_llama_virology",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "cf8ce7db2b90",
+       "len": 2,
+       "head": " B"
+      },
+      {
+       "task": "mmlu_llama_world_religions",
+       "doc": 0,
+       "filter": "strict_match",
+       "score": {
+        "exact_match": 0
+       },
+       "hash": "b05ded44457d",
+       "len": 2,
+       "head": " C"
+      }
+     ]
+    },
+    "ifeval": {
+     "type": "chat",
+     "limit": 10,
+     "seconds": 27.775,
+     "metrics": {
+      "prompt_level_strict_acc,none": 0.5,
+      "inst_level_strict_acc,none": 0.5,
+      "prompt_level_loose_acc,none": 0.6,
+      "inst_level_loose_acc,none": 0.5555555555555556
+     },
+     "stderr": {
+      "prompt_level_strict_acc_stderr,none": 0.16666666666666666,
+      "prompt_level_loose_acc_stderr,none": 0.16329931618554522
+     },
+     "n": 10,
+     "configs": {
+      "ifeval": {
+       "num_fewshot": 0,
+       "generation_kwargs": {
+        "until": [],
+        "do_sample": false,
+        "temperature": 0,
+        "max_gen_toks": 1280
+       }
+      }
+     },
+     "version": "0.4.13",
+     "samples": [
+      {
+       "task": "ifeval",
+       "doc": 0,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": false,
+        "inst_level_strict_acc": [
+         false,
+         true,
+         false
+        ],
+        "prompt_level_loose_acc": false,
+        "inst_level_loose_acc": [
+         false,
+         true,
+         false
+        ]
+       },
+       "hash": "e6add71f8373",
+       "len": 1308,
+       "head": "This historical figure represents a significant moment in the medieval history o"
+      },
+      {
+       "task": "ifeval",
+       "doc": 1,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true
+        ]
+       },
+       "hash": "4efbb83522fa",
+       "len": 6022,
+       "head": "welcome to the land of the shadowed and the bright\nwhere the stars dance above t"
+      },
+      {
+       "task": "ifeval",
+       "doc": 2,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true
+        ]
+       },
+       "hash": "7acb6321637a",
+       "len": 1592,
+       "head": "[Name]\n[City, State, Zip Code]\n[Phone Number]\n[Email Address]\n[LinkedIn Profile "
+      },
+      {
+       "task": "ifeval",
+       "doc": 3,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true,
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true,
+         true
+        ]
+       },
+       "hash": "0b2395c300c8",
+       "len": 1196,
+       "head": "Write an email to my boss telling him that I am quitting. The email must contain"
+      },
+      {
+       "task": "ifeval",
+       "doc": 4,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true
+        ]
+       },
+       "hash": "6b62a1387cab",
+       "len": 24,
+       "head": "what toy guns are these?"
+      },
+      {
+       "task": "ifeval",
+       "doc": 5,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": true,
+        "inst_level_strict_acc": [
+         true
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true
+        ]
+       },
+       "hash": "47fd1f68f237",
+       "len": 612,
+       "head": "* The man in the ball gown is holding a microphone, trying to project his voice "
+      },
+      {
+       "task": "ifeval",
+       "doc": 6,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": false,
+        "inst_level_strict_acc": [
+         false,
+         true
+        ],
+        "prompt_level_loose_acc": false,
+        "inst_level_loose_acc": [
+         false,
+         true
+        ]
+       },
+       "hash": "9208467cf10b",
+       "len": 838,
+       "head": "PARAGRAPH 1\nThis sentence presents a fundamental contradiction between legal eth"
+      },
+      {
+       "task": "ifeval",
+       "doc": 7,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": false,
+        "inst_level_strict_acc": [
+         false,
+         true,
+         false
+        ],
+        "prompt_level_loose_acc": false,
+        "inst_level_loose_acc": [
+         false,
+         true,
+         false
+        ]
+       },
+       "hash": "cb76c6298fad",
+       "len": 5310,
+       "head": "\"MATTHIAS ALGIEERS\nPROFESSIONAL SUMMARY\nSTRONG EXECUTIVE WITH EXCELLENCE IN BUSI"
+      },
+      {
+       "task": "ifeval",
+       "doc": 8,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": false,
+        "inst_level_strict_acc": [
+         false
+        ],
+        "prompt_level_loose_acc": true,
+        "inst_level_loose_acc": [
+         true
+        ]
+       },
+       "hash": "726f8db5b1ab",
+       "len": 225,
+       "head": "hey, i need you to go and vote.\n\ni know you might be busy, but please make sure "
+      },
+      {
+       "task": "ifeval",
+       "doc": 9,
+       "filter": "none",
+       "score": {
+        "prompt_level_strict_acc": false,
+        "inst_level_strict_acc": [
+         false,
+         false,
+         false
+        ],
+        "prompt_level_loose_acc": false,
+        "inst_level_loose_acc": [
+         false,
+         false,
+         false
+        ]
+       },
+       "hash": "0044900555d5",
+       "len": 1331,
+       "head": "Dear Team,\n\nWe are thrilled to announce that we are hosting a special gathering "
+      }
+     ]
+    }
+   },
+   "proxy": {
+    "prefillStripped": 77
+   }
+  }
+ },
+ "comparison": {
+  "gsm8k_cot_llama": {
+   "docs": 20,
+   "identicalResponses": 7,
+   "both": 5,
+   "onlyA": 0,
+   "onlyB": 0,
+   "neither": 15
+  },
+  "arc_challenge_chat": {
+   "docs": 20,
+   "identicalResponses": 20,
+   "both": 13,
+   "onlyA": 0,
+   "onlyB": 0,
+   "neither": 7
+  },
+  "mmlu_llama": {
+   "docs": 57,
+   "identicalResponses": 57,
+   "both": 33,
+   "onlyA": 0,
+   "onlyB": 0,
+   "neither": 24
+  },
+  "ifeval": {
+   "docs": 10,
+   "identicalResponses": 1,
+   "both": 5,
+   "onlyA": 1,
+   "onlyB": 0,
+   "neither": 4
+  }
+ }
+}

@@ -20,7 +20,7 @@ inference) to the web platform:
   - Qwen3.5 (0.8B, 2B, 4B): Gated DeltaNet hybrid, **image input**, tool calling.
   - **Qwen4-35B-A3B**: a 256-expert MoE with 35 GB of weights.
 - **Weight formats**: Q8_0, Q6_K, Q5_K, Q4_K_M, Q4_0/1, IQ4_XS/NL, Q3_K, Q2_K, read directly from GGUF files.
-  Perplexity is within 1 % of `llama-perplexity` on every supported file.
+  Perplexity is within 1 % of `llama-perplexity` on every supported file ([evals](docs/evals.md): KL / top-1 vs llama.cpp, task benchmarks).
 - **Backends**:
   - wasm CPU: relaxed SIMD / SIMD128 / scalar, chosen at load. It uses multi-memory for models over 4 GiB.
   - **WebGPU**: the whole forward pass in WGSL. For MoE models larger than the GPU, the most-used experts stay
@@ -123,6 +123,8 @@ npm test               # kernels vs reference, forward pass vs a JS reference an
 npm run size           # per-module size report + budgets
 npm run bench:compare  # llm.wasm vs wllama / llama.cpp / llm.asm on the same GGUF
 npm run pack:bench     # portable benchmark kit for other machines (RTX 4090 laptop, Apple Silicon, ...)
+npm run eval:run -- --model <gguf>   # model-quality evals: lm-evaluation-harness tasks, llm.wasm vs llama-server (docs/evals.md)
+npm run eval:kl -- --model <gguf>    # fidelity vs llama.cpp: KL divergence / top-1 agreement on the same tokens
 ```
 
 | Where | What |
@@ -131,7 +133,7 @@ npm run pack:bench     # portable benchmark kit for other machines (RTX 4090 lap
 | `src/js/` | engine, GGUF loader, tokenizer, sampler, worker pool, WebGPU backend, tools / MCP, vision |
 | `web/` | chat UI and benchmark pages |
 | `scripts/` | build, dev server, benchmark harnesses, report generators |
-| `docs/` | [technical notes](docs/technical-notes.md) (architecture, every milestone, measurements), benchmark reports, [parked ideas](docs/future-ideas.md) |
+| `docs/` | [technical notes](docs/technical-notes.md) (architecture, every milestone, measurements), benchmark reports, [model-quality evals](docs/evals.md), [parked ideas](docs/future-ideas.md) |
 
 ## Acknowledgements
 
