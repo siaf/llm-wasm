@@ -41,6 +41,17 @@ same session (`results/kit-2026-12-08-m4-consolidated-summary.md`), unless the r
 | Qwen4-35B-A3B UD-Q4_K_M | prefill | WebGPU | **402** | Metal 865 | consolidated | M |
 | Qwen4-35B-A3B UD-Q4_K_M | CPU only | CPU (6 wasm memories), threads Auto, speculative adaptive (keeps MTP: it wins on wasm) | **47.4** / 210 | CPU 35.7 / 153 | consolidated | M |
 | Qwen4-35B-A3B UD-Q4_K_M | long context | default ctx 16K with **QSA on** (the default) | 16K depth: WebGPU **51.9**, CPU **34.9** (dense CPU: 14.7) | Metal 66.8, CPU 32.8 | `results/qsa-depth-2026-12-08-m4.json` (summary in `results/kit-2026-12-08-m4-qwen4-summary.md`) | MD |
+| Qwen4-35B-A3B **Q8_0** | highest precision | WebGPU, **budget No limit**, speculative adaptive | smoke run (not a benchmark): **68** decode / 415 pp128, 37 GB GPU footprint (UD-Q4_K_M in the same session: 72 / 415, 34 GB) | – | `results/quant-2026-12-08-m4-qwen4-largest.md` | M |
+
+**Largest model on 128 GB.**
+- **Q8_0** (60 GB of files) is the largest Qwen4 quant to run, on WebGPU (37 GB GPU footprint) and on the wasm CPU
+  backend (10 wasm memories, 37 GB; smoke decode ~50 tok/s).
+- WebAssembly is not the limit: multi-memory spreads the weights over 4 GiB memories, and Chrome reserved 125 of them.
+  RAM and the GPU working set (~107 GiB on this Mac) are.
+- Skip **UD-Q8_K_XL**: WebGPU stores its BF16 matrices as f32 (−35 % decode), and wasm turns them into Q8_0. Skip
+  **BF16**: it needs about 180 GB on the GPU and only re-quantizes to Q8_0 on the CPU.
+- **UD-Q5_K_XL** fails at the first token: its n-gram table is Q5_1, which is not supported.
+- See `results/quant-2026-12-08-m4-qwen4-largest.md` for the details.
 
 **Other browsers on the Mac**
 - **Firefox 161:** same choices as Chrome. WebGPU decode: 319 (0.6B), 62 tok/s (Qwen4); Qwen4 CPU 42 tok/s

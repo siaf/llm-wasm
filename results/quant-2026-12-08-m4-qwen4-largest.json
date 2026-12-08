@@ -1,0 +1,490 @@
+{
+ "date": "2026-12-08",
+ "machine": "Apple M4 Max (40-core GPU), 128 GB, macOS 27.2",
+ "browser": "Chrome 158",
+ "main": "4a338b8",
+ "llamaCpp": "b13041",
+ "method": "Chrome, model over HTTP from scripts/serve.mjs; WebGPU with gpu.budgetBytes Infinity (No limit); wasm with threads auto. Oracle: llama.cpp b13041 llama-server greedy (temperature 0, ignore_eos) on Metal (-ngl 99) and CPU (-ngl 0 --device none), 3 prompts x 48 tokens; ours teacher-forced on each oracle sequence, top-1 agreement with end-of-generation tokens masked as llama.cpp does under ignore_eos; maxGap = our top logit minus the oracle token logit where they differ. Smoke = best of 2 runs, prompt-128, 128 tokens; not a benchmark. Peak = phys_footprint_peak per Chrome process (footprint).",
+ "rows": [
+  {
+   "quant": "UD-Q4_K_M",
+   "fileGB": 35.2,
+   "backend": "webgpu",
+   "loads": true,
+   "loadS": 34.7,
+   "build": "webgpu",
+   "wasmMemories": null,
+   "ctx": 16384,
+   "pleTableOnGpu": true,
+   "pleTableReason": "no GPU memory limit set",
+   "teacherForced": {
+    "metal": {
+     "agree": 143,
+     "of": 144,
+     "maxGap": 0.004
+    },
+    "cpu": {
+     "agree": 137,
+     "of": 144,
+     "maxGap": 6.24
+    }
+   },
+   "adaptiveGreedyEqualsPlain": true,
+   "smoke": {
+    "prefillPp128": 415.3,
+    "decodeSpecOff": 72.5,
+    "decodeAdaptive": 68.8,
+    "runs": [
+     {
+      "spec": false,
+      "prefill": 415.3,
+      "decode": 72.5,
+      "promptTokens": 128
+     },
+     {
+      "spec": false,
+      "prefill": 378.7,
+      "decode": 71.5,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 371.8,
+      "decode": 68.8,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 371.5,
+      "decode": 68.6,
+      "promptTokens": 128
+     }
+    ]
+   },
+   "peakFootprintGB": {
+    "GPU": 34,
+    "Renderer": 3.5
+   }
+  },
+  {
+   "quant": "UD-Q4_K_M",
+   "fileGB": 35.2,
+   "backend": "wasm",
+   "loads": true,
+   "loadS": 27.3,
+   "build": "llm-qwen4exp-q4x",
+   "wasmMemories": 7,
+   "ctx": 16384,
+   "pleTableOnGpu": null,
+   "pleTableReason": null,
+   "teacherForced": {
+    "metal": {
+     "agree": 135,
+     "of": 144,
+     "maxGap": 1.199
+    },
+    "cpu": {
+     "agree": 137,
+     "of": 144,
+     "maxGap": 3.391
+    }
+   },
+   "adaptiveGreedyEqualsPlain": true,
+   "smoke": {
+    "prefillPp128": 225,
+    "decodeSpecOff": 50.4,
+    "decodeAdaptive": 46.2,
+    "runs": [
+     {
+      "spec": false,
+      "prefill": 170.3,
+      "decode": 41.7,
+      "promptTokens": 128
+     },
+     {
+      "spec": false,
+      "prefill": 225,
+      "decode": 50.4,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 218.3,
+      "decode": 46,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 211.5,
+      "decode": 46.2,
+      "promptTokens": 128
+     }
+    ]
+   },
+   "peakFootprintGB": {
+    "GPU": 0.5,
+    "Renderer": 24
+   }
+  },
+  {
+   "quant": "UD-Q6_K",
+   "fileGB": 50.9,
+   "backend": "webgpu",
+   "loads": true,
+   "loadS": 14.5,
+   "build": "webgpu",
+   "wasmMemories": null,
+   "ctx": 16384,
+   "pleTableOnGpu": false,
+   "pleTableReason": "not an IQ4_NL table",
+   "teacherForced": {
+    "metal": {
+     "agree": 144,
+     "of": 144,
+     "maxGap": 0
+    },
+    "cpu": {
+     "agree": 141,
+     "of": 144,
+     "maxGap": 0.371
+    }
+   },
+   "adaptiveGreedyEqualsPlain": true,
+   "smoke": {
+    "prefillPp128": 364.7,
+    "decodeSpecOff": 59.5,
+    "decodeAdaptive": 60.4,
+    "runs": [
+     {
+      "spec": false,
+      "prefill": 284.6,
+      "decode": 53.2,
+      "promptTokens": 128
+     },
+     {
+      "spec": false,
+      "prefill": 364.7,
+      "decode": 59.5,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 329.1,
+      "decode": 58.9,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 336.5,
+      "decode": 60.4,
+      "promptTokens": 128
+     }
+    ]
+   },
+   "peakFootprintGB": {
+    "GPU": 29,
+    "Renderer": 3.2
+   }
+  },
+  {
+   "quant": "UD-Q6_K",
+   "fileGB": 50.9,
+   "backend": "wasm",
+   "loads": true,
+   "loadS": 38.9,
+   "build": "llm-qwen4exp-q4x",
+   "wasmMemories": 8,
+   "ctx": 16384,
+   "pleTableOnGpu": null,
+   "pleTableReason": null,
+   "teacherForced": {
+    "metal": {
+     "agree": 135,
+     "of": 144,
+     "maxGap": 1.844
+    },
+    "cpu": {
+     "agree": 138,
+     "of": 144,
+     "maxGap": 0.314
+    }
+   },
+   "adaptiveGreedyEqualsPlain": true,
+   "smoke": {
+    "prefillPp128": 170.5,
+    "decodeSpecOff": 49.7,
+    "decodeAdaptive": 49.9,
+    "runs": [
+     {
+      "spec": false,
+      "prefill": 161.3,
+      "decode": 45.6,
+      "promptTokens": 128
+     },
+     {
+      "spec": false,
+      "prefill": 170.5,
+      "decode": 49.7,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 170,
+      "decode": 48.5,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 167.7,
+      "decode": 49.9,
+      "promptTokens": 128
+     }
+    ]
+   },
+   "peakFootprintGB": {
+    "GPU": 0.5,
+    "Renderer": 28
+   }
+  },
+  {
+   "quant": "Q8_0",
+   "fileGB": 60.0,
+   "backend": "webgpu",
+   "loads": true,
+   "loadS": 38.4,
+   "build": "webgpu",
+   "wasmMemories": null,
+   "ctx": 16384,
+   "pleTableOnGpu": false,
+   "pleTableReason": "not an IQ4_NL table",
+   "teacherForced": {
+    "metal": {
+     "agree": 140,
+     "of": 144,
+     "maxGap": 0.243
+    },
+    "cpu": {
+     "agree": 138,
+     "of": 144,
+     "maxGap": 1.238
+    }
+   },
+   "adaptiveGreedyEqualsPlain": true,
+   "smoke": {
+    "prefillPp128": 414.5,
+    "decodeSpecOff": 68.1,
+    "decodeAdaptive": 68.8,
+    "runs": [
+     {
+      "spec": false,
+      "prefill": 330.1,
+      "decode": 47.9,
+      "promptTokens": 128
+     },
+     {
+      "spec": false,
+      "prefill": 414.5,
+      "decode": 68.1,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 416,
+      "decode": 68.8,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 409.6,
+      "decode": 62.6,
+      "promptTokens": 128
+     }
+    ]
+   },
+   "peakFootprintGB": {
+    "GPU": 37,
+    "Renderer": 1
+   }
+  },
+  {
+   "quant": "Q8_0",
+   "fileGB": 60.0,
+   "backend": "wasm",
+   "loads": true,
+   "loadS": 39,
+   "build": "llm-qwen4exp-q4x",
+   "wasmMemories": 10,
+   "ctx": 16384,
+   "pleTableOnGpu": null,
+   "pleTableReason": null,
+   "teacherForced": {
+    "metal": {
+     "agree": 136,
+     "of": 144,
+     "maxGap": 0.347
+    },
+    "cpu": {
+     "agree": 138,
+     "of": 144,
+     "maxGap": 0.831
+    }
+   },
+   "adaptiveGreedyEqualsPlain": true,
+   "smoke": {
+    "prefillPp128": 264.6,
+    "decodeSpecOff": 49.6,
+    "decodeAdaptive": 45.1,
+    "runs": [
+     {
+      "spec": false,
+      "prefill": 236.8,
+      "decode": 35.8,
+      "promptTokens": 128
+     },
+     {
+      "spec": false,
+      "prefill": 264.6,
+      "decode": 49.6,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 261.2,
+      "decode": 45.1,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 253.7,
+      "decode": 44.9,
+      "promptTokens": 128
+     }
+    ]
+   },
+   "peakFootprintGB": {
+    "GPU": 0.5,
+    "Renderer": 37
+   }
+  },
+  {
+   "quant": "UD-Q8_K_XL",
+   "fileGB": 62.3,
+   "backend": "webgpu",
+   "loads": true,
+   "loadS": 40.7,
+   "build": "webgpu",
+   "wasmMemories": null,
+   "ctx": 16384,
+   "pleTableOnGpu": false,
+   "pleTableReason": "not an IQ4_NL table",
+   "teacherForced": {
+    "metal": {
+     "agree": 144,
+     "of": 144,
+     "maxGap": 0
+    },
+    "cpu": {
+     "agree": 138,
+     "of": 144,
+     "maxGap": 0.555
+    }
+   },
+   "adaptiveGreedyEqualsPlain": true,
+   "smoke": {
+    "prefillPp128": 312.2,
+    "decodeSpecOff": 43.3,
+    "decodeAdaptive": 49.7,
+    "runs": [
+     {
+      "spec": false,
+      "prefill": 274,
+      "decode": 38.8,
+      "promptTokens": 128
+     },
+     {
+      "spec": false,
+      "prefill": 312.2,
+      "decode": 43.3,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 300.9,
+      "decode": 42.6,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 300.6,
+      "decode": 49.7,
+      "promptTokens": 128
+     }
+    ]
+   },
+   "peakFootprintGB": {
+    "GPU": 44,
+    "Renderer": 1.1
+   }
+  },
+  {
+   "quant": "UD-Q8_K_XL",
+   "fileGB": 62.3,
+   "backend": "wasm",
+   "loads": true,
+   "loadS": 76.9,
+   "build": "llm-qwen4exp-q4x",
+   "wasmMemories": 10,
+   "ctx": 16384,
+   "pleTableOnGpu": null,
+   "pleTableReason": null,
+   "teacherForced": {
+    "metal": {
+     "agree": 136,
+     "of": 144,
+     "maxGap": 0.831
+    },
+    "cpu": {
+     "agree": 133,
+     "of": 144,
+     "maxGap": 0.937
+    }
+   },
+   "adaptiveGreedyEqualsPlain": true,
+   "smoke": {
+    "prefillPp128": 212,
+    "decodeSpecOff": 45.6,
+    "decodeAdaptive": 44.2,
+    "runs": [
+     {
+      "spec": false,
+      "prefill": 187.5,
+      "decode": 31,
+      "promptTokens": 128
+     },
+     {
+      "spec": false,
+      "prefill": 212,
+      "decode": 45.6,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 208.2,
+      "decode": 43.1,
+      "promptTokens": 128
+     },
+     {
+      "spec": true,
+      "prefill": 205.7,
+      "decode": 44.2,
+      "promptTokens": 128
+     }
+    ]
+   },
+   "peakFootprintGB": {
+    "GPU": 0.5,
+    "Renderer": 37
+   }
+  }
+ ]
+}
