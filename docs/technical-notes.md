@@ -437,7 +437,11 @@ the inner layer:
    reads or writes, no child processes, no worker threads, no native addons. Its environment is
    emptied (`env: {}`, and the variables libuv still passes on Windows are deleted first). It has a
    64 MB V8 heap, takes the code on stdin and writes one size-capped JSON line to stdout, and is
-   SIGKILLed on timeout. **Not covered**: Node 22's permission model does not restrict network
+   SIGKILLed on timeout. The time limit counts from when the child reports that it starts the code
+   (the vm timeout inside, plus a 2 s host-side kill as a backstop), and the process start has its own
+   30 s deadline ("the sandbox did not start within 30 s"), so a slow start on a loaded machine no
+   longer eats the code's 2 s, as the iframe sandbox already did with its `ready` message.
+   **Not covered**: Node 22's permission model does not restrict network
    sockets, so code that escaped layer 2 could still open connections — one reason this backend is
    opt-in and for the app's own tests and evals, not for hostile input.
 2. **Context**: a bare `vm` context (JavaScript built-ins only; WebAssembly deleted, wasm code

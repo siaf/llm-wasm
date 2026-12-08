@@ -175,3 +175,16 @@ test('run_js (Node): the sandbox process itself has no file system, processes, w
   assert.equal(r.out, 'read:ERR_ACCESS_DENIED write:ERR_ACCESS_DENIED exec:ERR_ACCESS_DENIED worker:ERR_ACCESS_DENIED env:0', r.err);
   assert.equal(existsSync('run-js-should-not-exist.txt'), false);
 });
+
+test('run_js (Node): the time limit counts from the sandbox start, which has its own deadline', async () => {
+  const sleep = (ms) => `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms});`;
+  // a slow start (3.5 s, e.g. a loaded machine) doesn't use up a 3 s limit (measured from the spawn, it would have)
+  const slow = await runInSandboxProcessRealm(`${sleep(3500)} process.stdout.write('started\\n'); ${sleep(200)} process.stdout.write('done');`,
+    { timeoutMs: 3000, startupMs: 60000 });
+  assert.deepEqual([slow.out, slow.killed], ['done', undefined]);
+  // the limit still applies after the start, and a sandbox that never starts is stopped at the start deadline
+  const busy = await runInSandboxProcessRealm(`process.stdout.write('started\\n'); ${sleep(60000)}`, { timeoutMs: 1000, startupMs: 60000 });
+  assert.equal(busy.killed, 'timeout');
+  const stuck = await runInSandboxProcessRealm(sleep(60000), { timeoutMs: 60000, startupMs: 1000 });
+  assert.equal(stuck.killed, 'startup');
+});

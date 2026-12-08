@@ -3,7 +3,9 @@
 //
 // 1. Each run is a fresh child process: `node --permission` with no --allow-* flags (no file system reads
 //    or writes, no child processes, no worker threads, no native addons, no WASI), an empty environment,
-//    a 64 MB V8 heap, stdin = the code, stdout = one size-capped JSON line, killed hard on timeout.
+//    a 64 MB V8 heap, stdin = the code, stdout = one size-capped JSON line, killed hard on timeout. The time
+//    limit counts from the moment the child starts the code (it reports that on stdout), so a slow process
+//    start on a loaded machine can't use up the code's time; the start itself has its own deadline.
 //    Not covered by Node 22's permission model: network sockets (an escape from layer 2 could still open
 //    connections) — another reason this backend is for the app's own tests and evals, not hostile input.
 // 2. Inside it, the code runs in a bare `vm` context (only the JavaScript built-ins) through a runner that is
@@ -78,7 +80,8 @@ for (const k of Object.keys(process.env)) delete process.env[k];
 `;
 
 // The child process (strict, permission model on): reads the code from stdin, writes one JSON line.
-const CHILD = PRELUDE + String.raw`const vm = require('node:vm');
+const STARTED = 'started\n';
+const CHILD = PRELUDE + 'const STARTED = ' + JSON.stringify(STARTED) + ';\n' + String.raw`const vm = require('node:vm');
 const [timeoutMs, maxChars] = JSON.parse(process.argv[1]);
 let input = '';
 process.stdin.setEncoding('utf8');
@@ -90,6 +93,7 @@ process.stdin.on('end', () => {
   // import() (also from eval'd code) rejects with an error created inside the context: Node's own error would be a
   // host object, i.e. a way to the host's Function constructor (needs --experimental-vm-modules to be called)
   const importModuleDynamically = () => { throw vm.runInContext('new Error("import() is not available in the sandbox")', ctx); };
+  process.stdout.write(STARTED);
   const t0 = Date.now();
   const timeout = 'timed out after ' + timeoutMs / 1000 + ' s (the code was stopped)';
   let get;
@@ -107,10 +111,11 @@ process.stdin.on('end', () => {
 
 const flags = (memoryMb) => ['--permission', '--experimental-vm-modules', '--no-warnings', `--max-old-space-size=${memoryMb | 0 || 64}`, '--max-semi-space-size=4'];
 
-function spawnChild(src, args, input, { timeoutMs, maxOut, signal, memoryMb = 64 }) {
+// startupMs: the child has that long to write STARTED; timeoutMs then counts from there (else from the spawn)
+function spawnChild(src, args, input, { timeoutMs, startupMs, maxOut, signal, memoryMb = 64 }) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [...flags(memoryMb), '-e', src, ...args], { env: {}, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    let out = '', err = '', settled = false;
+    let out = '', err = '', settled = false, started = !startupMs;
     const finish = (r) => {
       if (settled) return;
       settled = true;
@@ -119,11 +124,21 @@ function spawnChild(src, args, input, { timeoutMs, maxOut, signal, memoryMb = 64
       child.kill('SIGKILL');
       resolve(r);
     };
-    const timer = setTimeout(() => finish({ killed: 'timeout' }), timeoutMs);
+    let timer = started ? setTimeout(() => finish({ killed: 'timeout' }), timeoutMs) : setTimeout(() => finish({ killed: 'startup' }), startupMs);
     const onAbort = () => finish({ killed: 'abort' });
     signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (d) => { out += d; if (out.length > maxOut) finish({ killed: 'output' }); });
+    child.stdout.on('data', (d) => {
+      out += d;
+      if (!started && out.length >= STARTED.length) {
+        if (!out.startsWith(STARTED)) return finish({ out, err, code: null });
+        started = true;
+        out = out.slice(STARTED.length);
+        clearTimeout(timer);
+        timer = setTimeout(() => finish({ killed: 'timeout' }), timeoutMs);
+      }
+      if (out.length > maxOut) finish({ killed: 'output' });
+    });
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (d) => { if (err.length < 4096) err += d; });
     child.on('error', (e) => finish({ crashed: String(e?.message ?? e) }));
@@ -133,11 +148,14 @@ function spawnChild(src, args, input, { timeoutMs, maxOut, signal, memoryMb = 64
   });
 }
 
+const STARTUP_MS = 30000;
+
 export async function runInNode(code, { timeoutMs, maxChars, memoryMb, signal, bodies }) {
   const r = await spawnChild(CHILD, [JSON.stringify([timeoutMs, maxChars])], JSON.stringify({ code, bodies, runner: RUNNER }),
-    { timeoutMs: timeoutMs + 2000, maxOut: 4 * maxChars + 8192, signal, memoryMb });
+    { timeoutMs: timeoutMs + 2000, startupMs: STARTUP_MS, maxOut: 4 * maxChars + 8192, signal, memoryMb });
   const fail = (error) => ({ ok: false, result: '', logs: '', error, truncated: false });
   if (r.killed === 'timeout') return fail(`timed out after ${timeoutMs / 1000} s (the code was stopped)`);
+  if (r.killed === 'startup') return fail(`the sandbox did not start within ${STARTUP_MS / 1000} s`);
   if (r.killed === 'abort') return fail('aborted');
   if (r.killed === 'output') return fail('the output was too large');
   if (r.crashed) return fail(`the sandbox could not start: ${r.crashed}`);
@@ -152,8 +170,9 @@ export async function runInNode(code, { timeoutMs, maxChars, memoryMb, signal, b
     : { ok: false, result: '', logs: str(d.logs), error: str(d.error) || (d.state === 'pending' ? 'the code returned a promise that never settled (there are no timers or I/O in the sandbox)' : 'the code failed'), truncated: d.truncated === true };
 }
 
-/** Tests only: evaluate `src` in the sandbox child's own (main) realm, to check what an escape from the vm layer could do. */
-export async function runInSandboxProcessRealm(src, { timeoutMs = 5000 } = {}) {
-  const r = await spawnChild(PRELUDE + src, [], '', { timeoutMs, maxOut: 65536 });
+/** Tests only: evaluate `src` in the sandbox child's own (main) realm, to check what an escape from the vm layer could
+ * do (and, with startupMs, the start / time-limit timers: `src` reports its start by writing STARTED to stdout). */
+export async function runInSandboxProcessRealm(src, { timeoutMs = 5000, startupMs } = {}) {
+  const r = await spawnChild(PRELUDE + src, [], '', { timeoutMs, startupMs, maxOut: 65536 });
   return { out: r.out ?? '', err: r.err ?? '', code: r.code, killed: r.killed };
 }
