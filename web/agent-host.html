@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — browser-agent engine host</title>
+</head>
+<body>
+<!-- Driven by scripts/agent-server.mjs (Playwright, installed Chrome): the model (and projector) come in as Files. -->
+<input type="file" id="file" accept=".gguf" multiple>
+<input type="file" id="mmproj" accept=".gguf">
+<script type="module" src="agent-host.js"></script>
+</body>
+</html>

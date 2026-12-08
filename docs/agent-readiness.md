@@ -1,0 +1,159 @@
+# Agent readiness: llm.wasm as the engine of a browser-driving agent
+
+Can an embedding browser (a custom browser host with Chromium, WebKit or Servo engines, or a native shell) use llm.wasm
+to run a local agent that operates web pages for the user? This document audits the engine against what such a host
+needs and describes the benchmark that measures it (BrowserGym MiniWoB++, `scripts/agent-bench/`).
+
+**Status:** capability audit done, benchmark harness working (smoke runs on Qwen3-0.6B only). The Qwen4-35B-A3B
+measurements are pending a measurement window; severities marked *provisional* will be revised with that data.
+
+## Summary
+
+| capability | status | severity of the gap | evidence |
+|---|---|---|---|
+| Streaming tokens, abort (`AbortSignal`) | supported | – | `engine.js` `generate()` async iterator; abort checked per prefill chunk (`engine.js:234`, 128 tokens wasm / 256 WebGPU) and per decode token |
+| Timeouts | partial | low | none built in; `AbortSignal.timeout(ms)` works through `signal` |
+| Tool calls with schema-constrained decoding | supported | – | `src/js/constrain/` (JSON and the Qwen3.5 / Qwen4 XML call format), `toolChoice` required / named, `enum` / `const` honoured; tool eval: Qwen4 100 % right tool + args ([technical notes](technical-notes.md#qwen4-35b-a3b-m6)) |
+| Element ids as an `enum` (grammar-only) | supported | – | smoke, Qwen3-0.6B: without it the model wrote ids as `[13] button 'no'` in 10 of 26 steps (normalized by the harness); with the enum 0 of 28 (`results/agent-2026-12-08-m4-smoke-summary.md`) |
+| Speed of constrained decoding on WebGPU | partial | **high** *(provisional)* | a logits processor turns off the on-device argmax (`engine.js:546`) and MTP speculative decoding (`engine.js:623`): every token reads all logits back to JS (Qwen4: 248K × 4 B ≈ 1 MB) and masks in JS. Smoke, Qwen3-0.6B WebGPU: 166 vs 205 tok/s decode, constrained vs free |
+| Multi-turn KV prefix reuse | supported | – | longest common prefix + recurrent-state checkpoints (`engine.js` `finishEngine`); smoke: 78–83 % of prompt tokens cached per step |
+| Prefix reuse when the observation changes every step (hybrid models) | partial | medium *(provisional)* | Qwen3.5 / Qwen4 resume only from a checkpoint: the last two `<|im_start|>`, n − 1 (`engine.js:573`) and the pinned end of the system turn (`engine.js:487`). With the page in the last user turn, only system + tools are reused |
+| Several tabs / clients on one engine | partial | **high** for multi-tab agents, low for one agent | one KV cache per engine (`engine.js:474`) and 3–4 state slots (`model.js:462`): interleaved conversations evict each other's prefix and re-prefill. Calls are serialized (`engine.js:523`): no queue, priorities or preemption other than aborting the running call |
+| Long context | supported to 16K (Qwen4) | low | QSA sparse attention as llama.cpp, default ctx 16,384; decode flat to 16K (`results/kit-2026-12-08-m4-qwen4-summary.md`); larger `ctx` is accepted but unmeasured |
+| Context overflow handling | partial | medium | a prompt ≥ ctx returns `stopReason: 'ctx'` with no tokens (`engine.js:539`); no truncation or summarization hook. `engine.tokenizer` lets the host count tokens; `runAgent` caps tool results at 8,000 characters |
+| Screenshots (vision) | supported | medium *(provisional)* | Qwen4 projector (0.9 GB); AMD iGPU WebGPU: 300 image tokens encode in 1.4 s, TTFT 3.9 s. Every new screenshot is encoded (8 recent embeddings cached by content, `vision.js:352`); MTP is off for prompts with images |
+| Greedy / deterministic | supported | – | `temperature: 0` = argmax; MTP greedy = plain greedy token for token; seeded sampling. Backends are not bit-identical (wasm int8 activations vs WebGPU f32): near-ties can differ |
+| Per-step telemetry | supported | low | `done.stats`: prompt / cached / generated tokens, prefill / decode ms and tok/s, stop reason, mask ms, image tokens and encode ms, MTP acceptance. Missing: prefill progress events (a long page prefill shows no progress) |
+| Memory residency, unload, reload | supported | low | `dispose()` returns the memory; reload from OPFS / HTTP ranges. Qwen4 loads in ~24–50 s (22 GB repacked) |
+| Two models at once (router + agent model) | partial | low *(provisional)* | two `createEngine()` calls work independently; no shared scheduling of the GPU between them |
+| Off-main-thread | supported | low | the whole engine runs in a dedicated Worker on both backends (Chrome, Qwen3-0.6B smoke). The thread-tune cache uses `localStorage` (`engine.js:738`), absent in workers: `threads: 'auto'` re-tunes on every load (0.6B: 1.6 s; Qwen4 wasm ~14 s); pass `decodeThreads` / `prefillThreads` or `autotune: false` |
+| Embedder API (RPC / IPC) | partial | low | in-process JS API only; `web/agent-host.js` + `scripts/agent-server.mjs` are a reference bridge (OpenAI-style request in, tool call + timings out) |
+
+## Details
+
+### One engine, several tabs
+
+An embedding browser would load a large model once and share it, so several agent tabs, the chat panel and page
+features become clients of one engine. Today the engine holds one conversation state:
+- `generate()` calls run one at a time (`while (busy) await busy`). There is no request queue with priorities: a
+  user-facing request waits for a background agent step unless the host aborts that step. An abort takes effect
+  within one prefill chunk or one decode token.
+- The KV cache keeps one token sequence. Requests from different conversations share only their common prefix
+  (e.g. the same system prompt and tools). For Qwen3.5 / Qwen4 the recurrent state can resume only from 3–4
+  checkpoints, so two interleaved agents re-prefill their whole conversation on each switch.
+- What would fix it: session handles, each with its own saved recurrent state and token history (the KV cache of
+  the 10 attention layers of Qwen4 could stay shared by position only if sessions don't overlap; otherwise a per
+  session KV region or a save / restore of the state and KV rows). Size of the problem: an agent step on Qwen4 with
+  ~2–4K tokens of page re-prefilled costs seconds (prefill ~400 tok/s on M4 Max WebGPU), every switch.
+
+### Constrained decoding cost
+
+Every action is a short tool call (~18–25 tokens with the XML call format). With a logits processor the engine:
+- reads all logits back from the GPU for every token instead of a 4-byte argmax;
+- runs the grammar mask in JS (smoke: 2–4 ms per step in total, the trie build ~0.2 s once per tokenizer);
+- turns off MTP speculative decoding.
+
+Many tokens of a call are forced by the grammar (`<function=click>`, `<parameter=bid>`, closing tags): today each
+still costs a forward pass and a full readback. Two engine changes would recover most of it (proposals, to be sized
+with the Qwen4 data):
+1. a masked argmax on the GPU (upload the allowed-token mask, pick on the device) for greedy steps;
+2. a forced-token fast path: when the mask allows exactly one token, take it without reading logits, and
+   prefill runs of forced tokens in one batch (jump-forward decoding).
+
+### Prefix reuse when the page changes every step
+
+Two prompt layouts were measured in the harness (`--history last|append`):
+- **last** (BrowserGym's default): system + tools, then one user turn with the goal, the previous actions and the
+  current page. Each step changes the user turn, so attention-only models reuse everything before the first changed
+  token, and hybrid models (Qwen3.5, Qwen4) reuse the system turn only (its end is a pinned checkpoint).
+- **append**: a growing conversation; each action's result and the new page come back as a tool turn. Every step
+  extends the previous prompt, so the live state continues and only the new turn is prefilled, but the context grows
+  by a page per step and needs truncation (see overflow).
+
+Host guidance: put everything stable first (system prompt, tools, goal), then the changing parts. An explicit
+"checkpoint here" option in `generate()` (a position to snapshot the recurrent state at) would let a host keep the
+goal and history reusable on hybrid models; propose only if the Qwen4 runs show the re-prefilled share matters.
+
+### Context limits
+
+- Qwen4: default ctx 16,384 with sparse attention; prefill 342–444 tok/s (WebGPU) and 87–145 tok/s (wasm) at 2K–16K
+  on the M4 Max (`results/kit-2026-12-08-m4-qwen4-summary.md`). A 16K-token page costs ~40 s on WebGPU: page
+  observations must be pruned (visible, interactive elements only) long before the context limit.
+- Overflow: the engine refuses a prompt that doesn't fit (`stopReason: 'ctx'`) and stops decoding at the limit. It
+  has no truncation or summarization policy; the host counts tokens with `engine.tokenizer.encode()` and trims.
+
+### Vision
+
+Qwen3.5 and Qwen4 take images (`{type: 'image', image}` content items; projector loaded with `mmproj` or
+`engine.loadVision()`). A 498 × 321 MiniWoB screenshot is 160 image tokens; a 1280 × 720 viewport ~900 tokens. Each
+step's screenshot is new, so it is encoded and prefilled every step, and MTP is off for that prompt. Cost on the AMD
+iGPU (Qwen4, WebGPU): 300 tokens encode in 1.4 s, TTFT 3.9 s. Text-first observation (accessibility tree) with
+screenshots or crops only on demand is the cheaper default; the benchmark measures text vs text + screenshot.
+
+### Engine compatibility by host engine
+
+| host engine | wasm CPU path | WebGPU path | Qwen4-35B-A3B |
+|---|---|---|---|
+| Chromium (Chrome 158) | relaxed SIMD, multi-memory, threads (needs cross-origin isolation: the host page must be served with COOP / COEP, e.g. by its custom-scheme handler) | yes (Metal / D3D12 / Vulkan) | yes, both backends (~24 GB) |
+| WebKit / WKWebView (Safari 27.2) | SIMD128 only (no relaxed SIMD), no multi-memory: models ≤ 4 GiB of wasm memory | yes (Safari 26+) | no: the WebContent process limit (measured ~16 GB on a 128 GB Mac, GPU buffers included; `results/kit-2026-12-08-m4-safari-memprobe.md`) is below Qwen4's ~23.7 GB. A WKWebView in another app uses the same WebContent process model; its limit is expected to be the same (to verify with `web/safari-memory-probe.html` in the host) |
+| Servo 0.8 (SpiderMonkey ESR) | cross-origin isolation and `SharedArrayBuffer` are hard-coded off in Servo 0.8: single-threaded builds (`*-st`) only; SIMD / relaxed SIMD / multi-memory per SpiderMonkey's version, picked by the engine's feature probe (`src/js/features.js`) | behind the `dom_webgpu_enabled` preference (wgpu); the backend needs no optional features (`shader-f16`, `timestamp-query` used when present) | not practical: one CPU thread, and WebGPU speed and buffer limits unverified |
+| native wasmtime host | the WAT kernels are standard wasm (threads via a shared memory + atomics, SIMD, relaxed SIMD, multi-memory), all supported by wasmtime; but loading, tokenizer, sampler, scheduling, worker pool and the whole WebGPU backend are JavaScript | no (the WGSL kernels would need a native wgpu host and a port of `webgpu.js`) | CPU only, after porting the JS orchestration |
+
+The practical host for Qwen4 is therefore a Chromium page (a hidden privileged page or a dedicated Worker in it)
+serving one engine to the rest of the browser over messaging. In a native host without a web engine, llama.cpp is
+the simpler choice; llm.wasm's advantage there would be one sandboxed artifact, not speed.
+
+### API surface an embedder calls
+
+```js
+const engine = await createEngine({ model, mmproj, backend: 'auto', ctx, gpu: { budgetBytes }, signal, onProgress });
+// one agent step: the host renders tools into the prompt and constrains the call
+const { createToolCallConstraint } = await import('./src/js/constrain/tool-constraint.js');
+const c = createToolCallConstraint({ tokenizer: engine.tokenizer, tools, toolChoice: 'required', format: 'xml' });
+for await (const ev of engine.generate(messagesOrIds, { temperature: 0, logitsProcessor: c.process, stopTokens: [closeId], signal })) …
+engine.reset(); await engine.dispose();
+```
+
+Also: `runAgent()` (`src/js/agent.js`: the tool loop with constrained calls), `connectMcp()`, `engine.loadVision()`,
+`engine.tokenizer`, `engine.info` (backend, memory, ctx, timings). `web/agent-host.js` wraps one step as an
+OpenAI-style request (tools, `tool_choice`, images as data URLs, grammar-only `x_constraint_tools`) and returns the
+tool call with a per-phase timing record; it is the reference for an IPC bridge.
+
+## The benchmark
+
+[BrowserGym](https://github.com/ServiceNow/BrowserGym) with [MiniWoB++](https://github.com/Farama-Foundation/miniwob-plusplus):
+125 small web tasks on local static pages, with accessibility-tree observations, element ids (`bid`) and
+click / fill / select / press actions, close to what a browser's agent API exposes. 31 tasks in five families
+(single click, multi-click, forms, widgets, multi-step: book a flight, email inbox, search engine, social media,
+login popup, read a table), plus four visual tasks for the screenshot comparison. No coordinate or drag tasks.
+
+- **Agent:** one action per step, greedy, thinking off, `tool_choice: required`, constrained tool call, at most 10
+  steps; the prompt holds the goal, previous actions (with errors) and the current tree (`--history last`) or a
+  growing conversation (`--history append`).
+- **Engines:** `scripts/agent-server.mjs` serves the same OpenAI-style endpoint for llm.wasm in Chrome (WebGPU or
+  wasm, the whole step in the page) and for llama-server (same GGUF, `--jinja`, its own tool-call grammar), with
+  peak resident memory of the engine's processes.
+- **Metrics:** success per family; steps and wall time per episode; per step: prompt / prefilled / cached tokens,
+  tokenize, prefill, image encode, TTFT, decode, mask ms; failures: invalid action, hallucinated id, action error
+  (e.g. select on a checkbox), loop (same action 3×; the episode stops at 4×), early stop, context overflow, slow
+  steps, wrong element (the task ended unsuccessfully); outcome agreement between engines on the same episodes.
+- **Ablations:** `--bid-enum` (element ids as a grammar enum), `--unconstrained` (free decoding: the cost of
+  constraints), `--obs axtree+screenshot`.
+
+```sh
+# one-time setup (Python 3.12; tools/ is git-ignored)
+uv venv --python 3.12 tools/bgym-venv && . tools/bgym-venv/bin/activate
+uv pip install browsergym-core browsergym-miniwob && python -m playwright install chromium
+git clone https://github.com/Farama-Foundation/miniwob-plusplus tools/miniwob-plusplus
+git -C tools/miniwob-plusplus checkout 7fd85d71a4b60325c6585396ec4f48377d049838
+export MINIWOB_URL="file://$PWD/tools/miniwob-plusplus/miniwob/html/miniwob/"
+
+npm run build
+node scripts/agent-server.mjs --model models/Qwen3-0.6B-Q8_0.gguf --backend webgpu --port 8091   # or wasm | llama
+python scripts/agent-bench/run.py --endpoint http://127.0.0.1:8091 --label m4-qwen3-0.6b-webgpu --tasks smoke --seeds 2
+python scripts/agent-bench/report.py results/agent-<date>-*.json --out results/agent-<date>-summary.md
+```
+
+Smoke (Qwen3-0.6B, a shared busy machine: timings indicative only): `results/agent-2026-12-08-m4-smoke-summary.md`.
+llm.wasm (WebGPU) and llama-server take the same first action on all 6 episodes and reach the same outcomes; llama-server
+keeps generating after the first call (~80 vs ~24 tokens per step), which the harness ignores.

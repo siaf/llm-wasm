@@ -133,7 +133,7 @@ npm run eval:kl -- --model <gguf>    # fidelity vs llama.cpp: KL divergence / to
 | `src/js/` | engine, GGUF loader, tokenizer, sampler, worker pool, WebGPU backend, tools / MCP, vision |
 | `web/` | chat UI and benchmark pages |
 | `scripts/` | build, dev server, benchmark harnesses, report generators |
-| `docs/` | [technical notes](docs/technical-notes.md) (architecture, every milestone, measurements), benchmark reports, [model-quality evals](docs/evals.md), [parked ideas](docs/future-ideas.md) |
+| `docs/` | [technical notes](docs/technical-notes.md) (architecture, every milestone, measurements), benchmark reports, [model-quality evals](docs/evals.md), [agent readiness](docs/agent-readiness.md) (browser-driving agent: capability audit + BrowserGym benchmark), [parked ideas](docs/future-ideas.md) |
 
 ## Acknowledgements
 

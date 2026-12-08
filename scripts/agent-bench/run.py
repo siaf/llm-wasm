@@ -1,0 +1,303 @@
+"""Browser-agent benchmark: BrowserGym + MiniWoB++ tasks driven by an LLM behind an OpenAI-compatible endpoint
+(scripts/agent-server.mjs: llm.wasm WebGPU / wasm in Chrome, or llama-server), one action per step through
+schema-constrained tool calls.
+
+Observation: the goal + the page's accessibility tree with BrowserGym element ids ("bids", `[12] button 'ok'`),
+optionally a screenshot. Actions: click / fill / select_option / press on a bid (BrowserGym's high-level action set).
+
+  python scripts/agent-bench/run.py --endpoint http://127.0.0.1:8091 --label m4-qwen4-webgpu \\
+      [--tasks default|smoke|visual|<comma list>] [--seeds 5] [--max-steps 10] [--obs axtree|axtree+screenshot] \\
+      [--history last|append] [--bid-enum] [--out results/agent-<date>-<label>.json]
+
+Writes the JSON after every episode and resumes from it (episodes already in the file are skipped).
+Setup (see docs/agent-readiness.md): a Python 3.12 venv with browsergym-miniwob, `playwright install chromium`, and
+MINIWOB_URL pointing at a miniwob-plusplus checkout's miniwob/html/miniwob/ (file:// URL).
+"""
+import argparse
+import base64
+import datetime as dt
+import io
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+
+FAMILIES = {
+    'click': ['click-button', 'click-link', 'click-dialog', 'click-dialog-2', 'click-tab', 'click-option', 'click-widget', 'click-test-2'],
+    'multi-click': ['click-button-sequence', 'click-checkboxes', 'click-checkboxes-soft', 'click-collapsible', 'click-tab-2', 'navigate-tree'],
+    'form': ['enter-text', 'enter-password', 'login-user', 'focus-text-2', 'enter-text-dynamic', 'form-sequence-2', 'enter-date'],
+    'widget': ['choose-list', 'use-autocomplete', 'choose-date-easy', 'use-spinner'],
+    'multi-step': ['book-flight', 'email-inbox', 'search-engine', 'social-media', 'login-user-popup', 'read-table'],
+    'visual': ['click-shape', 'click-color', 'identify-shape', 'count-shape'],
+}
+PRESETS = {
+    'default': [t for f in ('click', 'multi-click', 'form', 'widget', 'multi-step') for t in FAMILIES[f]],
+    'smoke': ['click-button', 'enter-text', 'click-checkboxes'],
+    'visual': FAMILIES['visual'] + ['click-button', 'click-tab-2', 'book-flight', 'email-inbox'],
+    'all': [t for ts in FAMILIES.values() for t in ts],
+}
+FAMILY_OF = {t: f for f, ts in FAMILIES.items() for t in ts}
+
+SYSTEM = (
+    'You are a web agent that operates a web browser for the user. Each turn you get the user\'s goal, your previous '
+    'actions and the current page as an accessibility tree: one element per line, indented by nesting; elements you '
+    'can act on start with their id in brackets, e.g. [12] button \'Submit\'. Call exactly one function per turn, on '
+    'the id of an element in the current page. Work step by step until the goal is done: type into text fields with '
+    'fill, pick options of a select box with select_option, press keys (e.g. Enter) with press, and click buttons, '
+    'links, checkboxes, tabs and list items with click. When the goal asks to submit, click the submit button last.'
+)
+BID = {'type': 'string', 'description': 'id of the element, as in [id] in the page'}
+TOOLS = [
+    {'name': 'click', 'description': 'Click an element.', 'parameters': {'type': 'object', 'properties': {'bid': BID}, 'required': ['bid']}},
+    {'name': 'fill', 'description': 'Clear a text field and type a value into it.', 'parameters': {'type': 'object', 'properties': {'bid': BID, 'value': {'type': 'string', 'description': 'text to type'}}, 'required': ['bid', 'value']}},
+    {'name': 'select_option', 'description': 'Choose an option of a select (drop-down) element.', 'parameters': {'type': 'object', 'properties': {'bid': BID, 'option': {'type': 'string', 'description': 'the option text'}}, 'required': ['bid', 'option']}},
+    {'name': 'press', 'description': 'Focus an element and press a key or key combination, e.g. Enter, Tab, ArrowDown, Control+a.', 'parameters': {'type': 'object', 'properties': {'bid': BID, 'key': {'type': 'string'}}, 'required': ['bid', 'key']}},
+]
+OPENAI_TOOLS = [{'type': 'function', 'function': t} for t in TOOLS]
+BID_RE = re.compile(r'\[([A-Za-z0-9_-]+)\]')
+
+
+def post(url, body, timeout=600):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return {'error': {'status': e.code, 'message': e.read().decode('utf8', 'replace')[:2000]}}
+
+
+def get(url):
+    with urllib.request.urlopen(url, timeout=30) as r:
+        return json.loads(r.read())
+
+
+def png_data_url(arr):
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.fromarray(arr).save(buf, format='PNG')
+    return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+
+
+def action_code(name, args):
+    q = lambda v: repr(str(v))  # noqa: E731
+    if name == 'click':
+        return f'click({q(args["bid"])})'
+    if name == 'fill':
+        return f'fill({q(args["bid"])}, {q(args.get("value", ""))})'
+    if name == 'select_option':
+        return f'select_option({q(args["bid"])}, {q(args.get("option", ""))})'
+    if name == 'press':
+        return f'press({q(args["bid"])}, {q(args.get("key", "Enter"))})'
+    raise ValueError(f'unknown action {name}')
+
+
+def step_timings(resp, request_ms):
+    """Per-step timings from llm.wasm's x_timings or llama-server's timings (ms)."""
+    x, t, u = resp.get('x_timings'), resp.get('timings') or {}, resp.get('usage') or {}
+    if x:
+        return {
+            'promptTokens': x['promptTokens'], 'cachedTokens': x['cachedTokens'], 'prefilledTokens': x['prefilledTokens'],
+            'tokenizeMs': x['tokenizeMs'], 'templateMs': x['templateMs'], 'prefillMs': x['prefillMs'], 'imageEncodeMs': x.get('imageEncodeMs', 0),
+            'imageTokens': x.get('imageTokens', 0), 'ttftMs': x['ttftMs'], 'decodeMs': x['decodeMs'], 'genTokens': x['genTokens'],
+            'maskMs': x['processorMs'], 'engineMs': x['totalMs'], 'requestMs': request_ms, 'stopReason': x['stopReason'],
+        }
+    return {
+        'promptTokens': u.get('prompt_tokens'), 'cachedTokens': t.get('cache_n'), 'prefilledTokens': t.get('prompt_n'),
+        'tokenizeMs': None, 'templateMs': None, 'prefillMs': t.get('prompt_ms'), 'imageEncodeMs': None, 'imageTokens': None,
+        'ttftMs': t.get('prompt_ms'), 'decodeMs': t.get('predicted_ms'), 'genTokens': t.get('predicted_n'),
+        'maskMs': None, 'engineMs': (t.get('prompt_ms') or 0) + (t.get('predicted_ms') or 0), 'requestMs': request_ms, 'stopReason': None,
+    }
+
+
+def run_episode(env_id, seed, a, endpoint):
+    import gymnasium as gym
+    from browsergym.utils.obs import flatten_axtree_to_str
+    env = gym.make(env_id, headless=True)
+    t_reset = time.time()
+    obs, info = env.reset(seed=seed)
+    reset_ms = (time.time() - t_reset) * 1000
+    goal = obs['goal']
+    history, steps, failures = [], [], {}
+    convo = None
+    success, reward, terminated, truncated, stop = False, 0.0, False, False, None
+    t_ep = time.time()
+
+    def fail(kind):
+        failures[kind] = failures.get(kind, 0) + 1
+
+    for k in range(a.max_steps):
+        tree = flatten_axtree_to_str(obs['axtree_object'])
+        bids = set(BID_RE.findall(tree))
+        page = f'# Current page (accessibility tree)\n{tree}'
+        if a.history == 'last':
+            hist = '\n'.join(f'{i + 1}. {h}' for i, h in enumerate(history)) or 'none'
+            text = f'# Goal\n{goal}\n\n# Previous actions\n{hist}\n\n{page}'
+            user = {'role': 'user', 'content': text}
+            if 'screenshot' in a.obs:
+                user['content'] = [{'type': 'text', 'text': text + '\n\n# Screenshot of the page'}, {'type': 'image_url', 'image_url': {'url': png_data_url(obs['screenshot'])}}]
+            messages = [{'role': 'system', 'content': SYSTEM}, user]
+        else:
+            # append: one growing conversation; each action's result + the new page come back as a tool message
+            if convo is None:
+                convo = [{'role': 'system', 'content': SYSTEM}, {'role': 'user', 'content': f'# Goal\n{goal}\n\n{page}'}]
+            messages = convo
+        body = {'messages': messages, 'tools': OPENAI_TOOLS, 'tool_choice': 'auto' if a.unconstrained else 'required', 'parallel_tool_calls': False,
+                'temperature': 0, 'max_tokens': a.max_tokens}
+        if a.unconstrained:
+            body['x_constrained'] = False
+        if a.bid_enum and bids:
+            ebid = {**BID, 'enum': sorted(bids, key=lambda s: (len(s), s))}
+            body['x_constraint_tools'] = [{'type': 'function', 'function': {**t, 'parameters': {**t['parameters'], 'properties': {**t['parameters']['properties'], 'bid': ebid}}}} for t in TOOLS]
+        t0 = time.time()
+        resp = post(endpoint + '/v1/chat/completions', body)
+        request_ms = (time.time() - t0) * 1000
+        rec = {'k': k, 'requestMs': request_ms, 'bids': len(bids), 'treeChars': len(tree)}
+        if 'error' in resp:
+            msg = resp['error'].get('message', '')
+            kind = 'context_overflow' if re.search(r'ctx|context|exceed', msg, re.I) else 'server_error'
+            fail(kind)
+            rec.update({'error': kind, 'message': msg[:300]})
+            steps.append(rec)
+            stop = kind
+            break
+        rec.update(step_timings(resp, request_ms))
+        ch = resp['choices'][0]
+        msg = ch['message']
+        calls = msg.get('tool_calls') or []
+        if ch.get('finish_reason') == 'ctx' or rec.get('stopReason') == 'ctx':
+            fail('context_overflow'); rec['error'] = 'context_overflow'; steps.append(rec); stop = 'context_overflow'
+            break
+        action = None
+        if not calls:
+            kind = 'early_stop' if (msg.get('content') or '').strip() else 'invalid_action'
+            fail(kind); rec['error'] = kind; rec['content'] = (msg.get('content') or '')[:200]
+        else:
+            c = calls[0]
+            name = c['function']['name']
+            try:
+                args = json.loads(c['function']['arguments'] or '{}')
+            except json.JSONDecodeError:
+                args = None
+            valid = not c.get('x_error') and isinstance(args, dict) and name in {t['name'] for t in TOOLS}
+            if valid and not a.strict_bid and str(args.get('bid')) not in bids:
+                m = re.match(r'\s*\[?([A-Za-z0-9_-]+)\]?', str(args.get('bid', '')))
+                if m and m.group(1) in bids:
+                    args['bid'] = m.group(1)
+                    rec['bidNormalized'] = True
+            if not valid:
+                fail('invalid_action'); rec['error'] = 'invalid_action'; rec['message'] = c.get('x_error') or 'unparseable'
+            elif str(args.get('bid')) not in bids:
+                fail('hallucinated_id'); rec['error'] = 'hallucinated_id'; rec['bid'] = args.get('bid')
+                action = action_code(name, args)
+            else:
+                action = action_code(name, args)
+        rec['action'] = action
+        if action is not None and history and history.count(action) >= 2 and history[-1] == action:
+            fail('loop'); rec['loop'] = True
+            if failures['loop'] >= 2:  # the same action 4 times in a row: stop the episode
+                stop = 'loop'
+        if action is None:
+            history.append('(no valid action)')
+            if a.history == 'append':
+                convo.append({'role': 'assistant', 'content': msg.get('content') or ''})
+                convo.append({'role': 'user', 'content': 'Call exactly one of the functions.'})
+            steps.append(rec)
+            continue
+        t_env = time.time()
+        obs, reward, terminated, truncated, info = env.step(action)
+        rec['envMs'] = (time.time() - t_env) * 1000
+        err = obs.get('last_action_error') or ''
+        if err and rec.get('error') != 'hallucinated_id':
+            fail('action_error'); rec['error'] = 'action_error'; rec['message'] = err[:200]
+        history.append(action + (f'  -> error: {err.splitlines()[0][:120]}' if err else ''))
+        if a.history == 'append':
+            convo.append({'role': 'assistant', 'content': '', 'tool_calls': [{'type': 'function', 'id': f'call_{k}', 'function': calls[0]['function']}]})
+            result = (f'Error: {err.splitlines()[0][:200]}' if err else 'OK')
+            convo.append({'role': 'tool', 'tool_call_id': f'call_{k}', 'content': f'{result}\n\n# Current page (accessibility tree)\n{flatten_axtree_to_str(obs["axtree_object"])}'})
+        rec['reward'] = reward
+        steps.append(rec)
+        if terminated or truncated or stop == 'loop':
+            break
+    success = bool(reward and reward > 0)
+    if not success and stop is None:
+        if failures.get('loop'):
+            stop = 'loop'
+        elif terminated:
+            stop = 'wrong_element'  # the task ended (e.g. the wrong button or a wrong submission)
+        elif len(steps) >= a.max_steps:
+            stop = 'max_steps'
+        else:
+            stop = 'other'
+    first = next((s.get('error') for s in steps if s.get('error')), None)
+    env.close()
+    return {
+        'task': env_id.split('.', 1)[1], 'family': FAMILY_OF.get(env_id.split('.', 1)[1], 'other'), 'seed': seed, 'goal': goal,
+        'success': success, 'reward': reward, 'steps': len(steps), 'wallMs': (time.time() - t_ep) * 1000, 'resetMs': reset_ms,
+        'outcome': 'success' if success else stop, 'firstError': first, 'failures': failures, 'stepsDetail': steps,
+    }
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('--endpoint', default='http://127.0.0.1:8091')
+    p.add_argument('--label', required=True)
+    p.add_argument('--tasks', default='default')
+    p.add_argument('--seeds', type=int, default=5)
+    p.add_argument('--seed0', type=int, default=0)
+    p.add_argument('--max-steps', type=int, default=10)
+    p.add_argument('--max-tokens', type=int, default=128)
+    p.add_argument('--obs', default='axtree', choices=['axtree', 'axtree+screenshot'])
+    p.add_argument('--history', default='last', choices=['last', 'append'])
+    p.add_argument('--bid-enum', action='store_true', help='llm.wasm: constrain bid to the ids in the current page (grammar only)')
+    p.add_argument('--unconstrained', action='store_true', help='llm.wasm: free decoding (tool_choice auto, no grammar): the cost of constrained decoding')
+    p.add_argument('--strict-bid', action='store_true', help='no bid normalization ("[12] button" -> "12")')
+    p.add_argument('--out')
+    a = p.parse_args()
+    if not os.environ.get('MINIWOB_URL'):
+        sys.exit('set MINIWOB_URL to file://<miniwob-plusplus>/miniwob/html/miniwob/')
+    import browsergym.miniwob  # noqa: F401 (registers the environments)
+    tasks = PRESETS.get(a.tasks) or [t.strip() for t in a.tasks.split(',') if t.strip()]
+    root = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..'))
+    out = a.out or os.path.join(root, 'results', f'agent-{dt.date.today().isoformat()}-{a.label}.json')
+    health = get(a.endpoint + '/health')
+    R = {'date': dt.datetime.now().isoformat(timespec='seconds'), 'label': a.label, 'engine': health,
+         'settings': {'benchmark': 'BrowserGym MiniWoB++', 'tasks': tasks, 'seeds': a.seeds, 'seed0': a.seed0, 'maxSteps': a.max_steps,
+                      'maxTokens': a.max_tokens, 'obs': a.obs, 'history': a.history, 'bidEnum': a.bid_enum, 'greedy': True,
+                      'toolChoice': 'auto' if a.unconstrained else 'required', 'constrained': not a.unconstrained, 'thinking': False, 'bidNormalization': not a.strict_bid},
+         'episodes': []}
+    if os.path.exists(out):
+        prev = json.load(open(out))
+        if prev.get('settings', {}).get('obs') == a.obs and prev.get('settings', {}).get('history') == a.history:
+            R['episodes'] = prev.get('episodes', [])
+    done = {(e['task'], e['seed']) for e in R['episodes']}
+    try:
+        post(a.endpoint + '/memory/reset', {})
+    except Exception:
+        pass
+    for task in tasks:
+        for s in range(a.seed0, a.seed0 + a.seeds):
+            if (task, s) in done:
+                continue
+            try:
+                ep = run_episode(f'browsergym/miniwob.{task}', s, a, a.endpoint)
+            except Exception as e:  # environment failures are recorded, not fatal
+                ep = {'task': task, 'family': FAMILY_OF.get(task, 'other'), 'seed': s, 'success': False, 'outcome': 'harness_error', 'error': repr(e)[:500], 'steps': 0, 'stepsDetail': [], 'failures': {}}
+            R['episodes'].append(ep)
+            try:
+                R['memory'] = get(a.endpoint + '/memory')
+            except Exception:
+                pass
+            ms = [x.get('requestMs', 0) for x in ep['stepsDetail']]
+            print(f"{task} seed {s}: {ep['outcome']} in {ep['steps']} steps, {sum(ms) / 1000:.1f} s model, {ep.get('wallMs', 0) / 1000:.1f} s wall", flush=True)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out + '.tmp', 'w') as f:
+                json.dump(R, f, indent=1)
+            os.replace(out + '.tmp', out)
+    n = len(R['episodes'])
+    print(f"{a.label}: {sum(e['success'] for e in R['episodes'])}/{n} episodes succeeded -> {out}")
+
+
+if __name__ == '__main__':
+    main()

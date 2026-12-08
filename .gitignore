@@ -43,3 +43,5 @@ results/*
 !results/readback-*.md
 !results/eval-*.json
 !results/eval-*.md
+!results/agent-*.json
+!results/agent-*.md
