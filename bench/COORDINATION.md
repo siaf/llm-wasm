@@ -116,7 +116,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | Safari OPFS download (`write(view)` writes the whole buffer) | Mac | `ee78aac` | |
 | WebGPU Qwen4 without the MTP block (`output_norm`) | Mac | `df05d0c` | also affected expert offload (4090); AMD verified, Intel pending |
 | QSA top_k 16 WebGPU test on Metal | Mac | `22ffb0f` | second reference: llama.cpp Metal dump; same bounds |
-| WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | — (profiling, no change) | gap looks fundamental: matmuls ~88 % of prefill GPU time at ~4–6 TFLOPS without matrix hardware (`chromium-experimental-subgroup-matrix` needs `--enable-unsafe-webgpu`); tile sweeps (bm32, register tiles, f16 partial sums, bk64) ≤ 3–11 %, none a clear win → subgroup-matrix experiment (P3) |
+| WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | — (no code change; leader accepted) | done, no code change: the gap is fundamental under default WebGPU, with no matrix hardware access; see the Mac's profile (no results file saved): matmuls ~88 % of prefill GPU time at ~4–6 TFLOPS without matrix hardware (`chromium-experimental-subgroup-matrix` needs `--enable-unsafe-webgpu`); tile sweeps (bm32, register tiles, f16 partial sums, bk64) ≤ 3–11 %, none a clear win → subgroup-matrix experiment stays P3 (needs `--enable-unsafe-webgpu` until Chrome ships it) |
 | QSA long-context benchmark (Qwen4 at 2K–16K, QSA on / off, Chrome wasm + WebGPU, llama.cpp CPU + Metal) | Mac | `1ea504a`, `results/qsa-depth-2026-12-08-m4.json` | wasm: QSA flat 37.6→34.9 tok/s (dense 14.7 at 16K), ≥ llama.cpp CPU at 16K; WebGPU: QSA = dense on Metal (~52–56), llama.cpp Metal 67–72 |
 | Verify the two pending gate rows (`3d234fe` / `778d2f2` / `182a6e5`, `df05d0c`) on native x86 AVX-512 | AMD | `db75a50` | tested at `ee78aac`, `22ffb0f`; recorded in the verification table |
 | AMD in-flight items listed | AMD | `db75a50` | rows a1, b, d, `m4-gpu`; nothing else in flight |
@@ -134,6 +134,8 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 7. Mark items `done` with their commit SHA; gated items stay `done, verifying` until every verifier has signed.
 8. A correctness failure in another machine's lane gets a backlog row or a question for the leader, not a silent fix
    in their area, unless it is the platform-neutral exception under Roles.
+   Closing without a commit: a worker proposes it with evidence and the leader accepts; workers don't move assigned P1 /
+   P2 items to Done on their own unless a commit completes them.
 9. Commits use the repository owner's GitHub noreply identity (as on `main`); no pull requests; no local paths or user
    names in tracked files (`test/no-local-paths.test.js`).
 
