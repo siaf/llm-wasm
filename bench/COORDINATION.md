@@ -32,10 +32,10 @@ autotune, so other GPUs keep their current paths.
 - **Hardware:** Ryzen AI 7 PRO 350, x86-64 with AVX-512; Radeon 860M iGPU (Vulkan / D3D12 WebGPU); Windows + WSL2.
 - **Owns:** the shared wasm CPU kernels (`src/wat/*.wat`, `scripts/gen-kernels.mjs`) and x86 AVX-512 performance;
   Radeon / Vulkan WebGPU checks; native x86 verification of shared-kernel changes.
-- **Status:** a1 in progress; b, d and the `m4-gpu` profile claimed (see backlog).
+- **Status:** a1 in progress; b, d and the `m4-gpu` profile claimed; gate verification of the Mac fixes assigned (see backlog).
 - **Questions for the leader:** none.
-- **Proposals:** fused Qwen4 MoE decode dispatch; suggestions for the Mac (backlog, `proposed`). Can measure subgroup
-  reductions on the Radeon iGPU.
+- **Proposals:** none open (fused MoE dispatch declined, folded into the Mac's Qwen4 decode item; the suggestions for
+  the Mac were accepted).
 
 ### M4 Max Mac
 
@@ -84,32 +84,31 @@ allow-list).
 ## Backlog
 
 Status: `proposed` (awaiting the leader) · `assigned` · `claimed` (taken before the leader model; stands unless the
-leader reassigns) · `in progress` · `done, verifying` · `done`. Priority: P1 now, P2 next, P3 later, `—` not set.
+leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`. Priority: P1 now, P2 next, P3 later, `—` not set.
 
 | item | machine | pri | status | commit / results | notes |
 |---|---|---|---|---|---|
 | QSA long-context benchmark (Qwen4 at 2K–16K, QSA on / off, Chrome wasm + WebGPU, llama.cpp CPU + Metal) | Mac | P1 | in progress | | `scripts/depth-bench.mjs --browser --spec 0`, metal kind |
-| WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | P2 | claimed | | profile first; adapter- / autotune-selected |
-| Qwen4 WebGPU decode on Metal (50 vs 73 tok/s) | Mac | P2 | claimed | | overlaps AMD's fused MoE dispatch offer |
+| WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | P1 | claimed | | profile first; adapter- / autotune-selected |
+| Qwen4 WebGPU decode on Metal (50 vs 73 tok/s), including the fused MoE decode dispatch | Mac | P2 | claimed | | single owner of the Qwen4 WebGPU decode path; profile first, and if dispatch overhead dominates, fuse the 8 experts + shared expert into one dispatch per layer, vendor-neutral; gate: AMD verifies Radeon / Vulkan, Intel NVIDIA |
 | MTP adaptive / auto-off at low acceptance | Mac | P2 | claimed | | 68 % acceptance on the kit prompt is slower than plain decoding |
-| Safari automatic thread choice | Mac | P2 | claimed | | |
+| Safari automatic thread choice | Mac | P3 | claimed | | |
+| Verify the two pending gate rows (`3d234fe` / `778d2f2` / `182a6e5`, `df05d0c`) on native x86 AVX-512 | AMD | P1 | assigned | | record the tested SHA in the verification table |
 | AMD in-flight items not yet on the board | AMD | — | to fill in | | AMD adds a row per item |
 | a1: Safari fit state + Auto cap (models whose GPU + wasm footprint exceeds Safari's per-tab limit marked "Doesn't fit in Safari"; Auto budget capped; `web/safari-memory-probe.html`) | AMD | P1 | in progress | | picker / `gpu-memory.js` / `models.js`; the Mac measures the real limit with the probe page |
-| b: Firefox WebGPU decode per readback (20.2 tok/s timer-bound): cheap wait-pattern check, then N greedy steps per readback (token id kept on the GPU), GPU sampler later | AMD | P2 | claimed | | shared WebGPU decode loop (`webgpu.js` generate path); vendor-neutral, keeps per-token readback for constrained decoding; states Mac impact in the commit; gate applies |
-| d: Firefox storage quota preflight + clear error (estimate() check, persist(), "delete other models" / "load a local file instead") | AMD | P2 | claimed | | `model-cache.js`, picker / app UI |
+| b: Firefox WebGPU decode per readback (20.2 tok/s timer-bound): cheap wait-pattern check, then N greedy steps per readback (token id kept on the GPU), GPU sampler later | AMD | P2 | claimed | | shared WebGPU decode loop (`webgpu.js` generate path); vendor-neutral, keeps per-token readback for constrained decoding; states Mac impact in the commit; gate applies. Also the kit: record wall-clock decode alongside, so timer-bound numbers (exactly 20.2 / 10.0 tok/s in Firefox) are flagged |
+| d: Firefox storage quota preflight + clear error (estimate() check, persist(), "delete other models" / "load a local file instead") | AMD | P2 | claimed | | `model-cache.js`, picker / app UI. Also the kit: OPFS `Quota exceeded` in Firefox after ~6.8 GB; request `persist()` or drop the OPFS copies of finished models between kit models |
 | `?profile=m4-gpu` bench-kit subset (~10 min, WebGPU only: Qwen3-0.6B, Qwen3.5-0.8B, Qwen4) + "Mac to-do" list in `bench/RUNS.md` | AMD | P2 | claimed | | for the Mac to validate WebGPU tuning; the Mac can change the model list |
 | Qwen4 wasm CPU decode vs llama.cpp (0.94× on the M4) | AMD | P2 | assigned | `results/kit-2026-12-08-m4*` | shared WAT; gate applies |
 | i1: report CPU features (AVX2 / AVX-VNNI / AVX-512) and run `npm test` | Intel | P1 | assigned | | first; fills the Intel section |
 | i2: `4090` kit profile: Chrome + Edge, native llama.cpp CUDA and Vulkan | Intel | P1 | assigned | | after i1; [RUNS.md](RUNS.md) |
 | i3: AVX2 relaxed-SIMD correctness (kernel tests, relaxed-dot probe result without AVX-512 / VNNI) | Intel | P1 | assigned | | after i1 |
 | i4: Qwen4 expert offload benchmark at a 15 GB budget | Intel | P2 | assigned | | after i2 |
-| Firefox OPFS `Quota exceeded` in the kit after ~6.8 GB: request persistent storage or drop the OPFS copies of finished models | — | — | unassigned | | leader to assign; overlaps AMD's d |
-| Firefox WebGPU decode numbers timer-bound (exactly 20.2 / 10.0 tok/s): measurement-method issue in the kit | — | — | unassigned | | leader to assign; overlaps AMD's b |
-| Subgroup reductions (matvec / softmax / norms) where `subgroups` is available | — | — | unassigned | | overlaps the Mac's Metal tuning; AMD can measure on the Radeon iGPU |
-| Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | proposed | | overlaps the Mac's Qwen4 WebGPU decode claim: leader decides; AMD does it vendor-neutral if handed over, else skipped |
-| Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac? | — | proposed | | suggested by AMD |
-| Measure Safari's per-tab memory limit with `web/safari-memory-probe.html` (sets a1's Safari budget constant) | Mac? | — | proposed | | suggested by AMD; ~1 h, after a1 lands |
-| Firefox-on-Mac checks (WebGPU decode after b, quota after d) | Mac? | — | proposed | | suggested by AMD; after b / d land |
+| Subgroup reductions (matvec / softmax / norms) where `subgroups` is available | Mac | P3 | assigned | | AMD measures on the Radeon iGPU |
+| Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | declined | | resolved (leader): folded into the Mac's Qwen4 WebGPU decode item, one owner for that path |
+| Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac | P3 | assigned | | suggested by AMD |
+| Measure Safari's per-tab memory limit with `web/safari-memory-probe.html` (sets a1's Safari budget constant) | Mac | P2 | assigned | | suggested by AMD; ~1 h, after a1 lands |
+| Firefox-on-Mac checks (WebGPU decode after b, quota after d) | Mac | P3 | assigned | | suggested by AMD; after b / d land |
 
 ### Done
 
