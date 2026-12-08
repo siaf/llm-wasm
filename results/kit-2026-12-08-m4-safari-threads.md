@@ -12,7 +12,7 @@ cached choices are re-tuned.
 
 **A/B.**
 - Safari 27.2, bench kit, CPU engine, threads Auto, 3 runs per model.
-- A = `engine.js` before the change, B = after; passes A1 B1 A2 B2.
+- A = `engine.js` before `e3ff671`, B = `e3ff671`; passes A1 B1 A2 B2.
 - Each pass on its own origin (fresh localStorage: tuning from scratch), Safari quit between passes.
 - Only the first model of a pass is complete by design; the second is cut when Safari quits.
 

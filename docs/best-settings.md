@@ -46,8 +46,9 @@ Use **Compute Auto (WebGPU)** for everything except the smallest model's decode;
   readback fix it was timer-bound at 20 / 10 tok/s (`results/kit-2026-12-08-m4-firefox-checks.md`, M). The best Qwen4
   CPU decode was 43–44 tok/s, before the n-gram read fix (`results/kit-2026-12-08-m4-qwen4-summary.md`, MD).
 - **Safari 27:**
-  - Always use **WebGPU**: its wasm has no relaxed SIMD and no multi-memory, so the CPU runs at 0.2–0.5× Chrome
-    (`results/kit-2026-12-08-m4-summary.md`, M).
+  - Use **WebGPU**: Safari's wasm has no relaxed SIMD and no multi-memory, so its CPU engine is slower than
+    Chrome's. Threads Auto now picks 8 decode threads in Safari: Qwen3-0.6B CPU decode ~200 tok/s, was ~122
+    (`results/kit-2026-12-08-m4-safari-threads.md`, M); WebGPU decodes at 321 (`results/kit-2026-12-08-m4-summary.md`).
   - A tab dies above ~16 GB on Macs with more than 16 GB RAM, ~8 GB otherwise
     (`results/kit-2026-12-08-m4-safari-memprobe.md`). llm.wasm refuses models over its Safari budget: 6 GB by default,
     ~12 GB on this Mac after the probe page's **Use as the Safari budget**.
