@@ -88,13 +88,10 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 
 | item | machine | pri | status | commit / results | notes |
 |---|---|---|---|---|---|
-| QSA long-context benchmark (Qwen4 at 2K–16K, QSA on / off, Chrome wasm + WebGPU, llama.cpp CPU + Metal) | Mac | P1 | done | `1ea504a`, `results/qsa-depth-2026-12-08-m4.json` | wasm: QSA flat 37.6→34.9 tok/s (dense 14.7 at 16K), ≥ llama.cpp CPU at 16K; WebGPU: QSA = dense on Metal (~52–56), llama.cpp Metal 67–72 |
 | WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | P1 | in progress | | profile first; adapter- / autotune-selected |
 | Qwen4 WebGPU decode on Metal (50 vs 73 tok/s), including the fused MoE decode dispatch | Mac | P2 | claimed | | single owner of the Qwen4 WebGPU decode path; profile first, and if dispatch overhead dominates, fuse the 8 experts + shared expert into one dispatch per layer, vendor-neutral; gate: AMD verifies Radeon / Vulkan, Intel NVIDIA |
 | MTP adaptive / auto-off at low acceptance | Mac | P2 | claimed | | 68 % acceptance on the kit prompt is slower than plain decoding |
 | Safari automatic thread choice | Mac | P3 | claimed | | |
-| Verify the two pending gate rows (`3d234fe` / `778d2f2` / `182a6e5`, `df05d0c`) on native x86 AVX-512 | AMD | P1 | done | `ee78aac`, `22ffb0f` | recorded in the verification table |
-| AMD in-flight items not yet on the board | AMD | — | done | | rows a1, b, d, `m4-gpu`; nothing else in flight |
 | a1: Safari fit state + Auto cap (models whose GPU + wasm footprint exceeds Safari's per-tab limit marked "Doesn't fit in Safari"; Auto budget capped; `web/safari-memory-probe.html`) | AMD | P1 | in progress | | picker / `gpu-memory.js` / `models.js`; the Mac measures the real limit with the probe page |
 | b: Firefox WebGPU decode per readback (20.2 tok/s timer-bound): cheap wait-pattern check, then N greedy steps per readback (token id kept on the GPU), GPU sampler later | AMD | P2 | claimed | | shared WebGPU decode loop (`webgpu.js` generate path); vendor-neutral, keeps per-token readback for constrained decoding; states Mac impact in the commit; gate applies. Also the kit: record wall-clock decode alongside, so timer-bound numbers (exactly 20.2 / 10.0 tok/s in Firefox) are flagged |
 | d: Firefox storage quota preflight + clear error (estimate() check, persist(), "delete other models" / "load a local file instead") | AMD | P2 | claimed | | `model-cache.js`, picker / app UI. Also the kit: OPFS `Quota exceeded` in Firefox after ~6.8 GB; request `persist()` or drop the OPFS copies of finished models between kit models |
@@ -114,10 +111,13 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 
 | item | machine | commit | notes |
 |---|---|---|---|
-| ARM correctness: descriptor, layer records, qualification scratch zeroed | Mac | `3d234fe`, `778d2f2`, `182a6e5` | dirty arena memory on ARM after `qualifySignedKernel`; verification pending |
+| ARM correctness: descriptor, layer records, qualification scratch zeroed | Mac | `3d234fe`, `778d2f2`, `182a6e5` | dirty arena memory on ARM after `qualifySignedKernel`; AMD verified, Intel pending |
 | Safari OPFS download (`write(view)` writes the whole buffer) | Mac | `ee78aac` | |
-| WebGPU Qwen4 without the MTP block (`output_norm`) | Mac | `df05d0c` | also affected expert offload (4090); verification pending |
+| WebGPU Qwen4 without the MTP block (`output_norm`) | Mac | `df05d0c` | also affected expert offload (4090); AMD verified, Intel pending |
 | QSA top_k 16 WebGPU test on Metal | Mac | `22ffb0f` | second reference: llama.cpp Metal dump; same bounds |
+| QSA long-context benchmark (Qwen4 at 2K–16K, QSA on / off, Chrome wasm + WebGPU, llama.cpp CPU + Metal) | Mac | `1ea504a`, `results/qsa-depth-2026-12-08-m4.json` | wasm: QSA flat 37.6→34.9 tok/s (dense 14.7 at 16K), ≥ llama.cpp CPU at 16K; WebGPU: QSA = dense on Metal (~52–56), llama.cpp Metal 67–72 |
+| Verify the two pending gate rows (`3d234fe` / `778d2f2` / `182a6e5`, `df05d0c`) on native x86 AVX-512 | AMD | `db75a50` | tested at `ee78aac`, `22ffb0f`; recorded in the verification table |
+| AMD in-flight items listed | AMD | `db75a50` | rows a1, b, d, `m4-gpu`; nothing else in flight |
 
 ## Protocol
 
