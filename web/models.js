@@ -5,6 +5,7 @@ import { parseGGUFHeader, NeedMoreDataError, modelConfig, inprojParts, ARCHS } f
 import { planMemory, chooseCtx, HARD_LIMIT, SOFT_LIMIT } from '../src/js/model.js';
 import { SUPPORTED_TYPES } from '../src/js/quants.js';
 import { hasMultiMemory } from '../src/js/features.js';
+import { tabMemoryLimit, tabLimitText } from '../src/js/tab-memory.js';
 
 // WebAssembly multi-memory: models over one 4 GiB wasm32 memory can still run (weights split across memories)
 let multiMemory = hasMultiMemory();
@@ -50,6 +51,12 @@ const QWEN4_EXPERT_BYTES = 20.3e9, QWEN4_FIXED_BYTES = 3.4e9 + 0.27e9, QWEN4_OFF
 // budget or the adapter estimate (src/js/gpu-memory.js)
 let gpuMemory = null;
 export const setGpuMemory = (m) => { gpuMemory = m || null; };
+// per-tab memory budget of this browser (Safari / WebKit: tab-memory.js tabMemoryLimit) or null
+let tabLimit = tabMemoryLimit({ multiMemory });
+/** Override the per-tab memory budget (tests; app.js once the adapter vendor is known): { bytes, browser, limitGB } | null. */
+export const setTabLimit = (t) => { tabLimit = t || null; };
+export const getTabLimit = () => tabLimit;
+const TAB_TIGHT = 0.75; // "Tight fit" above this share of the tab budget
 
 /** Weight files this engine runs (file-name tags; the header check is authoritative). */
 export const SUPPORTED_QUANTS = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q5_K_S', 'Q4_K_M', 'Q4_K_S', 'Q4_0', 'Q4_1', 'IQ4_XS', 'IQ4_NL',
@@ -121,12 +128,15 @@ export const catalogEntry = (name, size) => CATALOG.find((e) => e.file === fileN
  * { kind: 'ok' | 'tight' | 'bad', bytes, ctx, capped, reason }. tight = over the ~2 GB target, Auto had to
  * shorten the context to fit, or it needs more than half the RAM the device reports; bad = over the 4 GiB limit.
  */
-export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.deviceMemory, webgpu = !!globalThis.navigator?.gpu, gpu = gpuMemory } = {}) {
+export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.deviceMemory, webgpu = !!globalThis.navigator?.gpu, gpu = gpuMemory, tab = tabLimit } = {}) {
   if (GPU_ARCHS.includes(cfg.arch)) {
     // GPU-first models: WebGPU can't report the GPU's memory, so this is at best a "tight" fit; a GPU known (Settings,
     // adapter heaps) or assumed (discrete GPUs) to be smaller runs it with expert offload; without WebGPU (or when the
     // GPU is too small even for that) the CPU engine runs it with the weights split across WebAssembly memories
     const c = q4ctx(ctx, cfg), bytes = (cfg.gpuBytes ?? QWEN4_GPU_BYTES) + q4grow(c), wasmBytes = QWEN4_WASM_BYTES + q4grow(c);
+    // Safari: GPU buffers and the expert offload's RAM copies all count against the tab's memory limit
+    const tf = tabFit(Math.min(bytes, wasmBytes), tab);
+    if (tf) return { ...tf, ctx: c, capped: false, memories: 0, gpu: webgpu };
     const cpu = `the CPU (WebAssembly) engine with the weights split across 6 memories (multi-memory) and ~${fmtSize(wasmBytes)} of free RAM`;
     const small = webgpu && gpu?.bytes > 0 && gpu.bytes < bytes;
     if (small && gpu.bytes >= QWEN4_OFFLOAD_MIN + q4grow(c)) {
@@ -153,13 +163,28 @@ export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.device
   if (est.bytes > HARD_LIMIT && est.memories < 2) {
     return { kind: 'bad', ...est, capped, reason: `Needs ~${fmtSize(est.bytes)} of memory; ${GB4} and this browser lacks multi-memory. Try the WebGPU backend or a smaller quant.` };
   }
+  const tf = tabFit(est.bytes, tab);
+  if (tf?.kind === 'bad') return { ...est, capped, ...tf };
   const tightRam = deviceMemory > 0 && est.bytes > deviceMemory * 2 ** 30 / 2;
   const reason = est.memories > 1 ? `Needs ~${fmtSize(est.bytes)}, more than the 4 GB of one WebAssembly memory: the weights are split across ${est.memories} memories (multi-memory). Needs that much free RAM.`
     : est.clamped ? `The saved context doesn't fit; it would be reduced to ${est.ctx.toLocaleString('en-US')} tokens.`
     : capped ? `Context capped at ${est.ctx.toLocaleString('en-US')} tokens to fit browser memory.`
-      : est.bytes > SOFT_LIMIT ? `Needs ~${fmtSize(est.bytes)}, more than the ~2 GB that works on most devices; it may fail to load.`
-        : tightRam ? `Needs ~${fmtSize(est.bytes)}; this device reports ${deviceMemory} GB of RAM.` : '';
+      : tf ? tf.reason
+        : est.bytes > SOFT_LIMIT ? `Needs ~${fmtSize(est.bytes)}, more than the ~2 GB that works on most devices; it may fail to load.`
+          : tightRam ? `Needs ~${fmtSize(est.bytes)}; this device reports ${deviceMemory} GB of RAM.` : '';
   return { kind: reason ? 'tight' : 'ok', ...est, capped, reason };
+}
+
+/**
+ * Fit against a per-tab memory limit (Safari): null (no limit / well under it), { kind: 'tight', reason } near it, or
+ * { kind: 'bad', tab: true, overridable: true, reason } over the budget (the picker offers "Try anyway").
+ */
+export function tabFit(bytes, tab = tabLimit) {
+  if (!tab?.bytes) return null;
+  const budget = `the ~${fmtSize(tab.bytes)} ${tab.browser} budget${tab.source === 'measured' ? ' (measured)' : ''}`;
+  if (bytes > tab.bytes) return { kind: 'bad', tab: true, overridable: true, reason: `${tabLimitText(tab)}. Needs ~${fmtSize(bytes)} in this tab, over ${budget}.` };
+  if (bytes > TAB_TIGHT * tab.bytes) return { kind: 'tight', tab: true, reason: `Close to ${tab.browser}'s per-tab memory limit (~${tab.limitGB} GB): needs ~${fmtSize(bytes)} of ${budget}; ${tab.browser} may close the tab. Chrome or Firefox have more room.` };
+  return null;
 }
 
 export const hfFileUrl = (repo, file) => `${HF}/${repo}/resolve/main/${file.split('/').map(encodeURIComponent).join('/')}`;

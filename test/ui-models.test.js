@@ -196,3 +196,61 @@ test('fitState: Qwen4 MoE on a GPU smaller than its weights -> expert offload (R
   assert.equal(fitState(cfg, undefined, { webgpu: true, deviceMemory: 8 }).offload, true);
   setGpuMemory(null);
 });
+
+test('Safari / WebKit: detection, per-tab budget, fit states and the Auto GPU budget cap', async () => {
+  const { isWebKit, tabMemoryLimit, tabLimitText } = await import('../src/js/tab-memory.js');
+  const { estimateGpuMemory } = await import('../src/js/gpu-memory.js');
+  const { fitState, tabFit } = await import('../web/models.js');
+  const GiB = 2 ** 30;
+  const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
+  const CHROME_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+  const FIREFOX_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0';
+  const IOS_CHROME = 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/158.0 Mobile/15E148 Safari/604.1';
+  assert.equal(isWebKit({ ua: SAFARI }), true);
+  assert.equal(isWebKit({ ua: IOS_CHROME }), true, 'every iOS browser is WebKit');
+  assert.equal(isWebKit({ ua: CHROME_MAC, multiMemory: true, gpuVendor: 'apple' }), false);
+  assert.equal(isWebKit({ ua: FIREFOX_MAC, multiMemory: true, gpuVendor: 'apple' }), false);
+  assert.equal(isWebKit({ ua: CHROME_MAC.replace('Chrome/158.0.0.0 ', '') }), true, 'Safari-like UA without Chrome');
+  assert.equal(isWebKit({ ua: 'Node.js/22' }), false);
+  assert.equal(tabMemoryLimit({ ua: CHROME_MAC }), null);
+  const tab = tabMemoryLimit({ ua: SAFARI });
+  assert.deepEqual(tab, { bytes: 6 * GiB, browser: 'Safari', limitGB: 8, source: 'default' });
+  assert.equal(tabLimitText(tab), 'Doesn\'t fit in Safari (per-tab memory limit ~8 GB) — use Chrome or Firefox');
+  assert.equal(tabMemoryLimit({ bytes: 3 * GiB, ua: CHROME_MAC }).bytes, 3 * GiB, 'an explicit budget applies anywhere');
+  // the measured budget (web/safari-memory-probe.html) replaces the default
+  globalThis.localStorage = { getItem: (k) => (k === 'llmwasm.safariBudgetGB' ? '5' : null) };
+  try { assert.deepEqual(tabMemoryLimit({ ua: SAFARI }), { bytes: 5 * GiB, browser: 'Safari', limitGB: 8, source: 'measured' }); } finally { delete globalThis.localStorage; }
+
+  // Qwen4: over the budget whether on the GPU, with expert offload or on the CPU -> doesn't fit, overridable
+  const q4 = CATALOG.find((e) => e.cfg.arch === 'qwen4exp').cfg;
+  for (const gpu of [null, { bytes: 6 * GiB }]) {
+    const f = fitState(q4, undefined, { webgpu: true, deviceMemory: 8, gpu, tab });
+    assert.equal(f.kind, 'bad');
+    assert.equal(f.tab, true);
+    assert.equal(f.overridable, true);
+    assert.match(f.reason, /^Doesn't fit in Safari \(per-tab memory limit ~8 GB\) — use Chrome or Firefox\. Needs ~\d+\.\d+ GB in this tab, over the ~6\.44 GB Safari budget\.$/);
+  }
+  assert.equal(fitState(q4, undefined, { webgpu: true, deviceMemory: 8, tab: null }).kind, 'tight', 'Chrome: unchanged');
+  // dense models: well under -> unchanged; near the budget -> tight; over -> doesn't fit
+  const small = CATALOG.find((e) => e.id === 'qwen3-0.6b-q8_0').cfg;
+  assert.deepEqual(fitState(small, undefined, { tab }), fitState(small, undefined, { tab: null }));
+  assert.equal(tabFit(4 * GiB, tab), null);
+  assert.equal(tabFit(5 * GiB, tab).kind, 'tight');
+  assert.match(tabFit(5 * GiB, tab).reason, /^Close to Safari's per-tab memory limit \(~8 GB\): needs ~5\.37 GB of the ~6\.44 GB Safari budget; Safari may close the tab/);
+  assert.equal(tabFit(7 * GiB, tab).kind, 'bad');
+  // Settings -> GPU memory budget Auto: capped at the tab budget on Safari (unified-memory Apple GPU otherwise uncapped)
+  assert.deepEqual(estimateGpuMemory({ vendor: 'apple', architecture: 'metal-3' }), { bytes: null, unified: true, source: 'unified', note: 'integrated GPU / unified memory: shares system RAM' });
+  const capped = estimateGpuMemory({ vendor: 'apple' }, { tab });
+  assert.equal(capped.bytes, 6 * GiB);
+  assert.equal(capped.source, 'tab-limit');
+  assert.equal(estimateGpuMemory({ vendor: 'nvidia' }, { tab: { bytes: 12 * GiB, browser: 'x' } }).bytes, 8 * GiB, 'a smaller GPU estimate stays');
+});
+
+test('engine: a model over the per-tab memory budget is refused before anything is allocated (tabMemory: false loads it)', async () => {
+  const { createEngine } = await import('../src/js/engine.js');
+  const file = join(root, 'models', 'Qwen3-0.6B-Q8_0.gguf');
+  if (!existsSync(file)) return;
+  await assert.rejects(createEngine({ model: file, backend: 'wasm', threads: 1, tabMemory: 512 * 2 ** 20 }), (e) => e.code === 'tab-memory' && /^Doesn't fit in this browser \(per-tab memory limit ~0\.5 GB\): this model needs ~0\.9 GB/.test(e.message));
+  const e = await createEngine({ model: file, backend: 'wasm', threads: 1, ctx: 256, tabMemory: false });
+  await e.dispose();
+});

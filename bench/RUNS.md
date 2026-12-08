@@ -73,6 +73,19 @@ prefill sweep 32–2048, decode at depth 2K / 8K, in-cache kernels); Qwen3.5-0.8
    (CPU `-ngl 0` and Metal `-ngl 99` per model; Qwen4 all on the GPU). ~15–25 min.
 8. Send back `results/kit-*.json`, e.g. `zip kit-results-m4.zip results/kit-*.json`.
 
+### Mac to-do: follow-ups of the M4 Max run (2026-12-08)
+
+Same kit folder, `./start-bench.sh` running; send back the new `results/kit-*.json` files.
+
+1. **Safari per-tab memory limit (~1 h, mostly waiting for crashes).** Open
+   <http://localhost:8080/web/safari-memory-probe.html> in **Safari** (normal window, nothing else open). For each mode —
+   *GPU buffers only*, *WebAssembly memory only*, *mixed* — press **Start** (step 256 MB) and wait until Safari closes /
+   reloads the tab ("This webpage was reloaded because it was using significant memory"); reload the page: the table
+   shows the maximum that mode reached (saved before every step). Then press **Use as the Safari budget** and send back
+   `results/kit-browser-safari-memprobe-*.json` (one per mode). The smallest maximum × 0.75 becomes the default
+   Safari budget (`SAFARI_BUDGET_GB` in `src/js/features.js`, now 6 GB from the ~8 GB crash of the M4 run). Optional:
+   the same page in Chrome (GPU only up to the 32 GB cap) to confirm Chrome has no such limit.
+
 ## Any other machine — profile `minimal`
 
 `node scripts/get-models.mjs --machine minimal` (1.66 GB), start the server, open

@@ -3,7 +3,7 @@
 // Every file is checked for compatibility (GGUF header) before it can be started.
 import {
   CATALOG, DEFAULT_ENTRY, FAMILIES, catalogEntry, fitState, hfFileUrl, fileName, sourceLabel, quickVerdict, checkModel, estimateMemory, slimCfg,
-  fetchLocalModels, searchHFPage, projectorFor, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, trustScore, fmtParams, RUNS,
+  fetchLocalModels, searchHFPage, projectorFor, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, trustScore, fmtParams, RUNS, getTabLimit,
 } from './models.js';
 
 const COMPAT_KEY = 'llmwasm.compat.v1';
@@ -61,7 +61,7 @@ export function createPicker(ui) {
     if (st.checking) return el('span', { class: 'badge muted checking', text: 'Checking…' });
     if (st.vision) return el('span', { class: 'badge muted vision', text: 'Vision projector' });
     if (st.ok && st.fit?.kind === 'tight') return el('span', { class: 'badge warn', text: st.fit.offload ? 'GPU + offload' : 'Tight fit', title: st.fit.reason });
-    if (st.ok && st.fit?.kind === 'bad') return el('span', { class: 'badge bad', text: 'Not supported', title: st.fit.reason });
+    if (st.ok && st.fit?.kind === 'bad') return el('span', { class: 'badge bad', text: st.fit.tab ? `Doesn't fit in ${getTabLimit()?.browser || 'this browser'}` : 'Not supported', title: st.fit.reason });
     return st.ok ? el('span', { class: 'badge ok', text: 'Runs here' }) : el('span', { class: 'badge bad', text: st.error ? 'Couldn\'t check' : 'Not supported' });
   };
   const noteFor = (st, fallback = '') => (st && !st.ok && st.reason ? st.reason : st?.fit?.reason || fallback);
@@ -149,7 +149,24 @@ export function createPicker(ui) {
 
   function entryButton(e, r, { primary = false } = {}) {
     const label = r.needsDownload ? (primary ? `Download (${fmtSize(e.size)})` : 'Download') : 'Load';
+    if (r.status.ok && r.status.fit?.overridable) return overrideButton(r.needsDownload ? 'Download' : 'Load', () => choose({ ...r.src, tabOverride: true }, r.needsDownload), `${e.name} ${e.quant}`);
     return actionButton(label, () => choose(r.src, r.needsDownload), { primary, disabled: !r.status.ok || r.status.fit?.kind === 'bad', describedBy: `${e.name} ${e.quant}` });
+  }
+
+  // over a per-tab memory limit (Safari): "Try anyway", then a second, explicit confirmation before loading
+  function overrideButton(verb, onConfirm, describedBy) {
+    const b = actionButton('Try anyway', () => {
+      if (!b.classList.contains('danger')) {
+        b.classList.add('danger');
+        b.textContent = `${verb} anyway — may crash this tab`;
+        b.setAttribute('aria-label', `${b.textContent} ${describedBy}`);
+        announce(`Warning: ${describedBy} needs more memory than this browser allows a tab. Loading it may crash the tab. Press again to ${verb.toLowerCase()} it anyway.`);
+        return;
+      }
+      onConfirm();
+    }, { describedBy });
+    b.classList.add('override');
+    return b;
   }
 
   async function renderCatalog(locals, cached) {

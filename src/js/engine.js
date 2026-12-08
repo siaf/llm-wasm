@@ -57,11 +57,14 @@ const now = () => performance.now();
  * @param {'auto'|number} [o.memories='auto']  wasm backend: 'auto' = one wasm memory, or - for models that don't fit
  *   one 4 GiB wasm32 memory - the weights spread over extra memories (WebAssembly multi-memory); n = force n memories
  *   (tests). info.memories / info.memorySizes report the layout
+ * @param {'auto'|number|false} [o.tabMemory='auto']  per-tab memory budget of browsers that kill a tab over a limit
+ *   (Safari / WebKit: tab-memory.js tabMemoryLimit, 6 GiB by default): a model needing more throws (error.code
+ *   'tab-memory') before anything is allocated; a number sets the budget; false = no check (load anyway)
  */
 export async function createEngine({
   model, backend = 'auto', gpu = {}, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
   decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16, stateCheckpoints, mmproj, vision = {},
-  memories = 'auto', qsa, speculative,
+  memories = 'auto', qsa, speculative, tabMemory = 'auto',
 } = {}) {
   const tStart = now(), timings = {};
   const userProgress = onProgress;
@@ -97,6 +100,8 @@ export async function createEngine({
     const slots = stateCheckpoints ?? defaultStateSlots(cfg); // recurrent-state checkpoints (Qwen3.5)
     const planSlots = slots + (cfg.mtpOn ? 1 : 0); // + the speculative-decoding rollback slot
     timings.headerMs = now() - t; // read + parse the GGUF header, build the tokenizer
+    // a browser with a per-tab memory limit (Safari ~8 GB, GPU buffers included) would kill the tab: refuse instead
+    if (tabMemory !== false && (+tabMemory > 0 || /AppleWebKit/.test(features.env))) (await import('./tab-memory.js')).checkTabMemory(header, +tabMemory, features);
     let gpuFallback = null;
     if (backend === 'webgpu' || backend === 'auto') {
       const r = await createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict: backend === 'webgpu', gpu, stateSlots: slots, qsa });

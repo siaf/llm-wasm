@@ -362,6 +362,49 @@ test('GPU memory budget: Auto picks expert offload for a MoE model over the GPU 
   await c2.close();
 });
 
+test('Safari: Qwen4 doesn\'t fit (per-tab memory limit), Auto GPU budget capped, "Try anyway" / "Load anyway" override', { timeout: 90000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
+  const gpuStub = () => { if (!navigator.gpu) Object.defineProperty(Navigator.prototype, 'gpu', { get: () => ({ requestAdapter: async () => null, wgslLanguageFeatures: new Set() }) }); };
+  const q4 = '#pk-catalog .family-row:has-text("Qwen4-35B-A3B") .variant';
+  const rowMatches = async (pg, re) => { for (let i = 0; i < 50 && !re.test(await pg.textContent(q4)); i++) await pg.waitForTimeout(100); assert.match(await pg.textContent(q4), re); };
+  const { ctx, page, errors } = await open({ userAgent: SAFARI }, 'mock=1&mockspeed=8&mockgpu=1&mockgpumem=unified');
+  await ctx.addInitScript(gpuStub);
+  await page.reload();
+  await page.waitForSelector('body[data-ready="1"]');
+  await page.click('#choose-model');
+  await page.waitForSelector('#picker[open]');
+  await rowMatches(page, /Doesn't fit in Safari.*Doesn't fit in Safari \(per-tab memory limit ~8 GB\) — use Chrome or Firefox\. Needs ~\d+\.\d+ GB in this tab, over the ~6\.44 GB Safari budget\./);
+  // small models are unaffected
+  assert.doesNotMatch(await page.textContent('#pk-start'), /Safari/);
+  const btn = page.locator(`${q4} button`);
+  assert.equal(await btn.textContent(), 'Try anyway');
+  await btn.click();
+  assert.match(await btn.textContent(), /^(Download|Load) anyway — may crash this tab$/); // Load: in this server's models/
+  await page.keyboard.press('Escape');
+  // Settings: Auto = the Safari budget, not "shared with RAM"
+  await page.click('#open-settings');
+  assert.match(await page.textContent('#gpuMemory option[value=auto]'), /^Auto \(6 GB, Safari per-tab memory limit\)$/);
+  await page.keyboard.press('Escape');
+  // a load that reaches the engine anyway (saved model) is refused before allocating; "Load anyway" overrides
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('llmwasm.settings.v1'));
+    s.modelUrl = 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf';
+    s.modelInfo = { name: 'Qwen4-35B-A3B', size: 23664328800 + 11520258240 };
+    localStorage.setItem('llmwasm.settings.v1', JSON.stringify(s));
+  });
+  await page.reload();
+  await page.waitForSelector('body[data-ready="1"]');
+  await page.click('#load-btn');
+  await page.waitForSelector('#load-error:not([hidden])', { timeout: 20000 });
+  assert.match(await page.textContent('#error-text'), /^Doesn't fit in Safari \(per-tab memory limit ~8 GB\) — use Chrome or Firefox\. Loading it anyway may crash this tab\.$/);
+  assert.equal(await page.isVisible('#retry-btn'), false);
+  await page.click('#override-btn');
+  await page.waitForSelector('#empty:not([hidden])', { timeout: 30000 });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test('not cross-origin isolated: warning banner, threads disabled', { timeout: 60000 }, async (t) => {
   if (skip) return t.skip(skip);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });

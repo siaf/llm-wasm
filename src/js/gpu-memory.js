@@ -8,10 +8,17 @@ const GiB = 2 ** 30;
 export const ASSUMED_DISCRETE = 8 * GiB;
 
 /**
- * info: { vendor, architecture, memoryHeaps? } (GPUAdapterInfo or webgpu.js adapterInfo()).
- * Returns { bytes: cap in bytes or null (no cap), unified, source: 'heaps' | 'unified' | 'assumed' | 'unknown', note }.
+ * info: { vendor, architecture, memoryHeaps? } (GPUAdapterInfo or webgpu.js adapterInfo()); tab: tab-memory.js tabMemoryLimit()
+ * (Safari: GPU buffers count against the tab's memory limit, so Auto is capped at its budget).
+ * Returns { bytes: cap in bytes or null (no cap), unified, source: 'heaps' | 'unified' | 'assumed' | 'unknown' | 'tab-limit', note }.
  */
-export function estimateGpuMemory(info = {}) {
+export function estimateGpuMemory(info = {}, { tab } = {}) {
+  const est = adapterEstimate(info);
+  if (tab?.bytes && !(est.bytes > 0 && est.bytes < tab.bytes)) return { bytes: tab.bytes, unified: est.unified, source: 'tab-limit', note: `${tab.browser} per-tab memory limit`, tab };
+  return est;
+}
+
+function adapterEstimate(info) {
   const heaps = info.memoryHeaps;
   if (heaps?.length) {
     // GPUHeapProperty: DEVICE_LOCAL 1, HOST_VISIBLE 2

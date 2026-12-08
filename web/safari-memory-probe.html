@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — per-tab memory probe (Safari)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
+  label { display: inline-block; margin: .25rem 1rem .25rem 0; }
+  table { border-collapse: collapse; font-size: 13px; margin: .5rem 0; }
+  th, td { border-bottom: 1px solid #ddd; padding: .25rem .5rem; text-align: left; }
+  td.num { text-align: right; white-space: nowrap; }
+  .muted { color: #666; font-size: 12px; }
+  .warn { background: #fff4d6; border: 1px solid #e8c25a; padding: .5rem .75rem; margin: .5rem 0; }
+  .ok { background: #e7f6ec; border: 1px solid #7cc496; padding: .5rem .75rem; margin: .5rem 0; }
+  #counter { font: 600 2.4rem/1.2 ui-monospace, monospace; margin: .5rem 0; }
+  pre { background: #f6f6f6; padding: .75rem; white-space: pre-wrap; font-size: 12px; max-height: 40vh; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>Per-tab memory probe</h1>
+<p>Safari (WebKit) closes a tab whose memory footprint passes a per-tab limit — GPU buffers included (Safari 27.2 on an
+M4 Max: ~8 GB, <code>WebProcessProxy::didExceedActiveMemoryLimit</code>). This page allocates memory in steps and
+<b>saves the last step that succeeded before it tries the next one</b>, so when Safari kills the tab, reload it: it shows
+the maximum reached. llm.wasm refuses models over the Safari budget (default 6 GB); the result here sets it.</p>
+<ol class="muted">
+  <li>Run each mode once (GPU only, wasm only, mixed): press Start and wait until the tab is closed or reloaded by
+    Safari ("This webpage was reloaded because it was using significant memory" / "A problem repeatedly occurred").</li>
+  <li>Reload this page after each crash: the table below gets the maximum of that mode.</li>
+  <li>Press <b>Use as the Safari budget</b> (75 % of the smallest maximum) and send back the
+    <code>results/kit-browser-*-memprobe-*.json</code> files (the kit server saves every step).</li>
+</ol>
+<div id="last"></div>
+<div>
+  <label>mode <select id="mode">
+    <option value="gpu">GPU buffers only (WebGPU)</option>
+    <option value="wasm">WebAssembly memory only</option>
+    <option value="mixed">mixed (alternating GPU / wasm)</option>
+  </select></label>
+  <label>step <select id="step"><option value="128">128 MB</option><option value="256" selected>256 MB</option><option value="512">512 MB</option></select></label>
+  <label>pause per step <select id="pause"><option value="100">100 ms</option><option value="300" selected>300 ms</option><option value="1000">1 s</option></select></label>
+  <label>stop at <select id="cap"><option value="16">16 GB</option><option value="32" selected>32 GB</option><option value="64">64 GB</option></select></label>
+  <label>run label <input type="text" id="label" style="width:10rem"></label>
+</div>
+<p><button id="start">Start</button> <button id="stop" disabled>Stop (free)</button> <button id="clear">Clear results</button></p>
+<div id="counter">0.00 GB</div>
+<div id="status" class="muted">idle</div>
+<h2>Results (this browser)</h2>
+<div id="results"></div>
+<p><button id="use" disabled>Use as the Safari budget</button> <span id="budget" class="muted"></span></p>
+<pre id="log"></pre>
+<script type="module">
+import { SAFARI_BUDGET_KEY, SAFARI_BUDGET_GB, isWebKit } from '../src/js/tab-memory.js';
+import { hasMultiMemory } from '../src/js/features.js';
+
+const $ = (id) => document.getElementById(id);
+const KEY = 'llmwasm.memprobe.v1';      // { run: in-progress record, results: { [mode]: {...} } }
+const MB = 2 ** 20, GB = 2 ** 30;
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+const save = (s) => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } };
+const fmt = (b) => `${(b / GB).toFixed(2)} GB`;
+const log = (s) => { $('log').textContent += s + '\n'; };
+const ua = navigator.userAgent;
+const browser = /Firefox\//.test(ua) ? 'firefox' : /Edg\//.test(ua) ? 'edge' : /Chrome\//.test(ua) ? 'chrome' : isWebKit() ? 'safari' : 'browser';
+$('label').value = new URLSearchParams(location.search).get('label') || `${browser}-memprobe`;
+let stopFlag = false, held = { gpu: [], wasm: [], device: null };
+
+// the kit server (start-bench) keeps a copy of every step: it survives the tab being killed
+async function post(rec) {
+  try {
+    await fetch(`/api/bench-results?id=memprobe-${rec.mode}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+      body: JSON.stringify({ kind: 'llm-wasm-memprobe', label: $('label').value, model: { id: 'memprobe' }, browser: { userAgent: ua, webkit: isWebKit(), multiMemory: hasMultiMemory() }, ...rec }) });
+  } catch { /* not served by the kit server */ }
+}
+
+function render() {
+  const s = load(), r = s.results || {};
+  if (s.run && !s.run.done) {
+    // the previous run never finished: the tab was killed (or reloaded) while allocating
+    const m = s.run.mode;
+    r[m] = { ...s.run, steps: undefined, outcome: 'tab killed', maxBytes: s.run.reachedBytes };
+    s.results = r; delete s.run; save(s);
+    $('last').innerHTML = `<div class="warn">The last run (<b>${modeName(m)}</b>) ended with the tab being closed while it tried ${fmt(r[m].attemptBytes)}: the maximum it reached, <b>${fmt(r[m].maxBytes)}</b>, is in the table.</div>`;
+    post({ ...r[m], done: true });
+  }
+  const rows = ['gpu', 'wasm', 'mixed'].map((m) => {
+    const x = r[m];
+    return `<tr><td>${modeName(m)}</td><td class="num">${x ? fmt(x.maxBytes) : '–'}</td><td class="num">${x?.gpuBytes != null ? fmt(x.gpuBytes) : ''}</td><td class="num">${x?.wasmBytes != null ? fmt(x.wasmBytes) : ''}</td><td>${x ? x.outcome : 'not run'}</td><td class="muted">${x ? new Date(x.date).toLocaleString() : ''}</td></tr>`;
+  });
+  $('results').innerHTML = `<table><tr><th>mode</th><th>max reached</th><th>GPU</th><th>wasm</th><th>outcome</th><th>when</th></tr>${rows.join('')}</table>`;
+  const maxes = Object.values(r).filter((x) => x.outcome === 'tab killed' || x.outcome.startsWith('allocation failed')).map((x) => x.maxBytes);
+  const cur = Number(localStorage.getItem(SAFARI_BUDGET_KEY)) || 0;
+  const suggest = maxes.length ? Math.max(0.5, Math.floor((Math.min(...maxes) * 0.75 / GB) * 2) / 2) : 0;
+  $('use').disabled = !suggest;
+  $('use').dataset.gb = suggest;
+  $('budget').textContent = `Current Safari budget: ${cur ? `${cur} GB (measured)` : `${SAFARI_BUDGET_GB} GB (default)`}${suggest ? `; suggested from these results: ${suggest} GB` : ''}.`;
+}
+const modeName = (m) => ({ gpu: 'GPU only', wasm: 'wasm only', mixed: 'mixed' })[m] || m;
+
+async function gpuDevice() {
+  if (held.device) return held.device;
+  const a = await navigator.gpu?.requestAdapter();
+  if (!a) throw new Error('no WebGPU adapter');
+  held.device = await a.requestDevice({ requiredLimits: { maxBufferSize: Math.min(a.limits.maxBufferSize, GB) } });
+  return held.device;
+}
+async function allocGpu(bytes, tag) {
+  const d = await gpuDevice();
+  d.pushErrorScope('out-of-memory');
+  const b = d.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, mappedAtCreation: true });
+  new Uint32Array(b.getMappedRange()).fill(tag); // touch every page: committed memory, not a reservation
+  b.unmap();
+  d.queue.writeBuffer(b, 0, new Uint32Array([tag]));
+  await d.queue.onSubmittedWorkDone();
+  const err = await d.popErrorScope();
+  if (err) { b.destroy(); throw new Error(`GPU out of memory: ${err.message}`); }
+  held.gpu.push(b);
+}
+function allocWasm(bytes) {
+  // one wasm32 memory holds at most 4 GiB (2 GiB if the browser refuses a 4 GiB maximum): further steps go to new
+  // memories (all held by this page); a grow refused by a fresh memory is a real allocation failure
+  const pages = bytes / 65536;
+  const fresh = () => { let m; try { m = new WebAssembly.Memory({ initial: 0, maximum: 65536 }); } catch { m = new WebAssembly.Memory({ initial: 0, maximum: 32768 }); } held.wasm.push(m); return m; };
+  let m = held.wasm.at(-1) || fresh();
+  let old = m.buffer.byteLength;
+  try { m.grow(pages); } catch (e) {
+    if (!old) throw e;
+    m = fresh(); old = 0;
+    m.grow(pages);
+  }
+  const u8 = new Uint8Array(m.buffer, old, bytes);
+  for (let i = 0; i < bytes; i += 4096) u8[i] = 1; // touch every page
+}
+
+async function run() {
+  const mode = $('mode').value, step = Number($('step').value) * MB, pause = Number($('pause').value), cap = Number($('cap').value) * GB;
+  stopFlag = false;
+  $('start').disabled = true; $('stop').disabled = false;
+  const rec = { mode, stepBytes: step, reachedBytes: 0, gpuBytes: 0, wasmBytes: 0, attemptBytes: step, date: Date.now(), done: false, steps: [] };
+  const s = load(); s.run = rec; save(s); await post(rec);
+  log(`${modeName(mode)}: steps of ${step / MB} MB, pause ${pause} ms, ua ${ua}`);
+  let outcome = 'stopped', n = 0;
+  try {
+    while (!stopFlag) {
+      if (rec.reachedBytes + step > cap) { outcome = `reached the ${cap / GB} GB cap`; break; }
+      const kind = mode === 'mixed' ? (n % 2 ? 'wasm' : 'gpu') : mode;
+      rec.attemptBytes = rec.reachedBytes + step;
+      { const s2 = load(); s2.run = rec; save(s2); } // persisted BEFORE the step: a kill during it leaves reachedBytes
+      const t0 = performance.now();
+      if (kind === 'gpu') await allocGpu(step, n + 1); else allocWasm(step);
+      rec.reachedBytes += step; rec[`${kind}Bytes`] += step; n++;
+      rec.steps.push({ bytes: rec.reachedBytes, kind, ms: Math.round(performance.now() - t0) });
+      const s3 = load(); s3.run = rec; save(s3);
+      await post(rec);
+      $('counter').textContent = fmt(rec.reachedBytes);
+      $('status').textContent = `step ${n}: ${kind} +${step / MB} MB — GPU ${fmt(rec.gpuBytes)}, wasm ${fmt(rec.wasmBytes)}`;
+      await new Promise((r) => setTimeout(r, pause));
+    }
+  } catch (e) {
+    outcome = `allocation failed: ${e.message || e}`;
+    log(outcome);
+  }
+  rec.done = true;
+  const s4 = load(); delete s4.run;
+  s4.results = { ...(s4.results || {}), [mode]: { ...rec, steps: undefined, outcome, maxBytes: rec.reachedBytes } };
+  save(s4); await post({ ...rec, outcome, maxBytes: rec.reachedBytes });
+  log(`${modeName(mode)}: ${outcome} at ${fmt(rec.reachedBytes)}`);
+  free();
+  render();
+}
+function free() {
+  for (const b of held.gpu) b.destroy();
+  held = { gpu: [], wasm: [], device: held.device };
+  $('start').disabled = false; $('stop').disabled = true;
+  $('counter').textContent = fmt(0);
+  $('status').textContent = 'freed';
+}
+
+$('start').onclick = () => run();
+$('stop').onclick = () => { stopFlag = true; };
+$('clear').onclick = () => { localStorage.removeItem(KEY); $('last').textContent = ''; render(); };
+$('use').onclick = () => {
+  localStorage.setItem(SAFARI_BUDGET_KEY, $('use').dataset.gb);
+  $('last').innerHTML = `<div class="ok">Safari budget set to ${$('use').dataset.gb} GB for this site (llm.wasm's model picker and engine use it).</div>`;
+  render();
+};
+render();
+</script>
+</body>
+</html>

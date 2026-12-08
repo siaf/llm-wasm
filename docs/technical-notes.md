@@ -2410,6 +2410,39 @@ instead would cut that, at a disk read per miss). Chrome's readback latency domi
 segments may suit fast GPUs (`segLayers`, `window`), to be tuned on the 4090. Only Qwen4 (qwen4exp) MoE layers offload
 (dense models ignore the budget). Profiling (`gpuProfile`) is off in offload mode.
 
+### Safari (WebKit): per-tab memory limit
+
+On the M4 Max (128 GB) Safari 27.2 closed the tab three times while loading Qwen4 on WebGPU, once the WebContent
+process passed a ~8 GB footprint (`WebProcessProxy::didExceedActiveMemoryLimit … reason=ExceededMemoryLimit`): WebKit
+counts GPU buffers against a per-tab limit, whatever the machine's RAM. Expert offload doesn't help there (its RAM
+copies of all ~20 GB of experts are in the same tab), and Safari has no multi-memory for the wasm engine. So:
+
+- **Detection** (`src/js/tab-memory.js` `isWebKit` / `tabMemoryLimit`; lazily imported, only where the UA says AppleWebKit): the UA (Safari, and every iOS / iPadOS browser,
+  all WebKit) — Chrome, Edge, Opera and Firefox UAs are never WebKit — else feature signals (no multi-memory + an
+  `apple` adapter vendor outside Chrome / Firefox). The budget is `SAFARI_BUDGET_GB` = **6 GB** (the ~8 GB limit minus
+  headroom for the page, JS heap and the browser's own share) or the value measured by the memory probe (below,
+  `localStorage['llmwasm.safariBudgetGB']`).
+- **Picker** (`web/models.js` `fitState` / `tabFit`): a model whose footprint (Qwen4: the smaller of its GPU (24.7 GB) and
+  CPU footprints; dense models: the wasm plan / ≈ the GPU buffers) is over the budget shows **"Doesn't fit in Safari"**:
+  "Doesn't fit in Safari (per-tab memory limit ~8 GB) — use Chrome or Firefox. Needs ~X GB in this tab, over the ~6.44 GB
+  Safari budget."; above 75 % of the budget **Tight fit** ("Close to Safari's per-tab memory limit … Safari may close
+  the tab"). Its button is **Try anyway** → a second press ("Download / Load anyway — may crash this tab") loads it.
+- **Engine** (`createEngine({ tabMemory })`, default `'auto'`): before allocating anything the tensor bytes (minus
+  Qwen4's n-gram table, which stays in the file) + 256 MiB are compared with the budget and the load throws
+  `code: 'tab-memory'`; `tabMemory: false` skips the check (the picker's override, the error screen's **Load anyway (may
+  crash this tab)**), a number sets the budget (any browser).
+- **Auto GPU budget**: Settings → GPU memory budget **Auto** is capped at the Safari budget ("Auto (6 GB, Safari per-tab
+  memory limit)") instead of "shared with RAM", so an unknown MoE model would be planned with expert offload under it
+  rather than allocate everything (`estimateGpuMemory(info, { tab })`, source `'tab-limit'`).
+- **Memory probe** (`web/safari-memory-probe.html`, in the bench kit): allocates GPU buffers (`mappedAtCreation`, every
+  page written, out-of-memory error scope), wasm memory (grown and touched, new 4 GiB memories as needed) or both
+  alternately, in 128–512 MB steps with a counter; it writes the step it is about to try to `localStorage` before each
+  step (and POSTs it to the kit server), so after Safari kills the tab a reload shows the maximum reached per mode and
+  **Use as the Safari budget** stores 75 % of the smallest maximum. Checked in Chrome here (GPU, wasm past 4 GiB in a
+  second memory, mixed; a simulated kill). The Safari numbers are on the Mac to-do list (`bench/RUNS.md`).
+
+Chrome and Firefox are unaffected (no tab limit: Qwen4's fit states as before; `test/ui-models.test.js`, `test/ui.test.js`).
+
 
 ## Build / test / bench
 

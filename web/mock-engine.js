@@ -41,11 +41,14 @@ export async function requestPersistence() { return true; }
 export async function gpuMemory() {
   const m = params.get('mockgpumem');
   if (!m) return null;
-  if (m === 'unified') return { bytes: null, unified: true, source: 'unified', note: 'unified memory' };
+  const { estimateGpuMemory } = await import('../src/js/gpu-memory.js');
+  const { tabMemoryLimit } = await import('../src/js/tab-memory.js');
+  const tab = tabMemoryLimit();
+  if (m === 'unified') return estimateGpuMemory({ vendor: 'apple' }, { tab });
   return { bytes: Number(m) * 2 ** 30, unified: false, source: 'assumed', note: `mock GPU, ${m} GB` };
 }
 
-export async function createEngine({ model, backend = 'auto', threads = 'auto', ctx, onProgress = () => {}, gpu: gpuOpt = {} } = {}) {
+export async function createEngine({ model, backend = 'auto', threads = 'auto', ctx, onProgress = () => {}, gpu: gpuOpt = {}, tabMemory = 'auto' } = {}) {
   const features = await detectFeatures();
   const noAdapter = params.get('mockgpu') === 'none';
   const gpu = !noAdapter && (backend === 'webgpu' || (backend === 'auto' && params.get('mockgpu') === '1'));
@@ -68,6 +71,12 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
     saveCache(c);
   }
   // same phase order as engine.js: compile -> load -> tune
+  // like engine.js: a model over a per-tab memory limit (Safari) is refused unless tabMemory: false
+  const tab = tabMemory === false ? null : (await import('../src/js/tab-memory.js')).tabMemoryLimit({ bytes: +tabMemory || 0 });
+  if (tab && (entry?.cfg?.gpuBytes ?? total) > tab.bytes) {
+    const { tabLimitText } = await import('../src/js/tab-memory.js');
+    throw Object.assign(new Error(`${tabLimitText(tab)}: this model needs ~${((entry?.cfg?.gpuBytes ?? total) / 1e9).toFixed(1)} GB in the tab (mock)`), { code: 'tab-memory' });
+  }
   if (noAdapter && backend === 'webgpu') {
     onProgress({ phase: 'compile', loaded: 0, total: 1, backend: 'webgpu' });
     await sleep(100);

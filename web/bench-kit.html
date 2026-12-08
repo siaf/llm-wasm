@@ -27,7 +27,8 @@ models of a machine profile, one after the other: same 128-token raw prompt, 128
 model's results are saved by the kit server to <code>results/kit-browser-&lt;label&gt;-&lt;model&gt;-*.json</code> after every
 step, so a crash or reload loses at most the current step: reload the page and press Start again (resume skips what is
 saved). Close other apps, keep the laptop on AC and this tab in the foreground. Run list per machine:
-<a href="/RUNS.md" target="_blank">RUNS.md</a>; model downloads: <code>node scripts/get-models.mjs --machine &lt;profile&gt;</code>.</p>
+<a href="/RUNS.md" target="_blank">RUNS.md</a>; model downloads: <code>node scripts/get-models.mjs --machine &lt;profile&gt;</code>.
+Safari: measure its per-tab memory limit with the <a href="safari-memory-probe.html">memory probe</a> (RUNS.md, Mac to-do).</p>
 <div id="warnings"></div>
 <div>
   <label>machine profile <select id="profile">

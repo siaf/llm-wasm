@@ -151,7 +151,9 @@ async function loadBackend() {
         // GPU memory estimate of the adapter (src/js/gpu-memory.js): Settings -> GPU memory budget 'Auto' and the picker's fit
         async gpuMemory() {
           const a = await navigator.gpu?.requestAdapter?.().catch(() => null);
-          return a ? (await import('../src/js/gpu-memory.js')).estimateGpuMemory(a.info) : null;
+          if (!a) return null;
+          const tab = (await import('../src/js/tab-memory.js')).tabMemoryLimit({ multiMemory: feat.hasMultiMemory(), gpuVendor: a.info?.vendor });
+          return (await import('../src/js/gpu-memory.js')).estimateGpuMemory(a.info, { tab });
         },
       };
     } catch (e) {
@@ -500,6 +502,7 @@ async function loadModel(src = source) {
   try {
     if (engine) { const old = engine; engine = null; await old.dispose?.(); }
     const opts = { model: src.kind === 'file' ? src.file : src.url, backend: settings.backend, threads: settings.threads === 'auto' ? 'auto' : Number(settings.threads), onProgress, gpu: { budgetBytes: gpuBudget() } };
+    if (src.tabOverride) opts.tabMemory = false; // "Load anyway" over Safari's per-tab memory limit
     if (effectiveCtx()) opts.ctx = effectiveCtx();
     if (src.kind === 'url') backend.requestPersistence?.().catch?.(() => {});
     engine = await backend.createEngine(opts);
@@ -532,11 +535,14 @@ async function loadModel(src = source) {
     engine = null;
     const raw = String(e?.message || e);
     const noGpu = isGpuError(raw) && settings.backend === 'webgpu';
-    $('error-text').textContent = describeLoadError(raw, src);
+    const overTab = e?.code === 'tab-memory';
+    $('error-text').textContent = overTab ? `${raw.split(':')[0]}. Loading it anyway may crash this tab.` : describeLoadError(raw, src);
     $('error-raw').textContent = raw;
     // the cache commits 32 MiB chunks, so an interrupted download resumes from the last full chunk
     const resumeAt = src.kind === 'url' && !prog.cached && !prog.downloadDone ? Math.floor(prog.downloaded / (32 * 2 ** 20)) * 32 * 2 ** 20 : 0;
     $('retry-btn').textContent = resumeAt > 0 ? `Try again (resumes at ${fmtBytes(resumeAt)})` : 'Try again';
+    $('retry-btn').hidden = overTab;
+    $('override-btn').hidden = !overTab;
     $('use-cpu-btn').hidden = !noGpu;
     $('retry-btn').classList.toggle('primary', !noGpu);
     setOnboardMode('error');
@@ -544,7 +550,7 @@ async function loadModel(src = source) {
     updateChip();
     announce('Loading the model failed. ' + $('error-text').textContent);
     refreshCacheState();
-    (noGpu ? $('use-cpu-btn') : $('retry-btn')).focus();
+    (noGpu ? $('use-cpu-btn') : overTab ? $('override-btn') : $('retry-btn')).focus();
   }
 }
 
@@ -1145,6 +1151,7 @@ function updateSuggestions() {
 // ---------- onboarding actions ----------
 $('load-btn').addEventListener('click', () => loadModel(source));
 $('retry-btn').addEventListener('click', () => loadModel(source));
+$('override-btn').addEventListener('click', () => loadModel({ ...source, tabOverride: true }));
 $('use-cpu-btn').addEventListener('click', () => {
   settings.backend = 'wasm';
   saveSettings();
@@ -1430,7 +1437,7 @@ function gpuMemoryFit() {
 const applyGpuMemory = () => models?.setGpuMemory?.(gpuMemoryFit());
 function buildGpuMemOptions() {
   const sel = $('gpuMemory');
-  const auto = !gpuEst ? 'no limit' : gpuEst.bytes ? `${nf(gpuEst.bytes / 2 ** 30)} GB${gpuEst.source === 'assumed' ? ', assumed' : ''}` : gpuEst.unified ? 'shared with RAM' : 'unknown: no limit';
+  const auto = !gpuEst ? 'no limit' : gpuEst.bytes ? `${nf(gpuEst.bytes / 2 ** 30)} GB${gpuEst.source === 'assumed' ? ', assumed' : gpuEst.source === 'tab-limit' ? `, ${gpuEst.note}` : ''}` : gpuEst.unified ? 'shared with RAM' : 'unknown: no limit';
   sel.replaceChildren(el('option', { value: 'auto', text: `Auto (${auto})` }), ...GPU_MEM_CHOICES.map((g) => el('option', { value: String(g), text: `${g} GB` })),
     el('option', { value: 'none', text: 'No limit' }));
   sel.value = [...sel.options].some((o) => o.value === String(settings.gpuMemory)) ? String(settings.gpuMemory) : 'auto';
@@ -1616,6 +1623,7 @@ async function boot() {
   try {
     models = await import('./models.js');
     gpuEst = features.webgpu ? await backend.gpuMemory?.().catch(() => null) ?? null : null;
+    if (gpuEst?.tab && !models.getTabLimit?.()) models.setTabLimit(gpuEst.tab); // WebKit recognized by its feature signals
     applyGpuMemory();
     const { createPicker } = await import('./picker.js');
     picker = createPicker({
