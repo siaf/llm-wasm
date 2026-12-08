@@ -5,6 +5,8 @@ import {
   parseGGUFHeader, NeedMoreDataError, qwen3Config, splitQ8_0RowMajor, dequantRowQ8_0, f16ToF32, f16ArrayToF32,
   readF32Tensor, ggufFileSize, GGML_TYPE,
 } from '../src/js/gguf.js';
+import { createRuntime } from '../src/js/runtime.js';
+import { loadModel, openSource } from '../src/js/model.js';
 
 // Minimal GGUF writer for synthetic test files.
 function buildGGUF({ kv, tensors, alignment = 32 }) {
@@ -70,6 +72,38 @@ function makeQ8_0(rows, cols, seed = 1) {
   }
   return { data, ref };
 }
+
+test('model descriptor clears optional architecture fields when reusing scratch memory', async () => {
+  const { bytes } = buildGGUF({
+    kv: [
+      ['general.architecture', 8, 'qwen3'],
+      ['qwen3.block_count', 4, 0], ['qwen3.embedding_length', 4, 32],
+      ['qwen3.attention.head_count', 4, 1], ['qwen3.feed_forward_length', 4, 64],
+      ['qwen3.vocab_size', 4, 8],
+    ],
+    tensors: [
+      { name: 'token_embd.weight', dims: [32, 8], type: GGML_TYPE.Q8_0, data: makeQ8_0(8, 32).data },
+      { name: 'output_norm.weight', dims: [32], type: GGML_TYPE.F32, data: new Uint8Array(new Float32Array(32).fill(1).buffer) },
+    ],
+  });
+  const rt = await createRuntime({ build: 'llm-simd-st', initialMB: 1, maxMB: 128 });
+  const src = await openSource(bytes);
+  try {
+    const mark = rt.arena.mark();
+    rt.arena.u8(rt.arena.alloc(256, 64), 256).fill(0xa5);
+    rt.arena.reset(mark);
+    const model = await loadModel(rt, src, parseGGUFHeader(bytes), { ctx: 16, tmax: 1 });
+    const descriptor = rt.arena.i32(model.desc, 64);
+    for (const field of [10, 11, 38, 39, 41, 42, 43, 55, 56, 57, 58, 59, 60, 61, 62, 63]) {
+      assert.equal(descriptor[field], 0, `optional descriptor field ${field}`);
+    }
+    await rt.run('forward', [model.desc, 0, 0, '$tid', '$n', rt.ctl, 0]);
+    assert.ok(rt.arena.f32(model.logits, 8).every(Number.isFinite));
+  } finally {
+    await src.close();
+    await rt.close();
+  }
+});
 
 test('f16 conversion', () => {
   assert.equal(f16ToF32(0x3c00), 1);

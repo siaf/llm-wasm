@@ -681,6 +681,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
 
   // descriptor
   const di = new Int32Array(mem(), p.desc, 64), df = new Float32Array(mem(), p.desc, 64);
+  di.fill(0); // The arena may contain scratch data left by kernel qualification.
   di.set([m.nLayers, m.dim, m.nHeads, m.nKvHeads, m.headDim, m.hidden, m.vocab, ctx], 0);
   df[8] = cfg.rmsEps;
   di[9] = VARIANTS[rt.variant];
