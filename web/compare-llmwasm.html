@@ -122,6 +122,9 @@ installHarness({
   },
 });
 
+// llm-prof builds: ms per phase (thread 0) since the last call
+window.benchProfile = () => engine?.raw.profile?.() ?? null;
+
 // Vision (benchmark kit): load the projector, then image encode time and time to first token for a chat with one
 // synthetic 768x768 image (576 image tokens; red disc, blue square, green triangle on white), one warm-up + `runs`.
 window.benchVision = async ({ mmproj, runs = 3, size = 768, question = 'Describe this image.' } = {}) => {

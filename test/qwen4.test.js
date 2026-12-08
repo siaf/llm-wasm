@@ -105,6 +105,14 @@ test('wasm (multi-memory) Qwen4-35B-A3B: logits match the JS reference forward; 
     }
     // int8 activations, K-quant matrices with one scale per 256 columns (quantize_k, llama.cpp's Q8_K): 1.41 (per 32: 0.87)
     assert.ok(worst < 2, `max |delta| top-5 logits ${worst}`);
+    // batched prefill ($q4_batch: layer-major, MoE grouped by expert) == token-by-token decode, bit for bit
+    const seq = e.raw.logits().slice();
+    for (const [threads, split] of [[e.info.threads, fx.tokens.length], [3, 4], [e.info.prefillThreads ?? e.info.threads, 7]]) {
+      e.raw.setThreads({ prefill: threads });
+      await e.raw.forwardBatch(fx.tokens.slice(0, split), 0, split === fx.tokens.length);
+      if (split < fx.tokens.length) await e.raw.forwardBatch(fx.tokens.slice(split), split, true);
+      assert.deepEqual(e.raw.logits().slice(), seq, `batched prefill (threads ${threads}, split ${split}) == decode`);
+    }
     let text = '';
     for await (const ev of e.generate('def fibonacci(n):', { raw: true, temperature: 0, maxTokens: 24 })) if (ev.type === 'token') text += ev.text;
     assert.equal(text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)'); // llama.cpp b13041, --temp 0

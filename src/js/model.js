@@ -311,6 +311,16 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   p.bx = f32(tmax * m.dim); p.bxq = alloc(tmax * 4 * m.maxCols, 64); p.bxs = alloc(tmax * m.maxCols / 8, 64);
   p.bqkv = f32(tmax * Math.max(m.qkvRows, m.inprojRows)); p.batt = f32(tmax * Math.max(m.qdim, m.inner)); p.bproj = f32(tmax * m.dim);
   p.bgu = f32(tmax * 2 * m.hidden); p.btok = alloc(tmax * 4, 64);
+  if (Q4X) {
+    // Qwen4 batched prefill ($q4_batch; layout in the qwen4exp block of llm.wat): residual / mixer rows per token, router
+    // picks, (token, slot) pairs grouped by expert, gathered expert inputs and outputs per pair
+    if (MOE.nUsed > 8 || HC > 8) throw new Error(`qwen4exp: ${MOE.nUsed} experts per token / ${HC} streams (the batched program takes up to 8)`);
+    const P = tmax * MOE.nUsed;
+    p.qb = [f32(tmax * m.hcDim), f32(tmax * m.hcDim), f32(tmax * pad8(HR + HC)), f32(tmax * HR), f32(tmax * m.hcDim), f32(tmax * 8),
+      f32(tmax * pad8(MOE.nExpert)), alloc(tmax * 64, 64), f32(tmax), alloc(P * 4, 64), alloc(P * 4, 64), alloc(3 * MOE.nExpert * 4, 64),
+      alloc(MOE.nExpert * 4, 64), alloc(MOE.nExpert * 48, 64), alloc(P * 4 * m.dim, 64), alloc(P * m.dim / 8, 64), f32(P * 2 * MOE.ffExp),
+      alloc(P * 4 * MOE.ffExp, 64), alloc(P * MOE.ffExp / 8, 64), f32(P * m.dim), f32(tmax * m.dim)];
+  }
   // KV cache [attention layer][kv_head][pos][head_dim] bf16; doubles as the load staging area when big enough
   p.kvBytes = m.nAttn * ctx * m.kvdim * 2;
   p.kc = alloc(p.kvBytes, 4096);
@@ -718,6 +728,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
     q.set([cfg.hc.n, cfg.hc.rank, M.nExpert, M.nUsed, M.ffExp, P ? P.layer : -1, P ? P.heads * P.headDim : 0, m.hcDim], 0);
     q.set([...rec(p.hcHd), ...rec(p.hcHu), p.hcHn, p.loi, p.hgate, p.rl, p.gu8, p.y8, p.pk ?? 0, p.pv ?? 0, p.pe ?? 0, p.pleHist ?? 0,
       p.pleNk ?? 0, p.pleNq ?? 0, p.pleNc ?? 0, p.pleCw ?? 0, p.t.res, p.t.xn, p.t.h8, p.t.recs, p.t.los, p.t.misc, p.proj2, P?.conv ?? 0, P?.nGram ?? 0], 8);
+    q.set(p.qb, 40); // 160..240: batched prefill buffers
     di[63] = p.q4; // 252
   }
 
