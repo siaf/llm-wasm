@@ -617,7 +617,7 @@ export function repack(kind) {
     // Q3_K: 110-byte super-blocks -> 28 words (hmask, qs, scales: the first 108 bytes, + a zero word) + f16 d pairs
     case 8: return REPACK_HEAD + REPACK_MAIN('select(0u, sw(p.src + 110u * (w / 28u) + 4u * (w % 28u)), (w % 28u) < 27u)', 'sh16(p.src + 220u * j + 108u) | (sh16(p.src + 220u * j + 218u) << 16u)');
     // f32 rows from F16 / BF16 (p.p5: 1 = F16, 2 = BF16)
-    case 7: return REPACK_HEAD + REPACK_MAIN('select(bitcast<u32>(unpack2x16float(sh16(p.src + 2u * w)).x), sh16(p.src + 2u * w) << 16u, p.p5 == 2u)', '0u');
+    case 10: return REPACK_HEAD + REPACK_MAIN('select(bitcast<u32>(unpack2x16float(sh16(p.src + 2u * w)).x), sh16(p.src + 2u * w) << 16u, p.p5 == 2u)', '0u');
   }
   throw new Error(`no repack kernel for kind ${kind}`);
 }
@@ -631,7 +631,7 @@ export function repackWords(kind, blocks) {
     case 6: return { nq: blocks * 36, ns: 0 }; // blocks = super-blocks
     case 7: return { nq: blocks * 20, ns: blocks }; // blocks = super-blocks
     case 8: return { nq: blocks * 28, ns: blocks / 2 }; // blocks = super-blocks
-    case 7: return { nq: blocks, ns: 0 }; // blocks = values
+    case 10: return { nq: blocks, ns: 0 }; // blocks = values
   }
   throw new Error(`no repack kernel for kind ${kind}`);
 }

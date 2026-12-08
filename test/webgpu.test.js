@@ -84,6 +84,8 @@ const QUANTS = [
   // greedy: llama.cpp b13041 Vulkan (f16 / f32 activations, as here), the raw prompt 'The capital of France is'
   { quant: 'Q2_K', file: 'Qwen3-0.6B-Q2_K.gguf', weights: ['q2_k', 'q3_k', 'q6_k'], greedy: ' the city of Paris. The city of Paris is the city of Paris.' },
   { quant: 'Q3_K_M', file: 'Qwen3-0.6B-Q3_K_M.gguf', weights: ['q3_k', 'q4_k', 'q5_k', 'q6_k'], greedy: ' located in the city of Paris. The capital of France is located' },
+  { quant: 'IQ4_NL', file: 'Qwen3-0.6B-IQ4_NL.gguf', weights: ['iq4_nl', 'q6_k'] },
+  { quant: 'UD-Q4_K_XL', file: 'Qwen3-0.6B-UD-Q4_K_XL.gguf', weights: ['iq4_xs', 'q4_k', 'q5_k', 'q6_k'] },
 ];
 
 for (const { quant, file, weights, greedy } of QUANTS) {
@@ -232,6 +234,8 @@ const Q35 = [
   { quant: 'Q3_K_M', file: 'Qwen3.5-0.8B-Q3_K_M.gguf', weights: ['q3_k', 'q4_k', 'q5_k', 'q6_k', 'q8_0'], greedy: ' the capital of the United States.\nThe' },
   { quant: 'IQ4_NL', file: 'Qwen3.5-0.8B-IQ4_NL.gguf', weights: ['iq4_nl', 'q5_k', 'q6_k', 'q8_0'], greedy: ' Paris.\nThe capital of France is Paris.' },
   { quant: 'IQ4_XS', file: 'Qwen3.5-0.8B-IQ4_XS.gguf', weights: ['iq4_xs', 'q5_k', 'q6_k', 'q8_0'], greedy: ' Paris.\nThe capital of France is Paris.' },
+  // F16 ssm_alpha / ssm_beta: the GPU's f32 weight kind
+  { quant: 'UD-Q4_K_XL', file: 'Qwen3.5-0.8B-UD-Q4_K_XL.gguf', weights: ['iq4_xs', 'q4_k', 'q5_k', 'q6_k', 'q8_0', 'f32'], greedy: ' Paris.\nThe capital of France is Paris.' },
 ];
 for (const { quant, file, weights, greedy } of Q35) {
   const missing = existsSync(model(file)) ? false : `models/${file} not downloaded`;
