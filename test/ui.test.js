@@ -447,6 +447,46 @@ test('Safari: Qwen4 doesn\'t fit (per-tab memory limit), Auto GPU budget capped,
   await ctx.close();
 });
 
+test('Safari without multi-memory: a dense model over 4 GB is GPU-only with WebGPU (tab budget applies), not supported without', { timeout: 120000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  if (!existsSync(join(root, 'models', 'Qwen3.5-4B-Q8_0.gguf'))) return t.skip('needs models/Qwen3.5-4B-Q8_0.gguf');
+  const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
+  // Safari 27: no WebAssembly multi-memory (the features.js probe fails); WebGPU present or not
+  const noMulti = () => {
+    const v = WebAssembly.validate;
+    WebAssembly.validate = (b) => { const u = new Uint8Array(b.buffer ?? b); return u.length === 15 && u[8] === 5 && u[10] === 2 ? false : v(b); };
+  };
+  const withGpu = () => { if (!navigator.gpu) Object.defineProperty(Navigator.prototype, 'gpu', { get: () => ({ requestAdapter: async () => null, wgslLanguageFeatures: new Set() }), configurable: true }); };
+  const noGpu = () => Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined, configurable: true });
+  const row4b = '#pk-local-list .model-row:has-text("Qwen3.5-4B-Q8_0")';
+  for (const gpu of [true, false]) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, userAgent: SAFARI });
+    await ctx.addInitScript(noMulti);
+    await ctx.addInitScript(gpu ? withGpu : noGpu);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${base}/?mock=1&mockspeed=8`);
+    await page.waitForSelector('body[data-ready="1"]');
+    assert.equal(await page.evaluate(() => WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 5, 2, 0, 0, 0, 0]))), false);
+    await page.click('#choose-model');
+    await page.waitForSelector('#picker[open]');
+    await page.waitForSelector(`${row4b} .badge:is(.ok, .warn, .bad)`, { timeout: 90000 });
+    const r = page.locator(row4b), btn = r.locator('button:has-text("Load")');
+    if (gpu) {
+      // GPU-only: within the default 6 GB Safari budget, so loadable (a tight fit), saying why the CPU engine can't
+      assert.match(await r.textContent(), /Tight fit.*Runs on the GPU only \(WebGPU, ~\d+\.\d+ GB\): one WebAssembly memory holds at most 4 GB and this browser lacks multi-memory, so the CPU engine can't load it\./);
+      assert.equal(await btn.isVisible(), true);
+      assert.equal(await btn.isDisabled(), false);
+    } else {
+      assert.match(await r.textContent(), /Not supported.*Needs multi-memory: .* this browser lacks multi-memory/);
+      assert.equal(await btn.isVisible(), false);
+    }
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});
+
 test('storage quota (Firefox): preflight "needs X GB, this browser allows Y", persistent storage, delete others, local file; QuotaExceededError mid-download', { timeout: 90000 }, async (t) => {
   if (skip) return t.skip(skip);
   const HF06 = { modelUrl: 'https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf', modelInfo: { name: 'Qwen3-0.6B', size: 639446688 } };

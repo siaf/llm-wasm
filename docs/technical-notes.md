@@ -2553,6 +2553,13 @@ copies of all ~20 GB of experts are in the same tab), and Safari has no multi-me
   "Doesn't fit in Safari (per-tab memory limit ~8–16 GB depending on RAM) — use Chrome or Firefox. Needs ~X GB in this tab, over the ~6.44 GB
   Safari budget."; above 75 % of the budget **Tight fit** ("Close to Safari's per-tab memory limit … Safari may close
   the tab"). Its button is **Try anyway** → a second press ("Download / Load anyway — may crash this tab") loads it.
+- **Dense models over 4 GB without multi-memory** (Safari): with WebGPU they're GPU-only. `checkCompat` accepts them
+  (`gpuOnly`) and `fitState` checks their weights + 256 MiB (the engine's own measure) against the tab budget, so they
+  get **Tight fit** ("Runs on the GPU only (WebGPU, ~X GB): one WebAssembly memory holds at most 4 GB and this browser
+  lacks multi-memory, so the CPU engine can't load it.") or **Doesn't fit in Safari** (Try anyway) instead of "Not
+  supported". With the default 6 GB budget, Qwen3.5-4B Q8_0 is a tight fit and Qwen3-14B Q6_K doesn't fit; with Mac RAM
+  above 16 GB (12 GB budget) the 14B is a tight fit. Without WebGPU they stay "Not supported" (the CPU engine needs
+  multi-memory for them).
 - **Engine** (`createEngine({ tabMemory })`, default `'auto'`): before allocating anything the tensor bytes (minus
   Qwen4's n-gram table, which stays in the file) + 256 MiB are compared with the budget and the load throws
   `code: 'tab-memory'`; `tabMemory: false` skips the check (the picker's override, the error screen's **Load anyway (may

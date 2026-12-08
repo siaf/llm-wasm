@@ -153,6 +153,36 @@ test('models over 4 GiB: run with multi-memory (Tight fit, weights in several me
     assert.equal(fitState(r.cfg).kind, 'bad');
     assert.match(fitState(r.cfg).reason, /lacks multi-memory/);
     assert.equal(ctxOptions(r.cfg).find((o) => o.ctx === 4096).fits, false);
+    // with WebGPU (Safari): GPU-only instead of unsupported
+    const g = await checkModel(blob, { webgpu: true });
+    assert.deepEqual([g.ok, g.gpuOnly], [true, true]);
+    assert.equal(fitState(r.cfg, undefined, { webgpu: true, tab: null }).kind, 'tight');
+  } finally { setMultiMemory(true); }
+});
+
+test('no multi-memory (Safari): a dense model over 4 GB is GPU-only with WebGPU, through the per-tab budget; not supported without', async () => {
+  const { setMultiMemory, fitState, ctxOptions } = await import('../web/models.js');
+  const { tabMemoryLimit } = await import('../src/js/tab-memory.js');
+  const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
+  // Qwen3-14B Q6_K: ~12.1 GB of weights
+  const cfg = { arch: 'qwen3', nLayers: 40, dim: 5120, hiddenDim: 17408, nHeads: 40, nKvHeads: 8, headDim: 128, valueDim: 128, vocabSize: 151936, ctxLen: 40960, tiedEmbeddings: false, fileType: 'Q6_K' };
+  const def = tabMemoryLimit({ ua: SAFARI }), ram128 = tabMemoryLimit({ ua: SAFARI, ramGB: 128 });
+  try {
+    setMultiMemory(false);
+    const cpu = fitState(cfg, undefined, { webgpu: false, tab: def });
+    assert.equal(cpu.kind, 'bad');
+    assert.match(cpu.reason, /lacks multi-memory\. Try the WebGPU backend/);
+    // WebGPU: the tab budget decides (default 6 GB: over, overridable; Mac RAM 128 GB -> 12 GB: fits, tight)
+    const over = fitState(cfg, undefined, { webgpu: true, tab: def });
+    assert.deepEqual([over.kind, over.tab, over.overridable, over.gpu], ['bad', true, true, true]);
+    assert.match(over.reason, /^Doesn't fit in Safari .* Needs ~12\.\d+ GB in this tab, over the ~6\.44 GB Safari budget\.$/);
+    const fits = fitState(cfg, undefined, { webgpu: true, tab: ram128 });
+    assert.deepEqual([fits.kind, fits.gpu, fits.ctx], ['tight', true, 4096]);
+    assert.match(fits.reason, /^Close to Safari's per-tab memory limit .*Runs on the GPU only \(WebGPU, ~12\.\d+ GB\): one WebAssembly memory holds at most 4 GB and this browser lacks multi-memory, so the CPU engine can't load it\.$/);
+    // no per-tab limit (a WebGPU browser without multi-memory): GPU-only, tight
+    assert.equal(fitState(cfg, undefined, { webgpu: true, tab: null }).kind, 'tight');
+    assert.equal(ctxOptions(cfg, [4096], 4, { webgpu: true })[0].fits, true);
+    assert.equal(ctxOptions(cfg, [4096], 4, { webgpu: false })[0].fits, false);
   } finally { setMultiMemory(true); }
 });
 

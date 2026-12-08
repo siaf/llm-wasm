@@ -161,7 +161,13 @@ export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.device
   const target = Math.min(4096, cfg.ctxLen || 4096);
   const capped = !ctx && est.ctx < target;
   if (est.bytes > HARD_LIMIT && est.memories < 2) {
-    return { kind: 'bad', ...est, capped, reason: `Needs ~${fmtSize(est.bytes)} of memory; ${GB4} and this browser lacks multi-memory. Try the WebGPU backend or a smaller quant.` };
+    if (!webgpu) return { kind: 'bad', ...est, capped, reason: `Needs ~${fmtSize(est.bytes)} of memory; ${GB4} and this browser lacks multi-memory. Try the WebGPU backend or a smaller quant.` };
+    // WebGPU keeps the weights in GPU buffers, so only the CPU engine is held to one 4 GB memory (Safari: GPU-only,
+    // through the per-tab budget like any other model)
+    const g = gpuDense(cfg, ctx);
+    const gtf = tabFit(g.bytes, tab);
+    if (gtf?.kind === 'bad') return { ...g, ...gtf, gpu: true };
+    return { kind: 'tight', ...g, gpu: true, reason: `${gtf ? `${gtf.reason} ` : ''}Runs on the GPU only (WebGPU, ~${fmtSize(g.bytes)}): ${GB4} and this browser lacks multi-memory, so the CPU engine can't load it.` };
   }
   const tf = tabFit(est.bytes, tab);
   if (tf?.kind === 'bad') return { ...est, capped, ...tf };
@@ -173,6 +179,13 @@ export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.device
         : est.bytes > SOFT_LIMIT ? `Needs ~${fmtSize(est.bytes)}, more than the ~2 GB that works on most devices; it may fail to load.`
           : tightRam ? `Needs ~${fmtSize(est.bytes)}; this device reports ${deviceMemory} GB of RAM.` : '';
   return { kind: reason ? 'tight' : 'ok', ...est, capped, reason };
+}
+
+// A dense model on WebGPU only (no multi-memory): its weights + 256 MiB, the footprint the engine checks against the
+// per-tab budget before it loads (tab-memory.js checkTabMemory), without the one-memory cap of the CPU engine
+function gpuDense(cfg, ctx) {
+  const c = Math.min(ctx || 4096, cfg.ctxLen || Infinity);
+  return { bytes: planMemory(cfg, { ctx: c, tmax: 128, threads: 4 }).weights + 2 ** 28, ctx: c, capped: false, clamped: false, memories: 0 };
 }
 
 /**
@@ -264,7 +277,7 @@ const NORM = /(^|\.)(attn_norm|ffn_norm|post_attention_norm|attn_q_norm|attn_k_n
  * (and Gated DeltaNet vectors), all tensors present, fits in wasm32 memory.
  * Returns { ok, reason?, cfg?, name?, quant? }.
  */
-export function checkCompat(header) {
+export function checkCompat(header, { webgpu = !!globalThis.navigator?.gpu } = {}) {
   const md = header.metadata;
   const arch = md.get('general.architecture');
   const name = md.get('general.name') || undefined;
@@ -307,7 +320,11 @@ export function checkCompat(header) {
   if ([cfg.dim, cfg.hiddenDim, cfg.nHeads * cfg.headDim].some((d) => !d || d % 32)) return { ok: false, name, cfg, reason: 'Unsupported model dimensions.' };
   const min = planMemory(cfg, { ctx: 256, threads: 4 }).total;
   if (min > HARD_LIMIT) {
-    if (!multiMemory) return { ok: false, name, cfg, reason: `Needs multi-memory: ${(min / 2 ** 30).toFixed(1)} GiB of WebAssembly memory, and ${GB4}; this browser lacks multi-memory. Try the WebGPU backend or a smaller quant.` };
+    // without multi-memory only WebGPU can run it (fitState: GPU only, and the per-tab budget in Safari)
+    if (!multiMemory) {
+      return webgpu ? { ok: true, name, cfg, quant: cfg.fileType, gpuOnly: true }
+        : { ok: false, name, cfg, reason: `Needs multi-memory: ${(min / 2 ** 30).toFixed(1)} GiB of WebAssembly memory, and ${GB4}; this browser lacks multi-memory. Try the WebGPU backend or a smaller quant.` };
+    }
     try { planMemory(cfg, { ctx: 256, threads: 4, memories: 'auto' }); } catch (e) { return { ok: false, name, cfg, reason: `Too large for the browser: ${e.message}.` }; }
   }
   return { ok: true, name, cfg, quant: cfg.fileType };
@@ -330,13 +347,15 @@ export function estimateMemory(cfg, ctx, threads = 4) {
 }
 
 /** Context-length choices for a model: [{ ctx, bytes, high (over the ~2 GiB target), fits (in wasm memory), overMax }]. */
-export function ctxOptions(cfg, values = [1024, 2048, 4096, 8192, 16384, 32768], threads = 4) {
+export function ctxOptions(cfg, values = [1024, 2048, 4096, 8192, 16384, 32768], threads = 4, { webgpu = !!globalThis.navigator?.gpu } = {}) {
   // GPU-first models: weights dominate; ~24 KB per token of context
   if (GPU_ARCHS.includes(cfg.arch)) return values.map((c) => ({ ctx: c, bytes: (cfg.gpuBytes ?? QWEN4_GPU_BYTES) + q4grow(c), high: true, fits: true, overMax: !!cfg.ctxLen && c > cfg.ctxLen }));
   // as the engine: several memories only for a model that doesn't fit one at all
-  const multi = multiMemory && planMemory(cfg, { ctx: 256, tmax: 128, threads }).total > HARD_LIMIT;
+  const big = planMemory(cfg, { ctx: 256, tmax: 128, threads }).total > HARD_LIMIT, multi = multiMemory && big;
+  // without multi-memory such a model runs on WebGPU only (fitState), where the 4 GB limit of one wasm memory doesn't apply
+  const gpuOnly = big && !multiMemory && webgpu;
   return values.map((c) => {
-    let bytes = planMemory(cfg, { ctx: c, tmax: 128, threads }).total, fits = bytes <= HARD_LIMIT;
+    let bytes = planMemory(cfg, { ctx: c, tmax: 128, threads }).total, fits = bytes <= HARD_LIMIT || gpuOnly;
     if (multi) {
       try { const p = planMemory(cfg, { ctx: c, tmax: 128, threads, memories: 'auto' }); bytes = p.total; fits = p.sizes.every((s) => s <= HARD_LIMIT); } catch { fits = false; }
     }
@@ -426,7 +445,7 @@ export function peekArchitecture(u8) {
 }
 
 /** Check a URL or Blob/File: { ok, reason, cfg, name, bytesRead }. Network errors become ok:false with a reason. */
-export async function checkModel(source, { signal, fetch = globalThis.fetch, size } = {}) {
+export async function checkModel(source, { signal, fetch = globalThis.fetch, size, webgpu } = {}) {
   const isBlob = typeof Blob !== 'undefined' && source instanceof Blob;
   const v = quickVerdict(isBlob ? source.name || '' : fileName(source));
   if (v.ok === false) return { ...v, quick: true };
@@ -438,7 +457,7 @@ export async function checkModel(source, { signal, fetch = globalThis.fetch, siz
     const arch = peekArchitecture(head);
     if (arch && !ARCHS.includes(arch)) return { ok: false, reason: archReason(arch), bytesRead: head.length };
     const { header, bytesRead } = await readGGUFHeader(reader, { size: total, initial: head });
-    return { ...checkCompat(header), bytesRead };
+    return { ...checkCompat(header, webgpu === undefined ? undefined : { webgpu }), bytesRead };
   } catch (e) {
     if (e?.name === 'AbortError') throw e;
     const msg = String(e?.message || e);
