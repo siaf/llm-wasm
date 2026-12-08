@@ -9,14 +9,14 @@ const spin = (ms) => { const t0 = performance.now(); while (performance.now() - 
 const oneHot = (id) => { const l = new Float32Array(V).fill(-10); l[id] = 10; return l; };
 
 // costs in ms: plain step, draft, verification; the draft is wrong at every `miss`-th position
-function mockBackend({ plain, draft, verify, miss = 3 }) {
-  let last = 1;
+function mockBackend({ plain, draft, verify, miss = 3, stallEvery = 0, stall = 40 }) {
+  let last = 1, verifies = 0;
   return {
     logits: () => oneHot(next(last)),
     async forward(tok, pos) { spin(plain); last = tok; },
     async prefill(toks, pos) { spin(plain); last = toks.at(-1); },
     async mtpDraft(toks, pos0) { spin(draft); const p = pos0 + toks.length; return oneHot(p % miss ? next(toks.at(-1)) : (next(toks.at(-1)) + 1) % V); },
-    async verify([x, d]) { spin(verify); last = d; return [oneHot(next(x)), oneHot(next(d))]; },
+    async verify([x, d]) { spin(verify + (stallEvery && ++verifies % stallEvery === 0 ? stall : 0)); last = d; return [oneHot(next(x)), oneHot(next(d))]; },
     async rollback() {},
   };
 }
@@ -49,4 +49,11 @@ test("speculative 'always' (adaptive false) drafts every step", async () => {
   assert.deepEqual(r.ids, want(60));
   assert.equal(r.spec.mode, undefined);
   assert.equal(r.spec.drafts + r.spec.accepted, 60 - 1);
+});
+
+test('adaptive MTP: occasional stalls (GC, another process) do not switch drafting off', async () => {
+  const r = await decode(mockBackend({ plain: 4, draft: 0.5, verify: 4.5, miss: 10, stallEvery: 7 }), true); // +40 ms every 7th cycle
+  assert.deepEqual(r.ids, want(200));
+  assert.equal(r.spec.hopeless, false);
+  assert.equal(r.spec.mode, 'mtp');
 });

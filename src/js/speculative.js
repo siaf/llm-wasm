@@ -42,21 +42,25 @@ export async function* specDecode(c) {
   const pick = (l) => (temperature > 0 ? draw(distribution(Float32Array.from(l), opts)) : argmax(l));
   stats.spec = { drafts: 0, accepted: 0, draftMs: 0, verifyMs: 0 };
   const devArg = onDevice && !(temperature > 0); // WebGPU greedy: argmax on the device, 4 bytes per row read back
-  // adaptive mode: ms / tokens per mode (decayed sums), tokens since the last switch, the probe still to run
-  const ad = c.adaptive !== false, rate = { mtp: { ms: 0, n: 0 }, plain: { ms: 0, n: 0 }, cycle: { ms: 0, n: 0 } };
+  // adaptive mode: the last 32 (ms, tokens) samples per mode - steps slower than 2.5x the median (a stall: GC, another
+  // process) don't count - tokens since the last switch, the probe still to run
+  const ad = c.adaptive !== false, rate = { mtp: [], plain: [] };
   let mode = 'mtp', inMode = 0, probe = 0, reprobe = REPROBE, hopeless = false;
-  const decay = (r, ms, n) => { r.ms = r.ms * 0.9 + ms; r.n = r.n * 0.9 + n; };
-  const note = (m, ms, n) => { decay(rate[m], ms, n); if (m === 'mtp') decay(rate.cycle, ms, 1); inMode += n; };
-  const per = (m) => (rate[m].n ? rate[m].ms / rate[m].n : Infinity);
+  const note = (m, ms, n) => { rate[m].push({ ms, n }); if (rate[m].length > 32) rate[m].shift(); inMode += n; };
+  const median = (m) => { const v = rate[m].map((x) => x.ms).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : Infinity; };
+  const per = (m) => {
+    const lim = 2.5 * median(m), ok = rate[m].filter((x) => x.ms <= lim);
+    return ok.length ? ok.reduce((a, x) => a + x.ms, 0) / ok.reduce((a, x) => a + x.n, 0) : Infinity;
+  };
   const decide = () => {
     if (!ad || hopeless) return;
     const next = probe ? (inMode >= probe ? null : mode) // a probe runs its length, then the faster mode wins
-      : mode === 'mtp' && !rate.plain.n && inMode >= MTP_WINDOW ? 'plain' // first plain probe
+      : mode === 'mtp' && !rate.plain.length && inMode >= MTP_WINDOW ? 'plain' // first plain probe
         : inMode >= reprobe ? (mode === 'mtp' ? 'plain' : 'mtp') : mode; // re-probe the other mode now and then
     if (next === mode) return;
     if (next === null) {
       probe = 0; inMode = 0;
-      hopeless = per('cycle') >= 2 * per('plain');
+      hopeless = median('mtp') >= 2 * median('plain'); // a cycle (<= 2 tokens) costs 2 plain steps or more
       const best = hopeless || per('plain') < per('mtp') ? 'plain' : 'mtp';
       reprobe = best === mode ? REPROBE : reprobe * 2; // the probed mode lost: probe less often
       if (best !== mode) { mode = best; stats.spec.switches++; }
@@ -147,6 +151,6 @@ export async function* specDecode(c) {
     yield* out.splice(0);
   }
   stats.spec.acceptRate = stats.spec.drafts ? stats.spec.accepted / stats.spec.drafts : 0;
-  if (ad) Object.assign(stats.spec, { msPerToken: { mtp: per('mtp'), plain: per('plain') }, msPerCycle: per('cycle'), mode, hopeless });
+  if (ad) Object.assign(stats.spec, { msPerToken: { mtp: per('mtp'), plain: per('plain') }, msPerCycle: median('mtp'), mode, hopeless });
   stats.decodeTokS = stats.decodeMs ? ((stats.genTokens - gen0) * 1000) / stats.decodeMs : 0;
 }

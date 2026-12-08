@@ -1,0 +1,154 @@
+{
+ "kind": "llm-wasm-bench-kit",
+ "version": 2,
+ "id": "mxf3o2zp",
+ "date": "2026-12-08T19:36:22.309Z",
+ "label": "m4-sthr-b1",
+ "machineLabel": "m4",
+ "profile": "m4",
+ "browserName": "Safari",
+ "model": {
+  "id": "qwen3-1.7b-q4_k_m",
+  "name": "Qwen3-1.7B Q4_K_M",
+  "url": "/models/Qwen3-1.7B-Q4_K_M.gguf",
+  "bytes": 1107409472,
+  "file": "Qwen3-1.7B-Q4_K_M.gguf"
+ },
+ "cfg": {
+  "engines": [
+   "llmwasm"
+  ],
+  "threads": [
+   "auto"
+  ],
+  "runs": 3,
+  "gen": 128,
+  "ctx": 4096,
+  "regimes": false,
+  "vision": false,
+  "prefill": [
+   32,
+   128,
+   512,
+   2048
+  ],
+  "depths": [
+   2048,
+   8192
+  ],
+  "gpuBudget": {
+   "setting": "none",
+   "bytes": null,
+   "text": "No limit"
+  }
+ },
+ "browser": {
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+  "browser": "Safari",
+  "hardwareConcurrency": 8,
+  "deviceMemoryGB": null,
+  "crossOriginIsolated": true,
+  "platform": "MacIntel",
+  "multiMemory": false,
+  "webgpu": {
+   "vendor": "apple",
+   "architecture": "apple",
+   "device": "apple",
+   "description": "apple",
+   "isFallbackAdapter": false,
+   "features": [
+    "bgra8unorm-storage",
+    "clip-distances",
+    "core-features-and-limits",
+    "depth-clip-control",
+    "depth32float-stencil8",
+    "float16-renderable",
+    "float32-blendable",
+    "float32-filterable",
+    "float32-renderable",
+    "indirect-first-instance",
+    "primitive-index",
+    "rg11b10ufloat-renderable",
+    "shader-f16",
+    "texture-compression-astc",
+    "texture-compression-astc-sliced-3d",
+    "texture-compression-bc",
+    "texture-compression-bc-sliced-3d",
+    "texture-compression-etc2",
+    "texture-formats-tier1",
+    "texture-formats-tier2",
+    "timestamp-query"
+   ],
+   "memoryHeaps": null,
+   "wgslLanguageFeatures": [
+    "packed_4x8_integer_dot_product",
+    "pointer_composite_access",
+    "readonly_and_readwrite_storage_textures",
+    "texture_formats_tier1",
+    "unrestricted_pointer_parameters"
+   ],
+   "limits": {
+    "maxBufferSize": 2147483644,
+    "maxStorageBufferBindingSize": 2147483644,
+    "maxComputeWorkgroupStorageSize": 32768
+   }
+  },
+  "gpuMemoryEstimate": {
+   "bytes": null,
+   "unified": true,
+   "source": "unified",
+   "note": "integrated GPU / unified memory: shares system RAM"
+  }
+ },
+ "build": null,
+ "engines": {
+  "llmwasm": {
+   "version": "workspace",
+   "firstVisitMs": 3030.46
+  }
+ },
+ "runs": [],
+ "regimes": [],
+ "vision": [],
+ "summary": [],
+ "doneSteps": [
+  "first:llmwasm"
+ ],
+ "crashed": [],
+ "inProgress": {
+  "engine": "llmwasm",
+  "key": "run:0:auto:llmwasm"
+ },
+ "complete": false,
+ "file": "results/kit-browser-m4-sthr-b1-qwen3-1.7b-q4_k_m-mxf3o2zp.json",
+ "machine": {
+  "hostname": "m4",
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v22.14.0",
+  "cpu": "Apple M4 Max",
+  "logicalCpus": 16,
+  "physicalCores": 16,
+  "coreTypes": {
+   "performance": 12,
+   "efficiency": 4
+  },
+  "ramBytes": 137438953472,
+  "memory": {
+   "type": "LPDDR5",
+   "size": "128 GB"
+  },
+  "gpus": [
+   {
+    "name": "Apple M4 Max",
+    "cores": "40",
+    "metal": "spdisplays_metal4"
+   }
+  ],
+  "os": "macOS 27.2.1 (26B131)",
+  "power": "AC",
+  "date": "2026-12-08T19:36:13.265Z",
+  "model": "MacBook Pro Mac16,6",
+  "chip": "Apple M4 Max"
+ }
+}
