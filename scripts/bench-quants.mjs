@@ -8,6 +8,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const opt = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
 const port = await new Promise((resolve) => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
@@ -27,7 +28,7 @@ try {
   if (err) throw new Error(err);
   const res = await page.evaluate(() => window.benchResults);
   res.browser = `Chromium ${browser.version()}`;
-  if (opt('--json')) writeFileSync(opt('--json'), JSON.stringify(res, null, 1));
+  if (opt('--json')) writeFileSync(opt('--json'), scrubbedJson(res, 1));
 } finally {
   await browser.close();
   server.kill();

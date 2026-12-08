@@ -19,6 +19,7 @@ import { toJson, formatChat, toolSchema, renderToolCall35 } from '../src/js/tool
 import { templateFor } from '../src/js/chat-template.js';
 import { evaluateExpression, calculator, currentTime, dateMath, createRunJs } from '../src/js/tools/builtin.js';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 const flag = (k) => argv.includes(`--${k}`);
@@ -244,6 +245,6 @@ if (arithCases.length) {
 const sysTag = systemOpt === 'none' ? '' : systemOpt === 'default' ? '-sys' : systemOpt === 'v1' ? '-sysv1' : '-custom';
 const out = opt('json', `results/tool-eval-${modelName}${thinking ? '-thinking' : ''}${sysTag}${toolset === 'v1' && subset === 'orig' ? '' : '-' + toolset}.json`);
 mkdirSync('results', { recursive: true });
-writeFileSync(out, JSON.stringify({ model: modelName, thinking, system: systemOpt, toolset, subset, now: NOW.toISOString(), timeZone: ZONE, maxTokens, info: dryRun ? null : { threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, build: engine.info.build }, date: new Date().toISOString(), warmup: warmup && { promptTokens: warmup.promptTokens, prefillMs: warmup.prefillMs }, results }, null, 1));
+writeFileSync(out, scrubbedJson({ model: modelName, thinking, system: systemOpt, toolset, subset, now: NOW.toISOString(), timeZone: ZONE, maxTokens, info: dryRun ? null : { threads: engine.info.threads, prefillThreads: engine.info.prefillThreads, ctx: engine.info.ctx, build: engine.info.build }, date: new Date().toISOString(), warmup: warmup && { promptTokens: warmup.promptTokens, prefillMs: warmup.prefillMs }, results }, 1));
 console.log(`wrote ${out}`);
 await engine.dispose();

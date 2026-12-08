@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { cpus } from 'node:os';
 import { shapes, encodePNG } from '../test/fixtures/images.js';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : d; };
@@ -136,5 +137,5 @@ const L = [
   ...rows.map((r) => `| ${r.engine} | ${r.image} | ${r.tokens} | ${f0(r.encodeMs)} | ${f0(r.promptPrefillMs ?? r.imagePrefillMs)} | ${f0(r.ttftMs)} |`),
 ];
 writeFileSync(`${OUT}.md`, `${L.join('\n')}\n`);
-writeFileSync(`${OUT}.json`, JSON.stringify({ model: basename(MODEL), mmproj: basename(MMPROJ), runs: RUNS, rows }, null, 1));
+writeFileSync(`${OUT}.json`, scrubbedJson({ model: basename(MODEL), mmproj: basename(MMPROJ), runs: RUNS, rows }, 1));
 console.log(`\n${L.join('\n')}\n\nwrote ${OUT}.md / .json`);

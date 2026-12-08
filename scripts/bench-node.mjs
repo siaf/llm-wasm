@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createRuntime } from '../src/js/runtime.js';
 import { runBench, formatResults, SHAPES } from '../src/js/bench.js';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,7 +21,7 @@ try {
   console.log(`\n(${res.seconds.toFixed(1)} s)`);
   if (shapes === SHAPES && !variants) {
     mkdirSync(join(root, 'results'), { recursive: true });
-    writeFileSync(join(root, 'results', 'bench-node.json'), JSON.stringify(res, null, 2));
+    writeFileSync(join(root, 'results', 'bench-node.json'), scrubbedJson(res, 2));
     console.log('wrote results/bench-node.json');
   }
 } finally {

@@ -9,6 +9,7 @@ import { createReadStream, statSync, readdirSync, readFileSync, mkdirSync, write
 import { join, extname, normalize, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const mi = argv.indexOf('--models-dir');
@@ -97,7 +98,7 @@ createServer((req, res) => {
         ? `kit-browser-${slug(data.label || machineInfo.hostname)}-${slug(data.model?.id ?? 'model')}-${id}.json`
         : `kit-browser-${slug(data.label || machineInfo.hostname)}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
       mkdirSync(join(root, 'results'), { recursive: true });
-      writeFileSync(join(root, 'results', name + '.tmp'), JSON.stringify({ ...data, machine: machineInfo }, null, 1));
+      writeFileSync(join(root, 'results', name + '.tmp'), scrubbedJson({ ...data, machine: machineInfo }, 1));
       renameSync(join(root, 'results', name + '.tmp'), join(root, 'results', name));
       send(200, { file: `results/${name}` });
     }).catch((e) => { res.writeHead(500, headers).end(String(e)); });

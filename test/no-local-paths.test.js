@@ -1,0 +1,48 @@
+// Committed files must not contain machine-specific absolute paths (home directories / user names).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, dirname, basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { scrubText, scrubbedJson } from '../scripts/lib/scrub.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+test('scrubbedJson replaces the repo root and home directory in every form', () => {
+  const home = homedir();
+  const obj = {
+    dir: join(root, 'tools', 'llama.cpp'),
+    url: 'file:///' + join(root, 'scripts', 'compare.mjs').replaceAll('\\', '/').replace(/^\//, ''),
+    other: join(home, 'elsewhere', 'x.txt'),
+  };
+  const out = JSON.parse(scrubbedJson(obj));
+  assert.equal(out.dir.replaceAll('\\', '/'), './tools/llama.cpp');
+  assert.equal(out.url, './scripts/compare.mjs');
+  assert.equal(out.other.replaceAll('\\', '/'), '~/elsewhere/x.txt');
+  assert.equal(scrubText('no paths here'), 'no paths here');
+});
+
+test('no home-directory paths or the local user name in tracked files', (t) => {
+  let files;
+  try { files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean); }
+  catch { return t.skip('not a git checkout'); }
+  const user = basename(homedir());
+  const patterns = [
+    /[A-Za-z]:(\\\\|\\|\/)Users(\\\\|\\|\/)[^\\/"'\s]+/, // C:\Users\x, C:\\Users\\x, C:/Users/x
+    /(^|[\s"'(=])\/(Users|home)\/[^/"'\s]+\//, // /Users/x/, /home/x/
+    ...(user.length >= 4 ? [new RegExp(`\\b${user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')] : []),
+  ];
+  const hits = [];
+  for (const f of files) {
+    if (/\.(png|jpe?g|gif|webp|wasm|zip|br|ico)$/i.test(f) || f === 'package-lock.json') continue;
+    let text;
+    try { text = readFileSync(join(root, f), 'utf8'); } catch { continue; }
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length && hits.length < 20; i++) {
+      if (patterns.some((p) => p.test(lines[i]))) hits.push(`${f}:${i + 1}: ${lines[i].trim().slice(0, 120)}`);
+    }
+  }
+  assert.deepEqual(hits, [], `local paths in tracked files (run: node scripts/scrub-results.mjs):\n${hits.join('\n')}`);
+});

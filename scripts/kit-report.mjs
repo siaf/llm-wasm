@@ -15,6 +15,7 @@ import { join, dirname, basename, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MODELS } from '../web/bench-kit-profiles.js';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const opt = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
@@ -76,7 +77,7 @@ function buildReference() {
 if (opt('write-reference')) {
   const ref = buildReference();
   if (!ref) { console.error('no results/compare-*.json here'); process.exit(1); }
-  writeFileSync(resolve(opt('write-reference')), JSON.stringify(ref, null, 1));
+  writeFileSync(resolve(opt('write-reference')), scrubbedJson(ref, 1));
   console.log(`wrote ${opt('write-reference')}: ${ref.points.length} reference points, ${ref.offload.length} offload rows (${ref.name})`);
   process.exit(0);
 }

@@ -27,6 +27,7 @@ import { pipeline } from 'node:stream/promises';
 import { describeMachine } from './lib/machine.mjs';
 import { MODELS, PROFILES } from '../web/bench-kit-profiles.js';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
@@ -126,7 +127,7 @@ const out = {
 };
 mkdirSync(join(root, 'results'), { recursive: true });
 const name = `kit-native-${String(out.label || out.machine.hostname).replace(/[^\w.-]+/g, '_')}-${backend}-${out.date.replace(/[:.]/g, '-')}.json`;
-const write = () => writeFileSync(join(root, 'results', name), JSON.stringify(out, null, 1));
+const write = () => writeFileSync(join(root, 'results', name), scrubbedJson(out, 1));
 const lb = async (m, suite, args, extra = {}) => {
   console.log(`[${m.id}] llama-bench ${suite}: ${args.join(' ')}`);
   const t0 = Date.now();

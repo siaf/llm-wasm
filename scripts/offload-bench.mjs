@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs, list, startServer, modelParts, resolveModel, root } from './lib/common.mjs';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const a = parseArgs();
 const model = resolveModel(a.model ?? 'models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf');
 const budgets = list(a.budgets, ['inf', '16', '12', '8']);
@@ -129,5 +130,5 @@ try {
 } finally {
   server.close();
 }
-writeFileSync(out + '.json', JSON.stringify({ date, model: model.replace(root, '').replaceAll('\\', '/'), gen, results }, null, 1));
+writeFileSync(out + '.json', scrubbedJson({ date, model: model.replace(root, '').replaceAll('\\', '/'), gen, results }, 1));
 console.log(`wrote ${out}.json`);

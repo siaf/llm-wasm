@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { formatResults } from '../src/js/bench.js';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const quick = process.argv.includes('--quick');
 const opt = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -44,7 +45,7 @@ try {
   console.log(`\n${res.seconds.toFixed(0)} s`);
   mkdirSync(join(root, 'results'), { recursive: true });
   const out = join(root, 'results', partial ? 'bench-chromium-partial.json' : quick ? 'bench-chromium-quick.json' : 'bench-chromium.json');
-  writeFileSync(out, JSON.stringify(res, null, 2));
+  writeFileSync(out, scrubbedJson(res, 2));
   console.log(`wrote ${out}`);
 } finally {
   await browser.close();

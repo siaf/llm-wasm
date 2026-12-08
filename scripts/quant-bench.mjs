@@ -31,6 +31,7 @@ import { openSource, readHeader, planMemory } from '../src/js/model.js';
 import { modelConfig } from '../src/js/gguf.js';
 import { quantSetFor, headerKinds, buildFileName } from '../src/js/quants.js';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const a = parseArgs();
 const defaults = ['Qwen3-0.6B-Q8_0', 'Qwen3-0.6B-Q6_K', 'Qwen3-0.6B-Q4_K_M', 'Qwen3-0.6B-Q4_0', 'Qwen3-1.7B-Q8_0', 'Qwen3-1.7B-Q4_K_M']
   .map((m) => `models/${m}.gguf`).filter((m) => existsSync(resolveModel(m)));
@@ -46,7 +47,7 @@ const opts = {
 const OLD = a.update ? JSON.parse(readFileSync(resolveModel(a.update), 'utf8')) : null;
 let out = resolveModel(a.out ?? (a.update ? a.update.replace(/\.json$/, '-partial.json') : `results/quant-${today()}.json`));
 const log = (s) => console.log(s);
-const save = () => { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify(R, null, 1)); };
+const save = () => { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, scrubbedJson(R, 1)); };
 const R = { date: new Date().toISOString(), opts: { ...opts, models: opts.models.map((m) => basename(m)) }, machine: machineInfo(), models: {} };
 
 // ---------------------------------------------------------------- file info

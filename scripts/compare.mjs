@@ -20,6 +20,7 @@ import { createLlmAsm, createLlamaCppWsl } from './lib/engines/llmasm.mjs';
 import { openSource, readHeader } from '../src/js/model.js';
 import { Tokenizer } from '../src/js/tokenizer.js';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const a = parseArgs();
 const opts = {
   models: list(a.models, ['models/Qwen3-0.6B-Q8_0.gguf']).map(resolveModel),
@@ -89,7 +90,7 @@ try {
           M.runs.push(res);
           log(`  run ${r + 1} ${e.name.padEnd(8)} t=${String(threads).padEnd(4)} ${res.error ? 'ERROR ' + res.error.split('\n')[0]
             : `prefill ${fmt(res.prefillTokS, 1)} tok/s, decode ${fmt(res.decodeTokS, 1)} tok/s, ttft ${fmt(res.ttftMs)} ms, load ${fmt(res.loadMs)} ms, peak ${fmt((res.memory?.rendererPeakWs ?? res.memory?.peakWs) / 2 ** 20)} MiB`}${idle.quiet ? '' : `  (machine busy ${(idle.busy * 100).toFixed(0)}%)`}`);
-          writeFileSync(out, JSON.stringify(results, null, 1)); // partial results survive a crash/reboot
+          writeFileSync(out, scrubbedJson(results, 1)); // partial results survive a crash/reboot
           await sleep(1000);
         }
       }
@@ -104,7 +105,7 @@ try {
 }
 
 mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, JSON.stringify(results, null, 1));
+writeFileSync(out, scrubbedJson(results, 1));
 const md = markdown(results);
 writeFileSync(out.replace(/\.json$/, '.md'), md);
 log('\n' + md);

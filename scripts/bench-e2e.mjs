@@ -13,6 +13,7 @@ import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatE2E, DEFAULT_PROMPT } from '../src/js/bench-e2e.js';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (name, def) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : def; };
 const flag = (name) => process.argv.includes(name);
@@ -91,5 +92,5 @@ if (results.node && results.chromium) {
 }
 const out = arg('--json', join(root, 'results', 'bench-e2e.json'));
 mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, JSON.stringify({ date: new Date().toISOString(), opts, results }, null, 2));
+writeFileSync(out, scrubbedJson({ date: new Date().toISOString(), opts, results }, 2));
 console.log(`wrote ${out}`);

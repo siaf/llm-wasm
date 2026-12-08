@@ -25,6 +25,7 @@ import { launchBrowser, openHarness, ENGINE_PAGES, createBrowserEngine, GPU_CHAN
 import { createLlamaCpp } from './lib/engines/llamacpp.mjs';
 import { createLlmAsm, createLlamaCppWsl, wslShAsync, winToWsl, parseLlmAsm } from './lib/engines/llmasm.mjs';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const a = parseArgs();
 const opts = {
   model: resolveModel(a.model ?? 'models/Qwen3-0.6B-Q8_0.gguf'),
@@ -180,7 +181,7 @@ for (const e of opts.engines) {
   if (p.available) avail.push(e);
 }
 const R = { date: new Date().toISOString(), machine: machineInfo(), probes, opts: { ...opts, model: basename(opts.model), ctx }, runs: [], batched: null, nativeKernel: null };
-const save = () => { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify(R, null, 1)); };
+const save = () => { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, scrubbedJson(R, 1)); };
 try {
   if (has('kernel') && (avail.includes('llamacpp') || avail.includes('llamacppwsl'))) {
     await waitForIdle({ threshold: opts.idle });

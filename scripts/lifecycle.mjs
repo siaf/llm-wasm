@@ -25,6 +25,7 @@ import { openSource, readHeader } from '../src/js/model.js';
 import { Tokenizer } from '../src/js/tokenizer.js';
 import { createBrowserEngine } from './lib/engines/browser.mjs';
 
+import { scrubbedJson } from './lib/scrub.mjs';
 const a = parseArgs();
 const opts = {
   models: list(a.models, ['models/Qwen3-0.6B-Q8_0.gguf']).map(resolveModel),
@@ -185,7 +186,7 @@ try {
           M.runs.push(row);
           log(`  run ${r + 1} ${engine.padEnd(8)} ctx ${String(ctx).padEnd(5)} ${row.error ? 'ERROR ' + row.error.split('\n')[0] : line(row)}`);
           mkdirSync(dirname(out), { recursive: true });
-          writeFileSync(out, JSON.stringify(results, null, 1));
+          writeFileSync(out, scrubbedJson(results, 1));
         }
       }
     }
@@ -195,7 +196,7 @@ try {
   server.close();
 }
 
-writeFileSync(out, JSON.stringify(results, null, 1));
+writeFileSync(out, scrubbedJson(results, 1));
 const md = markdown(results);
 writeFileSync(out.replace(/\.json$/, '.md'), md);
 log('\n' + md);
