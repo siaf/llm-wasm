@@ -44,7 +44,7 @@ autotune, so other GPUs keep their current paths.
 - **Owns:** Apple / Metal WebGPU tuning chosen by adapter detection or autotune (WebGPU prefill, Qwen4 WebGPU decode);
   adaptive or auto-off MTP; Safari (automatic thread choice, the Qwen4 per-tab memory limit); ARM correctness and
   verification. Doesn't change shared WAT kernels for performance.
-- **Status:** QSA long-context benchmark in progress.
+- **Status:** QSA long-context benchmark done (`1ea504a`). Now: WebGPU prefill on Metal (P1), profiling first.
 - **Questions for the leader:** none.
 - **Proposals:** none.
 
@@ -88,8 +88,8 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 
 | item | machine | pri | status | commit / results | notes |
 |---|---|---|---|---|---|
-| QSA long-context benchmark (Qwen4 at 2K–16K, QSA on / off, Chrome wasm + WebGPU, llama.cpp CPU + Metal) | Mac | P1 | in progress | | `scripts/depth-bench.mjs --browser --spec 0`, metal kind |
-| WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | P1 | claimed | | profile first; adapter- / autotune-selected |
+| QSA long-context benchmark (Qwen4 at 2K–16K, QSA on / off, Chrome wasm + WebGPU, llama.cpp CPU + Metal) | Mac | P1 | done | `1ea504a`, `results/qsa-depth-2026-12-08-m4.json` | wasm: QSA flat 37.6→34.9 tok/s (dense 14.7 at 16K), ≥ llama.cpp CPU at 16K; WebGPU: QSA = dense on Metal (~52–56), llama.cpp Metal 67–72 |
+| WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | P1 | in progress | | profile first; adapter- / autotune-selected |
 | Qwen4 WebGPU decode on Metal (50 vs 73 tok/s), including the fused MoE decode dispatch | Mac | P2 | claimed | | single owner of the Qwen4 WebGPU decode path; profile first, and if dispatch overhead dominates, fuse the 8 experts + shared expert into one dispatch per layer, vendor-neutral; gate: AMD verifies Radeon / Vulkan, Intel NVIDIA |
 | MTP adaptive / auto-off at low acceptance | Mac | P2 | claimed | | 68 % acceptance on the kit prompt is slower than plain decoding |
 | Safari automatic thread choice | Mac | P3 | claimed | | |
