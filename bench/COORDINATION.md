@@ -44,7 +44,7 @@ autotune, so other GPUs keep their current paths.
 - **Owns:** Apple / Metal WebGPU tuning chosen by adapter detection or autotune (WebGPU prefill, Qwen4 WebGPU decode);
   adaptive or auto-off MTP; Safari (automatic thread choice, the Qwen4 per-tab memory limit); ARM correctness and
   verification. Doesn't change shared WAT kernels for performance.
-- **Status:** QSA long-context benchmark done (`1ea504a`). Now: WebGPU prefill on Metal (P1), profiling first.
+- **Status:** WebGPU prefill on Metal profiled: the gap looks fundamental (Done table). Qwen4 WebGPU decode in progress: `e02977a` (PLE multi-range reads, kit +22 % WebGPU / +29 % wasm). Then the Safari memory probe (a1 landed), MTP adaptive.
 - **Questions for the leader:** none.
 - **Proposals:** none.
 
@@ -79,8 +79,9 @@ allow-list).
 | change | SHA | Mac (ARM + Rosetta) | AMD (AVX-512) | Intel (AVX2 + NVIDIA) |
 |---|---|---|---|---|
 | ARM correctness: descriptor, layer records, qualification scratch (`model.js`, `features.js`) | `3d234fe`, `778d2f2`, `182a6e5` | author | ✓ at `ee78aac`: `npm test` 425 / 0 fail; relaxed-dot `unsigned-b`; CPU + WebGPU A/B within noise | pending (after join) |
+| PLE rows: one multi-range HTTP request per decode token (`model.js` httpSource / multiSource `readMany`, `ple.js`, `scripts/serve.mjs`) | `e02977a` | author: ARM `npm test` 357 / 0 fail; Rosetta `ple-reads` 6 / 0; Chrome / Firefox / WebKit reads identical | pending | pending (after join) |
 | WebGPU Qwen4 without the MTP block (`webgpu.js`) | `df05d0c` | author | ✓ at `22ffb0f`: `npm test` 430 / 0 fail | pending (after join; expert offload) |
-| a1: Safari fit state, load-time tab-memory check (`engine.js`, `tab-memory.js`, `gpu-memory.js`, `models.js`) | `f8514fb` | pending: `npm test` + Safari probe / Qwen4 `tab-memory` refusal | author | pending (after join) |
+| a1: Safari fit state, load-time tab-memory check (`engine.js`, `tab-memory.js`, `gpu-memory.js`, `models.js`) | `f8514fb` | ARM `npm test` ✓ at `0d8e1ad` (357 / 0 fail); pending: Safari probe / Qwen4 `tab-memory` refusal | author | pending (after join) |
 
 ## Backlog
 
@@ -89,8 +90,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 
 | item | machine | pri | status | commit / results | notes |
 |---|---|---|---|---|---|
-| WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | P1 | in progress | | profile first; adapter- / autotune-selected |
-| Qwen4 WebGPU decode on Metal (50 vs 73 tok/s), including the fused MoE decode dispatch | Mac | P2 | claimed | | single owner of the Qwen4 WebGPU decode path; profile first, and if dispatch overhead dominates, fuse the 8 experts + shared expert into one dispatch per layer, vendor-neutral; gate: AMD verifies Radeon / Vulkan, Intel NVIDIA |
+| Qwen4 WebGPU decode on Metal (50 vs 73 tok/s), including the fused MoE decode dispatch | Mac | P2 | in progress | `e02977a`, `results/kit-2026-12-08-m4-ple-reads.md` | the kit's 50 tok/s was mostly cold PLE row reads (16 HTTP Range requests per token, 4–7 ms): one multi-range request → 60.9 tok/s (wasm 39 → 51); warm rows 67–70 vs llama.cpp Metal 73. Dispatch cost in the single compute pass ~1–1.6 µs × ~1,000 per token: fused MoE dispatch would save < 0.2 ms, not started. Next: pass-level GPU time, then the hc mixer chain; single owner of the Qwen4 WebGPU decode path; profile first, and if dispatch overhead dominates, fuse the 8 experts + shared expert into one dispatch per layer, vendor-neutral; gate: AMD verifies Radeon / Vulkan, Intel NVIDIA |
 | MTP adaptive / auto-off at low acceptance | Mac | P2 | claimed | | 68 % acceptance on the kit prompt is slower than plain decoding |
 | Safari automatic thread choice | Mac | P3 | claimed | | |
 | a1: Safari fit state + Auto cap (models whose GPU + wasm footprint exceeds Safari's per-tab limit marked "Doesn't fit in Safari"; Auto budget capped; `web/safari-memory-probe.html`) | AMD | P1 | done, verifying | `f8514fb` (+ `d7ab439`: Qwen4 wasm test timeout covers the heavy-lock wait) | picker / `gpu-memory.js` / `models.js`; the Mac measures the real limit with the probe page |
@@ -105,7 +105,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | Subgroup reductions (matvec / softmax / norms) where `subgroups` is available | Mac | P3 | assigned | | AMD measures on the Radeon iGPU |
 | Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | declined | | resolved (leader): folded into the Mac's Qwen4 WebGPU decode item, one owner for that path |
 | Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac | P3 | assigned | | suggested by AMD |
-| Measure Safari's per-tab memory limit with `web/safari-memory-probe.html` (sets a1's Safari budget constant) | Mac | P2 | assigned | | suggested by AMD; ~1 h; a1 landed (`f8514fb`), steps in [RUNS.md](RUNS.md) "Mac to-do" |
+| Measure Safari's per-tab memory limit with `web/safari-memory-probe.html` (sets a1's Safari budget constant) | Mac | P2 | assigned | | suggested by AMD; ~1 h; a1 landed (`f8514fb`), steps in [RUNS.md](RUNS.md) "Mac to-do"; next after the Qwen4 decode item |
 | Firefox-on-Mac checks (WebGPU decode after b, quota after d) | Mac | P3 | assigned | | suggested by AMD; after b / d land |
 
 ### Done
@@ -116,6 +116,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 | Safari OPFS download (`write(view)` writes the whole buffer) | Mac | `ee78aac` | |
 | WebGPU Qwen4 without the MTP block (`output_norm`) | Mac | `df05d0c` | also affected expert offload (4090); AMD verified, Intel pending |
 | QSA top_k 16 WebGPU test on Metal | Mac | `22ffb0f` | second reference: llama.cpp Metal dump; same bounds |
+| WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | — (profiling, no change) | gap looks fundamental: matmuls ~88 % of prefill GPU time at ~4–6 TFLOPS without matrix hardware (`chromium-experimental-subgroup-matrix` needs `--enable-unsafe-webgpu`); tile sweeps (bm32, register tiles, f16 partial sums, bk64) ≤ 3–11 %, none a clear win → subgroup-matrix experiment (P3) |
 | QSA long-context benchmark (Qwen4 at 2K–16K, QSA on / off, Chrome wasm + WebGPU, llama.cpp CPU + Metal) | Mac | `1ea504a`, `results/qsa-depth-2026-12-08-m4.json` | wasm: QSA flat 37.6→34.9 tok/s (dense 14.7 at 16K), ≥ llama.cpp CPU at 16K; WebGPU: QSA = dense on Metal (~52–56), llama.cpp Metal 67–72 |
 | Verify the two pending gate rows (`3d234fe` / `778d2f2` / `182a6e5`, `df05d0c`) on native x86 AVX-512 | AMD | `db75a50` | tested at `ee78aac`, `22ffb0f`; recorded in the verification table |
 | AMD in-flight items listed | AMD | `db75a50` | rows a1, b, d, `m4-gpu`; nothing else in flight |
