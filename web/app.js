@@ -3,7 +3,7 @@ import { renderMarkdown, splitThink, hooks } from './markdown.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-// The default model: Qwen3.5-0.8B Q8_0 takes images and calls tools most reliably of the small models (see README),
+// The default model: Qwen3.5-0.8B Q8_0 takes images and calls tools most reliably of the small models (see docs/technical-notes.md),
 // fits ~1 GB of memory and runs on CPU and GPU (web/models.js DEFAULT_ID).
 const DEFAULT_MODEL = '/models/Qwen3.5-0.8B-Q8_0.gguf';
 const DEFAULT_SIZE = 811843840;

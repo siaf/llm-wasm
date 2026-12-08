@@ -14,7 +14,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 execFileSync(process.execPath, [join(root, 'scripts', 'build.mjs')], { stdio: 'inherit' });
 
 const benchKit = process.argv.includes('--bench');
-const include = ['dist', 'src/js', 'web', 'scripts/serve.mjs', 'scripts/lib/machine.mjs', 'scripts/lib/scrub.mjs', 'README.md', 'LICENSE'];
+const include = ['dist', 'src/js', 'web', 'scripts/serve.mjs', 'scripts/lib/machine.mjs', 'scripts/lib/scrub.mjs', 'README.md', 'docs/technical-notes.md', 'LICENSE'];
 if (benchKit) {
   include.push('bench/prompts', 'scripts/get-models.mjs', 'scripts/native-bench.mjs', 'scripts/kit-report.mjs',
     // wllama, vendored at the path web/compare-wllama.html imports it from (MIT, see its LICENCE)

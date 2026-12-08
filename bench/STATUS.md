@@ -22,7 +22,7 @@ Last updated: 2026-12-07 (expert offload step).
 ## M3 complete (2026-12-07)
 - Full runs committed: `results/compare-2026-12-07.*` (5 runs), `results/lifecycle-2026-12-07.*` (3 runs),
   `results/regimes-2026-12-07.*` + `results/regimes-llmasm-ctx32k-2026-12-07.*` (3 runs), `results/size-2026-12-07.json`.
-- Report: `docs/benchmark-report-v1.md` + `docs/img/*.svg` (`npm run report:charts`). README sections updated.
+- Report: `docs/benchmark-report-v1.md` + `docs/img/*.svg` (`npm run report:charts`). docs/technical-notes.md updated.
 - Benchmark kit validated end to end on this machine (pack:bench → bench-kit page → native-bench → kit-report).
 - Open: run the kit on the Intel + RTX 4090 laptop and the M4 Mac → report v2 (multi-machine).
 ## Roadmap after M3 (user-approved)
@@ -33,13 +33,13 @@ Last updated: 2026-12-07 (expert offload step).
    brotli served), UI support + catalog, `npm run bench:quant` (speed, memory, PPL validated against
    llama-perplexity, tool eval). Decode vs Q8_0: 0.6B Q4_K_M 1.35×, 1.7B Q4_K_M 1.54× (bytes: 1.6×);
    0.93× native llama.cpp decode, 0.53× prefill. Results: `results/quant-2026-12-07.md`,
-   `results/compare-2026-12-07-q4km.md`; README "4-bit weights".
+   `results/compare-2026-12-07-q4km.md`; docs/technical-notes.md "4-bit weights".
 3. ~~WebGPU backend~~ — done (b7927d3 … see `git log`): whole forward pass in WGSL (`src/js/webgpu.js`,
    `src/js/webgpu-kernels.js`, dynamic import), all quant files, f16 KV cache, speculative on-device
    greedy, load-time autotune (matvec shape; f32 / f16 / int8 `dot4I8Packed` prefill tiles), backend
    `auto | wasm | webgpu` + UI setting, tests in the installed Chrome, compare engines `llmwasm-webgpu`
    + `llamacpp-vulkan`, bench kit engine. Results (RDNA3 iGPU): `results/compare-2026-12-07-webgpu.md`,
-   README "WebGPU backend". Open: run the kit on the RTX 4090 laptop and the M4 Mac (Chrome + Safari;
+   docs/technical-notes.md "WebGPU backend". Open: run the kit on the RTX 4090 laptop and the M4 Mac (Chrome + Safari;
    Windows: force the NVIDIA GPU for Chrome) → per-vendor numbers / tuning.
 4. **M5 Qwen3.5**: 0.8B text → vision → 2B → 4B Q4 (design new kernels so both backends carry
    them: a WAT kernel + a WGSL `deq16`/`dot16`/int8-code function per new weight kind).
@@ -47,7 +47,7 @@ Last updated: 2026-12-07 (expert offload step).
      + gated attention, partial RoPE) on wasm (`;;#if qwen35`, modules `llm-qwen35-q8|q4km5`) and WebGPU,
      Q5_K kind, `qwen35` pre-tokenizer + chat template, recurrent-state checkpoints for multi-turn reuse,
      catalog entries. Greedy 32/32 vs llama.cpp (Q8_0), PPL within 0.1 % / 0.5 %. Results:
-     `results/compare-2026-12-07-qwen35.md`, `results/regimes-2026-12-07-qwen35.json`, README "Qwen3.5 (M5)".
+     `results/compare-2026-12-07-qwen35.md`, `results/regimes-2026-12-07-qwen35.json`, docs/technical-notes.md "Qwen3.5 (M5)".
    - ~~vision~~ — done (7792adf wasm, 79393b0 WebGPU, bedfd97 UI + docs commit): mmproj (qwen3vl_merger)
      ViT encoder as a lazily loaded module (`vision.wat` linked into the worker pool, 4.5 KB; WGSL encoder),
      Q8_0 projector weights, Pillow-exact preprocessing, image tokens at `<|image_pad|>`, per-KV-slot M-RoPE
@@ -55,7 +55,7 @@ Last updated: 2026-12-07 (expert offload step).
      Oracle: libmtmd b13041 (`scripts/oracle/`, `test/fixtures/vision-oracle.json`): identical image tokens
      and prompt ids, embeddings mean cosine ≥ 0.994 (wasm) / 0.999 (WebGPU), greedy "MEN WALK ON MOON" as
      llama.cpp. 768×768 image (576 tokens): encode 766 ms WebGPU / 1.6 s wasm (llama.cpp Vulkan 380 ms, CPU
-     1.7 s); `results/compare-vision.md`, README "Qwen3.5 vision". Review fixes: merged `attn_qkv_gate` /
+     1.7 s); `results/compare-vision.md`, docs/technical-notes.md "Qwen3.5 vision". Review fixes: merged `attn_qkv_gate` /
      `ssm_beta_alpha` tensors + MTP block (e2ebb9d), checkpoints inside one prefill + counted in the memory
      plan (1b3aec3).
    - **Next**: vision on 2B / 4B (projectors untested), MTP heads (speculative decoding), M6.
@@ -67,14 +67,14 @@ Last updated: 2026-12-07 (expert offload step).
      4B 100% / 100% vs Qwen3-1.7B Q4_K_M 92% / 90%. 2B / 4B Q4_K_M load unchanged (4B: 2.9 GiB wasm memory at
      ctx 2048), greedy = llama.cpp, PPL −0.2% / −0.9% vs llama-perplexity; decode wasm 29 / 15 tok/s, WebGPU
      42 / 20 tok/s. Results: `results/tool-eval-*`, `results/quant-2026-12-07-qwen35-2b4b.md`,
-     `results/compare-2026-12-07-qwen35-2b4b.md`; README "Qwen3.5 XML tool calls", "Qwen3.5-2B and 4B".
+     `results/compare-2026-12-07-qwen35-2b4b.md`; docs/technical-notes.md "Qwen3.5 XML tool calls", "Qwen3.5-2B and 4B".
    - ~~Arithmetic / dates / run_js (user requests)~~ — done (654e053, a07e269 + docs commit): `date_math` built-in
      (days between / add / weekday; DST- and leap-safe; results carry today's date), richer `current_time`, tool
      prompt v2 (no mental arithmetic, chain tools, get today's date first), `run_js` sandbox (browser: sandboxed
      opaque-origin iframe + CSP + worker; Node: worker_threads + vm; off by default, "Ask before running code"),
      11 final-answer arithmetic prompts in the eval with a pinned clock. "Days until New Year" now 25 on all 4
      models; arithmetic accuracy before → after: 0.8B 36 → 82%, 2B 55 → 100%, 4B 82 → 91% (100% with run_js),
-     Qwen3-1.7B 27 → 64%. README "Arithmetic and dates", "run_js (sandboxed JavaScript)". Open: a security
+     Qwen3-1.7B 27 → 64%. docs/technical-notes.md "Arithmetic and dates", "run_js (sandboxed JavaScript)". Open: a security
      review of run_js; memory caps for run_js in browsers without process-isolated sandboxed iframes.
 5. ~~wasm multi-memory only for models > 4 GB~~ — done (3176aa1, 8450c19, 07d86aa + bench/docs commit): weight segments
    packed over extra 32-bit memories (memory 0 keeps embedding, norms, records, KV, state, scratch);
@@ -86,7 +86,7 @@ Last updated: 2026-12-07 (expert offload step).
    decode 10.3 tok/s at 4 threads (46 GB/s, 1.03–1.12× llama.cpp CPU); single-memory speed unchanged; weights in
    3 memories: same decode, prefill −1–3%; 4B Q8_0 also runs on WebGPU unchanged (15.2 tok/s). Results:
    `results/compare-2026-12-07-multimemory-summary.md` (+ `-q8-final`, `-q8`, `quant-…-4b-q8-multimemory`);
-   README "Multi-memory (models > 4 GiB)". **Next: M6.**
+   docs/technical-notes.md "Multi-memory (models > 4 GiB)". **Next: M6.**
 6. ~~M6 large MoE models: unsloth/Qwen4-35B-A3B-GGUF UD-Q4_K_M~~ — done (e8580e2, 6463f4a, 4183bcd, b0e8fb6,
    3007f5f, 09b8d6c, 38c2ab7 + docs commit): arch qwen4exp (256-expert MoE top 8 + shared expert, hyper-connections
    4 × 2048, per-layer n-gram embeddings from an IQ4_NL table read row by row, Gated DeltaNet with sigmoid gate,
@@ -98,7 +98,7 @@ Last updated: 2026-12-07 (expert offload step).
    prefill; Vulkan 152), wasm 14–16 (token loop; llama.cpp CPU 68); load 24 s GPU / 28–30 s wasm; greedy = llama.cpp
    (24 tokens, code prompt) on both; PPL 1.042–1.047 GPU / 1.049 wasm vs llama-perplexity 1.0439 (memorized text,
    MoE near-ties); tool eval 24/24 + 11/11 arithmetic (Qwen3.5-4B: 24/24, 10/11). wllama / llm.asm N/A.
-   `results/compare-2026-12-07-qwen4-summary.md`; README "Qwen4-35B-A3B (M6)". The dev server's /api/models now
+   `results/compare-2026-12-07-qwen4-summary.md`; docs/technical-notes.md "Qwen4-35B-A3B (M6)". The dev server's /api/models now
    lists subfolders (restart a running `serve.mjs`). **Next (M6 follow-ups)**: QSA indexer (ctx > 2048), batched
    wasm MoE prefill, ~~expert offload for 16 GB GPUs~~ (done, item 8), MTP speculative decoding, Qwen4 vision (mmproj 0.9 GB, ask before download); bench the 4090
    laptop and the M4 Max (128 GB) with the kit.
@@ -112,7 +112,7 @@ Last updated: 2026-12-07 (expert offload step).
    0.25 %), greedy = llama.cpp Vulkan (24 tokens) on 9 files, WebGPU top-5 logits within 0.008 of the f32 reference.
    Picker: Q3_K / Q2_K / IQ4 names, UD files decided by the header (UD-Q4_K_XL runs; UD-Q2_K_XL / UD-Q3_K_XL have IQ2 /
    IQ3 codebook tensors -> rejected with that reason). IQ1 / IQ2 / IQ3 parked in docs/future-ideas.md. Results:
-   `results/quant-2026-12-07-lowbit.md`; README "Low-bit weights". **Next**: codebook quants (WebGPU first),
+   `results/quant-2026-12-07-lowbit.md`; docs/technical-notes.md "Low-bit weights". **Next**: codebook quants (WebGPU first),
    per-256 activation scales for K-quant prefill.
 8. ~~Expert offload (user request: Qwen4-35B-A3B on GPUs with less memory than its weights, e.g. the 16 GB RTX 4090
    laptop)~~ — done (7284e99 engine, 720dc4a UI, + docs commit): `createEngine({ gpu: { budgetBytes: 'auto' | bytes } })` +
@@ -128,7 +128,7 @@ Last updated: 2026-12-07 (expert offload step).
    policy from routing traces (`scripts/expert-trace.mjs` + `offload-sim.mjs`): LRU ≈ LFU >> static hottest experts;
    pre-gating prefetch tried (5–13% of predictions used, off). Picker: "GPU + offload" fit with the RAM need (~21.8 GB),
    Not supported without the RAM; checked in the installed Chrome at 8 GB. Dense models unchanged (Qwen3-0.6B WebGPU
-   105.9 → 106.1 tok/s). Results: `results/offload-2026-12-07.md` (+ `-a.json`, `-b.json`), `results/expert-trace-qwen4.json`; README "Expert offload (MoE on smaller GPUs)".
+   105.9 → 106.1 tok/s). Results: `results/offload-2026-12-07.md` (+ `-a.json`, `-b.json`), `results/expert-trace-qwen4.json`; docs/technical-notes.md "Expert offload (MoE on smaller GPUs)".
    **Next**: measure on the RTX 4090 laptop (tune `segLayers` / `window`), file-backed cold experts to cut the RAM
    copies, M4 Max (no offload needed).
 9. ~~Bench kit rebuild for the RTX 4090 laptop and the M4 (user request, after M6)~~ — done: machine profiles

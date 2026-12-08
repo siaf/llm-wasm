@@ -37,6 +37,7 @@ test('no home-directory paths or the local user name in tracked files', (t) => {
   const hits = [];
   for (const f of files) {
     if (/\.(png|jpe?g|gif|webp|wasm|zip|br|ico)$/i.test(f) || f === 'package-lock.json') continue;
+    if (f === 'test/no-local-paths.test.js' || f === 'scripts/lib/scrub.mjs') continue; // example paths in comments
     let text;
     try { text = readFileSync(join(root, f), 'utf8'); } catch { continue; }
     const lines = text.split('\n');

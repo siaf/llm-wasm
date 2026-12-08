@@ -1,5 +1,5 @@
 // Replays MoE routing traces (scripts/expert-trace.mjs) through per-layer expert caches: hit rate, misses and layers
-// with a miss per decoded token, for cache sizes and replacement policies (expert offload design, README "Expert offload").
+// with a miss per decoded token, for cache sizes and replacement policies (expert offload design, docs/technical-notes.md "Expert offload").
 //   node scripts/offload-sim.mjs [--trace results/expert-trace-qwen4.json] [--usage src/js/expert-usage/qwen4-35b-a3b.json]
 //     [--slots 32,64,96,128,160,192] [--policies lru,lfu,lfu-decay,static,pin+lru] [--prior] (static / pin+lru need a prior:
 //     --usage <table> or --prior = the eval texts' own counts, an upper bound)

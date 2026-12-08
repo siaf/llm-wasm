@@ -1,4 +1,4 @@
-// Expert offload benchmark (README "Expert offload"): Qwen4-35B-A3B on the WebGPU backend (installed Chrome) under
+// Expert offload benchmark (docs/technical-notes.md "Expert offload"): Qwen4-35B-A3B on the WebGPU backend (installed Chrome) under
 // GPU memory budgets. Per budget, a fresh browser loads the model with createEngine({ gpu: { budgetBytes } }), then
 // prefills a prompt (top-5 logits kept) and decodes greedily token by token through the backend (the engine's greedy
 // path: on-device argmax), on two texts in a row (the cache stays warm across them, as in a conversation). Reports
