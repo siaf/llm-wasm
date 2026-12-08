@@ -77,7 +77,7 @@ const staticFiles = ['web/index.html', 'web/style.css', 'web/icon.svg'].filter((
 const c = sum([a, ...page.files, ...staticFiles]);
 
 // (d): the WebGPU module alone (gguf.js / quants.js are shared with the runtime)
-const gpuBundle = await bundle(['src/js/webgpu.js'], { external: ['/gguf\\.js', '/quants\\.js', '/webgpu-vision\\.js', '/webgpu-offload\\.js', '/gpu-memory\\.js'] });
+const gpuBundle = await bundle(['src/js/webgpu.js'], { external: ['/gguf\\.js', '/quants\\.js', '/webgpu-vision\\.js', '/webgpu-offload\\.js', '/gpu-memory\\.js', '/webgpu-qsa\\.js'] });
 const d = sum(gpuBundle.files);
 // (e): the vision input modules (preprocessing, image context, the wasm encoder's loader + dist/vision.wasm, the WebGPU
 // encoder), loaded with a projector
@@ -91,13 +91,16 @@ const f = wasmVariants['wmem.wasm'] ?? { raw: 0, gzip: 0, brotli: 0 };
 // only for MoE models under a finite budget
 const offBundle = await bundle(['src/js/webgpu-offload.js', 'src/js/gpu-memory.js'], { splitting: true, external: ['/gguf\\.js', '/quants\\.js'] });
 const g = sum(offBundle.files);
+// (h): the QSA sparse-attention indexer kernels (Qwen4 contexts past indexer.top_k keys), imported by the WebGPU backend
+const qsaBundle = await bundle(['src/js/webgpu-qsa.js'], { external: ['/webgpu-kernels\\.js'] });
+const h = sum(qsaBundle.files);
 
-const report = { aName, a, a35Name, a35, a4Name, a4, aLowName, aLow, all, js, b, c, d, e, f, g, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
+const report = { aName, a, a35Name, a35, a4Name, a4, aLowName, aLow, all, js, b, c, d, e, f, g, h, wasmVariants, runtimeInputs: rt.inputs.length, forbidden };
 const margin = (n) => Math.ceil(n * 1.1 / 256) * 256;
 if (args.includes('--update-budget')) {
   const prev = existsSync(budgetFile) ? JSON.parse(readFileSync(budgetFile, 'utf8')) : {};
   const budget = { note: prev.note ?? 'bytes; update with: npm run size -- --update-budget', justification: prev.justification,
-    wasmRaw: margin(a.raw), wasm35Raw: margin(a35.raw), wasm4Raw: margin(a4.raw), wasmLowRaw: margin(aLow.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli), visionBrotli: margin(e.brotli), wmemRaw: margin(f.raw), offloadBrotli: margin(g.brotli) };
+    wasmRaw: margin(a.raw), wasm35Raw: margin(a35.raw), wasm4Raw: margin(a4.raw), wasmLowRaw: margin(aLow.raw), wasmAllRaw: margin(all.raw), jsBrotli: margin(js.brotli), totalBrotli: margin(b.brotli), webgpuBrotli: margin(d.brotli), visionBrotli: margin(e.brotli), wmemRaw: margin(f.raw), offloadBrotli: margin(g.brotli), qsaBrotli: margin(h.brotli) };
   writeFileSync(budgetFile, JSON.stringify(budget, null, 2) + '\n');
 }
 const budget = JSON.parse(readFileSync(budgetFile, 'utf8'));
@@ -119,10 +122,11 @@ if (args.includes('--json')) {
   row('(e) vision input JS + vision.wasm (lazy)', e);
   row('(f) multi-memory weight kernels wmem.wasm (> 4 GiB)', f);
   row('(g) WebGPU expert offload JS (lazy, MoE > GPU budget)', g);
+  row('(h) WebGPU QSA indexer kernels (lazy, Qwen4 > top_k)', h);
   console.log('\nwasm build variants:');
   for (const [n, s] of Object.entries(wasmVariants)) row(`    ${n}`, s);
   console.log(`\nbaseline: llm.asm inference binary ~14.7 KB (reported upstream; to be measured under WSL2)`);
-  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B (Qwen3.5 <= ${budget.wasm35Raw} B, Qwen4 <= ${budget.wasm4Raw} B, Q2_K/Q3_K/IQ4 sets <= ${budget.wasmLowRaw} B), llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B, vision brotli <= ${budget.visionBrotli} B, wmem.wasm raw <= ${budget.wmemRaw} B, offload brotli <= ${budget.offloadBrotli} B`);
+  console.log(`budget: per-model wasm raw <= ${budget.wasmRaw} B (Qwen3.5 <= ${budget.wasm35Raw} B, Qwen4 <= ${budget.wasm4Raw} B, Q2_K/Q3_K/IQ4 sets <= ${budget.wasmLowRaw} B), llm.wasm raw <= ${budget.wasmAllRaw} B, runtime JS brotli <= ${budget.jsBrotli} B, total brotli <= ${budget.totalBrotli} B, WebGPU JS brotli <= ${budget.webgpuBrotli} B, vision brotli <= ${budget.visionBrotli} B, wmem.wasm raw <= ${budget.wmemRaw} B, offload brotli <= ${budget.offloadBrotli} B, QSA brotli <= ${budget.qsaBrotli} B`);
 }
 
 const fails = [];
@@ -136,6 +140,7 @@ if (b.brotli > budget.totalBrotli) fails.push(`total ${b.brotli} B brotli > budg
 if (d.brotli > budget.webgpuBrotli) fails.push(`(d) WebGPU backend ${d.brotli} B brotli > budget ${budget.webgpuBrotli} B`);
 if (e.brotli > (budget.visionBrotli ?? Infinity)) fails.push(`(e) vision ${e.brotli} B brotli > budget ${budget.visionBrotli} B`);
 if (g.brotli > (budget.offloadBrotli ?? Infinity)) fails.push(`(g) expert offload ${g.brotli} B brotli > budget ${budget.offloadBrotli} B`);
+if (h.brotli > (budget.qsaBrotli ?? Infinity)) fails.push(`(h) QSA kernels ${h.brotli} B brotli > budget ${budget.qsaBrotli} B`);
 if (f.raw > (budget.wmemRaw ?? Infinity)) fails.push(`(f) wmem.wasm ${f.raw} B > budget ${budget.wmemRaw} B`);
 if (forbidden.length) fails.push(`(b) runtime bundle pulls in non-core modules: ${forbidden.join(', ')}`);
 if (fails.length) { console.error('\nSIZE BUDGET EXCEEDED:\n  ' + fails.join('\n  ')); process.exit(1); }

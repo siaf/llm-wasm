@@ -117,6 +117,23 @@ test('wasm (multi-memory) Qwen4-35B-A3B: logits match the JS reference forward; 
     for await (const ev of e.generate('def fibonacci(n):', { raw: true, temperature: 0, maxTokens: 24 })) if (ev.type === 'token') text += ev.text;
     assert.equal(text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)'); // llama.cpp b13041, --temp 0
     console.log(`Qwen4 wasm: ${e.info.memories} memories, max |delta| top-5 logits vs reference ${worst.toFixed(3)}`);
+    // QSA sparse attention (indexer top_k 16: past 19 keys a token attends to its 4 best blocks of 4 + its tail) vs llama.cpp
+    await e.dispose();
+    const q = JSON.parse(readFileSync('test/fixtures/qsa-k16-llama.json', 'utf8'));
+    e = await createEngine({ model: PART1, backend: 'wasm', ctx: q.nCtx, qsa: { topK: q.topK } });
+    const lp = (l, id) => { let mx = -Infinity, s = 0; for (const v of l) if (v > mx) mx = v; for (const v of l) s += Math.exp(v - mx); return l[id] - mx - Math.log(s); };
+    await e.raw.forwardBatch(q.tokens.slice(0, 40), 0, true);
+    const batched = e.raw.logits().slice();
+    for (let p = 0; p < 40; p++) await e.raw.forward(q.tokens[p], p);
+    assert.deepEqual(e.raw.logits().slice(), batched, 'sparse: batched prefill == decode');
+    await e.raw.prefill(q.tokens.slice(0, q.first), 0);
+    const got = [];
+    for (let p = q.first; p < q.nCtx - 1; p++) { await e.raw.forward(q.tokens[p], p); got.push(lp(e.raw.logits(), q.tokens[p + 1])); }
+    const mean = got.reduce((a, v, i) => a + Math.abs(v - q.logpNext[i]), 0) / got.length;
+    const ppl = (a) => Math.exp(-a.reduce((x, y) => x + y, 0) / a.length);
+    assert.ok(mean < 0.014, `QSA: mean |delta log p(next)| ${mean}`); // sparse 0.006, PPL within 0.003 (dense attention: 0.019, PPL off by 0.016)
+    assert.ok(Math.abs(ppl(got) - ppl(q.logpNext)) < 0.005, `QSA: PPL ${ppl(got)} vs llama.cpp ${ppl(q.logpNext)}`);
+    console.log(`Qwen4 wasm QSA (top_k 16): mean |delta log p| ${mean.toFixed(4)}, PPL ${ppl(got).toFixed(4)} (llama.cpp ${ppl(q.logpNext).toFixed(4)})`);
   } finally {
     await e?.dispose();
     release();

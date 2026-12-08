@@ -170,7 +170,10 @@ const engine = await createEngine({
                     // decode / prefill thread counts (override: decodeThreads, prefillThreads);
                     // the result is cached in localStorage and reused by later loads
   autotune: 'cache', // 'cache' (default) | 'always' | false
-  ctx,              // default: 4096 if the memory plan stays < 2 GiB (else 2048, ...), capped by the model
+  ctx,              // default: 4096 if the memory plan stays < 2 GiB (else 2048, ...), capped by the model;
+                    // Qwen4: 16384 (sparse attention)
+  qsa,              // Qwen4: { topK } overrides the indexer's top_k (tests vs llama.cpp --override-kv); false = dense
+                    // attention at every length (equals llama.cpp only up to 2,051 keys)
   onProgress,       // ({phase: 'download'|'compile'|'load'|'tune', loaded, total, cached, elapsedMs})
   // advanced: batch (prefill tokens per call, 128), chunk (decode split, 0 = static),
   //           prefillChunk (1 = dynamic), build (force a module: 'llm' | 'llm-simd' | 'llm-scalar' | '*-st' | 'llm-prof'
@@ -1913,8 +1916,8 @@ default** (GPU first), the wasm CPU path holds the weights in **6 wasm memories*
 - **MoE FFN**: softmax router over 256 experts, top 8, weights renormalized; SwiGLU experts of 512; plus a shared
   expert scaled by σ(w_shexp · x).
 - **Qwen Sparse Attention** (an indexer picks the top 2048 keys per query from compressed KV): exactly dense while a
-  token sees ≤ 2048 keys, so the engines run dense attention with **ctx 2048** by default (the indexer is not
-  implemented; longer contexts work but differ from llama.cpp past 2048 tokens).
+  token sees ≤ 2048 keys; past that both engines run the indexer as llama.cpp does (see
+  [QSA sparse attention](#qsa-sparse-attention-context--2048)), default context **16,384** (was 2,048 with dense attention only).
 - **Per-layer n-gram embeddings** (layer 1): for each token 16 rows (bigram + trigram × 8 hash heads; uint64
   multiply/xor hashes of the previous token ids, cut at EOS) of a 248K-row IQ4_NL table → key / value projections →
   a sign-sqrt sigmoid gate per stream → RMSNorm → depthwise conv (K 4, dilation 3) over the history → added to the
@@ -2017,10 +2020,88 @@ n-gram hashing so the image path can be added like Qwen3.5's.
   the GPU and the rest in RAM — [Expert offload](#expert-offload-moe-on-smaller-gpus). Native comparison:
   `native-bench.mjs --backend cuda --n-cpu-moe 20` (llama.cpp `-ncmoe`: half the layers' experts on the CPU).
 
-**Limits / next.** QSA indexer for contexts > 2048 (compressed KV + top-k selection); ~~batched wasm prefill~~ (done, below); MTP
-block (speculative decoding); vision (mmproj); the
+**Limits / next.** ~~QSA indexer for contexts > 2048~~ (done, [below](#qsa-sparse-attention-context--2048)); ~~batched wasm
+prefill~~ (done, below); MTP block (speculative decoding); vision (mmproj); the
 wasm path's int8 activations cost more accuracy here (0.87 logits) than on dense models — a f32 router / hc path
 would narrow it.
+
+### QSA sparse attention (context > 2,048)
+
+Qwen4's full-attention layers use **Qwen Sparse Attention**: an indexer picks, per query, the 2048 keys worth attending
+to. Up to 2,051 keys every key is kept, so the earlier dense attention was exact there (and the default context was
+2,048); now both engines run the indexer exactly as llama.cpp b13041 (`src/models/qwen4exp.cpp` `build_qsa_sel`,
+`src/llama-memory-hybrid-idx.cpp`), so longer contexts give llama.cpp's results. The default context is **16,384**.
+
+**Algorithm** (per attention layer; GGUF `attention.indexer.*` = 4 heads of 128, top_k 2048, `compress_ratios` = 4):
+- every cell stores a **raw indexer key** `k_proj · x` (128, no norm / RoPE; f16 as in llama.cpp's idx cache);
+- every complete **block** of R = 4 consecutive cells gets a **pooled key**: mean of its 4 raw keys → RMSNorm (`k_norm`) →
+  RoPE at the block's first position → f16;
+- the token at position p sees the nv = (p + 1) / 4 complete blocks and its incomplete tail (p + 1) mod 4 cells. Past
+  top_k / R = 512 blocks it scores each block `Σ_h relu(q_h · pooled) / √128` (q = RoPE(RMSNorm(`q_proj · x`)) per
+  head), keeps the cells of the 512 best blocks + the tail, and attends only to those (≤ 2,051 cells).
+
+**WebGPU** (`src/js/webgpu-qsa.js`, a lazy module, 2.8 KB brotli): each forward stores the raw keys (`qsaPrep`) and pools
+the blocks it completes (`qsaPool`). When a token of the batch is past 2,050 keys: queries (`qsaPrep`), scores
+(`qsaScore`, a thread per block), and per token a **radix select** of the 512th score over the f32 bits (4 passes of a
+256-bin workgroup histogram; ties at the threshold: lower blocks first) writing a **cell bitmask** (`qsaMask`) that
+masked twins of the decode / prefill attention kernels read (skipped keys don't load K / V). Below that the unchanged
+dense kernels run, so short contexts are bit-identical to before.
+**wasm** (`;;#if qwen4exp`): the same steps in WAT — raw keys as f16 bits, pooled keys f32 (f16-rounded), SIMD scores split
+over the threads, a radix select per token producing an ascending cell list, and the selected K / V rows **gathered**
+(runs of consecutive cells as one `memory.copy`) into a per-thread buffer that the existing attention (`$group_attend_kv`)
+reads. The batched prefill runs the projections as a matmul, pools / selects per token, and processes tiles with sparse
+tokens token by token — **batched prefill stays bit-identical to token-by-token decode** (`test/qwen4.test.js`).
+
+**Correctness.** llama-perplexity's `--kl-divergence-base` dumps llama.cpp's log-probabilities; `scripts/qsa-check.mjs`
+compares ours position by position on the same token ids (`scripts/lib/kl-base.mjs` reads the dump).
+- *Indexer stress test* (`--override-kv qwen4exp.attention.indexer.top_k=int:16`, n_ctx 128: past 19 keys a token keeps
+  only its 4 best blocks; Alice ch. I–II, 3 chunks, 189 positions): mean KL to llama.cpp **1.2e-3** (wasm) / **1.2–2.3e-3**
+  (WebGPU), PPL 1.0121 / 1.0130 vs llama.cpp 1.0122; with dense attention instead 7–9e-3 and 1.005–1.006. Fixture
+  `test/fixtures/qsa-k16-llama.json` (log p of the next token at 63 positions) checks both engines in `npm test`.
+- *8K context* (`bench/ppl/beagle-ch1-3.txt`: Darwin, The Voyage of the Beagle ch. I–III, public domain, 23K tokens;
+  n_ctx 8192, 2 chunks, 8,190 scored positions, all past 4,096 keys):
+
+| | PPL (2 chunks) | mean KL to llama.cpp QSA (chunk 1) |
+|---|---:|---:|
+| llama.cpp CPU, QSA (default) | **9.7543 ± 0.29** | — |
+| llama.cpp CPU, dense (`top_k=8192`) | 9.7921 | 0.0708 |
+| llm.wasm WebGPU, QSA | 9.7911 | **0.0574** |
+| llm.wasm WebGPU, dense (before) | (chunk 1: 9.9620; QSA 10.0041, llama.cpp 9.9506) | 0.0725 |
+| llm.wasm wasm, QSA | **9.7648** | **0.0587** |
+
+  The KL between our engines and llama.cpp CPU **with the same algorithm** is ~0.058 here (dense vs dense, chunk 1: WebGPU
+  0.0575, wasm 0.0589: llama.cpp's CPU path quantizes activations to Q8_K; WebGPU computes in f32 / f16), so both QSA
+  engines sit **at that floor** while dense attention past 2K keys is above it (0.0725). Per-token PPL differences of
+  ±0.4 % are within that noise (± 0.29 error bars).
+- *Batch vs one token at a time*: llama.cpp itself gives different numbers for one prompt evaluated as one batch or token by
+  token at top_k 16 (PPL 1.0273 vs 1.0353 with `-ub 1`): the selection flips on tiny numeric differences. Our engines are
+  each deterministic and their batched prefill equals their decode up to float rounding (wasm: bit for bit).
+
+**Decode at depth** (`scripts/depth-bench.mjs`, `results/qsa-depth-2026-12-08.json`; prompt = the first D token ids of the
+Beagle text, then 32 greedy tokens; WebGPU in Chrome, wasm in Node (8 cores, auto threads), one engine per backend × mode,
+ctx 16,480; llama.cpp b13041 `llama-bench -d D -n 32`, same session):
+
+| decode tok/s at depth | 2K | 8K | 16K |
+|---|---:|---:|---:|
+| llm.wasm WebGPU, dense (before) | 11.45 | 10.49 | 9.63 |
+| **llm.wasm WebGPU, QSA** | 11.31 | **11.18** | **11.03** |
+| llm.wasm wasm, dense (before) | 10.99 | 7.97 | 5.68 |
+| **llm.wasm wasm, QSA** | 10.66 | **10.76** | **10.67** |
+| llama.cpp CPU (QSA) | 10.64 | 10.32 | 10.23 |
+| llama.cpp Vulkan (QSA) | 12.77 | 12.07 | 12.39 |
+
+Past 2K keys decode no longer slows down with the context (attention reads ≤ 2,051 cells per layer; the indexer reads the
+pooled keys: 256 B per block of 4 cells). At 2K the wasm indexer costs 3 % (scores + gather of all 2,051 cells once a
+token is past them). Prefill of those prompts is unchanged (WebGPU 104 / 103 / 86 tok/s at 2K / 8K / 16K, dense 106 / 106 /
+87; wasm in Node 36 / 34 / 33, dense 35 / 33 / 26).
+
+**Greedy at depth** (32 tokens after the D-token prompt vs `llama-completion --temp 0`, CPU): **8K: WebGPU QSA = llama.cpp
+for all 32 tokens**, wasm QSA for 30 (then a near-tie: "Monads." / "Monads of"); dense wasm 4. 4K: WebGPU QSA 20 (dense
+16), wasm 0 — its first token is already a near-tie ("islets" / "islands"; the int8-activation path, see above).
+
+**Size / memory**: per token of context ~24 KB (f16 K / V of 10 attention layers 20 KB + raw / pooled indexer keys) →
+16K context: +0.35 GB over 2K on either backend; the WebGPU backend +0.4 KB brotli (masked attention variants, hook), the
+indexer kernels 2.8 KB brotli (lazy); `llm-qwen4exp-q4x.wasm` 71.7 → 74.4 KB raw.
 
 ### Batched wasm MoE prefill
 

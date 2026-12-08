@@ -28,7 +28,7 @@ export const KIND_F32 = 10;
 
 const PM = 'struct PM { rows: u32, cols: u32, soff: u32, yoff: u32, ldy: u32, row0: u32, p6: u32, p7: u32 }';
 // step uniform; nsnap / sn* / ss*: recurrent-state checkpoints to take after sn tokens of the step into slot ss (Qwen3.5)
-const ST = 'struct St { pos0: u32, ntok: u32, nsplit: u32, chunk: u32, nsnap: u32, sn0: u32, sn1: u32, sn2: u32, ss0: u32, ss1: u32, ss2: u32, p11: u32 }';
+export const ST = 'struct St { pos0: u32, ntok: u32, nsplit: u32, chunk: u32, nsnap: u32, sn0: u32, sn1: u32, sn2: u32, ss0: u32, ss1: u32, ss2: u32, p11: u32 }';
 const SNAP = /* wgsl */ `
 fn snap_slot(n: u32) -> i32 {
   if (st.nsnap > 0u && st.sn0 == n) { return i32(st.ss0); }
@@ -192,7 +192,7 @@ fn dot16${S}(r: u32, c: u32, x: mat4x4<f32>) -> f32 {${load}
   throw new Error(`no WebGPU kernels for kind ${kind}`);
 }
 
-const RED = (name, n, op) => /* wgsl */ `
+export const RED = (name, n, op) => /* wgsl */ `
 var<workgroup> ${name}: array<f32, ${n}>;
 fn ${name}_all(v: f32, li: u32) -> f32 {
   ${name}[li] = v;
@@ -914,7 +914,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
  * max and one sum reduction, then thread j accumulates dims 2j, 2j+1 over the keys. st.nsplit == 1:
  * O[h] = result; else per-head partials (m, l, acc[hd]) for attn_combine (flash-decoding).
  */
-export const attnDecode = (hd, G, CH) => /* wgsl */ `
+export const attnDecode = (hd, G, CH, masked = false) => /* wgsl */ `
 ${ST}
 struct PA { nh: u32, nkv: u32, ctx: u32, maxsplit: u32, scale: f32, p5: u32, p6: u32, p7: u32 }
 const HD = ${hd}u;
@@ -929,6 +929,7 @@ const CH = ${CH}u;
 @group(0) @binding(4) var<storage, read> V: array<u32>;
 @group(0) @binding(5) var<storage, read_write> O: array<f32>;
 @group(0) @binding(6) var<storage, read_write> Part: array<f32>;
+${masked ? '@group(0) @binding(7) var<storage, read> M: array<u32>;' : ''}
 var<workgroup> qs: array<vec4<f32>, ${(G * hd) / 4}>;
 var<workgroup> sc: array<f32, ${G * CH}>;
 var<workgroup> red: array<vec4<f32>, ${hd / 2}>;
@@ -961,6 +962,10 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   let kb = kvh * p.ctx;
   var mx = vec4<f32>(-1e30);
   for (var k = k0 + li; k < k1; k += H2) {
+${masked ? `    if ((M[k >> 5u] & (1u << (k & 31u))) == 0u) {
+${Array.from({ length: G }, (_, g) => `      sc[${g}u * CH + k - k0] = -1e30;`).join('\n')}
+      continue;
+    }` : ''}
     let kr = (kb + k) * (HD / 8u);
     var d = vec4<f32>(0.0);
     for (var i = 0u; i < HD / 8u; i++) {
@@ -976,11 +981,13 @@ ${Array.from({ length: G }, (_, g) => `    sc[${g}u * CH + k - k0] = d[${g}];`).
   mx = rmax(mx, li);
   var sm = vec4<f32>(0.0);
   for (var k = k0 + li; k < k1; k += H2) {
-${Array.from({ length: G }, (_, g) => `    { let e = exp(sc[${g}u * CH + k - k0] - mx[${g}]); sc[${g}u * CH + k - k0] = e; sm[${g}] += e; }`).join('\n')}
+${Array.from({ length: G }, (_, g) => (masked ? `    { let s = sc[${g}u * CH + k - k0]; let e = select(0.0, exp(s - mx[${g}]), s > -1e29); sc[${g}u * CH + k - k0] = e; sm[${g}] += e; }`
+    : `    { let e = exp(sc[${g}u * CH + k - k0] - mx[${g}]); sc[${g}u * CH + k - k0] = e; sm[${g}] += e; }`)).join('\n')}
   }
   sm = rsum(sm, li);
 ${Array.from({ length: G }, (_, g) => `  var a${g} = vec2<f32>(0.0);`).join('\n')}
   for (var k = k0; k < k1; k++) {
+${masked ? '    if ((M[k >> 5u] & (1u << (k & 31u))) == 0u) { continue; }' : ''}
     let v = unpack2x16float(V[(kb + k) * H2 + li]);
 ${Array.from({ length: G }, (_, g) => `    a${g} += sc[${g}u * CH + k - k0] * v;`).join('\n')}
   }
@@ -1003,7 +1010,7 @@ ${Array.from({ length: G }, (_, g) => `  {
  * Keys in tiles of hd/2: thread j scores key j against the 16 queries (K read once per block), online
  * softmax per query row (4 threads per row), then thread j accumulates dims 2j, 2j+1 of all 16 rows.
  */
-export const attnPrefill = (hd) => {
+export const attnPrefill = (hd, masked = false) => {
   const QB = 16, H2 = hd / 2, RT = H2 / QB; // threads per query row in the row reductions
   return /* wgsl */ `
 ${ST}
@@ -1019,6 +1026,7 @@ const RT = ${RT}u;
 @group(0) @binding(3) var<storage, read> K: array<vec4<u32>>;
 @group(0) @binding(4) var<storage, read> V: array<u32>;
 @group(0) @binding(5) var<storage, read_write> O: array<f32>;
+${masked ? '@group(0) @binding(7) var<storage, read> M: array<u32>;' : ''}
 var<workgroup> qs: array<vec4<f32>, ${QB * (hd / 4)}>;
 var<workgroup> S: array<f32, ${QB * H2}>;
 var<workgroup> part: array<f32, ${H2}>;
@@ -1057,7 +1065,8 @@ ${Array.from({ length: QB }, (_, q) => `      var d${q} = 0.0;`).join('\n')}
         let kc = vec4<f32>(unpack2x16float(kw.z), unpack2x16float(kw.w));
 ${Array.from({ length: QB }, (_, q) => `        d${q} += dot(qs[${q}u * Q4 + 2u * i], ka) + dot(qs[${q}u * Q4 + 2u * i + 1u], kc);`).join('\n')}
       }
-${Array.from({ length: QB }, (_, q) => `      if (k <= st.pos0 + t0 + ${q}u) { s${q} = d${q} * p.scale; }`).join('\n')}
+${Array.from({ length: QB }, (_, q) => (masked ? `      if (k <= st.pos0 + t0 + ${q}u && (M[(t0 + ${q}u) * p.p5 + (k >> 5u)] & (1u << (k & 31u))) != 0u) { s${q} = d${q} * p.scale; }`
+    : `      if (k <= st.pos0 + t0 + ${q}u) { s${q} = d${q} * p.scale; }`)).join('\n')}
     }
 ${Array.from({ length: QB }, (_, q) => `    S[${q}u * H2 + li] = s${q};`).join('\n')}
     workgroupBarrier();
@@ -1075,7 +1084,7 @@ ${Array.from({ length: QB }, (_, q) => `    S[${q}u * H2 + li] = s${q};`).join('
     workgroupBarrier();
     let mr = rm[row];
     var sm = 0.0;
-    for (var j = rp; j < H2; j += RT) { let e = exp(S[row * H2 + j] - mr); S[row * H2 + j] = e; sm += e; }
+    for (var j = rp; j < H2; j += RT) { let s = S[row * H2 + j]; let e = ${masked ? 'select(0.0, exp(s - mr), s > -1e29)' : 'exp(s - mr)'}; S[row * H2 + j] = e; sm += e; }
     part[li] = sm;
     workgroupBarrier();
     if (rp == 0u) {

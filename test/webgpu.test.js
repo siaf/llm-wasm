@@ -397,4 +397,19 @@ describe('WebGPU Qwen4-35B-A3B (MoE)', { skip: Q4_PARTS.every((p) => existsSync(
     assert.equal(r.text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)');
     console.log(`Qwen4: max |delta| top-5 logits vs reference ${worst.toFixed(4)}; decode ${r.stats.decodeTokS.toFixed(1)} tok/s`);
   });
+
+  test('QSA sparse attention (indexer top_k 16) = llama.cpp', { timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const q = JSON.parse(readFileSync(join(root, 'test', 'fixtures', 'qsa-k16-llama.json'), 'utf8'));
+    await page.evaluate(() => window.unload('gpu'));
+    const qi = await page.evaluate(([c, k]) => window.load('gpu', { backend: 'webgpu', ctx: c, qsa: { topK: k } }), [q.nCtx, q.topK]);
+    assert.deepEqual(qi.gpu.qsa, { topK: 16, ratio: 4, heads: 4, keyLen: 128 });
+    const got = await page.evaluate(([tok, f]) => window.logpNext('gpu', tok, f), [q.tokens, q.first]);
+    const d = got.map((v, i) => Math.abs(v - q.logpNext[i])), mean = d.reduce((a, b) => a + b, 0) / d.length;
+    const ppl = (a) => Math.exp(-a.reduce((x, y) => x + y, 0) / a.length);
+    // sparse: mean |delta log p| 0.006-0.011, PPL within 0.002 (dense attention: 0.017, PPL off by 0.013)
+    assert.ok(mean < 0.014, `mean |delta log p(next)| ${mean}`);
+    assert.ok(Math.abs(ppl(got) - ppl(q.logpNext)) < 0.005, `PPL ${ppl(got)} vs llama.cpp ${ppl(q.logpNext)}`);
+    console.log(`Qwen4 QSA (top_k 16): mean |delta log p| ${mean.toFixed(4)}, PPL ${ppl(got).toFixed(4)} (llama.cpp ${ppl(q.logpNext).toFixed(4)})`);
+  });
 });

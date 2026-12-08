@@ -275,6 +275,16 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
     p.hcHd = mat(m.hcDim, [['output_hc_down.weight', HR]]); p.hcHu = mat(HR, [['output_hc_up.weight', m.hcDim]]); p.hcHn = f32(m.hcDim);
     if (PLE) { p.pleNk = f32(m.hcDim); p.pleNq = f32(m.hcDim); p.pleNc = f32(m.hcDim); p.pleCw = f32(m.hcDim * PLE.conv); }
   }
+  // QSA sparse attention (Qwen4, see the qwen4exp block of llm.wat): indexer [k_proj; q_proj] + norms per attention layer
+  const QSA = qsaPlan(cfg, ctx);
+  if (QSA) {
+    for (const [l, L] of p.layers.entries()) {
+      if (L.type) continue;
+      const b = `blk.${l}.`;
+      L.ix = mat(m.dim, [[b + 'indexer.k_proj.weight', QSA.D], [b + 'indexer.q_proj.weight', QSA.NH * QSA.D]]);
+      L.ixQn = f32(QSA.D); L.ixKn = f32(QSA.D);
+    }
+  }
   p.weightsEnd = alloc(0, 64);
   p.weightBytes = p.weightsEnd - p.desc + wOther; // incl. descriptor, records and norms (memory 0)
   // Gated DeltaNet recurrent states (fixed size, independent of ctx), contiguous so a checkpoint is one copy
@@ -301,6 +311,8 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
     p.t.res = p.tstride; p.t.xn = p.t.res + a64(m.hcDim * 4); p.t.h8 = p.t.xn + a64(m.hcDim * 4);
     p.t.recs = p.t.h8 + a64(Math.max(MOE.nUsed * MOE.ffExp, 2 * m.dim, MOE.nExpert) * 4); p.t.los = p.t.recs + 1024; p.t.misc = p.t.los + a64(HR * 4);
     p.tstride = Math.ceil((p.t.misc + 256) / 256) * 256;
+    // QSA: per-thread gather buffer of the selected K / V rows of one kv head
+    if (QSA) { p.t.gb = p.tstride; p.tstride += a64(2 * QSA.nsel * m.headDim * 2); }
     p.q4 = alloc(256, 64);
     p.loi = f32(pad8(HR + HC)); p.hgate = f32(m.hcDim); p.rl = f32(pad8(MOE.nExpert)); p.gu8 = f32(MOE.nUsed * 2 * MOE.ffExp); p.y8 = f32(MOE.nUsed * m.dim);
     p.proj2 = f32(pad8(m.dim));
@@ -325,12 +337,51 @@ function layout(cfg, { ctx, tmax, threads, slots = defaultStateSlots(cfg) }, all
   p.kvBytes = m.nAttn * ctx * m.kvdim * 2;
   p.kc = alloc(p.kvBytes, 4096);
   p.vc = alloc(p.kvBytes, 4096);
+  if (QSA) {
+    // raw indexer keys [ctx][D] f16 and pooled keys [ctx/R][D] f32 per attention layer; scores (+ 1 KB select histogram)
+    // per thread, cell lists + lengths and projection / query rows per batch token
+    for (const L of p.layers) if (!L.type) { L.ixK = alloc(ctx * QSA.D * 2, 64); L.ixP = f32(Math.ceil(ctx / QSA.R) * QSA.D); }
+    p.qsa = alloc(64, 64);
+    p.qsaScStride = Math.ceil((1024 + Math.ceil(ctx / QSA.R) * 4 + 64) / 64) * 64;
+    p.qsaSc = alloc(threads * p.qsaScStride, 64);
+    p.qsaSelStride = Math.ceil(QSA.nsel * 4 / 64) * 64;
+    p.qsaSel = alloc(tmax * p.qsaSelStride, 64); p.qsaN = alloc(tmax * 4, 64);
+    p.qsaY = f32(tmax * QSA.D * (QSA.NH + 1)); p.qsaQ = f32(tmax * QSA.D * QSA.NH);
+  }
   // models over 4 GiB (multi-memory): 128 MB slabs (Qwen4-35B-A3B in Chromium: 27 s instead of 60 s for 22 GB, the
   // Blob reads + repacks have per-slab costs) for 512 MB of staging
   p.stage = p.weightBytes > 4 * 1024 * MiB ? 128 * MiB : stageBytes(2 * p.kvBytes);
   p.staging = 2 * p.kvBytes >= SLOTS * p.stage ? p.kc : alloc(SLOTS * p.stage, 4096); // kc and vc are contiguous
   p.end = alloc(0, 64);
   return p;
+}
+
+/**
+ * QSA sparse attention of a Qwen4 model at context ctx: { topK, R (block), D (key length), NH (indexer heads), first (first
+ * position past top_k keys), nsel (max cells per token), ntop (blocks) } or null - no indexer, disabled (cfg.indexer.off,
+ * engine option qsa: false) or no position of ctx past top_k keys (dense attention = llama.cpp there).
+ */
+export function qsaPlan(cfg, ctx) {
+  const I = cfg.indexer;
+  if (cfg.arch !== 'qwen4exp' || !I?.ratio || I.off || !I.topK || I.topK % I.ratio) return null;
+  const first = I.topK + I.ratio - 1;
+  if (ctx <= first) return null;
+  return { topK: I.topK, R: I.ratio, D: I.keyLen, NH: I.heads, first, nsel: first, ntop: I.topK / I.ratio };
+}
+/**
+ * Default context of a model when the caller doesn't ask for one (undefined: the engine picks by memory, 4096 at most).
+ * Qwen4: 16384 - its sparse attention (QSA) keeps decode cost per token nearly flat past top_k keys; with QSA disabled
+ * (qsa: false) top_k (2048), where dense attention equals llama.cpp's.
+ */
+export function defaultCtx(cfg) {
+  if (cfg.arch !== 'qwen4exp' || !cfg.indexer?.topK) return undefined;
+  return cfg.indexer.off ? cfg.indexer.topK : Math.min(16384, cfg.ctxLen || 16384);
+}
+/** Applies the engine's qsa option ({topK} override | false) to a model config. */
+export function applyQsa(cfg, qsa) {
+  if (!cfg.indexer || qsa == null) return cfg;
+  cfg.indexer = qsa === false ? { ...cfg.indexer, off: true } : { ...cfg.indexer, ...(qsa.topK ? { topK: qsa.topK } : {}) };
+  return cfg;
 }
 
 /** Bytes of one Gated DeltaNet state (conv + ssm states of all recurrent layers, + the Qwen4 PLE conv history); 0 for Qwen3. */
@@ -506,8 +557,8 @@ export function requantQ8(u8, type, cols) {
  * assign: planMemory(...).assign of a multi-memory plan (weight segment -> memory; rt.addWeightMemories(sizes.slice(1))
  * must have been called), null / omitted for one memory.
  */
-export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assign = null, onProgress = () => {}, signal } = {}) {
-  const cfg = modelConfig(header.metadata, header.tensors);
+export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assign = null, onProgress = () => {}, signal, qsa } = {}) {
+  const cfg = applyQsa(modelConfig(header.metadata, header.tensors), qsa);
   if (!ARCHS.includes(cfg.arch) && cfg.arch !== 'qwen4exp') throw new Error(`unsupported architecture ${cfg.arch}`);
   if (cfg.arch === 'qwen4exp' && !rt.exports.qwen4exp) throw new Error(`wasm build ${rt.buildName} has no Qwen4 MoE (qwen4exp) program`);
   if (cfg.arch === 'qwen35' && !rt.exports.qwen35) throw new Error(`wasm build ${rt.buildName} has no Qwen3.5 (Gated DeltaNet) layers`);
@@ -609,6 +660,10 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
       f32(b + 'attn_q_norm.weight', L.qNorm, m.headDim);
       f32(b + 'attn_k_norm.weight', L.kNorm, m.headDim);
       q8(b + 'attn_output.weight', m.dim, m.qdim, L.o);
+      if (L.ix) {
+        q8(b + 'indexer.k_proj.weight', cfg.indexer.keyLen, m.dim, L.ix); q8(b + 'indexer.q_proj.weight', cfg.indexer.heads * cfg.indexer.keyLen, m.dim, L.ix);
+        f32(b + 'indexer.q_norm.weight', L.ixQn, cfg.indexer.keyLen); f32(b + 'indexer.k_norm.weight', L.ixKn, cfg.indexer.keyLen);
+      }
     }
     if (Q4X) {
       q8(b + 'ffn_gate_shexp.weight', m.hidden, m.dim, L.gu); q8(b + 'ffn_up_shexp.weight', m.hidden, m.dim, L.gu);
@@ -723,6 +778,7 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
       lr.set([...rec(L.hcAd), ...rec(L.hcAu), ...rec(L.hcFd), ...rec(L.hcFu), ...rec(L.router), ...rec(L.ge), ...rec(L.ue), ...rec(L.de),
         L.hcAn, L.hcFn, L.shg, ...per(L.ge, M.ffExp), ...per(L.ue, M.ffExp), ...per(L.de, m.dim)], o + 64);
       if (L.pk) lr.set([...rec(L.pk), ...rec(L.pv)], o + 105);
+      if (L.ix) lr.set([...rec(L.ix), L.ixQn, L.ixKn, L.ixK, L.ixP], o + 113); // 452..
     }
   });
   if (Q4X) {
@@ -731,6 +787,13 @@ export async function loadModel(rt, src, header, { ctx, tmax = 128, slots, assig
     q.set([...rec(p.hcHd), ...rec(p.hcHu), p.hcHn, p.loi, p.hgate, p.rl, p.gu8, p.y8, p.pk ?? 0, p.pv ?? 0, p.pe ?? 0, p.pleHist ?? 0,
       p.pleNk ?? 0, p.pleNq ?? 0, p.pleNc ?? 0, p.pleCw ?? 0, p.t.res, p.t.xn, p.t.h8, p.t.recs, p.t.los, p.t.misc, p.proj2, P?.conv ?? 0, P?.nGram ?? 0], 8);
     q.set(p.qb, 40); // 160..240: batched prefill buffers
+    const Q = qsaPlan(cfg, ctx);
+    if (Q) {
+      const qi = new Int32Array(mem(), p.qsa, 16), qf = new Float32Array(mem(), p.qsa, 16);
+      qi.set([Q.ntop, Q.R, Q.D, Q.NH, Q.first, p.qsaSc, p.qsaScStride, p.qsaSel, p.qsaSelStride, p.qsaN, p.qsaY, p.t.gb - p.t.sc, p.qsaQ, 0, Q.nsel, 0]);
+      qf[13] = 1 / Math.sqrt(Q.D);
+      q[62] = p.qsa; // 248
+    } else q[62] = 0;
     di[63] = p.q4; // 252
   }
 

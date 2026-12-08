@@ -1,6 +1,6 @@
 # M3 benchmark status (resume notes)
 
-Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefill).
+Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefill; Qwen4 QSA sparse attention).
 
 ## Done (committed)
 - Harness: `scripts/compare.mjs` (`bench:compare`), `scripts/lifecycle.mjs` (`bench:lifecycle`), engine
@@ -159,3 +159,14 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
    `results/prefill-2026-12-08-qwen4.md`. WebGPU's different first token on prompt-128 is a near-tie (f32 reference and
    WebGPU pick " each", int8-activation paths " these"). docs/technical-notes.md "Batched wasm MoE prefill".
    **Next**: batch the PLE projections; larger expert groups (256-token batches); Q6_K prefill kernel.
+12. ~~Qwen4 extras, step A: QSA sparse attention (context > 2,048; user request)~~ — done (QSA commit): the indexer (raw f16
+   keys per cell, pooled keys per block of 4, per-token scores + top-512-block selection + tail) on both backends exactly as
+   llama.cpp b13041 (WebGPU: lazy `src/js/webgpu-qsa.js`, radix select -> cell bitmask read by masked attention kernels;
+   wasm: SIMD scores, radix select, gathered sparse attention, batched prefill bit-identical to decode; f32 JS reference).
+   Default ctx 2048 -> **16384** (UI estimates + picker text follow). Checks vs llama-perplexity `--kl-divergence-base`
+   (`scripts/qsa-check.mjs`): top_k 16 stress test PPL 1.0121 / 1.0130 vs 1.0122 (KL 1-2e-3, dense 7-9e-3; fixture in
+   `npm test`); 8K Beagle text (new `bench/ppl/beagle-ch1-3.txt`) PPL 9.79 WebGPU / 9.76 wasm vs 9.75 llama.cpp (dense
+   9.79), KL at the same-algorithm floor (0.057-0.059). Decode at 16K: WebGPU 9.6 -> 11.0 tok/s, wasm 5.7 -> 10.7 (llama.cpp
+   CPU 10.2, Vulkan 12.4); greedy at 8K = llama.cpp (WebGPU 32/32 tokens, wasm 30/32). `scripts/depth-bench.mjs`,
+   `results/qsa-depth-2026-12-08.json`; docs/technical-notes.md "QSA sparse attention". **Next**: MTP speculative decoding
+   (step B), vision (step C).

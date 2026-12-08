@@ -31,3 +31,4 @@ results/*
 /.ab/
 !results/prefill-*.json
 !results/prefill-*.md
+!results/qsa-depth-*.json

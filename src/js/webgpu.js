@@ -85,7 +85,7 @@ export function adapterInfo(adapter) {
  */
 export async function createWebGPUBackend({
   src, header, cfg, ctx = 4096, batch = 256, onProgress = () => {}, signal, adapter, selfTest = true, stateSlots = 4,
-  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache', trace = false, offload = null,
+  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache', trace = false, offload = null, qsa = null,
 } = {}) {
   const t0 = now(), timings = {};
   const userProgress = onProgress;
@@ -192,6 +192,11 @@ export async function createWebGPUBackend({
     const ROUTED = Q4X && (!!trace || !!OFFM); // per-layer expert ids of every token read back with each forward (be.routing())
     if (Q4X && (MOE.nExpert > 256 || (MOE.nExpert & (MOE.nExpert - 1)) || MOE.nUsed > 32 || MOE.ffShexp !== MOE.ffExp)) throw new Error(`WebGPU: MoE shape ${JSON.stringify(MOE)} not supported`);
     const hcMats = (b, w) => ({ down: mat(hcDim, [[`${b}${w}_down${b ? '_inject' : ''}.weight`, HR + (b ? HC : 0)]]), up: mat(HR, [[`${b}${w}_up.weight`, hcDim]]) });
+    // QSA sparse attention (Qwen4 indexer, src/js/webgpu-qsa.js): only when some token can see more than top_k
+    // keys (dense below); qsa.topK overrides the GGUF's top_k (checks against llama.cpp --override-kv), qsa: false = dense
+    const IXC = Q4X && cfg.indexer?.ratio > 0 && !cfg.indexer.off && qsa !== false ? { ...cfg.indexer, topK: qsa?.topK ?? cfg.indexer.topK } : null;
+    const QSA = IXC && Math.min(ctx, cfg.ctxLen || ctx) > IXC.topK + IXC.ratio - 1 ? IXC : null;
+    const QK = QSA ? await import('./webgpu-qsa.js') : null; // the indexer kernels (lazy)
     for (let l = 0; l < nLayers; l++) {
       const b = `blk.${l}.`;
       const ffn = Q4X ? {
@@ -213,11 +218,12 @@ export async function createWebGPUBackend({
         layers.push({
           type: 0, kvl: nAttn++, ...ffn, o: mat(qdim, [[b + 'attn_output.weight', dim]]),
           qkv: mat(dim, [[b + 'attn_q.weight', nHeads * QS], [b + 'attn_k.weight', kvdim], [b + 'attn_v.weight', kvdim]]),
+          ...(QSA ? { ixk: mat(dim, [[b + 'indexer.k_proj.weight', QSA.keyLen]]), ixq: mat(dim, [[b + 'indexer.q_proj.weight', QSA.heads * QSA.keyLen]]) } : {}),
         });
       }
     }
     const hcHead = Q4X ? hcMats('', 'output_hc') : null;
-    const lmats = (L) => [L.qkv, L.o, L.gate, L.up, L.down, ...(Q4X ? [L.hcA.down, L.hcA.up, L.hcF.down, L.hcF.up, L.router, L.ge, L.ue, L.de, ...(L.pk ? [L.pk, L.pv] : [])] : [])];
+    const lmats = (L) => [L.qkv, L.o, L.gate, L.up, L.down, ...(Q4X ? [L.hcA.down, L.hcA.up, L.hcF.down, L.hcF.up, L.router, L.ge, L.ue, L.de, ...(L.pk ? [L.pk, L.pv] : []), ...(L.ixk ? [L.ixk, L.ixq] : [])] : [])];
     let mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...(hcHead ? [hcHead.down, hcHead.up] : [])];
     let weightBytes = 0;
     for (const M of mats) for (const c of M.chunks) weightBytes += c.size;
@@ -262,6 +268,7 @@ export async function createWebGPUBackend({
       ...(Q4X ? [compile('hcInit', WG.hcInit), compile('hcNorm', WG.hcNorm), compile('hcLo', WG.hcLo), compile('hcMix', WG.hcMix), compile('hcCombine', WG.hcCombine),
         compile('moeRoute', () => WG.moeRoute(MOE.nExpert, ROUTED)), moePipes(mvCfg), compile('moeGroup', () => WG.moeGroup(MOE.nExpert)), compile('moeCombine', WG.moeCombine), moeGPipes(),
         ...(PLE ? [compile('pleGate', WG.pleGate), compile('pleConv', () => WG.pleConv(PLE.conv, PLE.nGram))] : [])] : []),
+      ...(QSA ? QK.qsaPipelines(compile, WG, QSA, { RD, HD, AG, ACH }) : []),
     ];
     const tokKinds = new Set([...tok.chunks].map((c) => c.kind));
     for (const k of kindsUsed) {
@@ -334,6 +341,7 @@ export async function createWebGPUBackend({
     let pleSt = 0;
     if (Q4X) {
       for (const L of layers) L.qp = { a: spAlloc(hcDim), f: spAlloc(hcDim), sg: spAlloc(dim) };
+      for (const L of layers) if (L.ixk) L.ixn = { q: spAlloc(QSA.keyLen), k: spAlloc(QSA.keyLen) };
       qp.head = spAlloc(hcDim);
       if (PLE) { qp.nk = spAlloc(hcDim); qp.nq = spAlloc(hcDim); qp.nc = spAlloc(hcDim); qp.cw = spAlloc(hcDim * PLE.conv); pleSt = slotWords; slotWords += pleWords; }
     }
@@ -377,6 +385,9 @@ export async function createWebGPUBackend({
     } : null;
     const actBytes = (2 * tmax * dim + tmax * qkvW + tmax * qdim + tmax * attW + 3 * tmax * hid + 2 * V) * 4 + ctx * RD * 4 + 2 * stateBytes
       + (Q4X ? tmax * 4 * (7 * hcDim + LDL + HR + 3 * dim + MOE.nExpert + 3 * K8 + 1 + K8 * MOE.ffExp + K8 * dim) + (MOE.nExpert + 1) * 4 : 0);
+    // QSA indexer buffers + program records (webgpu-qsa.js)
+    const QX = QSA ? QK.qsaSetup(QSA, { ctx, tmax, nAttn, buf, bg, pipes, f2u, SP, ROPE, STEP, XB, dim, eps: cfg.rmsEps, get P() { return P; } }) : null;
+    const qsaBytes = QX?.bytes ?? 0;
 
     // expert offload: plan the expert cache under the budget (every other buffer stays as it is), then the weights
     let offPlan = null;
@@ -384,7 +395,7 @@ export async function createWebGPUBackend({
       const exp = new Set(layers.flatMap((L) => [L.ge, L.ue, L.de]));
       const nonExpert = mats.filter((M) => !exp.has(M)).reduce((a, M) => a + M.chunks.reduce((b, c) => b + c.size, 0), 0);
       offPlan = OFFM.planOffload({ layers, NE: MOE.nExpert, ff: MOE.ffExp, dim, gpuLayout, maxChunk, budgetBytes,
-        fixedBytes: nonExpert + kvBytes + actBytes + checkpointBytes, minSlots: offload.minSlots, force: offload.force });
+        fixedBytes: nonExpert + kvBytes + actBytes + checkpointBytes + qsaBytes, minSlots: offload.minSlots, force: offload.force });
       if (offPlan.active) {
         mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...(hcHead ? [hcHead.down, hcHead.up] : [])];
         weightBytes = mats.reduce((a, M) => a + M.chunks.reduce((b, c) => b + c.size, 0), 0);
@@ -450,7 +461,7 @@ export async function createWebGPUBackend({
       bg: bg(pipes.rmsnorm, { 0: P.slot([dim, last, f2u(cfg.rmsEps), 0]), 1: Xb, 2: normRes(off), 3: Yb, 4: STEP }),
       size: (T) => [last ? 1 : T, 1, 1],
     });
-    const pAttn = P.slot([nHeads, nKvHeads, ctx, maxSplit, f2u(1 / Math.sqrt(HD)), 0, 0, 0]);
+    const pAttnW = [nHeads, nKvHeads, ctx, maxSplit, f2u(1 / Math.sqrt(HD))], pAttn = P.slot([...pAttnW, 0, 0, 0]);
     const pRope = P.slot([nHeads, nKvHeads, qkvRows, ctx, f2u(cfg.rmsEps), 0, 0, 0]);
     const pGate = cfg.attnGate ? P.slot([nHeads, qkvRows, 0, 0]) : null;
     const pSwi = P.slot([hid, 0, 0, 0]);
@@ -514,7 +525,8 @@ export async function createWebGPUBackend({
     }
     // Qwen4 MoE program (see reference-qwen4.js): hc residual HRES, per layer [PLE] -> hc mix -> DeltaNet / attention
     // -> OUT -> hc combine -> hc mix -> router + top-k -> experts (gate, up, down over the selected rows) + shared
-    // expert -> hc combine; then the final hc mix of the last token -> lm_head.
+    // expert -> hc combine; then the final hc mix of the last token -> lm_head. QSA layers: the indexer records + the
+    // dense / masked attention pair of webgpu-qsa.js.
     function programQ4(decode) {
       const Qb = q4b, recs = [...embedRecs];
       const lin = (name, M, Xb, Yb, cols, ldy, dec = decode) => (dec ? mvRecs(name, M, Xb, Yb, 'set') : [...quant(Xb, cols), ...mmRecs(name, M, Xb, Yb, 'set', ldy)]);
@@ -559,13 +571,15 @@ export async function createWebGPUBackend({
         recs.push(...lin('qkv', L.qkv, XB, QKV, dim, rows));
         if (L.type === 1) recs.push(...dnRecs(L));
         else {
+          if (L.ixk) recs.push(...QX.recs(L, lin));
           recs.push({
             name: 'rope', pipe: pipes.rope,
             bg: bg(pipes.rope, { 0: pRope, 1: QKV, 2: { buffer: NORM, offset: normAt(l, 2), size: HD * 4 }, 3: { buffer: NORM, offset: normAt(l, 3), size: HD * 4 }, 4: ROPE, 5: Q, 6: KC[L.kvl], 7: VC[L.kvl], 8: STEP }),
             size: (T) => [nHeads + 2 * nKvHeads, T, 1],
           });
-          if (decode) recs.push({ name: 'attn', pipe: pipes.attn, bg: bg(pipes.attn, { 0: pAttn, 1: STEP, 2: Q, 3: KC[L.kvl], 4: VC[L.kvl], 5: ATT, 6: PART }), size: (T, ns) => [nHeads / AG, ns, 1] });
-          else recs.push({ name: 'attn', pipe: pipes.attnp, bg: bg(pipes.attnp, { 0: pAttn, 1: STEP, 2: Q, 3: KC[L.kvl], 4: VC[L.kvl], 5: ATT }), size: (T) => [nHeads, Math.ceil(T / 16), 1] });
+          const ae = { 0: pAttn, 1: STEP, 2: Q, 3: KC[L.kvl], 4: VC[L.kvl], 5: ATT, ...(decode ? { 6: PART } : {}) }, ap = decode ? pipes.attn : pipes.attnp;
+          const att = [{ name: 'attn', pipe: ap, bg: bg(ap, ae), entries: ae, size: decode ? (T, ns) => [nHeads / AG, ns, 1] : (T) => [nHeads, Math.ceil(T / 16), 1] }];
+          recs.push(...(L.ixk ? QX.attn(att, decode, pAttnW) : att));
           if (decode) recs.push({ name: 'attn', pipe: pipes.combine, bg: bg(pipes.combine, { 0: pAttn, 1: STEP, 5: ATT, 6: PART }), size: (T, ns) => (ns > 1 ? [nHeads, 1, 1] : null) });
           recs.push({ name: 'attn', pipe: pipes.gate, bg: bg(pipes.gate, { 0: pGate, 1: QKV, 3: ATT, 4: STEP }), size: (T) => [Math.ceil(qdim / 256), T, 1] });
         }
@@ -623,7 +637,7 @@ export async function createWebGPUBackend({
     const QRES = hasTs ? buf(16 * nq, B.QUERY_RESOLVE | B.COPY_SRC, 'ts') : null;
     const QRB = hasTs ? buf(16 * nq, B.MAP_READ | B.COPY_DST, 'ts-rb') : null;
     const counters = { forwards: 0, encodeMs: 0, waitMs: 0, speculated: 0, specHits: 0 };
-    if (XO) { counters.offload = XO.stats; XO.info.residentBytes = weightBytes + kvBytes + actBytes + checkpointBytes; }
+    if (XO) { counters.offload = XO.stats; XO.info.residentBytes = weightBytes + kvBytes + actBytes + checkpointBytes + qsaBytes; }
     const resRB = [RESRB, buf(16, B.MAP_READ | B.COPY_DST, 'res-rb2')];
     let rbi = 0;
 
@@ -647,6 +661,7 @@ export async function createWebGPUBackend({
       const ns = decode ? Math.ceil(nk / chunk) : 1;
       const sn = [0, 1, 2].map((k) => snaps[k] ?? { pos: 0, slot: 0 });
       queue.writeBuffer(STEP, 0, Uint32Array.of(pos0, T, ns, chunk, snaps.length, ...sn.map((x) => x.pos - pos0), ...sn.map((x) => x.slot), 0));
+      QX?.step(pos0, T);
       if (XO) { counters.forwards++; return XO.run(T, ns, want); }
       const enc = device.createCommandEncoder();
       const timed = !!prof;
@@ -752,12 +767,16 @@ export async function createWebGPUBackend({
         kv: 'f16 (packed)', attention: `decode: ${AG} q heads per workgroup, split-K over up to ${maxSplit} chunks of <= ${ACH} keys; prefill: 16-query tiles, online softmax`,
         greedy: 'on-device argmax, speculative next step',
       },
-      ctx, batch: tmax, weightBytes, kvBytes, stateBytes, stateSlots: nSlots, checkpointBytes, activationBytes: actBytes, maxBindingBytes: maxChunk,
+      ctx, batch: tmax, weightBytes, kvBytes, qsaBytes, stateBytes, stateSlots: nSlots, checkpointBytes, activationBytes: actBytes, maxBindingBytes: maxChunk,
       chunks: mats.reduce((a, M) => a + M.chunks.length, 0), bytesRead: up.bytesRead, timings, tuning,
       // expert offload: the live cache state (slots, hit rate, uploads) or, with a budget the model fits, { active: false }
       offload: XO ? XO.info : OFFM ? { active: false, budgetBytes, expertBytes: offPlan?.expertBytes } : null, gpuMemory: gpuMem,
     };
     if (SS) info.kernels.deltanet = 'conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots';
+    if (QSA) {
+      info.qsa = { topK: QSA.topK, ratio: QSA.ratio, heads: QSA.heads, keyLen: QSA.keyLen };
+      info.kernels.qsa = `indexer: f16 raw keys + pooled keys per ${QSA.ratio} cells, scores + radix top-${QSA.topK / QSA.ratio} blocks -> cell masks (past ${QSA.topK} keys)`;
+    }
     timings.totalMs = now() - t0;
     // Recurrent-state checkpoints (engine.js): copies of the state slot of position `pos` in GPU buffers.
     // A pending speculative step is dropped first (its result was computed from the state being replaced).
@@ -860,6 +879,7 @@ export async function createWebGPUBackend({
           f32(b + 'ssm_conv1d.weight', L.sp.cw * 4, 4 * SS.convDim, SP); f32(b + 'ssm_a', L.sp.ao * 4, SS.nV, SP);
           f32(b + 'ssm_dt.bias', L.sp.dto * 4, SS.nV, SP); f32(b + 'ssm_norm.weight', L.sp.no * 4, SS.headV, SP);
         } else { f32(b + 'attn_q_norm.weight', normAt(l, 2), HD); f32(b + 'attn_k_norm.weight', normAt(l, 3), HD); }
+        if (L.ixn) { f32(b + 'indexer.q_norm.weight', L.ixn.q * 4, QSA.keyLen, SP); f32(b + 'indexer.k_norm.weight', L.ixn.k * 4, QSA.keyLen, SP); }
         if (Q4X) {
           f32(b + 'hc_attn_norm.weight', L.qp.a * 4, hcDim, SP); f32(b + 'hc_ffn_norm.weight', L.qp.f * 4, hcDim, SP);
           f32(b + 'ffn_gate_inp_shexp.weight', L.qp.sg * 4, dim, SP);

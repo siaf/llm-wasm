@@ -50,6 +50,21 @@ window.seq = async (name, tokens, ids = []) => {
   return out;
 };
 // batched prefill of `tokens`: top-k of the last logits (+ logits of ids)
+// perplexity-style: prefill tokens[0, first), then decode the rest; log p(tokens[p + 1]) at positions first .. n-2
+window.logpNext = async (name, tokens, first) => {
+  const e = window.engines[name];
+  await e.raw.prefill(tokens.slice(0, first), 0);
+  const out = [];
+  for (let p = first; p < tokens.length - 1; p++) {
+    await e.raw.forward(tokens[p], p);
+    const l = e.raw.logits();
+    let mx = -Infinity, s = 0;
+    for (let i = 0; i < l.length; i++) if (l[i] > mx) mx = l[i];
+    for (let i = 0; i < l.length; i++) s += Math.exp(l[i] - mx);
+    out.push(l[tokens[p + 1]] - mx - Math.log(s));
+  }
+  return out;
+};
 window.prefill = async (name, tokens, ids = []) => {
   const e = window.engines[name];
   e.reset();

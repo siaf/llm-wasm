@@ -9,7 +9,7 @@
 //   engine.reset(); await engine.dispose();
 import { detectFeatures, isNode, wasmBuildName } from './features.js';
 import { createRuntime } from './runtime.js';
-import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError, defaultStateSlots, httpSource } from './model.js';
+import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError, defaultStateSlots, httpSource, applyQsa, defaultCtx } from './model.js';
 import { qwen3Config, splitName } from './gguf.js';
 import { quantSetFor, headerKinds } from './quants.js';
 import { Tokenizer } from './tokenizer.js';
@@ -34,7 +34,7 @@ const now = () => performance.now();
  *   offload: { policy: 'lfu' | 'lru', decode: 'resume' | 'sync' } }
  * @param {number|'auto'} [o.threads='auto']  worker count; 'auto' = hardwareConcurrency and the
  *   decode / prefill thread counts are auto-tuned at load (override with decodeThreads / prefillThreads)
- * @param {number} [o.ctx]  context length (default 4096, or less if memory would exceed ~2 GiB). A requested ctx
+ * @param {number} [o.ctx]  context length (default 4096, or less if memory would exceed ~2 GiB; Qwen4: 16384). A requested ctx
  *   that doesn't fit the memory limit is clamped to the largest one that does (info.ctxClamped, info.requestedCtx)
  * @param {boolean} [o.ctxStrict]  throw (error.code 'memory') instead of clamping
  * @param {(p:{phase:'download'|'load'|'compile'|'tune', loaded:number, total:number, cached?:boolean}) => void} [o.onProgress]
@@ -51,6 +51,8 @@ const now = () => performance.now();
  *   later with engine.loadVision(mmproj). Chat messages may then contain {type: 'image', image} items (image:
  *   {width, height, data: RGB u8} or, in browsers, a Blob / ImageBitmap)
  * @param {{minTokens?: number, maxTokens?: number}} [o.vision]  image token budget (default 8..2116 tokens per image, as llama.cpp)
+ * @param {{topK?: number}|false} [o.qsa]  Qwen4 sparse attention: topK overrides the GGUF's indexer top_k (checks against llama.cpp
+ *   --override-kv qwen4exp.attention.indexer.top_k=int:N); false = dense attention at every length (differs from llama.cpp past top_k keys)
  * @param {'auto'|number} [o.memories='auto']  wasm backend: 'auto' = one wasm memory, or - for models that don't fit
  *   one 4 GiB wasm32 memory - the weights spread over extra memories (WebAssembly multi-memory); n = force n memories
  *   (tests). info.memories / info.memorySizes report the layout
@@ -58,7 +60,7 @@ const now = () => performance.now();
 export async function createEngine({
   model, backend = 'auto', gpu = {}, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
   decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16, stateCheckpoints, mmproj, vision = {},
-  memories = 'auto',
+  memories = 'auto', qsa,
 } = {}) {
   const tStart = now(), timings = {};
   const userProgress = onProgress;
@@ -87,13 +89,13 @@ export async function createEngine({
   try {
     t = now();
     const header = await readHeader(src);
-    const cfg = qwen3Config(header.metadata, header.tensors);
+    const cfg = applyQsa(qwen3Config(header.metadata, header.tensors), qsa);
     const tokenizer = Tokenizer.fromGGUF(header.metadata);
     const slots = stateCheckpoints ?? defaultStateSlots(cfg); // recurrent-state checkpoints (Qwen3.5)
     timings.headerMs = now() - t; // read + parse the GGUF header, build the tokenizer
     let gpuFallback = null;
     if (backend === 'webgpu' || backend === 'auto') {
-      const r = await createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict: backend === 'webgpu', gpu, stateSlots: slots });
+      const r = await createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict: backend === 'webgpu', gpu, stateSlots: slots, qsa });
       if (r.engine) {
         if (!r.engine.ownsSource) await src.close();
         const e = r.engine;
@@ -121,8 +123,7 @@ export async function createEngine({
     if (memOpt !== 1 && !multi) throw Object.assign(new Error(`memories: ${memories} needs WebAssembly multi-memory, which this engine lacks`), { code: 'multi-memory' });
     let ctxLen;
     try {
-      // Qwen4: dense attention = its QSA sparse attention while a token sees <= indexer.top_k keys -> default ctx 2048
-      ctxLen = chooseCtx(cfg, { ctx: ctx ?? cfg.indexer?.topK, tmax, threads: poolSize, strict: ctxStrict, slots, memories: memOpt });
+      ctxLen = chooseCtx(cfg, { ctx: ctx ?? defaultCtx(cfg), tmax, threads: poolSize, strict: ctxStrict, slots, memories: memOpt });
     } catch (e) {
       if (!multi && e.code === 'memory') e.message = e.message.replace('need WebAssembly multi-memory', 'need WebAssembly multi-memory, which this engine lacks');
       throw e;
@@ -153,7 +154,7 @@ export async function createEngine({
     onProgress({ phase: 'compile', loaded: 1, total: 1 });
     Object.assign(timings, rt.timings); // compileMs, memoryMs, instantiateMs, workersMs
     t = now();
-    const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, slots, assign: memPlan.assign, onProgress, signal });
+    const m = await loadModel(rt, src, header, { ctx: ctxLen, tmax, slots, assign: memPlan.assign, onProgress, signal, qsa });
     timings.loadMs = now() - t; // all tensors + RoPE table + descriptor
     Object.assign(timings, m.timings); // readMs, repackMs (overlapping sums), tensorsMs, ropeMs
     // Qwen4 PLE rows are read from the model file while generating (src/js/ple.js): the engine keeps the source open
@@ -337,7 +338,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
  * WebGPU engine (dynamic import of webgpu.js). Returns { engine } or, unless `strict`, { reason } when
  * there is no usable adapter or anything fails (the caller falls back to wasm). Abort errors propagate.
  */
-async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict, gpu = {}, stateSlots = 4 }) {
+async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onProgress, signal, strict, gpu = {}, stateSlots = 4, qsa }) {
   const fail = (reason, e) => {
     if (strict || e?.name === 'AbortError') throw e ?? new Error(reason);
     return { reason };
@@ -347,13 +348,12 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
     const mod = await import('./webgpu.js');
     const r = await mod.requestAdapter({ allowFallback: strict });
     if (!r.adapter || r.reason) return fail(r.reason);
-    // Qwen4 (QSA sparse attention): dense attention is exact while a token sees <= indexer.top_k keys -> default ctx 2048
-    const ctxLen = Math.min(ctx ?? (cfg.indexer?.topK ? Math.min(4096, cfg.indexer.topK) : 4096), cfg.ctxLen || Infinity);
+    const ctxLen = Math.min(ctx ?? defaultCtx(cfg) ?? 4096, cfg.ctxLen || Infinity);
     // GPU memory budget: MoE models keep the experts that don't fit in RAM (expert offload); other models ignore it
     const be = await mod.createWebGPUBackend({
       src, header, cfg, ctx: ctxLen, batch: gpu.batch ?? 256, onProgress, signal, adapter: r.adapter,
       selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache', stateSlots, trace: gpu.trace,
-      offload: { ...gpu.offload, budgetBytes: gpu.budgetBytes ?? 'auto' },
+      offload: { ...gpu.offload, budgetBytes: gpu.budgetBytes ?? 'auto' }, qsa,
     });
     const g = be.info;
     const info = {

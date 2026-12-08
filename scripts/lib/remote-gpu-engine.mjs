@@ -11,7 +11,7 @@ import { Tokenizer } from '../../src/js/tokenizer.js';
 import { finishEngine } from '../../src/js/engine.js';
 import { templateFor } from '../../src/js/chat-template.js';
 
-export async function createRemoteGpuEngine({ model, ctx = 2048, channel = process.env.LLM_WASM_GPU_CHANNEL || 'chrome', headed = false, gpu = {}, onLog = () => {} } = {}) {
+export async function createRemoteGpuEngine({ model, ctx = 2048, channel = process.env.LLM_WASM_GPU_CHANNEL || 'chrome', headed = false, gpu = {}, qsa, onLog = () => {} } = {}) {
   const src = await openSource(model);
   const header = await readHeader(src);
   await src.close();
@@ -25,7 +25,7 @@ export async function createRemoteGpuEngine({ model, ctx = 2048, channel = proce
     await page.goto(`${server.origin}/test/fixtures/webgpu.html`);
     await page.waitForFunction(() => window.ready === true);
     await page.setInputFiles('#file', modelParts(model));
-    const info = await page.evaluate(([c, g]) => window.load('gpu', { backend: 'webgpu', ctx: c, gpu: g }), [ctx, gpu]);
+    const info = await page.evaluate(([c, g, q]) => window.load('gpu', { backend: 'webgpu', ctx: c, gpu: g, qsa: q }), [ctx, gpu, qsa]);
     await page.evaluate(() => {
       window.b64 = (f) => {
         const u8 = new Uint8Array(f.buffer, f.byteOffset, f.byteLength);

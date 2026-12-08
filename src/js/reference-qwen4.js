@@ -1,6 +1,7 @@
 // Slow pure-JS forward pass of Qwen4 MoE (GGUF arch qwen4exp), the correctness oracle of the engines.
 // Follows llama.cpp src/models/qwen4exp.cpp (+ delta-net-base.cpp, llama-graph.cpp build_moe_ffn, the ggml CPU
-// ops) step by step; dense attention (QSA keeps every key while a token sees <= indexer.top_k keys).
+// ops) step by step, incl. the QSA sparse-attention indexer (dense while a token sees <= indexer.top_k keys;
+// opts.qsa.topK overrides top_k, as llama.cpp --override-kv qwen4exp.attention.indexer.top_k=int:N).
 //
 //   residual: hc = 4 parallel streams of dim (all = the token embedding at the start)
 //   per layer: [PLE n-gram embedding in its layer] -> hc mix -> Gated DeltaNet | gated attention -> hc combine
@@ -15,8 +16,10 @@
 import { modelConfig, pleRows } from './gguf.js';
 export { pleRows };
 import { dequantRow, ggufRowBytes } from './quants-ref.js';
+import { f16Round } from './q8.js';
 
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
+const bf16Round = (x) => { const u = new Uint32Array(Float32Array.of(x).buffer)[0]; return new Float32Array(Uint32Array.of(((u + 0x7fff + ((u >>> 16) & 1)) >>> 16) << 16).buffer)[0]; };
 const silu = (x) => x / (1 + Math.exp(-x));
 const softplus = (u) => (u > 20 ? u : Math.log1p(Math.exp(u)));
 
@@ -31,7 +34,7 @@ function rmsnorm(out, x, w, eps, off = 0, n = x.length, woff = 0) {
  * @param {object} header merged GGUF header (gguf.js mergeSplitHeaders)
  * @param {(t: object, off: number, len: number) => Uint8Array} read bytes [off, off + len) of tensor t's data
  */
-export function createQwen4Reference(header, read, { maxSeq = 512, cacheF32 = true, expertCache = 512 } = {}) {
+export function createQwen4Reference(header, read, { maxSeq = 512, cacheF32 = true, expertCache = 512, qsa } = {}) {
   const cfg = modelConfig(header.metadata, header.tensors);
   if (cfg.arch !== 'qwen4exp') throw new Error(`not a qwen4exp model: ${cfg.arch}`);
   const { nLayers, dim, nHeads, nKvHeads, headDim, vocabSize, rmsEps: eps, ropeTheta } = cfg;
@@ -124,12 +127,67 @@ export function createQwen4Reference(header, read, { maxSeq = 512, cacheF32 = tr
     }
   }
 
-  // ---- attention (dense; gated q, QK-norm, partial RoPE)
+  // ---- QSA indexer (llama.cpp build_qsa_sel + llama_memory_hybrid_idx, single sequence): per token a raw key
+  // (k_proj, no norm / rope, stored f16 as in the idx cache); blocks of `ratio` consecutive cells are pooled when
+  // complete: mean of the raw keys -> RMSNorm (k_norm) -> RoPE at the block's first position -> f16. A token at
+  // position p sees the (p+1)/ratio complete blocks; with more than top_k/ratio of them it attends to the cells of
+  // the top_k/ratio blocks of highest score sum_h relu(q_h . pooled) / sqrt(key_len) (q = RoPE(RMSNorm(q_proj x)) per
+  // head) plus its incomplete tail block; otherwise to every cell (dense).
+  const IX = cfg.indexer?.ratio > 0 ? { ...cfg.indexer, topK: qsa?.topK ?? cfg.indexer.topK } : null;
+  const ixRaw = IX ? layers.map((L) => (L.type === 'attn' ? new Float32Array(maxSeq * IX.keyLen) : null)) : null;
+  const ixPool = IX ? layers.map((L) => (L.type === 'attn' ? new Float32Array(Math.ceil(maxSeq / IX.ratio) * IX.keyLen) : null)) : null;
+  const ixq = IX ? new Float32Array(IX.heads * IX.keyLen) : null;
+  for (const [l, L] of layers.entries()) {
+    if (IX && L.type === 'attn') Object.assign(L, { ixQNorm: f32(`blk.${l}.indexer.q_norm.weight`), ixKNorm: f32(`blk.${l}.indexer.k_norm.weight`) });
+  }
+  let lastSel = null;
+  /** Cells attended by the token at pos in attention layer l (null: all of [0, pos]). */
+  function qsaSelect(l, L, pos) {
+    const b = `blk.${l}.`, D = IX.keyLen, R = IX.ratio, raw = ixRaw[l], pool = ixPool[l];
+    // qsa.bf16: the indexer input rounded to bf16 (llama.cpp CPU: BF16 weights take bf16 activations)
+    const xin = qsa?.bf16 ? cur.map(bf16Round) : cur;
+    const kr = matvec(new Float32Array(D), dense(b + 'indexer.k_proj.weight'), xin);
+    for (let i = 0; i < D; i++) raw[pos * D + i] = f16Round(kr[i]);
+    if ((pos + 1) % R === 0) {
+      const blk = (pos + 1) / R - 1, pk = new Float32Array(D);
+      for (let j = 0; j < R; j++) for (let i = 0; i < D; i++) pk[i] = Math.fround(pk[i] + raw[(blk * R + j) * D + i]);
+      for (let i = 0; i < D; i++) pk[i] = Math.fround(pk[i] * (1 / R));
+      rmsnorm(pk, pk, L.ixKNorm, eps);
+      rope(pk, 1, blk * R, D);
+      for (let i = 0; i < D; i++) pool[blk * D + i] = f16Round(pk[i]);
+    }
+    const nv = Math.floor((pos + 1) / R), nTop = Math.floor(IX.topK / R);
+    if (nv <= nTop) return null;
+    matvec(ixq, dense(b + 'indexer.q_proj.weight'), xin);
+    for (let h = 0; h < IX.heads; h++) rmsnorm(ixq, ixq, L.ixQNorm, eps, h * D, D);
+    rope(ixq, IX.heads, pos, D);
+    const sc = new Float64Array(nv), w = 1 / Math.sqrt(D);
+    for (let k = 0; k < nv; k++) {
+      let s = 0;
+      for (let h = 0; h < IX.heads; h++) {
+        let d = 0;
+        for (let i = 0; i < D; i++) d += ixq[h * D + i] * pool[k * D + i];
+        s += Math.max(d, 0) * w;
+      }
+      sc[k] = s;
+    }
+    // ties: lower block first
+    const order = Array.from({ length: nv }, (_, k) => k).sort((a, c) => sc[c] - sc[a] || a - c);
+    const cells = [];
+    for (const k of order.slice(0, nTop)) for (let j = 0; j < R; j++) cells.push(k * R + j);
+    for (let p = nv * R; p <= pos; p++) cells.push(p);
+    return cells.sort((a, c) => a - c);
+  }
+
+  // ---- attention (gated q, QK-norm, partial RoPE; QSA cell selection past indexer.top_k keys)
   const keyCache = layers.map((L) => (L.type === 'attn' ? new Float32Array(maxSeq * kvDim) : null));
   const valCache = layers.map((L) => (L.type === 'attn' ? new Float32Array(maxSeq * kvDim) : null));
   const qg = new Float32Array(2 * qDim), kk = new Float32Array(kvDim), vv = new Float32Array(kvDim), att = new Float32Array(Math.max(qDim, S.inner)), scores = new Float32Array(maxSeq);
   function attention(l, L, pos) {
     const b = `blk.${l}.`;
+    const sel = IX ? qsaSelect(l, L, pos) : null;
+    lastSel = sel;
+    const cells = sel ?? Array.from({ length: pos + 1 }, (_, t) => t);
     matvec(qg, dense(b + 'attn_q.weight'), cur);
     matvec(kk, dense(b + 'attn_k.weight'), cur);
     matvec(vv, dense(b + 'attn_v.weight'), cur);
@@ -144,16 +202,16 @@ export function createQwen4Reference(header, read, { maxSeq = 512, cacheF32 = tr
     for (let h = 0; h < nHeads; h++) {
       const qo = h * qs, ao = h * headDim, kvo = Math.floor(h / group) * headDim;
       let max = -Infinity;
-      for (let t = 0; t <= pos; t++) {
+      for (const t of cells) {
         let s = 0;
         for (let i = 0; i < headDim; i++) s += qg[qo + i] * kc[t * kvDim + kvo + i];
         scores[t] = s * scale;
         if (scores[t] > max) max = scores[t];
       }
       let sum = 0;
-      for (let t = 0; t <= pos; t++) { scores[t] = Math.exp(scores[t] - max); sum += scores[t]; }
+      for (const t of cells) { scores[t] = Math.exp(scores[t] - max); sum += scores[t]; }
       for (let i = 0; i < headDim; i++) att[ao + i] = 0;
-      for (let t = 0; t <= pos; t++) { const w = scores[t] / sum; for (let i = 0; i < headDim; i++) att[ao + i] += w * vc[t * kvDim + kvo + i]; }
+      for (const t of cells) { const w = scores[t] / sum; for (let i = 0; i < headDim; i++) att[ao + i] += w * vc[t * kvDim + kvo + i]; }
       for (let i = 0; i < headDim; i++) att[ao + i] *= sigmoid(qg[qo + headDim + i]);
     }
     matvec(out, dense(b + 'attn_output.weight'), att);
@@ -299,5 +357,5 @@ export function createQwen4Reference(header, read, { maxSeq = 512, cacheF32 = tr
     matvec(logits, dense('output.weight'), cur);
     return logits;
   }
-  return { config: cfg, forward, reset: () => { for (const c of keyCache) c?.fill(0); for (const c of valCache) c?.fill(0); resetStates(); } };
+  return { config: cfg, forward, lastSelection: () => lastSel, reset: () => { for (const c of keyCache) c?.fill(0); for (const c of valCache) c?.fill(0); for (const c of ixRaw ?? []) c?.fill(0); resetStates(); } };
 }
