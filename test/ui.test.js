@@ -302,6 +302,34 @@ test('compute backend: Settings select, GPU chip, System panel adapter', { timeo
   await ctx.close();
 });
 
+test('GPU memory budget: Qwen4 on a unified-memory GPU with Auto gets the n-gram table hint (No limit enables it)', { timeout: 60000 }, async (t) => {
+  if (skip) return t.skip(skip);
+  const gpuStub = () => { if (!navigator.gpu) Object.defineProperty(Navigator.prototype, 'gpu', { get: () => ({ requestAdapter: async () => null, wgslLanguageFeatures: new Set() }) }); };
+  const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=8&mockgpu=1&mockgpumem=unified');
+  await ctx.addInitScript(gpuStub);
+  const hint = /n-gram table on the GPU/;
+  await page.reload();
+  await page.waitForSelector('body[data-ready="1"]');
+  await page.click('#open-settings');
+  assert.doesNotMatch(await page.textContent('#gpuMemory-hint'), hint, 'not for other models');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('llmwasm.settings.v1') || '{}');
+    s.modelUrl = 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf';
+    s.modelInfo = { name: 'Qwen4-35B-A3B', size: 23664328800 + 11520258240 };
+    localStorage.setItem('llmwasm.settings.v1', JSON.stringify(s));
+  });
+  await page.reload();
+  await page.waitForSelector('body[data-ready="1"]');
+  await page.click('#open-settings');
+  assert.match(await page.textContent('#gpuMemory option[value=auto]'), /^Auto \(shared with RAM\)$/);
+  assert.match(await page.textContent('#gpuMemory-hint'), hint);
+  await page.selectOption('#gpuMemory', 'none');
+  assert.doesNotMatch(await page.textContent('#gpuMemory-hint'), hint, 'gone once a budget is set');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test('GPU memory budget: Auto picks expert offload for a MoE model over the GPU size; Settings; Not supported without RAM', { timeout: 90000 }, async (t) => {
   if (skip) return t.skip(skip);
   // an adapter-less navigator.gpu where the bundled Chromium has none; the mock reports an 8 GB discrete GPU (mockgpumem)

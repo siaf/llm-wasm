@@ -1468,9 +1468,13 @@ function buildGpuMemOptions() {
     el('option', { value: 'none', text: 'No limit' }));
   sel.value = [...sel.options].some((o) => o.value === String(settings.gpuMemory)) ? String(settings.gpuMemory) : 'auto';
   const o = engine?.info?.offload;
+  // Qwen4 on a unified-memory GPU (no size reported): Auto can't tell whether its n-gram table fits, so it stays on the CPU
+  const q4 = (engine?.info?.config?.arch ?? cfgFor(source)?.arch) === 'qwen4exp';
+  const tableHint = q4 && settings.gpuMemory === 'auto' && gpuEst?.unified && !gpuEst.bytes
+    ? ' Qwen4 on this GPU (shares RAM): No limit, or 40 GB or more if RAM allows, also puts its 11.5 GB n-gram table on the GPU: ~20 % faster generation.' : '';
   $('gpuMemory-hint').textContent = 'For large MoE models (Qwen4): the experts that don\'t fit stay in RAM and the most used ones are cached on the GPU. '
     + 'Browsers can\'t report GPU memory; pick your GPU\'s size minus ~1 GB (the desktop uses some).'
-    + (o?.active ? ` Now: ${nf(o.slotsPerLayer)} of 256 experts per layer on the GPU${o.stats?.hitRate != null ? `, ${nf(o.stats.hitRate * 100, 1)}% hit rate` : ''}.` : '');
+    + (o?.active ? ` Now: ${nf(o.slotsPerLayer)} of 256 experts per layer on the GPU${o.stats?.hitRate != null ? `, ${nf(o.stats.hitRate * 100, 1)}% hit rate` : ''}.` : '') + tableHint;
   $('gpumem-field').hidden = settings.backend === 'wasm';
 }
 
@@ -1527,6 +1531,7 @@ $('backend').addEventListener('change', () => { settings.backend = $('backend').
 $('gpuMemory').addEventListener('change', () => {
   settings.gpuMemory = $('gpuMemory').value;
   saveSettings();
+  buildGpuMemOptions();
   applyGpuMemory();
   updateReloadNote();
   updateRequirements();

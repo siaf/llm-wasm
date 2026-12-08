@@ -16,7 +16,7 @@ Auto**. The tables say when to change them.
 | backend | **Compute**: Auto / CPU (WebAssembly) / GPU (WebGPU) | `createEngine({ model, backend: 'auto' \| 'wasm' \| 'webgpu' })`. `'auto'` = WebGPU when a hardware adapter passes the self-test |
 | threads (CPU backend) | **Threads**: Auto / 1 … n | `threads: 'auto' \| n`. Auto tunes decode and prefill counts at load and caches them; to pin them, `decodeThreads: n`, `prefillThreads: n` |
 | GPU memory budget | **GPU memory budget**: Auto / 4 … 48 GB / No limit | `gpu: { budgetBytes: 'auto' \| bytes \| Infinity }` (Infinity = No limit) |
-| Qwen4 n-gram table on the GPU | follows the budget: on when the budget is **No limit** or big enough (≥ ~40 GB) | `gpu: { pleTable: 'auto' \| true \| false }`, outcome in `engine.info.gpu.pleTable` |
+| Qwen4 n-gram table on the GPU | follows the budget: on when the budget is **No limit** or big enough (≥ ~40 GB). With Auto on a Mac, the budget hint says so | `gpu: { pleTable: 'auto' \| true \| false }`, outcome in `engine.info.gpu.pleTable` |
 | expert offload (Qwen4, WebGPU) | automatic when the weights exceed the budget | automatic; `engine.info.gpu.offload` shows it |
 | speculative decoding (Qwen4 MTP) | — (always the default) | load: `speculative: 'mtp'` (default) \| `false`. Per call: `generate(input, { speculative: true \| 'always' \| false })`; `true` = adaptive |
 | context length / QSA | **Context length**: Auto / sizes | `ctx: n` (Qwen4 default 16384); `qsa: { topK }` or `qsa: false` (Qwen4 sparse attention, on by default) |
