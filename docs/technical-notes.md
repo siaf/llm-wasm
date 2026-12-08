@@ -197,8 +197,9 @@ const stream = engine.generate(messagesOrPrompt, {
   stopTokens: [], ignoreEos: false,
   logitsProcessor,   // optional (logits: Float32Array, generatedIds: number[]) => void, edits logits in place
                      // before each sample (constrained decoding); its time is in stats.processorMs
-  speculative: true, // with a draft block loaded (Qwen4 MTP): speculative decoding unless false (off with a
-                     // logitsProcessor, repetition penalty or images); stats.spec {drafts, accepted, acceptRate, draftMs, verifyMs}
+  speculative: true, // with a draft block loaded (Qwen4 MTP): adaptive speculative decoding (drafts while it beats plain
+                     // decoding), 'always', or false (off with a logitsProcessor, repetition penalty or images);
+                     // stats.spec {drafts, accepted, acceptRate, draftMs, verifyMs, mode, msPerToken, switches}
 });
 for await (const ev of stream) {
   // {type: 'token', text, id} ... then {type: 'done', stats: {promptTokens, cachedTokens, genTokens,
@@ -2254,6 +2255,27 @@ k = 1 1.83 tokens / 100 ms vs k = 2 ~2.5 / 139 ms); llama.cpp's CPU verification
 decode step, so k = 3 pays off for it. Memory: +0.6 GB (block weights) + ~2.3 KB per token of context (its K / V +
 indexer keys). Size: lazy group (i) 1.4 KB brotli (generation loop + WebGPU input kernel), WebGPU backend +1.1 KB brotli,
 `llm-qwen4exp-q4x.wasm` 74.4 → 75.1 KB raw.
+
+**Adaptive (default since 2026-12-08).** On the M4 Max a cycle is not worth it everywhere:
+- With the PLE table on the GPU, a WebGPU plain step chains on the device (~14 ms), while a cycle costs ~31 ms, i.e.
+  ~2.2 steps. A cycle yields at most 2 tokens, so drafting can't win at any acceptance.
+- On wasm, verifying 2 tokens costs barely more than 1 step, so drafting wins even at 68 % acceptance.
+
+`generate()` therefore measures ms per token of both modes:
+- it starts with drafting, runs an 8-token plain probe, then keeps the faster mode;
+- it re-probes after 64 tokens, an interval that doubles whenever a probe loses;
+- it stops drafting for the generation once a cycle costs ≥ 2 plain steps.
+
+Plain steps keep the draft block current. On wasm and with sampling they go through `prefill`, which runs the
+block's catch-up; WebGPU greedy uses the device chain, and the block catches up on the last ≤ 15 tokens (the
+residual ring) when drafting resumes. Output is unchanged: greedy is the trunk's either way, and sampling stays exact.
+`generate({ speculative: 'always' })` drafts every step; stats.spec gives `mode`, `msPerToken`, `msPerCycle`,
+`switches` and `hopeless`.
+
+Bench kit, Qwen4 MTP on, same session, A = always / B = adaptive (`results/kit-2026-12-08-m4-mtp-adaptive.md`):
+- WebGPU: 62.4 → 70.4 tok/s (= MTP off);
+- wasm: 49 → 53 tok/s (noisy, other load on the machine; MTP kept);
+- identical tokens.
 
 ### Vision (image input)
 

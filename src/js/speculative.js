@@ -9,6 +9,17 @@ const now = () => performance.now();
 // trunk's next token comes for free), else the trunk's token replaces it and the recurrent state rolls back to after
 // x. Sampling: standard speculative sampling (keep d with probability min(1, p(d) / q(d)), else draw from
 // max(0, p - q)), so the output distribution is the target's.
+//
+// Adaptive (c.adaptive, default on): a cycle costs about two plain steps (draft + a 2-row verification), so drafting
+// pays only at high acceptance (on the M4: ~80-90 %). The loop measures ms per token of both modes - MTP cycles, and
+// plain steps in short probes - and decodes with the faster one, probing the other again after REPROBE tokens (doubled
+// each time a probe loses). A cycle yields at most 2 tokens, so once it costs 2 plain steps or more drafting can't win
+// at any acceptance and stays off (WebGPU on the M4: ~2.2 steps per cycle).
+// Plain steps keep the draft block current: the trunk's residual ring (both backends) and, through be.prefill (wasm;
+// WebGPU sampling), its KV; WebGPU greedy uses be.forward (the on-device chain) and the draft block catches up the
+// last <= 15 tokens (the ring) when drafting resumes. Output is unchanged: greedy tokens are the trunk's either way,
+// sampling stays exact.
+const PROBE = 8, MTP_WINDOW = 8, REPROBE = 64, RING = 15;
 export async function* specDecode(c) {
   const { be, stats, decoder, generated, stops, maxTokens, ctxLen, signal, rng, onDevice, kvTokens } = c;
   const { temperature, topK, topP, minP } = c.sampling;
@@ -31,6 +42,34 @@ export async function* specDecode(c) {
   const pick = (l) => (temperature > 0 ? draw(distribution(Float32Array.from(l), opts)) : argmax(l));
   stats.spec = { drafts: 0, accepted: 0, draftMs: 0, verifyMs: 0 };
   const devArg = onDevice && !(temperature > 0); // WebGPU greedy: argmax on the device, 4 bytes per row read back
+  // adaptive mode: ms / tokens per mode (decayed sums), tokens since the last switch, the probe still to run
+  const ad = c.adaptive !== false, rate = { mtp: { ms: 0, n: 0 }, plain: { ms: 0, n: 0 }, cycle: { ms: 0, n: 0 } };
+  let mode = 'mtp', inMode = 0, probe = 0, reprobe = REPROBE, hopeless = false;
+  const decay = (r, ms, n) => { r.ms = r.ms * 0.9 + ms; r.n = r.n * 0.9 + n; };
+  const note = (m, ms, n) => { decay(rate[m], ms, n); if (m === 'mtp') decay(rate.cycle, ms, 1); inMode += n; };
+  const per = (m) => (rate[m].n ? rate[m].ms / rate[m].n : Infinity);
+  const decide = () => {
+    if (!ad || hopeless) return;
+    const next = probe ? (inMode >= probe ? null : mode) // a probe runs its length, then the faster mode wins
+      : mode === 'mtp' && !rate.plain.n && inMode >= MTP_WINDOW ? 'plain' // first plain probe
+        : inMode >= reprobe ? (mode === 'mtp' ? 'plain' : 'mtp') : mode; // re-probe the other mode now and then
+    if (next === mode) return;
+    if (next === null) {
+      probe = 0; inMode = 0;
+      hopeless = per('cycle') >= 2 * per('plain');
+      const best = hopeless || per('plain') < per('mtp') ? 'plain' : 'mtp';
+      reprobe = best === mode ? REPROBE : reprobe * 2; // the probed mode lost: probe less often
+      if (best !== mode) { mode = best; stats.spec.switches++; }
+      return;
+    }
+    mode = next; probe = PROBE; inMode = 0; stats.spec.switches++;
+  };
+  stats.spec.switches = 0;
+  const plainStep = async (tok, p) => {
+    if (devArg) { await be.forward(tok, p, 'argmax'); return be.argmax(); }
+    await be.prefill([tok], p, null, 'logits');
+    return pick(be.logits());
+  };
   let t0 = now(), x = onDevice ? be.argmax() : pick(be.logits()), catchup = [], ok = push(x), gen0 = stats.genTokens;
   stats.decodeMs += now() - t0;
   yield* out.splice(0);
@@ -49,6 +88,21 @@ export async function* specDecode(c) {
       yield* out.splice(0);
       if (ok) stats.stopReason = 'ctx';
       break;
+    }
+    if (mode === 'plain') {
+      // one trunk step (the draft block catches up these tokens, up to the ring, when drafting resumes)
+      const nx = await plainStep(x, pos);
+      kvTokens.push(x);
+      catchup = [...catchup, x].slice(-RING);
+      pos++;
+      x = nx;
+      ok = push(x);
+      const dt = now() - t0;
+      stats.decodeMs += dt;
+      note('plain', dt, 1);
+      decide();
+      yield* out.splice(0);
+      continue;
     }
     const dl = await be.mtpDraft([...catchup, x], pos - catchup.length, devArg ? 'argmax' : 'logits');
     const t1 = now();
@@ -86,9 +140,13 @@ export async function* specDecode(c) {
       x = a0;
       ok = push(x);
     }
-    stats.decodeMs += now() - t0;
+    const dt = now() - t0;
+    stats.decodeMs += dt;
+    note('mtp', dt, keep ? 2 : 1);
+    decide();
     yield* out.splice(0);
   }
   stats.spec.acceptRate = stats.spec.drafts ? stats.spec.accepted / stats.spec.drafts : 0;
+  if (ad) Object.assign(stats.spec, { msPerToken: { mtp: per('mtp'), plain: per('plain') }, msPerCycle: per('cycle'), mode, hopeless });
   stats.decodeTokS = stats.decodeMs ? ((stats.genTokens - gen0) * 1000) / stats.decodeMs : 0;
 }

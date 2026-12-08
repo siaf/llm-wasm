@@ -129,11 +129,16 @@ test('wasm (multi-memory) Qwen4-35B-A3B: logits match the JS reference forward; 
       for await (const ev of e.generate('def fibonacci(n):', { raw: true, maxTokens: 48, ignoreEos: true, ...o })) { if (ev.type === 'token') ids.push(ev.id); else if (ev.type === 'done') st = ev.stats; }
       return { ids, spec: st.spec ?? null };
     };
-    const plain = await run({ temperature: 0, speculative: false }), spec = await run({ temperature: 0 });
+    // 'always': draft every step (the default, adaptive, drafts only while it beats plain decoding)
+    const plain = await run({ temperature: 0, speculative: false }), spec = await run({ temperature: 0, speculative: 'always' });
+    const ad = await run({ temperature: 0 });
+    assert.deepEqual(ad.ids, plain.ids, 'adaptive greedy == plain greedy');
+    assert.ok(ad.spec.drafts > 0 && ['mtp', 'plain'].includes(ad.spec.mode), JSON.stringify(ad.spec));
+    assert.equal((await run({ temperature: 0.8, seed: 1 })).ids.length, 48); // adaptive sampling (plain steps sample too)
     assert.equal(plain.spec, null);
     assert.deepEqual(spec.ids, plain.ids, 'speculative greedy == plain greedy');
     assert.ok(spec.spec.acceptRate > 0.5, `acceptance ${spec.spec.acceptRate}`);
-    const s = await run({ temperature: 0.8, seed: 1 });
+    const s = await run({ temperature: 0.8, seed: 1, speculative: 'always' });
     assert.equal(s.ids.length, 48);
     assert.ok(s.spec.drafts > 0);
     console.log(`Qwen4 wasm MTP: acceptance greedy ${(100 * spec.spec.acceptRate).toFixed(0)}%, sampling ${(100 * s.spec.acceptRate).toFixed(0)}%`);

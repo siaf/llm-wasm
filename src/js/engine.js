@@ -609,7 +609,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       // MTP speculative decoding (backends with a draft block, be.verify): greedy = the same tokens as the loop below
       if (be.verify && speculative !== false && !logitsProcessor && !(repetitionPenalty && repetitionPenalty !== 1) && !imgs.length) {
         const { specDecode } = await import('./speculative.js');
-        const sp = { be, stats, decoder, generated, stops, maxTokens, ctxLen, signal, rng, onDevice, kvTokens, pos, sampling: { temperature, topK, topP, minP } };
+        const sp = { be, stats, decoder, generated, stops, maxTokens, ctxLen, signal, rng, onDevice, kvTokens, pos, sampling: { temperature, topK, topP, minP }, adaptive: speculative !== 'always' };
         yield* specDecode(sp);
         const tail = decoder.flush();
         if (tail) yield { type: 'token', text: tail, id: -1 };
@@ -664,6 +664,8 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
      * opts.logitsProcessor(logits, generatedIds) runs before each sample and may edit the logits in place.
      * Images: {type: 'image', image} content items (or opts.images for a raw prompt with <|image_pad|> tokens); events
      * {type: 'image', status: 'encoding' | 'encoded', ...} while new ones are encoded, opts.onImage({done, total}) progress.
+     * opts.speculative (MTP draft block loaded): true (default: adaptive - drafts only while it beats plain decoding,
+     * see speculative.js) | 'always' (draft every step) | false (plain decoding); stats.spec reports drafts / acceptance.
      */
     generate: (input, opts) => run(input, opts),
     /** Forget the KV cache and the recurrent-state checkpoints (next generate re-prefills everything). */
