@@ -975,11 +975,11 @@ export async function createWebGPUBackend({
         }
       }
       if (Q4X) f32('output_hc_norm.weight', qp.head * 4, hcDim, SP);
+      else f32('output_norm.weight', outNormAt, dim);
       if (mtpW) {
         const b = `blk.${nLayers}.nextn.`;
         f32(b + 'hc_head_norm.weight', mtpW.hn * 4, hcDim, SP); f32(b + 'enorm.weight', mtpW.enorm * 4, dim, SP); f32(b + 'hnorm.weight', mtpW.hnorm * 4, hcDim, SP);
       }
-      else f32('output_norm.weight', outNormAt, dim);
       for (const pc of pieces) {
         total += pc.len;
         if (pc.off % 4) throw new Error(`WebGPU loader: unaligned tensor data at ${pc.off}`);

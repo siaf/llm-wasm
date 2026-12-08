@@ -434,6 +434,16 @@ describe('WebGPU Qwen4-35B-A3B (MoE)', { skip: Q4_PARTS.every((p) => existsSync(
     console.log(`Qwen4 image (WebGPU): ${g.stats.imageTokens} image tokens, encode ${g.stats.imageEncodeMs.toFixed(0)} ms: ${JSON.stringify(g.text)}`);
   });
 
+  // without the MTP draft block (speculative: false; also what expert offload and gpu.trace load): the trunk alone
+  test('loads without the MTP block (speculative: false); greedy = llama.cpp', { timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    await page.evaluate(() => window.unload('gpu'));
+    const i = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 1024, speculative: false }));
+    assert.equal(i.speculative, false);
+    const r = await page.evaluate(() => window.gen('gpu', 'def fibonacci(n):', { raw: true, temperature: 0, maxTokens: 24 }));
+    assert.equal(r.text, '\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1)');
+  });
+
   test('QSA sparse attention (indexer top_k 16) = llama.cpp', { timeout: 300e3 }, async (t) => {
     if (skip) return t.skip(skip);
     const q = JSON.parse(readFileSync(join(root, 'test', 'fixtures', 'qsa-k16-llama.json'), 'utf8'));
