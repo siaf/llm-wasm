@@ -875,7 +875,10 @@ test('model picker screenshots: dark desktop, mobile search', { timeout: 90000, 
     const { ctx, page } = await open(opts, 'mock=1&mockspeed=4');
     await stubHF(page);
     await page.click('#choose-model');
-    await page.waitForSelector('#pk-local-list .badge.ok');
+    // recognised catalog models are listed under Recommended, so "other local" may hold only projectors or nothing:
+    // wait until the lists are filled in and every other local file has its header-check verdict
+    await page.waitForFunction(() => document.querySelector('#pk-cached-note').textContent
+      && [...document.querySelectorAll('#pk-local-list .model-row')].every((r) => r.querySelector('.badge.ok, .badge.warn, .badge.bad, .badge.vision')));
     await page.click('#pk-search button[type=submit]');
     await page.locator('#pk-hf-results .model-row:has-text("Qwen3-0.6B-Q8_0") .badge.ok').waitFor();
     if (name.includes('mobile')) {
