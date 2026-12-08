@@ -30,6 +30,7 @@
   "license": "MIT",
   "devDependencies": {
     "@huggingface/transformers": "^4.3.2",
+    "@mlc-ai/web-llm": "^0.2.89",
     "@wllama/wllama": "^4.0.0",
     "esbuild": "^0.28.2",
     "playwright": "^1.66.0-alpha-2026-11-29",

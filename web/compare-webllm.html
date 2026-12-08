@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — comparison harness (WebLLM side)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
+  pre { background: #f6f6f6; padding: .75rem; white-space: pre-wrap; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>WebLLM — comparison harness</h1>
+<p>WebLLM (MLC, <code>@mlc-ai/web-llm</code> from <code>node_modules</code>; WebGPU), driven by
+<code>scripts/compare-webgpu-libs.mjs</code> with the same page API as <a href="compare-llmwasm.html">compare-llmwasm.html</a>.
+The model source is a prebuilt WebLLM model id (e.g. <code>Qwen3-1.7B-q4f16_1-MLC</code>): its own weights and quantization
+(MLC q4f16_1: 4-bit groups of 32 with f16 scales, f16 activations), downloaded from Hugging Face into the browser's Cache
+Storage with the model library from WebLLM's prebuilt <code>binary-mlc-llm-libs</code>. Greedy (<code>temperature 0</code>),
+raw prompt (completions API, no chat template), EOS ignored.</p>
+<input type="file" id="file" hidden>
+<pre id="log"></pre>
+<script type="module">
+import * as webllm from '../node_modules/@mlc-ai/web-llm/lib/index.js';
+import { installHarness, log } from './compare-common.js';
+
+let engine = null, modelId = null, loadOpts = null;
+const version = JSON.parse(await (await fetch('../node_modules/@mlc-ai/web-llm/package.json')).text()).version;
+
+installHarness({
+  name: 'webllm',
+  version: `@mlc-ai/web-llm ${version}`,
+  // source: a prebuilt model id; o: {ctx}
+  async load(source, o = {}) {
+    if (engine) throw new Error('already loaded');
+    modelId = String(source);
+    loadOpts = { context_window_size: o.ctx ?? 4096 };
+    engine = await webllm.CreateMLCEngine(modelId, { initProgressCallback: (p) => { if (p.progress === 1 || /Finish/.test(p.text)) log(p.text); } }, loadOpts);
+    return {};
+  },
+  async generate(prompt, { maxTokens }, onToken) {
+    let usage = null;
+    const chunks = await engine.completions.create({
+      prompt, max_tokens: maxTokens, temperature: 0, top_p: 1, stream: true, stream_options: { include_usage: true }, ignore_eos: true, seed: 1,
+    });
+    for await (const c of chunks) {
+      const piece = c.choices?.[0]?.text;
+      if (piece) onToken(piece, null);
+      if (c.usage) usage = c.usage;
+    }
+    return {
+      prefillTokS: usage?.extra?.prefill_tokens_per_s ?? null, decodeTokS: usage?.extra?.decode_tokens_per_s ?? null,
+      promptTokens: usage?.prompt_tokens ?? null, genTokens: usage?.completion_tokens ?? null, raw: usage,
+    };
+  },
+  async unload() { await engine?.unload(); engine = null; },
+  info() {
+    if (!engine) return null;
+    const rec = webllm.prebuiltAppConfig.model_list.find((m) => m.model_id === modelId);
+    return { modelId, model: rec?.model ?? null, modelLib: rec?.model_lib ?? null, vramRequiredMB: rec?.vram_required_MB ?? null, loadOpts };
+  },
+});
+</script>
+</body>
+</html>

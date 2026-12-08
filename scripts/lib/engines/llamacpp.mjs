@@ -113,14 +113,24 @@ export function createLlamaCpp({ dir = process.env.LLAMA_CPP_DIR || join(root, '
     /** Lifecycle: llama-completion with 1 generated token -> load time, TTFT, peak memory. */
     async load({ model, ctx, threads = 'auto', promptFile }) {
       const tArgs = threads === 'auto' ? [] : ['-t', String(threads)];
+      const args = ['-m', model, '-f', promptFile, '-n', '1', '--temp', '0', '--top-k', '1', '-no-cnv', '--no-display-prompt', '-c', String(ctx), ...tArgs, ...gArgs];
+      // macOS: the run lasts ~1 s, too short to sample with footprint(1); /usr/bin/time -l reports the exact peaks at exit
+      if (process.platform === 'darwin') {
+        const lc = await run('/usr/bin/time', ['-l', exe(dir, 'llama-completion'), ...args]);
+        const p = perf(lc.stderr);
+        return {
+          code: lc.code, wallMs: lc.wallMs, loadMs: p.loadMs, ttftMs: p.promptMs, threads: p.threads,
+          peakWs: num(/(\d+)\s+peak memory footprint/, lc.stderr), peakPriv: num(/(\d+)\s+peak memory footprint/, lc.stderr), peakRssSampled: num(/(\d+)\s+maximum resident set size/, lc.stderr),
+          memorySource: '/usr/bin/time -l: peak memory footprint (incl. Metal buffers), maximum resident set size',
+          buffers: lc.stderr.split(/\r?\n/).filter((l) => /buffer size\s*=/.test(l)).map((l) => l.replace(/^[\d.]+ \w /, '').trim()),
+        };
+      }
       const mon = await watchNative();
-      const lc = await run(exe(dir, 'llama-completion'), [
-        '-m', model, '-f', promptFile, '-n', '1', '--temp', '0', '--top-k', '1', '-no-cnv', '--no-display-prompt', '-c', String(ctx), ...tArgs, ...gArgs,
-      ]);
+      const lc = await run(exe(dir, 'llama-completion'), args);
       const m = await mon.stop();
       const p = perf(lc.stderr);
       return {
-        code: lc.code, wallMs: lc.wallMs, loadMs: p.loadMs, ttftMs: p.promptMs, threads: p.threads, peakWs: m.topPeakWs, peakPriv: m.topPeakPriv, samples: m.samples,
+        code: lc.code, wallMs: lc.wallMs, loadMs: p.loadMs, ttftMs: p.promptMs, threads: p.threads, peakWs: m.topPeakWs, peakPriv: m.topPeakPriv, peakRssSampled: m.topSampledPeakWs, samples: m.samples,
         buffers: lc.stderr.split(/\r?\n/).filter((l) => /buffer size\s*=/.test(l)).map((l) => l.replace(/^[\d.]+ \w /, '').trim()),
       };
     },

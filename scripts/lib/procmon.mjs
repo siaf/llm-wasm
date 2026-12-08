@@ -1,4 +1,4 @@
-// Process-tree memory monitor (Windows: a PowerShell sampling loop; Linux: /proc).
+// Process-tree memory monitor (Windows: a PowerShell sampling loop; Linux: /proc; macOS: ps + footprint).
 //
 //   const mon = await startMonitor({ root: pid, includeRoot: false });
 //   const snap = await mon.sample();   // next snapshot {t, procs: [{pid, name, type, ws, priv, peak}], total}
@@ -12,7 +12,12 @@
 // `names` mode (native engines): watch every process with one of these image names instead of a
 // tree (cheap, no WMI; start the monitor before spawning the process so no sample is missed).
 // `maxTreeRefreshes` stops re-reading the tree (WMI query, ~0.1 s CPU) once the browser is up.
-import { spawn } from 'node:child_process';
+// macOS numbers: ws = RSS (ps, resident incl. file-backed pages such as an mmapped model), priv = phys_footprint and
+// peak = phys_footprint_peak (footprint(1): Activity Monitor's "Memory"; dirty + compressed memory incl. Metal / IOSurface
+// allocations, so a GPU process's buffers count; exact, OS-tracked peak). footprint costs ~0.1 s per call, so it runs
+// in the background every `footprintMs` and samples carry its latest values; the peak is exact regardless.
+import { spawn, execFile } from 'node:child_process';
+import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { readFileSync, readdirSync } from 'node:fs';
 
@@ -91,10 +96,63 @@ function linuxSnapshot(root, includeRoot, exclude) {
   return { t: Date.now(), procs };
 }
 
+const run = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { maxBuffer: 64 << 20 }, (e, out) => resolve(e && !out ? '' : String(out))));
+// footprint(1) output -> pid -> { foot, peak } (bytes)
+function parseFootprint(text) {
+  const out = new Map(), unit = { B: 1, KB: 1024, MB: 2 ** 20, GB: 2 ** 30 };
+  let pid = null;
+  for (const line of text.split('\n')) {
+    const h = /\[(\d+)\]: \d+-bit\s+Footprint:/.exec(line);
+    if (h) { pid = Number(h[1]); out.set(pid, { foot: 0, peak: 0 }); continue; }
+    const m = /^\s+phys_footprint(_peak)?: ([\d.]+) (B|KB|MB|GB)/.exec(line);
+    if (m && pid != null) out.get(pid)[m[1] ? 'peak' : 'foot'] = Math.round(Number(m[2]) * unit[m[3]]);
+  }
+  return out;
+}
+const SELF = ['ps', 'footprint']; // the monitor's own children
+function darwinMonitor(root, includeRoot, exclude, names, footprintMs) {
+  let feet = new Map(), busy = false, lastFoot = 0;
+  return async () => {
+    const [stat, cmds] = await Promise.all([run('ps', ['-axww', '-o', 'pid=,ppid=,rss=,comm=']), run('ps', ['-axww', '-o', 'pid=,args='])]);
+    const info = {}, kids = {}, args = {};
+    for (const l of cmds.split('\n')) { const m = /^\s*(\d+) (.*)$/.exec(l); if (m) args[m[1]] = m[2]; }
+    for (const l of stat.split('\n')) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(\d+) (.*)$/.exec(l);
+      if (!m) continue;
+      const pid = Number(m[1]), ppid = Number(m[2]), name = basename(m[4]).trim();
+      const cmd = args[m[1]] ?? '';
+      const type = ((/--type=([\w-]+)/.exec(cmd) || [])[1] || 'main') + ((/--utility-sub-type=([\w.-]+)/.exec(cmd) || [])[1] ? `:${/--utility-sub-type=([\w.-]+)/.exec(cmd)[1]}` : '');
+      info[pid] = { pid, name, type, ws: Number(m[3]) * 1024 };
+      (kids[ppid] ??= []).push(pid);
+    }
+    let pids;
+    if (names.length) pids = Object.values(info).filter((p) => names.includes(p.name)).map((p) => p.pid);
+    else {
+      pids = [];
+      const stack = includeRoot ? [root] : [...(kids[root] || [])];
+      while (stack.length) {
+        const p = stack.pop();
+        if (info[p] && !exclude.includes(info[p].name.toLowerCase()) && !SELF.includes(info[p].name)) pids.push(p);
+        stack.push(...(kids[p] || []));
+      }
+    }
+    if (pids.length && !busy && Date.now() - lastFoot >= footprintMs) {
+      busy = true;
+      const done = run('footprint', pids.map(String)).then((t) => { feet = parseFootprint(t); lastFoot = Date.now(); busy = false; });
+      if (!lastFoot) await done; // the first sample waits for real numbers
+    }
+    const procs = pids.map((pid) => {
+      const f = feet.get(pid);
+      return { ...info[pid], priv: f?.foot ?? 0, peak: f?.peak ?? 0, peakPriv: f?.peak ?? 0 };
+    });
+    return { t: Date.now(), procs };
+  };
+}
+
 export async function startMonitor({
   root = process.pid, includeRoot = false,
   exclude = ['node', 'powershell', 'pwsh', 'conhost', 'cmd'], intervalMs = 200, treeMs = 1500,
-  names = [], maxTreeRefreshes = 0,
+  names = [], maxTreeRefreshes = 0, footprintMs = 1000,
 } = {}) {
   const samples = [];
   const peakByPid = new Map();
@@ -109,6 +167,7 @@ export async function startMonitor({
       peakByPid.set(p.pid, {
         pid: p.pid, name: p.name, type: p.type,
         peakWs: Math.max(prev?.peakWs ?? 0, p.peak || p.ws), peakPriv: Math.max(prev?.peakPriv ?? 0, p.peakPriv || p.priv),
+        sampledPeakWs: Math.max(prev?.sampledPeakWs ?? 0, p.ws), // max sampled ws (macOS: RSS, whose peak the OS doesn't track)
         lastWs: p.ws, lastPriv: p.priv,
       });
     }
@@ -129,6 +188,16 @@ export async function startMonitor({
     createInterface({ input: child.stdout }).on('line', (line) => {
       try { ingest(JSON.parse(line)); } catch { /* partial line */ }
     });
+  } else if (process.platform === 'darwin') {
+    const snap = darwinMonitor(root, includeRoot, exclude, names, footprintMs);
+    let stopped = false, inFlight = false;
+    timer = setInterval(async () => {
+      if (inFlight || stopped) return;
+      inFlight = true;
+      try { const s = await snap(); if (!stopped) ingest(s); } finally { inFlight = false; }
+    }, intervalMs);
+    const clear = () => { stopped = true; };
+    timer.stopDarwin = clear;
   } else {
     timer = setInterval(() => {
       const s = linuxSnapshot(names.length ? 1 : root, names.length ? false : includeRoot, exclude);
@@ -150,6 +219,7 @@ export async function startMonitor({
         peakWsSum: wsSumPeak, peakPrivSum: privSumPeak,
         // the biggest process: browser = the renderer holding the wasm memory; native = the process itself
         topPeakWs: byProcess[0]?.peakWs ?? 0, topPeakPriv: byProcess[0]?.peakPriv ?? 0, topType: byProcess[0]?.type ?? null,
+        topSampledPeakWs: byProcess[0]?.sampledPeakWs ?? 0,
         byProcess,
       };
     },
@@ -157,7 +227,7 @@ export async function startMonitor({
       if (child) {
         if (child.exitCode == null) { const ex = new Promise((r) => child.once('exit', r)); child.kill(); await ex; }
       }
-      if (timer) clearInterval(timer);
+      if (timer) { timer.stopDarwin?.(); clearInterval(timer); }
       return this.summary();
     },
   };

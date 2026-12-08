@@ -15,10 +15,14 @@
 //
 //   npm run bench:lifecycle -- [--models models/a.gguf,models/b.gguf] [--ctx 4096,512] [--runs 3]
 //     [--engines llmwasm,wllama,llamacpp,llmasm] [--threads auto] [--out results/lifecycle-<date>.json] [--headed]
+// Engines also: llmwasm-webgpu (installed Chrome, WebGPU backend; the GPU process's peak is reported too) and
+// llamacpp-metal (-ngl 99). On macOS llamacpp runs -ngl 0 (the Metal build would otherwise offload every layer), and
+// memory is phys_footprint / its OS-tracked peak (scripts/lib/procmon.mjs; GPU buffers count in the process that owns
+// them: Chrome's GPU process, llama.cpp itself), plus the sampled peak RSS.
 import { mkdirSync, writeFileSync, readFileSync, statSync, existsSync, rmSync, readdirSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { root, parseArgs, list, stats, sleep, startServer, resolveModel, modelUrl, machineInfo, fmtStat, today, waitForIdle } from './lib/common.mjs';
-import { launchBrowser, openHarness, browserMonitor, rendererOf, ENGINE_PAGES } from './lib/engines/browser.mjs';
+import { launchBrowser, openHarness, browserMonitor, rendererOf, ENGINE_PAGES, GPU_CHANNEL } from './lib/engines/browser.mjs';
 import { createLlamaCpp } from './lib/engines/llamacpp.mjs';
 import { createLlmAsm } from './lib/engines/llmasm.mjs';
 import { openSource, readHeader } from '../src/js/model.js';
@@ -43,6 +47,10 @@ for (const m of opts.models) if (!existsSync(m)) { console.error(`model not foun
 const log = (s) => console.log(s);
 const MiB = 2 ** 20;
 const LAUNCH = { headed: opts.headed, extraArgs: ['--enable-blink-features=ForceEagerMeasureMemory'] };
+// per-engine launch options and load options (llmwasm-webgpu: installed Chrome + the WebGPU backend)
+const launchOf = (engine) => (engine === 'llmwasm-webgpu' ? { ...LAUNCH, channel: GPU_CHANNEL } : LAUNCH);
+const loadOf = (engine, o) => (engine === 'llmwasm-webgpu' ? { ...o, backend: 'webgpu' } : o);
+const gpuPeak = (summary) => summary.byProcess.filter((p) => p.type === 'gpu-process').sort((x, y) => y.peakWs - x.peakWs)[0]?.peakWs ?? null;
 const profileDir = (engine) => join(root, 'results', '.profiles', `lifecycle-${engine}`);
 
 function dirBytes(d) {
@@ -63,14 +71,14 @@ async function settle(page, mon) {
 
 /** Fresh (non-persistent) browser: cold load from a local File, short-prompt TTFT, memory, dispose. */
 async function coldFromFile(engine, model, ctx, origin) {
-  const b = await launchBrowser(LAUNCH);
+  const b = await launchBrowser(launchOf(engine));
   let mon;
   try {
     const page = await openHarness(b.context, origin, ENGINE_PAGES[engine]);
     mon = await browserMonitor();
     const base = await settle(page, mon);
     await page.setInputFiles('#file', model);
-    const load = await page.evaluate((o) => window.benchLoad(o), { source: 'file', threads: opts.threads, ctx, verbose: true });
+    const load = await page.evaluate((o) => window.benchLoad(o), loadOf(engine, { source: 'file', threads: opts.threads, ctx, verbose: true }));
     const afterLoad = await mon.sample();
     const gen = await page.evaluate((o) => window.benchGenerate(o), { prompt: shortPrompt, maxTokens: 16 });
     const heap = await page.evaluate(() => window.benchMemory({ ua: true }));
@@ -83,7 +91,7 @@ async function coldFromFile(engine, model, ctx, origin) {
     return {
       browser: b.version, loadMs: load.loadMs, info: load.info, ttftMs: gen.ttftMs, firstText: gen.text, unloadMs: unload.unloadMs,
       memory: {
-        rendererPeakWs: rp?.peakWs ?? null, rendererPeakPriv: rp?.peakPriv ?? null, totalPeakWs: s.peakWsSum,
+        rendererPeakWs: rp?.peakWs ?? null, rendererPeakPriv: rp?.peakPriv ?? null, totalPeakWs: s.peakWsSum, gpuProcessPeak: gpuPeak(s),
         baseline: snap(base), afterLoad: snap(afterLoad), steady: snap(steady), afterDispose: snap(afterDispose),
         jsHeap: heap.usedJSHeap, uaMemory: heap.ua,
       },
@@ -99,12 +107,12 @@ async function opfsCycle(engine, model, ctx, origin) {
   const url = origin + modelUrl(model);
   const res = {};
   // 1) first visit: download (localhost) -> OPFS -> load
-  let b = await launchBrowser({ ...LAUNCH, userDataDir: dir });
+  let b = await launchBrowser({ ...launchOf(engine), userDataDir: dir });
   try {
     const page = await openHarness(b.context, origin, ENGINE_PAGES[engine]);
     await page.evaluate(() => window.benchClearStorage());
     const before = await page.evaluate(() => window.benchStorage());
-    const load = await page.evaluate((o) => window.benchLoad(o), { source: url, threads: opts.threads, ctx });
+    const load = await page.evaluate((o) => window.benchLoad(o), loadOf(engine, { source: url, threads: opts.threads, ctx }));
     const after = await page.evaluate(() => window.benchStorage());
     await page.evaluate(() => window.benchUnload());
     res.firstVisit = { loadMs: load.loadMs, timings: load.info?.timings ?? null };
@@ -116,18 +124,18 @@ async function opfsCycle(engine, model, ctx, origin) {
   res.storage.profileFileSystemBytes = dirBytes(join(dir, 'Default', 'File System'));
 
   // 2) browser restart -> load from OPFS -> TTFT -> dispose -> reload in the same page
-  b = await launchBrowser({ ...LAUNCH, userDataDir: dir });
+  b = await launchBrowser({ ...launchOf(engine), userDataDir: dir });
   let mon;
   try {
     const page = await openHarness(b.context, origin, ENGINE_PAGES[engine]);
     mon = await browserMonitor();
     const base = await settle(page, mon);
-    const load = await page.evaluate((o) => window.benchLoad(o), { source: url, threads: opts.threads, ctx });
+    const load = await page.evaluate((o) => window.benchLoad(o), loadOf(engine, { source: url, threads: opts.threads, ctx }));
     const gen = await page.evaluate((o) => window.benchGenerate(o), { prompt: shortPrompt, maxTokens: 16 });
     const steady = await settle(page, mon);
     const unload = await page.evaluate(() => window.benchUnload());
     const afterDispose = await settle(page, mon);
-    const reload = await page.evaluate((o) => window.benchLoad(o), { source: url, threads: opts.threads, ctx });
+    const reload = await page.evaluate((o) => window.benchLoad(o), loadOf(engine, { source: url, threads: opts.threads, ctx }));
     const gen2 = await page.evaluate((o) => window.benchGenerate(o), { prompt: shortPrompt, maxTokens: 16 });
     const afterReload = await settle(page, mon);
     await page.evaluate(() => window.benchUnload());
@@ -138,7 +146,7 @@ async function opfsCycle(engine, model, ctx, origin) {
     res.opfs = { loadMs: load.loadMs, timings: load.info?.timings ?? null, ttftMs: gen.ttftMs, unloadMs: unload.unloadMs };
     res.reload = { loadMs: reload.loadMs, timings: reload.info?.timings ?? null, ttftMs: gen2.ttftMs };
     res.memory = {
-      rendererPeakWs: rp?.peakWs ?? null, totalPeakWs: s.peakWsSum,
+      rendererPeakWs: rp?.peakWs ?? null, totalPeakWs: s.peakWsSum, gpuProcessPeak: gpuPeak(s),
       baseline: snap(base), steady: snap(steady), afterDispose: snap(afterDispose), afterReload: snap(afterReload), afterDispose2: snap(afterDispose2),
     };
   } finally { await mon?.stop(); await b.close(); }
@@ -146,7 +154,11 @@ async function opfsCycle(engine, model, ctx, origin) {
 }
 
 const server = await startServer();
-const natives = { llamacpp: opts.engines.includes('llamacpp') ? createLlamaCpp() : null, llmasm: opts.engines.includes('llmasm') ? createLlmAsm() : null };
+const natives = {
+  llamacpp: opts.engines.includes('llamacpp') ? createLlamaCpp(process.platform === 'darwin' ? { ngl: 0 } : {}) : null,
+  'llamacpp-metal': opts.engines.includes('llamacpp-metal') ? createLlamaCpp({ name: 'llamacpp-metal', label: 'llama.cpp (native Metal)', ngl: 99 }) : null,
+  llmasm: opts.engines.includes('llmasm') ? createLlmAsm() : null,
+};
 const versions = {};
 for (const e of opts.engines) {
   if (natives[e]) versions[e] = await natives[e].probe();
@@ -157,7 +169,8 @@ const engines = opts.engines.filter((e) => versions[e].available);
 const results = {
   date: new Date().toISOString(), machine: machineInfo(), versions,
   opts: { ...opts, models: opts.models.map((m) => basename(m)), shortPromptFile: basename(opts.shortPromptFile) },
-  coldCache: 'not measured: evicting the model from the Windows file cache needs admin rights (standby-list purge requires SeProfileSingleProcessPrivilege); every load here has the file in the OS page cache',
+  coldCache: process.platform === 'darwin' ? 'not measured: evicting the model from the macOS file cache needs sudo (purge); every load here has the file in the OS page cache'
+    : 'not measured: evicting the model from the Windows file cache needs admin rights (standby-list purge requires SeProfileSingleProcessPrivilege); every load here has the file in the OS page cache',
   models: {},
 };
 
@@ -216,7 +229,7 @@ function summarize(M) {
     if (!runs.length) continue;
     const S = (f) => stats(runs.map((x) => { try { return f(x); } catch { return null; } }));
     if (natives[engine]) {
-      rows.push({ engine, ctx, n: runs.length, asmbinBytes: runs[0].native.asmbinBytes ?? null, fileLoadMs: S((x) => x.native.loadMs), ttftMs: S((x) => x.native.ttftMs), peakWs: S((x) => x.native.peakWs), peakPriv: S((x) => x.native.peakPriv), buffers: runs[0].native.buffers });
+      rows.push({ engine, ctx, n: runs.length, asmbinBytes: runs[0].native.asmbinBytes ?? null, fileLoadMs: S((x) => x.native.loadMs), ttftMs: S((x) => x.native.ttftMs), peakWs: S((x) => x.native.peakWs), peakPriv: S((x) => x.native.peakPriv), peakRssSampled: S((x) => x.native.peakRssSampled), buffers: runs[0].native.buffers });
       continue;
     }
     const T = (k) => S((x) => x.cold.info.timings?.[k]);
@@ -225,15 +238,15 @@ function summarize(M) {
       opfsBytes: S((x) => x.storage.opfsBytes), estimateDelta: S((x) => x.storage.estimateDelta), diskBytes: S((x) => x.storage.profileFileSystemBytes),
       fileLoadMs: S((x) => x.cold.loadMs), firstVisitMs: S((x) => x.firstVisit.loadMs), opfsLoadMs: S((x) => x.opfs.loadMs), reloadMs: S((x) => x.reload.loadMs),
       ttftMs: S((x) => x.cold.ttftMs), ttftOpfsMs: S((x) => x.opfs.ttftMs), unloadMs: S((x) => x.cold.unloadMs),
-      peakWs: S((x) => x.cold.memory.rendererPeakWs), peakPriv: S((x) => x.cold.memory.rendererPeakPriv), totalPeakWs: S((x) => x.cold.memory.totalPeakWs),
+      peakWs: S((x) => x.cold.memory.rendererPeakWs), peakPriv: S((x) => x.cold.memory.rendererPeakPriv), totalPeakWs: S((x) => x.cold.memory.totalPeakWs), gpuProcessPeak: S((x) => x.cold.memory.gpuProcessPeak),
       steadyWs: S((x) => x.cold.memory.steady.renderer.ws), steadyPriv: S((x) => x.cold.memory.steady.renderer.priv), steadyTotalWs: S((x) => x.cold.memory.steady.total.ws),
       baselineWs: S((x) => x.cold.memory.baseline.renderer.ws), afterDisposeWs: S((x) => x.cold.memory.afterDispose.renderer.ws), afterDisposePriv: S((x) => x.cold.memory.afterDispose.renderer.priv),
       afterReloadWs: S((x) => x.memory.afterReload.renderer.ws), afterDispose2Ws: S((x) => x.memory.afterDispose2.renderer.ws),
       jsHeap: S((x) => x.cold.memory.jsHeap), uaBytes: S((x) => x.cold.memory.uaMemory?.bytes),
-      wasm: engine === 'llmwasm' ? (({ memoryBytes, weightBytes, kvBytes, scratchBytes, ctx: c, threads, prefillThreads }) => ({ memoryBytes, weightBytes, kvBytes, scratchBytes, ctx: c, threads, prefillThreads }))(runs[0].cold.info) : null,
+      wasm: engine.startsWith('llmwasm') && runs[0].cold.info?.weightBytes != null ? (({ memoryBytes, weightBytes, kvBytes, scratchBytes, ctx: c, threads, prefillThreads }) => ({ memoryBytes, weightBytes, kvBytes, scratchBytes, ctx: c, threads, prefillThreads }))(runs[0].cold.info) : null,
       wllama: engine === 'wllama' ? { threads: runs[0].cold.info?.threads, n_ctx: runs[0].cold.info?.n_ctx, buffers: runs[0].cold.info?.buffers } : null,
-      breakdown: engine === 'llmwasm' ? Object.fromEntries(['headerMs', 'compileMs', 'memoryMs', 'instantiateMs', 'workersMs', 'readMs', 'repackMs', 'tensorsMs', 'ropeMs', 'tuneMs', 'totalMs'].map((k) => [k, T(k)])) : null,
-      opfsBreakdown: engine === 'llmwasm' ? Object.fromEntries(['downloadMs', 'headerMs', 'tensorsMs', 'tuneMs', 'totalMs'].map((k) => [k, S((x) => x.opfs.timings?.[k])])) : null,
+      breakdown: engine.startsWith('llmwasm') ? Object.fromEntries(['headerMs', 'compileMs', 'memoryMs', 'instantiateMs', 'workersMs', 'readMs', 'repackMs', 'tensorsMs', 'ropeMs', 'tuneMs', 'totalMs'].map((k) => [k, T(k)])) : null,
+      opfsBreakdown: engine.startsWith('llmwasm') ? Object.fromEntries(['downloadMs', 'headerMs', 'tensorsMs', 'tuneMs', 'totalMs'].map((k) => [k, S((x) => x.opfs.timings?.[k])])) : null,
     });
   }
   return rows;
@@ -254,17 +267,21 @@ function markdown(R) {
     L.push('| engine | ctx | OPFS bytes MiB | load from File ms | first visit (localhost download + load) ms | load from OPFS after restart ms | reload (same page) ms | TTFT after load ms |');
     L.push('|---|---:|---:|---:|---:|---:|---:|---:|');
     for (const r of M.summary) {
-      if (r.engine === 'llamacpp') { L.push(`| llama.cpp (native, mmap) | ${r.ctx} | – (reads the .gguf) | ${f(r.fileLoadMs)} | – | – | – | ${f(r.ttftMs)} |`); continue; }
+      if (r.engine.startsWith('llamacpp')) { L.push(`| ${r.engine === 'llamacpp-metal' ? 'llama.cpp (native Metal, mmap)' : 'llama.cpp (native, mmap)'} | ${r.ctx} | – (reads the .gguf) | ${f(r.fileLoadMs)} | – | – | – | ${f(r.ttftMs)} |`); continue; }
       if (r.engine === 'llmasm') { L.push(`| llm.asm (WSL2, mmap; exec + mmap + init) | ${r.ctx} | – (.asmbin ${r.asmbinBytes ? (r.asmbinBytes / MiB).toFixed(0) + ' MiB' : '?'} on disk) | ${f(r.fileLoadMs)} | – | – | – | ${f(r.ttftMs)} |`); continue; }
       L.push(`| ${r.engine} | ${r.ctx} | ${mb(r.opfsBytes)} | ${f(r.fileLoadMs)} | ${f(r.firstVisitMs)} | ${f(r.opfsLoadMs)} | ${f(r.reloadMs)} | ${f(r.ttftMs)} |`);
     }
     L.push('');
-    L.push('| engine | ctx | peak RSS MiB | steady RSS MiB | steady private MiB | RSS after dispose + GC MiB | after reload MiB | page baseline MiB | JS heap MiB | wasm memory (weights + KV + scratch) MiB |');
-    L.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|---|');
+    const mac = process.platform === 'darwin';
+    L.push(mac ? '| engine | ctx | peak footprint MiB | GPU process peak footprint MiB | steady RSS MiB | steady footprint MiB | RSS after dispose + GC MiB | after reload MiB | page baseline MiB | JS heap MiB | wasm memory (weights + KV + scratch) MiB |'
+      : '| engine | ctx | peak RSS MiB | steady RSS MiB | steady private MiB | RSS after dispose + GC MiB | after reload MiB | page baseline MiB | JS heap MiB | wasm memory (weights + KV + scratch) MiB |');
+    L.push(mac ? '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|' : '|---|---:|---:|---:|---:|---:|---:|---:|---:|---|');
     for (const r of M.summary) {
       if (r.engine === 'llmasm') { L.push(`| llm.asm (process, WSL2) | ${r.ctx} | ${mb(r.peakWs)} (max RSS) | – | – | 0 (process exits) | – | – | – | – |`); continue; }
-      if (r.engine === 'llamacpp') { L.push(`| llama.cpp (process) | ${r.ctx} | ${mb(r.peakWs)} | – | ${mb(r.peakPriv)} (peak) | 0 (process exits) | – | – | – | ${r.buffers?.filter((b) => /buffer size/.test(b)).map((b) => b.replace(/^.*?(\w+)\s+(\w+) buffer size =\s*/, '$2 ').replace(/\s+/g, ' ')).join(', ') || '–'} |`); continue; }
-      const w = r.wasm ? `${(r.wasm.memoryBytes / MiB).toFixed(0)} = ${(r.wasm.weightBytes / MiB).toFixed(0)} + ${(r.wasm.kvBytes / MiB).toFixed(0)} + ${(r.wasm.scratchBytes / MiB).toFixed(0)}` : (r.wllama?.buffers?.length ? r.wllama.buffers.filter((b) => /buffer size/.test(b)).map((b) => b.replace(/^.*?(\w+)\s+(\w+) buffer size =\s*/, '$2 ').replace(/\s+/g, ' ')).join(', ') : '–');
+      if (r.engine.startsWith('llamacpp') && mac) { L.push(`| ${r.engine} (process) | ${r.ctx} | ${mb(r.peakWs)} (max RSS ${mb(r.peakRssSampled)}) | (in the process) | – | – | 0 (process exits) | – | – | – | ${r.buffers?.filter((b) => /buffer size/.test(b)).map((b) => b.replace(/^.*?(\w+)\s+(\w+) buffer size =\s*/, '$2 ').replace(/\s+/g, ' ')).join(', ') || '–'} |`); continue; }
+      if (r.engine.startsWith('llamacpp')) { L.push(`| llama.cpp (process) | ${r.ctx} | ${mb(r.peakWs)} | – | ${mb(r.peakPriv)} (peak) | 0 (process exits) | – | – | – | ${r.buffers?.filter((b) => /buffer size/.test(b)).map((b) => b.replace(/^.*?(\w+)\s+(\w+) buffer size =\s*/, '$2 ').replace(/\s+/g, ' ')).join(', ') || '–'} |`); continue; }
+      const w = r.wasm?.memoryBytes ? `${(r.wasm.memoryBytes / MiB).toFixed(0)} = ${(r.wasm.weightBytes / MiB).toFixed(0)} + ${(r.wasm.kvBytes / MiB).toFixed(0)} + ${(r.wasm.scratchBytes / MiB).toFixed(0)}` : (r.wllama?.buffers?.length ? r.wllama.buffers.filter((b) => /buffer size/.test(b)).map((b) => b.replace(/^.*?(\w+)\s+(\w+) buffer size =\s*/, '$2 ').replace(/\s+/g, ' ')).join(', ') : '–');
+      if (mac) { L.push(`| ${r.engine} (renderer) | ${r.ctx} | ${mb(r.peakWs)} | ${mb(r.gpuProcessPeak)} | ${mb(r.steadyWs)} | ${mb(r.steadyPriv)} | ${mb(r.afterDisposeWs)} | ${mb(r.afterReloadWs)} | ${mb(r.baselineWs)} | ${fmtStat(r.jsHeap, 1, MiB)} | ${w} |`); continue; }
       L.push(`| ${r.engine} (renderer) | ${r.ctx} | ${mb(r.peakWs)} | ${mb(r.steadyWs)} | ${mb(r.steadyPriv)} | ${mb(r.afterDisposeWs)} | ${mb(r.afterReloadWs)} | ${mb(r.baselineWs)} | ${fmtStat(r.jsHeap, 1, MiB)} | ${w} |`);
     }
     const ours = M.summary.filter((r) => r.breakdown);

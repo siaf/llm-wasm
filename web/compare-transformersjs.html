@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>llm.wasm — comparison harness (transformers.js side)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
+  pre { background: #f6f6f6; padding: .75rem; white-space: pre-wrap; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>transformers.js — comparison harness</h1>
+<p>transformers.js (<code>@huggingface/transformers</code> from <code>node_modules</code>, ONNX Runtime Web on WebGPU), driven by
+<code>scripts/compare-webgpu-libs.mjs</code> with the same page API as <a href="compare-llmwasm.html">compare-llmwasm.html</a>.
+The model source is <code>repo:dtype</code> (e.g. <code>onnx-community/Qwen3-1.7B-ONNX:q4f16</code>): an ONNX export with its own
+quantization (q4f16: 4-bit MatMulNBits weights, block 32, f16 activations), cached in the browser's Cache Storage. Greedy
+(<code>do_sample: false</code>), raw prompt, exactly <code>maxTokens</code> new tokens (<code>min_new_tokens</code>). The engine
+reports no timings: prefill = prompt tokens / time to the first token, decode = from token arrival times.</p>
+<input type="file" id="file" hidden>
+<pre id="log"></pre>
+<script type="module">
+import { AutoTokenizer, AutoModelForCausalLM, TextStreamer, env } from '../node_modules/@huggingface/transformers/dist/transformers.js';
+import { installHarness } from './compare-common.js';
+
+env.allowLocalModels = false;
+let tok = null, model = null, src = null;
+const version = JSON.parse(await (await fetch('../node_modules/@huggingface/transformers/package.json')).text()).version;
+
+installHarness({
+  name: 'transformersjs',
+  version: `@huggingface/transformers ${version}`,
+  async load(source) {
+    if (model) throw new Error('already loaded');
+    src = String(source);
+    const [repo, dtype = 'q4f16'] = src.split(':');
+    tok = await AutoTokenizer.from_pretrained(repo);
+    model = await AutoModelForCausalLM.from_pretrained(repo, { device: 'webgpu', dtype });
+    return {};
+  },
+  async generate(prompt, { maxTokens }, onToken) {
+    const inputs = tok(prompt);
+    const promptTokens = inputs.input_ids.dims.at(-1);
+    const times = [];
+    const t0 = performance.now();
+    const streamer = new TextStreamer(tok, {
+      skip_prompt: true, skip_special_tokens: false,
+      token_callback_function: (ids) => { for (const id of ids) { times.push(performance.now()); onToken('', Number(id)); } },
+    });
+    const out = await model.generate({ ...inputs, max_new_tokens: maxTokens, min_new_tokens: maxTokens, do_sample: false, streamer });
+    const n = times.length;
+    const ids = Array.from(out.tolist()[0].slice(promptTokens), Number);
+    return {
+      prefillTokS: n ? (promptTokens * 1000) / (times[0] - t0) : null,
+      decodeTokS: n > 1 ? ((n - 1) * 1000) / (times[n - 1] - times[0]) : null,
+      promptTokens, genTokens: ids.length, ids, text: tok.decode(ids),
+    };
+  },
+  async unload() { await model?.dispose(); model = null; tok = null; },
+  info: () => (model ? { source: src, device: 'webgpu' } : null),
+});
+</script>
+</body>
+</html>
