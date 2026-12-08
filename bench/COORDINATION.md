@@ -1,67 +1,148 @@
 # Cross-machine coordination
 
-The plan and work board for the machines that optimize and verify llm.wasm on `main` at the same time. Kept apart from
-[STATUS.md](STATUS.md) to avoid merge conflicts. Every machine pulls and re-reads this file before starting an item and
-before every push.
+Roles, lanes, backlog and per-machine status for the machines that optimize and verify llm.wasm on `main` at the same
+time. Kept apart from [STATUS.md](STATUS.md) to avoid merge conflicts; kit profiles are in [RUNS.md](RUNS.md). Pull and
+re-read this file before starting an item and before every push.
 
-## Machines
+## Roles
 
-| machine | arch | GPU / WebGPU | role |
-|---|---|---|---|
-| **AMD laptop**: Ryzen AI 7 PRO 350 | x86-64, AVX-512 | Radeon 860M iGPU (Vulkan) | main development, x86 performance |
-| **M4 Max Mac**: Apple M4 Max, 128 GB | ARM64 (relaxed-dot probe `signed`, `relaxed_signed` kernel) | 40-core GPU (Metal) | ARM correctness, Apple / Metal tuning, Safari |
-| Intel + RTX 4090 laptop (later) | x86-64 | RTX 4090 Laptop, 16 GB (Vulkan / D3D12) | profile `4090` (expert offload) |
+- **Leader:** the Mac-hosted coordinator session, for now. Owns the backlog, assignments, priorities, acceptance and
+  conflict resolution. A board-keeper session applies its decisions here and makes mechanical updates (done SHAs,
+  verification rows, formatting); it never assigns or reprioritizes on its own.
+- **Workers:** one session per machine. Work only on backlog items assigned to your machine. Ask questions and propose
+  items in your own section; don't self-assign without the leader's approval.
+  **Exception:** an urgent, platform-neutral correctness fix with a regression test may land at once; add a backlog row
+  with its SHA in the same push.
 
-## Ownership (user-approved)
+| part of this file | edited by |
+|---|---|
+| Roles, lanes, gate, protocol; backlog rows, machine, priority | leader (via the board keeper) |
+| a machine's section | that machine's worker |
+| status and commit / results of a backlog row | the machine it is assigned to |
+| a column of the verification table | the verifying machine |
 
-- **Mac:**
-  - Apple / Metal-specific WebGPU tuning (WebGPU prefill, Qwen4 WebGPU decode), selected by adapter detection or the
-    load-time autotune so other GPUs keep their current paths;
-  - adaptive or automatic-off MTP speculative decoding;
-  - Safari's automatic thread choice;
-  - ARM correctness.
-- **AMD:** the shared wasm CPU kernels (`src/wat/*.wat`, `scripts/gen-kernels.mjs`) and x86 performance. The Mac does not
-  change shared WAT kernels for performance; ARM correctness fixes stay platform-neutral.
-- **Shared WGSL / JS** (`src/js/webgpu*.js`, `engine.js`, `model.js`, ...): minimal commits, and the commit message states
-  the expected impact on the other machines.
+## Machines and lanes
 
-## Work board
+Shared WGSL / JS (`src/js/webgpu*.js`, `engine.js`, `model.js`, ...): minimal commits, and the commit message states the
+expected impact on the other machines. Vendor-specific tuning is selected by adapter detection or the load-time
+autotune, so other GPUs keep their current paths.
 
-| item | owner | status | commit | notes |
+### AMD laptop
+
+- **Hardware:** Ryzen AI 7 PRO 350, x86-64 with AVX-512; Radeon 860M iGPU (Vulkan / D3D12 WebGPU); Windows + WSL2.
+- **Owns:** the shared wasm CPU kernels (`src/wat/*.wat`, `scripts/gen-kernels.mjs`) and x86 AVX-512 performance;
+  Radeon / Vulkan WebGPU checks; native x86 verification of shared-kernel changes.
+- **Status:** a1 in progress; b, d and the `m4-gpu` profile claimed (see backlog).
+- **Questions for the leader:** none.
+- **Proposals:** fused Qwen4 MoE decode dispatch; suggestions for the Mac (backlog, `proposed`). Can measure subgroup
+  reductions on the Radeon iGPU.
+
+### M4 Max Mac
+
+- **Hardware:** Apple M4 Max, 128 GB unified memory; ARM64 (relaxed-dot probe `signed`, `relaxed_signed` kernel); 40-core
+  GPU (Metal WebGPU); Chrome, Safari 27, Firefox; x86 V8 under Rosetta 2 (no AVX, no FMA). Also hosts the leader.
+- **Owns:** Apple / Metal WebGPU tuning chosen by adapter detection or autotune (WebGPU prefill, Qwen4 WebGPU decode);
+  adaptive or auto-off MTP; Safari (automatic thread choice, the Qwen4 per-tab memory limit); ARM correctness and
+  verification. Doesn't change shared WAT kernels for performance.
+- **Status:** QSA long-context benchmark in progress.
+- **Questions for the leader:** none.
+- **Proposals:** none.
+
+### Intel + RTX 4090 laptop (joining soon)
+
+- **Hardware:** Windows; Intel mobile x86-64, assumed AVX2 without AVX-512 / VNNI until this section reports the actual
+  CPU features; RTX 4090 Laptop GPU, 16 GB VRAM (D3D12 / Vulkan WebGPU); Chrome + Edge.
+- **Reported features:** to fill in (CPU model, AVX2 / AVX-VNNI / AVX-512, cores, RAM; GPU driver; WebGPU adapter and
+  features per browser; `npm test` result and SHA).
+- **Owns:** the `4090` kit profile (Chrome + Edge, native llama.cpp CUDA and Vulkan); x86 AVX2-only verification (V8 may
+  lower relaxed SIMD differently without AVX-512 / VNNI); NVIDIA WebGPU (D3D12) tuning; Qwen4 expert offload at a
+  16 GB VRAM budget.
+- **Status:** not joined yet.
+- **Questions for the leader:** none.
+- **Proposals:** none.
+
+## Cross-architecture acceptance gate
+
+A change to shared WAT (`src/wat/`, generated kernels), WGSL or JS hot paths counts as **done** only after the other
+architectures verify it, each at that SHA or later: `npm test`, plus the targeted test or bench for the change.
+
+| verifier | checks |
+|---|---|
+| Mac | ARM64, and x86 V8 under Rosetta 2 (no AVX, no FMA) |
+| AMD | native x86 with AVX-512 |
+| Intel (once joined) | x86 AVX2 without AVX-512, and NVIDIA WebGPU |
+
+Until then the backlog row reads `done, verifying`. Each verification goes in the table below (machine, SHA tested).
+Performance claims need same-session A/B data under `results/` (`results/<kind>-<date>-*.json|md`, `.gitignore`
+allow-list).
+
+| change | SHA | Mac (ARM + Rosetta) | AMD (AVX-512) | Intel (AVX2 + NVIDIA) |
 |---|---|---|---|---|
-| ARM correctness: descriptor, layer records, qualification scratch zeroed | Mac | done | `3d234fe`, `778d2f2`, `182a6e5` | dirty arena memory on ARM after `qualifySignedKernel` |
-| Safari OPFS download (`write(view)` writes the whole buffer) | Mac | done | `ee78aac` | |
-| WebGPU Qwen4 without the MTP block (`output_norm`) | Mac | done | `df05d0c` | also affected expert offload (4090) |
-| QSA top_k 16 WebGPU test on Metal | Mac | done | `22ffb0f` | second reference: llama.cpp Metal dump; same bounds |
-| QSA long-context benchmark (Qwen4 at 2K–16K, QSA on / off, Chrome wasm + WebGPU, llama.cpp CPU + Metal) | Mac | in progress | | `scripts/depth-bench.mjs --browser --spec 0`, metal kind |
-| WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | claimed | | profile first; adapter- / autotune-selected |
-| Qwen4 WebGPU decode on Metal (50 vs 73 tok/s) | Mac | claimed | | |
-| MTP adaptive / auto-off at low acceptance | Mac | claimed | | 68 % acceptance on the kit prompt is slower than plain decoding |
-| Safari automatic thread choice | Mac | claimed | | |
-| a1: Safari fit state + Auto cap (models whose GPU + wasm footprint exceeds Safari's per-tab limit marked "Doesn't fit in Safari"; Auto budget capped; `web/safari-memory-probe.html`) | AMD | in progress | | picker / `gpu-memory.js` / `models.js`; the Mac measures the real limit with the probe page (row below) |
-| b: Firefox WebGPU decode per readback (20.2 tok/s timer-bound): cheap wait-pattern check, then N greedy steps per readback (token id kept on the GPU), GPU sampler later | AMD | claimed | | shared WebGPU decode loop (`webgpu.js` generate path); vendor-neutral, keeps per-token readback for constrained decoding; will state Mac impact in the commit |
-| d: Firefox storage quota preflight + clear error (estimate() check, persist(), "delete other models" / "load a local file instead") | AMD | claimed | | `model-cache.js`, picker / app UI |
-| `?profile=m4-gpu` bench-kit subset (~10 min, WebGPU only: Qwen3-0.6B, Qwen3.5-0.8B, Qwen4) + "Mac to-do" list in `bench/RUNS.md` | AMD | claimed | | for the Mac to validate WebGPU tuning; the Mac can change the model list |
-| Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | not started | | overlaps the Mac's "Qwen4 WebGPU decode on Metal" claim: **Mac decides** — AMD does it vendor-neutral if the Mac hands it over, else skipped |
-| Subgroup reductions (matvec / softmax / norms) where `subgroups` is available | unassigned | | | overlaps the Mac's Metal tuning; AMD can measure on the Radeon iGPU if the Mac wants |
-| Suggested for the Mac (unclaimed until confirmed): subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac? | suggested | | |
-| Suggested for the Mac: measure Safari's per-tab memory limit with `web/safari-memory-probe.html` (sets the Safari budget constant of a1) | Mac? | suggested | | ~1 h, after a1 lands |
-| Suggested for the Mac: Firefox-on-Mac checks (WebGPU decode after b, quota after d) | Mac? | suggested | | after b / d land |
+| ARM correctness: descriptor, layer records, qualification scratch (`model.js`, `features.js`) | `3d234fe`, `778d2f2`, `182a6e5` | author | pending | pending (after join) |
+| WebGPU Qwen4 without the MTP block (`webgpu.js`) | `df05d0c` | author | pending | pending (after join; expert offload) |
+
+## Backlog
+
+Status: `proposed` (awaiting the leader) · `assigned` · `claimed` (taken before the leader model; stands unless the
+leader reassigns) · `in progress` · `done, verifying` · `done`. Priority: P1 now, P2 next, P3 later, `—` not set.
+
+| item | machine | pri | status | commit / results | notes |
+|---|---|---|---|---|---|
+| QSA long-context benchmark (Qwen4 at 2K–16K, QSA on / off, Chrome wasm + WebGPU, llama.cpp CPU + Metal) | Mac | P1 | in progress | | `scripts/depth-bench.mjs --browser --spec 0`, metal kind |
+| WebGPU prefill on Metal (0.5–0.7× llama.cpp Metal) | Mac | P2 | claimed | | profile first; adapter- / autotune-selected |
+| Qwen4 WebGPU decode on Metal (50 vs 73 tok/s) | Mac | P2 | claimed | | overlaps AMD's fused MoE dispatch offer |
+| MTP adaptive / auto-off at low acceptance | Mac | P2 | claimed | | 68 % acceptance on the kit prompt is slower than plain decoding |
+| Safari automatic thread choice | Mac | P2 | claimed | | |
+| AMD in-flight items not yet on the board | AMD | — | to fill in | | AMD adds a row per item |
+| a1: Safari fit state + Auto cap (models whose GPU + wasm footprint exceeds Safari's per-tab limit marked "Doesn't fit in Safari"; Auto budget capped; `web/safari-memory-probe.html`) | AMD | P1 | in progress | | picker / `gpu-memory.js` / `models.js`; the Mac measures the real limit with the probe page |
+| b: Firefox WebGPU decode per readback (20.2 tok/s timer-bound): cheap wait-pattern check, then N greedy steps per readback (token id kept on the GPU), GPU sampler later | AMD | P2 | claimed | | shared WebGPU decode loop (`webgpu.js` generate path); vendor-neutral, keeps per-token readback for constrained decoding; states Mac impact in the commit; gate applies |
+| d: Firefox storage quota preflight + clear error (estimate() check, persist(), "delete other models" / "load a local file instead") | AMD | P2 | claimed | | `model-cache.js`, picker / app UI |
+| `?profile=m4-gpu` bench-kit subset (~10 min, WebGPU only: Qwen3-0.6B, Qwen3.5-0.8B, Qwen4) + "Mac to-do" list in `bench/RUNS.md` | AMD | P2 | claimed | | for the Mac to validate WebGPU tuning; the Mac can change the model list |
+| Qwen4 wasm CPU decode vs llama.cpp (0.94× on the M4) | AMD | P2 | assigned | `results/kit-2026-12-08-m4*` | shared WAT; gate applies |
+| i1: report CPU features (AVX2 / AVX-VNNI / AVX-512) and run `npm test` | Intel | P1 | assigned | | first; fills the Intel section |
+| i2: `4090` kit profile: Chrome + Edge, native llama.cpp CUDA and Vulkan | Intel | P1 | assigned | | after i1; [RUNS.md](RUNS.md) |
+| i3: AVX2 relaxed-SIMD correctness (kernel tests, relaxed-dot probe result without AVX-512 / VNNI) | Intel | P1 | assigned | | after i1 |
+| i4: Qwen4 expert offload benchmark at a 15 GB budget | Intel | P2 | assigned | | after i2 |
+| Firefox OPFS `Quota exceeded` in the kit after ~6.8 GB: request persistent storage or drop the OPFS copies of finished models | — | — | unassigned | | leader to assign; overlaps AMD's d |
+| Firefox WebGPU decode numbers timer-bound (exactly 20.2 / 10.0 tok/s): measurement-method issue in the kit | — | — | unassigned | | leader to assign; overlaps AMD's b |
+| Subgroup reductions (matvec / softmax / norms) where `subgroups` is available | — | — | unassigned | | overlaps the Mac's Metal tuning; AMD can measure on the Radeon iGPU |
+| Fused Qwen4 MoE decode dispatch (8 experts + shared expert in one dispatch per layer) | AMD offer | — | proposed | | overlaps the Mac's Qwen4 WebGPU decode claim: leader decides; AMD does it vendor-neutral if handed over, else skipped |
+| Subgroup-matrix experiment (`chromium-experimental-subgroup-matrix`) | Mac? | — | proposed | | suggested by AMD |
+| Measure Safari's per-tab memory limit with `web/safari-memory-probe.html` (sets a1's Safari budget constant) | Mac? | — | proposed | | suggested by AMD; ~1 h, after a1 lands |
+| Firefox-on-Mac checks (WebGPU decode after b, quota after d) | Mac? | — | proposed | | suggested by AMD; after b / d land |
+
+### Done
+
+| item | machine | commit | notes |
+|---|---|---|---|
+| ARM correctness: descriptor, layer records, qualification scratch zeroed | Mac | `3d234fe`, `778d2f2`, `182a6e5` | dirty arena memory on ARM after `qualifySignedKernel`; verification pending |
+| Safari OPFS download (`write(view)` writes the whole buffer) | Mac | `ee78aac` | |
+| WebGPU Qwen4 without the MTP block (`output_norm`) | Mac | `df05d0c` | also affected expert offload (4090); verification pending |
+| QSA top_k 16 WebGPU test on Metal | Mac | `22ffb0f` | second reference: llama.cpp Metal dump; same bounds |
 
 ## Protocol
 
-1. `git pull --ff-only` before starting an item and before every push.
-2. Claim an item by committing a board update (owner + `claimed`) before starting it. Respect the other machine's claims.
-3. Fast-forward pushes only; never force-push `main`. Rebase local work. On a conflict in the other machine's area,
-   stop and ask instead of resolving it in a way that drops their changes.
+1. `git pull --ff-only` before starting an item, before editing this file and before every push.
+2. Work only on items assigned (or already claimed) for your machine. Set the row to `in progress` in a small board-only
+   commit before starting. New work goes under your Proposals; the leader adds it to the backlog.
+3. Fast-forward pushes only; never force-push `main`. Rebase local work and keep every other machine's lines; on a
+   conflict in another machine's area, stop and ask the leader.
 4. Each machine runs the full `npm test` before pushing.
-5. Shared kernel changes need cross-architecture verification: the Mac checks ARM and x86 V8 under Rosetta 2 (no AVX,
-   no FMA); AMD checks native x86.
-6. Benchmarks are same-session A/B (before / after, repeated runs) and go to `results/` under the existing naming
-   (`results/<kind>-<date>-*.json|md`, `.gitignore` allow-list).
-7. Mark items `done` with their commit SHA.
-8. A correctness failure on the other machine's architecture gets a new board row, not a silent fix in their area,
-   unless the bug is platform-neutral.
-9. Commits use the GitHub noreply identity of the repository owner (as on `main`); no pull requests.
-10. Short form: pull before starting; claim an item by pushing this file first; never edit the other side's
-    in-progress files; small commits; rebase, never force-push.
+5. Shared hot-path changes pass the acceptance gate: the other architectures verify and record the SHA they tested.
+6. Benchmarks are same-session A/B (before / after, repeated runs) under `results/` with the existing naming.
+7. Mark items `done` with their commit SHA; gated items stay `done, verifying` until every verifier has signed.
+8. A correctness failure in another machine's lane gets a backlog row or a question for the leader, not a silent fix
+   in their area, unless it is the platform-neutral exception under Roles.
+9. Commits use the repository owner's GitHub noreply identity (as on `main`); no pull requests; no local paths or user
+   names in tracked files (`test/no-local-paths.test.js`).
+
+Short form: pull first; work only on assigned items; small commits; rebase, never force-push; ask the leader.
+
+### Starting a new machine session
+
+1. Read this file and [RUNS.md](RUNS.md).
+2. Set the identity: `git config --local user.email 1291341+siaf@users.noreply.github.com` (name as on `main`).
+3. `npm test` on current `main`.
+4. In your section, report CPU (model, ISA features), GPU (driver, VRAM), browsers with their WebGPU adapter and
+   features, and the `npm test` result with its SHA. Push that edit.
+5. Wait for an assignment, or pick up the items already assigned to your machine.

@@ -1,6 +1,6 @@
 # M3 benchmark status (resume notes)
 
-> Two machines work on `main` at the same time: ownership, work board and protocol in [COORDINATION.md](COORDINATION.md).
+> Three machines work on `main` at the same time under a leader: roles, lanes, backlog and protocol in [COORDINATION.md](COORDINATION.md).
 
 Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefill; Qwen4 QSA sparse attention).
 
