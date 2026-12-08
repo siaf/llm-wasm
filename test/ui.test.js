@@ -757,7 +757,7 @@ test('model picker: catalog, local models, HF search with header checks, cached 
   await page.waitForFunction(() => document.querySelector('#pk-start .start-card') && document.querySelector('#pk-cached-note').textContent);
   // "Start here" (the default, Qwen3.5-0.8B Q8_0), then the catalog grouped by family with a smaller-vs-better choice
   assert.match(await page.textContent('#pk-start'), /Start here — best for most devices.*Qwen3\.5-0\.8B.*Q8_0.*Images.*Tools.*Runs here/);
-  assert.deepEqual(await page.$$eval('#pk-catalog .family-title', (h) => h.map((x) => x.textContent)), ['Qwen3.5 (text + images)', 'Qwen4 (large MoE, GPU)', 'Qwen3 (text)']);
+  assert.deepEqual(await page.$$eval('#pk-catalog .family-title', (h) => h.map((x) => x.textContent)), ['Qwen3.5 (text + images)', 'Qwen4 (large MoE, text + images, GPU)', 'Qwen3 (text)']);
   assert.equal(await page.locator('#pk-catalog .variant').count(), 7); // Qwen3 0.6B / 1.7B, Qwen3.5 0.8B in Q8_0 and Q4_K_M, Qwen4-35B-A3B
   assert.match(await page.textContent('#pk-catalog .family-row:has-text("Qwen3-0.6B")'), /Q8_0better quality.*639 MB · ~[\d.]+ GB RAM at [\d,]+ ctx · On this machine.*Q4_K_Msmaller, faster/);
   // the pinned Qwen3-0.6B is marked once (by file name), its quantization is in every button's name, no primary buttons in the list

@@ -1201,8 +1201,8 @@ addEventListener('drop', (e) => {
   else loadModel({ kind: 'file', file: f, name: f.name.replace(/\.gguf$/i, ''), size: f.size });
 });
 
-// ---------- images (Qwen3.5 + its vision projector) ----------
-const visionCapable = () => !!engine?.loadVision && engine?.info?.config?.arch === 'qwen35';
+// ---------- images (Qwen3.5 / Qwen4 + its vision projector) ----------
+const visionCapable = () => !!engine?.loadVision && ['qwen35', 'qwen4exp'].includes(engine?.info?.config?.arch);
 function renderAttachments() {
   const box = $('attachments');
   box.hidden = !attachments.length;
@@ -1224,7 +1224,7 @@ function addAttachments(files) {
   const imgs = [...(files || [])].filter((x) => x.type?.startsWith('image/'));
   if (!imgs.length) return false;
   if (!visionCapable()) {
-    showNotice(engine ? `${shortName(source)} doesn't take images (image input needs a Qwen3.5 model).` : 'Load a Qwen3.5 model to attach images.');
+    showNotice(engine ? `${shortName(source)} doesn't take images (image input needs a Qwen3.5 or Qwen4 model).` : 'Load a Qwen3.5 or Qwen4 model to attach images.');
     return true;
   }
   (async () => {

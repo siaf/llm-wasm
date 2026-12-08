@@ -15,7 +15,7 @@ export function createVisionReference(bytes, header) {
     if (!t) throw new Error(`missing tensor ${name}`);
     return readF32Tensor(bytes, t);
   };
-  const D = cfg.dim, F = cfg.ffn, H = cfg.heads, hd = cfg.headDim;
+  const D = cfg.dim, F = cfg.ffnSrc, H = cfg.heads, hd = cfg.headDim;
   const w0 = T('v.patch_embd.weight'), w1 = T('v.patch_embd.weight.1');
   const patchW = w0.map((v, i) => v + w1[i]);
   const W = {

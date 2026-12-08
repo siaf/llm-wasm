@@ -12,6 +12,7 @@ import { acquireHeavyLock } from './heavy-lock.mjs';
 
 const DIR = 'models/Qwen4-35B-A3B/';
 const PART1 = DIR + 'Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf';
+const MMPROJ = DIR + 'mmproj-F16.gguf';
 const haveModel = existsSync(PART1);
 
 test('IQ4_XS and IQ4_NL rows dequantize exactly as llama.cpp (gguf-py oracle)', () => {
@@ -135,6 +136,29 @@ test('wasm (multi-memory) Qwen4-35B-A3B: logits match the JS reference forward; 
     assert.equal(s.ids.length, 48);
     assert.ok(s.spec.drafts > 0);
     console.log(`Qwen4 wasm MTP: acceptance greedy ${(100 * spec.spec.acceptRate).toFixed(0)}%, sampling ${(100 * s.spec.acceptRate).toFixed(0)}%`);
+    // image input (mmproj-F16.gguf next to the model; test/fixtures/vision-qwen4.json: llama-server + libmtmd, see
+    // scripts/vision-qwen4.mjs): encoder vs libmtmd, prompt tokens and greedy text as llama.cpp
+    if (existsSync(MMPROJ)) {
+      const { text } = await import('./fixtures/images.js');
+      const fv = JSON.parse(readFileSync('test/fixtures/vision-qwen4.json', 'utf8')).images.text, img = text(['HELLO', 'WORLD 42']);
+      await e.loadVision(MMPROJ);
+      const r = await e.encodeImage(img), { dims, rows, first } = fv.embd, D = 2048;
+      assert.deepEqual([r.nx, r.ny], [fv.nx, fv.ny]);
+      const cos = (a, b) => { let ab = 0, aa = 0, bb = 0; a.forEach((x, i) => { ab += x * b[i]; aa += x * x; bb += b[i] * b[i]; }); return ab / Math.sqrt(aa * bb); };
+      const cs = rows.map((row, t) => cos(dims.map((d) => r.embeddings[t * D + d]), row));
+      const meanCos = cs.reduce((x, y) => x + y, 0) / cs.length, firstCos = cos(Array.from(r.embeddings.subarray(0, D)), first);
+      assert.ok(meanCos > 0.99 && firstCos > 0.99, `encoder vs libmtmd: mean cos ${meanCos}, first row ${firstCos}`); // F16 projector there, Q8_0 + int8 here
+      e.reset();
+      const ids = [];
+      let st;
+      for await (const ev of e.generate([{ role: 'user', content: [{ type: 'image', image: img }, { type: 'text', text: fv.question }] }], { enableThinking: false, temperature: 0, maxTokens: 12 })) {
+        if (ev.type === 'token' && ev.id >= 0) ids.push(ev.id); else if (ev.type === 'done') st = ev.stats;
+      }
+      assert.equal(st.promptTokens, fv.promptTokens);
+      assert.equal(st.imageTokens, fv.nx * fv.ny);
+      assert.deepEqual(ids, fv.greedy.slice(0, 12));
+      console.log(`Qwen4 wasm image: encoder mean cos ${meanCos.toFixed(4)}, ${st.promptTokens} prompt tokens, greedy = llama.cpp`);
+    }
     // QSA sparse attention (indexer top_k 16: past 19 keys a token attends to its 4 best blocks of 4 + its tail) vs llama.cpp
     await e.dispose();
     const q = JSON.parse(readFileSync('test/fixtures/qsa-k16-llama.json', 'utf8'));

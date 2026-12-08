@@ -3,7 +3,7 @@
 // load - llama.cpp's quantize_row_q8_0 - and Q8_0 tensors are repacked as they are), links vision.wasm into
 // the worker pool and encodes images: JS preprocessing (src/js/vision.js) -> vit_embed / vit_layer x L /
 // vit_merge on all workers -> [nTokens][projDim] embeddings for the LLM.
-import { visionConfig, preprocess, positionEmbeddings, visionRope, imageLimits, smartResize, quantizeQ8_0 } from './vision.js';
+import { padMatrix, visionConfig, preprocess, positionEmbeddings, visionRope, imageLimits, smartResize, quantizeQ8_0 } from './vision.js';
 import { VARIANTS } from './features.js';
 import { GGML_TYPE, f16ArrayToF32 } from './gguf.js';
 import { KIND, matBytes, parseBuildName } from './quants.js';
@@ -29,8 +29,8 @@ export async function createWasmVision(rt, src, header, { threads, chunk = 1, on
   // ---- weights: Q8_0x8 matrices, f32 vectors
   const vd = a.alloc(192 + 64 * L, 64);
   const mats = [], vecs = [];
-  const mat = (names, rows, cols) => {
-    const b = matBytes(KIND.Q8_0, rows, cols), m = { names, rows, cols, q: a.alloc(b.q, 64), s: a.alloc(b.s, 64) };
+  const mat = (names, rows, cols, src = [rows, cols]) => {
+    const b = matBytes(KIND.Q8_0, rows, cols), m = { names, rows, cols, src, q: a.alloc(b.q, 64), s: a.alloc(b.s, 64) };
     mats.push(m);
     return m;
   };
@@ -43,7 +43,7 @@ export async function createWasmVision(rt, src, header, { threads, chunk = 1, on
     return {
       ln1w: vec(b + 'ln1.weight', D), ln1b: vec(b + 'ln1.bias', D), qkv: mat([b + 'attn_qkv.weight'], 3 * D, D), qkvb: vec(b + 'attn_qkv.bias', 3 * D),
       o: mat([b + 'attn_out.weight'], D, D), ob: vec(b + 'attn_out.bias', D), ln2w: vec(b + 'ln2.weight', D), ln2b: vec(b + 'ln2.bias', D),
-      up: mat([b + 'ffn_up.weight'], F, D), upb: vec(b + 'ffn_up.bias', F), down: mat([b + 'ffn_down.weight'], D, F), downb: vec(b + 'ffn_down.bias', D),
+      up: mat([b + 'ffn_up.weight'], F, D, [cfg.ffnSrc, D]), upb: vec(b + 'ffn_up.bias', F), down: mat([b + 'ffn_down.weight'], D, F, [D, cfg.ffnSrc]), downb: vec(b + 'ffn_down.bias', D),
     };
   });
   const weightBytes = a.mark() - vd;
@@ -63,17 +63,17 @@ export async function createWasmVision(rt, src, header, { threads, chunk = 1, on
   const stage = a.alloc(Math.max(...mats.map((m) => (m.rows * m.cols / 32) * 34)), 64);
   const total = mats.reduce((s, m) => s + m.rows * m.cols, 0);
   let done = 0;
-  for (const v of vecs) new Float32Array(mem(), v.p, v.len).set(await readF32(v.n));
+  for (const v of vecs) { const x = await readF32(v.n); new Float32Array(mem(), v.p, v.len).fill(0).set(x); }
   for (const m of mats) {
     signal?.throwIfAborted();
     const st = new Uint8Array(mem(), stage, (m.rows * m.cols / 32) * 34);
     const ts = m.names.map(tensor);
-    for (const t of ts) if (t.nelements !== m.rows * m.cols) throw new Error(`mmproj: ${t.name} has ${t.nelements} values, expected ${m.rows}x${m.cols}`);
-    if (ts.length === 1 && ts[0].type === GGML_TYPE.Q8_0) await src.readInto(ts[0].offset, st);
+    for (const t of ts) if (t.nelements !== m.src[0] * m.src[1]) throw new Error(`mmproj: ${t.name} has ${t.nelements} values, expected ${m.src[0]}x${m.src[1]}`);
+    if (ts.length === 1 && ts[0].type === GGML_TYPE.Q8_0 && m.src[0] === m.rows && m.src[1] === m.cols) await src.readInto(ts[0].offset, st);
     else {
       let x = null;
       for (const t of ts) { const y = await readF32(t.name); if (x) for (let i = 0; i < x.length; i++) x[i] += y[i]; else x = y.slice(); }
-      quantizeQ8_0(x, new Uint8Array(mem(), stage, st.length)); // (re-view: readF32 may have awaited)
+      quantizeQ8_0(padMatrix(x, m.src[0], m.src[1], m.rows, m.cols), new Uint8Array(mem(), stage, st.length)); // (re-view: readF32 may have awaited)
     }
     await rt.run('repack_q8_0', [stage, m.rows, m.cols, m.q, m.s, '$tid', '$n']);
     done += m.rows * m.cols;

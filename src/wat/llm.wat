@@ -8832,7 +8832,9 @@
     (block $be (loop $le
       (br_if $be (i32.ge_u (local.get $t) (local.get $t1)))
       (local.set $x (i32.add (i32.load offset=100 (local.get $d)) (i32.shl (i32.mul (local.get $t) (local.get $dim)) (i32.const 2))))
-      (call $embed (local.get $d) (i32.load (i32.add (i32.load offset=148 (local.get $d)) (i32.shl (local.get $t) (i32.const 2)))) (local.get $x))
+      ;; negative ids: the row was written by the caller (image embeddings)
+      (local.set $s (i32.load (i32.add (i32.load offset=148 (local.get $d)) (i32.shl (local.get $t) (i32.const 2)))))
+      (if (i32.ge_s (local.get $s) (i32.const 0)) (then (call $embed (local.get $d) (local.get $s) (local.get $x))))
       (local.set $s (i32.const 0))
       (loop $hs
         (memory.copy (i32.add (i32.load offset=160 (local.get $q4)) (i32.shl (i32.add (i32.mul (local.get $t) (local.get $hcd)) (i32.mul (local.get $s) (local.get $dim))) (i32.const 2)))

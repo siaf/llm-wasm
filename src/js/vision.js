@@ -6,6 +6,14 @@
 // Loaded with a dynamic import() only when an image is used.
 
 /** Vision hyper-parameters from an mmproj GGUF header (metadata Map). */
+/** rows x cols f32 matrix from an sr x sc one, zero padded (see cfg.ffnSrc) */
+export function padMatrix(x, sr, sc, rows, cols) {
+  if (sr === rows && sc === cols) return x;
+  const o = new Float32Array(rows * cols);
+  for (let r = 0; r < sr; r++) o.set(x.subarray(r * sc, (r + 1) * sc), r * cols);
+  return o;
+}
+
 export function visionConfig(md) {
   const g = (k) => md.get(`clip.vision.${k}`);
   const arch = md.get('general.architecture'), proj = md.get('clip.projector_type');
@@ -22,6 +30,10 @@ export function visionConfig(md) {
   };
   if (cfg.merge !== 2) throw new Error(`spatial_merge_size ${cfg.merge} is not supported (2)`);
   cfg.headDim = cfg.dim / cfg.heads;
+  // FFN width padded to a multiple of 32 (Q8_0 blocks; e.g. Qwen4's 4304): zero rows of ffn_up / its bias and zero
+  // columns of ffn_down add nothing (GELU(0) = 0)
+  cfg.ffnSrc = cfg.ffn;
+  cfg.ffn = Math.ceil(cfg.ffn / 32) * 32;
   cfg.mergedDim = cfg.dim * cfg.merge * cfg.merge;
   return cfg;
 }

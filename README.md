@@ -69,6 +69,8 @@ Medians of 3–5 interleaved runs, 128-token prompt, greedy.
   **MTP speculative decoding** (the model's own draft block, on by default; greedy output unchanged token for token):
   greedy decode +15-27 % on WebGPU (prose 13.6 → 15.6 tok/s, code 12.8 → 16.3) and +15-29 % on the CPU (11.3 → 13.0,
   11.5 → 14.8), vs llama.cpp CPU with MTP 10.8 / 12.3 (one draft token; 13.5 / 16.6 with three).
+  **Images** (its 0.9 GB vision projector, downloaded on the first attached image): a newspaper photo (300 image tokens)
+  encodes in 1.4 s and answers after 3.9 s on WebGPU (llama.cpp CPU 9.3 s), with the same answer as llama.cpp.
 - **Qwen3.5-0.8B with an image**: a 768×768 image (576 tokens) encodes in 0.77 s on WebGPU.
 - **Tool calling** (24-prompt eval): Qwen3.5-4B Q4_K_M picks the right tool with the right arguments 100 % of the time.
 - **Correctness**: greedy output matches llama.cpp, and all five engines in the comparison produce the same first 64 tokens.

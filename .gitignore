@@ -33,3 +33,4 @@ results/*
 !results/prefill-*.md
 !results/qsa-depth-*.json
 !results/mtp-spec-*.json
+!results/vision-qwen4-2*.json

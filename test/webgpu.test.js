@@ -418,6 +418,22 @@ describe('WebGPU Qwen4-35B-A3B (MoE)', { skip: Q4_PARTS.every((p) => existsSync(
     console.log(`Qwen4 MTP: greedy ${plain.tokS.toFixed(1)} -> ${spec.tokS.toFixed(1)} tok/s, acceptance ${(100 * spec.spec.acceptRate).toFixed(0)}%; sampling acceptance ${(100 * s.spec.acceptRate).toFixed(0)}%`);
   });
 
+  test('image input (mmproj): prompt tokens and greedy text as llama.cpp (newspaper.jpg)', { timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const mm = model('Qwen4-35B-A3B/mmproj-F16.gguf');
+    if (!existsSync(mm)) return t.skip('models/Qwen4-35B-A3B/mmproj-F16.gguf not downloaded');
+    const f = JSON.parse(readFileSync(join(root, 'test', 'fixtures', 'vision-qwen4.json'), 'utf8')).images.newspaper;
+    await page.setInputFiles('#mmproj', mm);
+    await page.setInputFiles('#image', join(root, 'test', 'fixtures', 'newspaper.jpg'));
+    const vi = await page.evaluate(() => window.loadVision('gpu'));
+    assert.equal(vi.backend, 'webgpu');
+    const g = await page.evaluate(([q]) => window.genImage('gpu', 'file', q, { enableThinking: false, temperature: 0, maxTokens: 16 }), [f.question]);
+    assert.equal(g.stats.promptTokens, f.promptTokens);
+    assert.equal(g.stats.imageTokens, f.nx * f.ny);
+    assert.deepEqual(g.ids, f.greedy.slice(0, 16), JSON.stringify(g.text));
+    console.log(`Qwen4 image (WebGPU): ${g.stats.imageTokens} image tokens, encode ${g.stats.imageEncodeMs.toFixed(0)} ms: ${JSON.stringify(g.text)}`);
+  });
+
   test('QSA sparse attention (indexer top_k 16) = llama.cpp', { timeout: 300e3 }, async (t) => {
     if (skip) return t.skip(skip);
     const q = JSON.parse(readFileSync(join(root, 'test', 'fixtures', 'qsa-k16-llama.json'), 'utf8'));

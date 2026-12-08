@@ -3,7 +3,7 @@
 // prompt chunks, a digest of the image embeddings, top logits after the prompt, greedy tokens).
 // The full embeddings go to results/vision-oracle/<image>.bin (gitignored).
 // Usage: node scripts/vision-oracle.mjs [--model models/Qwen3.5-0.8B-Q8_0.gguf] [--mmproj models/Qwen3.5-0.8B-mmproj-F16.gguf]
-//        [--images gradient,shapes,text,newspaper] [--n 32] [--threads 8] [--out test/fixtures/vision-oracle.json]
+//        [--images gradient,shapes,text,newspaper] [--n 32] [--threads 8] [--out test/fixtures/vision-oracle.json] [--dir results/vision-oracle]
 import { writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -12,7 +12,7 @@ import { gradient, shapes, text } from '../test/fixtures/images.js';
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const model = arg('model', 'models/Qwen3.5-0.8B-Q8_0.gguf'), mmproj = arg('mmproj', 'models/Qwen3.5-0.8B-mmproj-F16.gguf');
 const names = arg('images', 'gradient,shapes,text,newspaper').split(','), N = +arg('n', 32), threads = arg('threads', '8');
-const out = arg('out', 'test/fixtures/vision-oracle.json'), oracle = arg('oracle', '/root/oracle/mtmd-oracle');
+const out = arg('out', 'test/fixtures/vision-oracle.json'), oracle = arg('oracle', '/root/oracle/mtmd-oracle'), dir = arg('dir', 'results/vision-oracle');
 const wsl = (p) => '/mnt/' + resolve(p).replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase()).replace(/\\/g, '/');
 
 export const IMAGES = {
@@ -48,7 +48,7 @@ export async function loadImage(name) {
 }
 
 if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
-  mkdirSync('results/vision-oracle', { recursive: true });
+  mkdirSync(dir, { recursive: true });
   const fx = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : { images: {} };
   fx.model = model.split(/[\\/]/).pop();
   fx.mmproj = mmproj.split(/[\\/]/).pop();
@@ -56,7 +56,7 @@ if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
   const r6 = (v) => Math.round(v * 1e6) / 1e6, r4 = (v) => Math.round(v * 1e4) / 1e4;
   for (const name of names) {
     const img = await loadImage(name);
-    const rgb = `results/vision-oracle/${name}.rgb`, bin = `results/vision-oracle/${name}.bin`, ptxt = `results/vision-oracle/${name}.prompt.txt`;
+    const rgb = `${dir}/${name}.rgb`, bin = `${dir}/${name}.bin`, ptxt = `${dir}/${name}.prompt.txt`;
     writeFileSync(rgb, img.data);
     writeFileSync(ptxt, prompt(IMAGES[name].question));
     const q = IMAGES[name].question;

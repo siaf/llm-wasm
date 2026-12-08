@@ -179,3 +179,13 @@ Last updated: 2026-12-08 (CPU prefill: K-quant kernels, batched Qwen4 MoE prefil
    to plain greedy in all 6 runs; llama.cpp CPU 9.5-9.9 plain, 10.6-12.3 with MTP k = 1, 12.7-16.6 with k = 3. k = 2-3 by
    chaining: not worth it here (verification +25 ms per extra token, draft 12-16 ms). docs/technical-notes.md "MTP
    speculative decoding". **Next**: vision (step C).
+14. ~~Qwen4 extras, step C: vision (user request)~~ — done (vision commit): Qwen4's mmproj (unsloth `mmproj-F16.gguf`,
+   0.9 GB, `qwen3vl_merger` like Qwen3.5: 1152 dims, 27 blocks, heads of 72, FFN 4304 zero-padded to 4320 for Q8_0) on
+   the existing wasm / WebGPU encoders; image rows + M-RoPE (also for the QSA indexer) + PLE image token id on the Qwen4
+   paths of both backends; UI picker pairs Qwen4 with its projector (catalog / its models/ folder). vs llama.cpp
+   (`scripts/vision-qwen4.mjs`, llama-server + libmtmd): prompt tokens identical on 4/4 images, encoder cosine 0.9998
+   (WebGPU) / 0.9985 (wasm) mean on the synthetic images, newspaper greedy = llama.cpp CPU for 32/32 tokens on both
+   backends (synthetic images part at near-ties; llama.cpp Vulkan leaves its CPU output at token 0 on 3/4 images).
+   Newspaper (300 image tokens): encode 1.36 s / TTFT 3.9 s WebGPU, 6.8 / 15.6 s wasm, llama.cpp CPU TTFT 9.3 s, Vulkan
+   3.0 s. `results/vision-qwen4-2026-12-08.json`, fixture `test/fixtures/vision-qwen4.json` (both backends in `npm test`);
+   docs/technical-notes.md "Vision (image input)". **Next**: wasm encoder speed at this size (2× libmtmd CPU).

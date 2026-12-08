@@ -5,7 +5,7 @@
 // layout, non-causal attention (flash style, one query per thread, online softmax), GELU and residual adds
 // are small WGSL kernels below. Loaded with a dynamic import() by webgpu.js when a projector is loaded.
 import * as WG from './webgpu-kernels.js';
-import { visionConfig, preprocess, positionEmbeddings, visionRope, imageLimits, smartResize, quantizeQ8_0 } from './vision.js';
+import { padMatrix, visionConfig, preprocess, positionEmbeddings, visionRope, imageLimits, smartResize, quantizeQ8_0 } from './vision.js';
 import { GGML_TYPE, f16ArrayToF32 } from './gguf.js';
 
 const alignUp = (n, a) => Math.ceil(n / a) * a;
@@ -189,7 +189,7 @@ export async function createGpuVision(gpu, src, header, { onProgress = () => {},
   let vWords = 0;
   const vec = (n, len) => { const v = { n, len, o: vWords }; vWords += alignUp(len, 64); vecs.push(v); return v; };
   const mats = [];
-  const mat = (names, rows, cols) => { const m = { names, rows, cols }; mats.push(m); return m; };
+  const mat = (names, rows, cols, src = [rows, cols]) => { const m = { names, rows, cols, src }; mats.push(m); return m; };
   const patch = mat(['v.patch_embd.weight', 'v.patch_embd.weight.1'], D, PD);
   const post = [vec('v.post_ln.weight', D), vec('v.post_ln.bias', D)];
   const mm0 = mat(['mm.0.weight'], MD, MD), mm0b = vec('mm.0.bias', MD), mm2 = mat(['mm.2.weight'], P, MD), mm2b = vec('mm.2.bias', P);
@@ -198,7 +198,7 @@ export async function createGpuVision(gpu, src, header, { onProgress = () => {},
     return {
       ln1w: vec(b + 'ln1.weight', D), ln1b: vec(b + 'ln1.bias', D), qkv: mat([b + 'attn_qkv.weight'], 3 * D, D), qkvb: vec(b + 'attn_qkv.bias', 3 * D),
       o: mat([b + 'attn_out.weight'], D, D), ob: vec(b + 'attn_out.bias', D), ln2w: vec(b + 'ln2.weight', D), ln2b: vec(b + 'ln2.bias', D),
-      up: mat([b + 'ffn_up.weight'], F, D), upb: vec(b + 'ffn_up.bias', F), down: mat([b + 'ffn_down.weight'], D, F), downb: vec(b + 'ffn_down.bias', D),
+      up: mat([b + 'ffn_up.weight'], F, D, [cfg.ffnSrc, D]), upb: vec(b + 'ffn_up.bias', F), down: mat([b + 'ffn_down.weight'], D, F, [D, cfg.ffnSrc]), downb: vec(b + 'ffn_down.bias', D),
     };
   });
   const VEC = buf(vWords * 4, B.STORAGE | B.COPY_DST, 'vit-vectors');
@@ -209,12 +209,12 @@ export async function createGpuVision(gpu, src, header, { onProgress = () => {},
   for (const m of mats) {
     signal?.throwIfAborted();
     const n = m.rows * m.cols, nb = n / 32, blocks = new Uint8Array(nb * 34), ts = m.names.map(tensor);
-    for (const t of ts) if (t.nelements !== n) throw new Error(`mmproj: ${t.name} has ${t.nelements} values, expected ${m.rows}x${m.cols}`);
-    if (ts.length === 1 && ts[0].type === GGML_TYPE.Q8_0) await src.readInto(ts[0].offset, blocks);
+    for (const t of ts) if (t.nelements !== m.src[0] * m.src[1]) throw new Error(`mmproj: ${t.name} has ${t.nelements} values, expected ${m.src[0]}x${m.src[1]}`);
+    if (ts.length === 1 && ts[0].type === GGML_TYPE.Q8_0 && m.src[0] * m.src[1] === n) await src.readInto(ts[0].offset, blocks);
     else {
       let x = null;
-      for (const t of ts) { const y = await readF32(t.name); if (x) for (let i = 0; i < n; i++) x[i] += y[i]; else x = y.slice(); }
-      quantizeQ8_0(x, blocks);
+      for (const t of ts) { const y = await readF32(t.name); if (x) for (let i = 0; i < x.length; i++) x[i] += y[i]; else x = y.slice(); }
+      quantizeQ8_0(padMatrix(x, m.src[0], m.src[1], m.rows, m.cols), blocks);
     }
     const size = alignUp(n + nb * 2, 16), out = new Uint8Array(size), sc = new Uint16Array(out.buffer, n, nb);
     for (let b = 0; b < nb; b++) { sc[b] = blocks[b * 34] | (blocks[b * 34 + 1] << 8); out.set(blocks.subarray(b * 34 + 2, b * 34 + 34), b * 32); }

@@ -18,6 +18,7 @@ import { sample, createRng } from './sampler.js';
 
 const MiB = 1 << 20;
 const VISION_HEADROOM_MB = 1536; // vision projector weights (Q8_0) + activations of the largest image
+const VISION_ARCHS = ['qwen35', 'qwen4exp']; // text models with a qwen3vl_merger projector (M-RoPE)
 const now = () => performance.now();
 
 /**
@@ -132,7 +133,7 @@ export async function createEngine({
       if (!multi && e.code === 'memory') e.message = e.message.replace('need WebAssembly multi-memory', 'need WebAssembly multi-memory, which this engine lacks');
       throw e;
     }
-    let headroom = cfg.arch === 'qwen35' && vision !== false ? VISION_HEADROOM_MB : 0;
+    let headroom = VISION_ARCHS.includes(cfg.arch) && vision !== false ? VISION_HEADROOM_MB : 0;
     let memPlan;
     onProgress({ phase: 'compile', loaded: 0, total: 1 });
     for (;;) {
@@ -359,7 +360,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   }
   const engine = finishEngine({ be, tokenizer, ctxLen, info, template: templateFor(cfg), stateSlots });
   Object.assign(engine.raw, {
-    rt, desc: m.desc, plan: m.plan,
+    rt, be, desc: m.desc, plan: m.plan,
     forwardBatch: (tokens, pos0, want = true) => { engine.raw.invalidate(); return forwardBatch(tokens, pos0, want); },
     setThreads({ decode, prefill: pf } = {}) {
       if (decode) info.threads = thr.decode = Math.min(decode, poolSize);
@@ -666,7 +667,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
     async loadVision(mmproj, { onProgress, signal, ...opts } = {}) {
       while (busy) await busy;
       if (!be.loadVision) throw new Error(`image input is not supported on the ${info.backend} backend`);
-      if (info.config.arch !== 'qwen35') throw new Error(`image input needs a Qwen3.5 model (this is ${info.config.arch})`);
+      if (!VISION_ARCHS.includes(info.config.arch)) throw new Error(`image input needs a Qwen3.5 or Qwen4 model (this is ${info.config.arch})`);
       let input = mmproj;
       if ((typeof mmproj === 'string' || mmproj instanceof URL) && !(isNode && !/^https?:/i.test(String(mmproj)))) {
         const { fetchModel } = await import('./model-cache.js');

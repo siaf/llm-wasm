@@ -1738,7 +1738,7 @@ Radeon 860M, installed Chrome, llama.cpp b13041 `llama-mtmd-cli` with the same F
 - Node's V8 (Node 22) runs the relaxed-SIMD int8 dot ~4× slower than Chrome (19 vs 76 GMAC/s per
   thread), so Node timings (tests) understate browser speed.
 
-**UI.** On a Qwen3.5 model the composer shows an *Image* button; images can also be pasted or dropped.
+**UI.** On a Qwen3.5 or Qwen4 model the composer shows an *Image* button; images can also be pasted or dropped.
 Each image is checked with `createImageBitmap` when it is attached (files the browser can't decode are
 refused with a notice). Attachments show as removable thumbnails; in the conversation images are capped
 at 120 px and open larger on click. If an image still fails in the engine, it is left out of later turns
@@ -1747,9 +1747,10 @@ and the reply offers *Remove image & retry*.
 The projector ("image add-on") is paired with the model; on the first attached image the user is asked
 once (*Image input needs a one-time 116 MB add-on — Download / Cancel*) unless it is already in the
 browser's cache. It is found as:
-1. a `models/` file with the same base name (`Qwen3.5-0.8B-mmproj-F16.gguf`, `mmproj-Qwen3.5-0.8B-Q8_0.gguf`);
+1. a `models/` file with the same base name (`Qwen3.5-0.8B-mmproj-F16.gguf`, `mmproj-Qwen3.5-0.8B-Q8_0.gguf`), or for a model in
+   its own folder (`models/Qwen4-35B-A3B/`) that folder's repo-style `mmproj-F16.gguf`;
 2. else the `mmproj-*.gguf` of the model's Hugging Face repo (F16 preferred);
-3. else the catalog's projector (ggml-org Q8_0, 116 MB);
+3. else the catalog's projector (Qwen3.5: ggml-org Q8_0, 116 MB; Qwen4: unsloth F16, 0.9 GB);
 4. else the user picks the file.
 
 The message is posted right away; while the add-on downloads and the images are read, the pending
@@ -2007,8 +2008,8 @@ constrained decoding; `results/tool-eval-Qwen4-35B-A3B-UD-Q4_K_M-sys-v2.json`):
 | Qwen3.5-4B Q4_K_M (wasm) | 100% | 100% | 100% | 100% | 6.4 s | 91% (100% with run_js) | 100% |
 
 Qwen4 answers all 11 arithmetic / date prompts right (one mentally, correctly); Qwen3.5-4B needs run_js for 100%.
-Vision: Qwen4 has an mmproj (0.9 GB, not downloaded) — out of scope for M6; the image-token id is wired into the
-n-gram hashing so the image path can be added like Qwen3.5's.
+Vision: done later, see [Vision (image input)](#vision-image-input) (the 0.9 GB mmproj; the image-token id in the
+n-gram hashing).
 
 **Other machines** (not measured yet; the bench kit runs it: profiles `4090` / `m4` of `web/bench-kit.html`, see
 [Benchmarking on other machines](#benchmarking-on-other-machines-intel--nvidia-laptop-apple-silicon-mac-); both parts in
@@ -2024,7 +2025,7 @@ n-gram hashing so the image path can be added like Qwen3.5's.
   `native-bench.mjs --backend cuda --n-cpu-moe 20` (llama.cpp `-ncmoe`: half the layers' experts on the CPU).
 
 **Limits / next.** ~~QSA indexer for contexts > 2048~~ (done, [below](#qsa-sparse-attention-context--2048)); ~~batched wasm
-prefill~~ (done, below); ~~MTP block (speculative decoding)~~ (done, [below](#mtp-speculative-decoding)); vision (mmproj); the
+prefill~~ (done, below); ~~MTP block (speculative decoding)~~ (done, [below](#mtp-speculative-decoding)); ~~vision (mmproj)~~ (done, [below](#vision-image-input)); the
 wasm path's int8 activations cost more accuracy here (0.87 logits) than on dense models — a f32 router / hc path
 would narrow it.
 
@@ -2156,6 +2157,60 @@ k = 1 1.83 tokens / 100 ms vs k = 2 ~2.5 / 139 ms); llama.cpp's CPU verification
 decode step, so k = 3 pays off for it. Memory: +0.6 GB (block weights) + ~2.3 KB per token of context (its K / V +
 indexer keys). Size: lazy group (i) 1.4 KB brotli (generation loop + WebGPU input kernel), WebGPU backend +1.1 KB brotli,
 `llm-qwen4exp-q4x.wasm` 74.4 → 75.1 KB raw.
+
+### Vision (image input)
+
+Qwen4's projector (`mmproj-F16.gguf` from the same HF repo, 0.9 GB, clip projector type **`qwen3vl_merger`**) has the
+Qwen3.5 / Qwen3-VL architecture, so the existing encoders run it (`src/js/vision*.js`, `src/wat/vision.wat`,
+`src/js/webgpu-vision.js`), at a larger size: 1152 dims, 27 blocks, 16 heads of 72, FFN 4304, merger 4608 → 2048
+(0.45 B parameters, 4.6× the Qwen3.5-0.8B projector). The FFN width 4304 isn't a multiple of 32 (Q8_0 blocks): the
+loaders zero-pad ffn_up rows / bias and ffn_down columns to 4320 (GELU(0) = 0, so the padding adds nothing; the JS
+reference keeps 4304). Text-model side, as llama.cpp's `qwen4exp` graph + libmtmd (IMROPE → `MTMD_POS_TYPE_MROPE`):
+- image tokens: `<|vision_start|>` + one placeholder per merged 2×2 patch + `<|vision_end|>`; their embeddings go to the
+  residual rows (then the hc copies) — the wasm batched program (`$q4_batch`) skips the token embedding for them;
+- **M-RoPE**: rows (t, h, w) per slot with the same sections as Qwen3.5 (11 / 11 / 10 of 32 pairs), text after an image
+  continuing at max(nx, ny); the QSA indexer's queries and pooled keys read the same rows (llama.cpp rotates a pooled
+  key to the M-RoPE position of its first cell);
+- **PLE**: an image position hashes as `ple.image_token_id` (248056), as itself and in later tokens' n-gram history
+  (llama.cpp stores that id in the KV cell);
+- MTP speculative decoding is off for prompts with images (generate() falls back to plain decoding).
+UI: the Qwen4 catalog entry carries its projector (downloaded on the first attached image, as for Qwen3.5; a model in
+its own folder under `models/` pairs with that folder's repo-style `mmproj-F16.gguf`).
+
+**Correctness** (`scripts/vision-qwen4.mjs`, `results/vision-qwen4-2026-12-08.json`, fixture `test/fixtures/vision-qwen4.json`;
+llama.cpp b13041 `llama-server --mmproj`, raw `/completion` prompt with the image as a PNG of the same RGB pixels,
+`<|im_start|>system\nReasoning effort is set to off.…<think></think>` = Qwen4's template without thinking; images:
+the synthetic gradient / shapes / text and `test/fixtures/newspaper.jpg`):
+- **prompt tokens identical** to llama.cpp on all 4 images and both backends (44 / 272 / 118 / 333: 12 / 240 / 84 / 300
+  image tokens);
+- **encoder embeddings vs libmtmd** (`scripts/vision-oracle.mjs` with a 2048-dim text model — the embeddings only depend
+  on the projector — all 2048 dims per token): WebGPU (Q8_0 weights, f32 activations) mean cosine 0.9998 / min 0.995
+  on the synthetic images, newspaper mean 0.993; wasm (Q8_0 weights, int8 activations) 0.9985 / 0.958, newspaper 0.985;
+  the f32 JS reference 1.0000 (gradient);
+- **greedy text**: the newspaper ("The headline of this newspaper is: **“MEN WALK ON MOON”** …") equals llama.cpp CPU
+  for all 32 tokens on both backends; on the synthetic images the runs part at near-ties after 0–18 tokens. Image prompts
+  are unusually sensitive here: **llama.cpp's own Vulkan backend leaves its CPU output at the first token on 3 of 4
+  images** (first-token log p differ by up to 2.4, e.g. "The" −0.33 on CPU vs −1.00 on Vulkan for the text image).
+  Feeding libmtmd's exact embeddings into our WebGPU text model brings the first-token top-2 to within 0.15 of llama.cpp
+  CPU (text image: −0.18 / −2.00 vs −0.33 / −1.99); with M-RoPE disabled it moves away (gradient: the argmax flips) —
+  so the M-RoPE positions are right and the spread comes from the embeddings' precision.
+- `npm test`: wasm (text image: encoder cosine, 118 prompt tokens, 12 greedy tokens = llama.cpp) and WebGPU (newspaper:
+  333 tokens, 16 greedy tokens = llama.cpp).
+
+**Speed** (encode ms / time to first token, same session; prompt = ~33 text tokens + the image; Qwen4 had no image
+input before):
+
+| | gradient (12 img tokens) | text (84) | shapes (240) | newspaper (300) |
+|---|---:|---:|---:|---:|
+| **llm.wasm WebGPU** | 87 / 634 ms | 365 / 1,381 | 1,003 / 3,045 | 1,362 / 3,876 |
+| llm.wasm wasm (Node, 8 cores) | 236 / 1,458 | 1,785 / 5,016 | 5,761 / 13,650 | 6,827 / 15,646 |
+| llama.cpp CPU (TTFT; libmtmd encode in WSL) | (128) / 1,740 | (830) / 2,772 | (2,614) / 7,215 | (3,210) / 9,308 |
+| llama.cpp Vulkan (TTFT) | 3,397 | 1,852 | 3,477 | 3,036 |
+
+The wasm encoder is ~2× slower than libmtmd's F16 CPU encoder at this size (not profiled yet for this projector);
+WebGPU encodes ~2.5× faster than libmtmd CPU and its TTFT beats llama.cpp Vulkan up to 240 image tokens. Memory: wasm reserves 1.5 GB of memory 0 for the
+projector (0.48 GB of Q8_0 weights + activations of the largest image; the weights then span 7 memories instead of 6);
+WebGPU ~0.5 GB of buffers. Size: vision group (e) 10.3 → 10.5 KB brotli (FFN padding).
 
 ### Batched wasm MoE prefill
 

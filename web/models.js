@@ -28,6 +28,8 @@ const QWEN35_08B = {
 // vision projector of the Qwen3.5-0.8B entries (downloaded when the first image is attached; Q8_0: the encoders
 // quantize F16 projectors to Q8_0 anyway, so this is the smallest download with the same result)
 const QWEN35_08B_MMPROJ = { repo: 'ggml-org/Qwen3.5-0.8B-GGUF', file: 'mmproj-Qwen3.5-0.8B-Q8_0.gguf', size: 115923616 };
+// Qwen4-35B-A3B's projector (qwen3vl_merger, 27 blocks, 0.45 B parameters; the repo has F16 / BF16 / F32 only)
+const QWEN4_MMPROJ = { repo: 'unsloth/Qwen4-35B-A3B-GGUF', file: 'mmproj-F16.gguf', size: 899283200 };
 
 // Qwen4-35B-A3B (arch qwen4exp: MoE, 256 experts / 8 active, hyper-connections, PLE n-gram embeddings): GPU first
 // (~23.7 GB of WebGPU buffers incl. activations; the 11 GB n-gram table stays in the file and 16 rows are read per
@@ -97,9 +99,9 @@ export const CATALOG = [
   {
     id: 'qwen4-35b-a3b-ud-q4_k_m', name: 'Qwen4-35B-A3B', quant: 'UD-Q4_K_M', repo: 'unsloth/Qwen4-35B-A3B-GGUF',
     file: 'Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf', path: 'UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf', parts: 2,
-    size: 23664328800 + 11520258240, supported: true, family: 'qwen4', caps: ['tools'], gpu: true,
-    blurb: 'Much smarter MoE model (35B, 3B active per token): best on the GPU; needs ~24 GB of GPU, unified or free RAM; a 35 GB download.',
-    cfg: { ...QWEN4_35B, fileType: 'Q4_K_M' },
+    size: 23664328800 + 11520258240, supported: true, family: 'qwen4', caps: ['images', 'tools'], gpu: true,
+    blurb: 'Much smarter MoE model (35B, 3B active per token): best on the GPU; needs ~24 GB of GPU, unified or free RAM; a 35 GB download. Understands images.',
+    cfg: { ...QWEN4_35B, fileType: 'Q4_K_M' }, mmproj: QWEN4_MMPROJ,
   },
 ];
 /** The model new visitors start with (see CATALOG). */
@@ -108,7 +110,7 @@ export const DEFAULT_ENTRY = CATALOG.find((e) => e.id === DEFAULT_ID);
 /** Picker groups, in display order. */
 export const FAMILIES = [
   { id: 'qwen35', title: 'Qwen3.5 (text + images)' },
-  { id: 'qwen4', title: 'Qwen4 (large MoE, GPU)' },
+  { id: 'qwen4', title: 'Qwen4 (large MoE, text + images, GPU)' },
   { id: 'qwen3', title: 'Qwen3 (text)' },
 ];
 /** The catalog entry of a model file name (+ size when known), or undefined. */
@@ -186,7 +188,7 @@ export function quantFromName(name) {
  * certainly unusable, or { ok: null } when the header has to be checked.
  */
 export function quickVerdict(name) {
-  if (/mmproj/i.test(name)) return { ok: false, vision: true, reason: 'Vision projector (image input): load its Qwen3.5 model; the projector loads when you attach an image.' };
+  if (/mmproj/i.test(name)) return { ok: false, vision: true, reason: 'Vision projector (image input): load its Qwen3.5 / Qwen4 model; the projector loads when you attach an image.' };
   if (/imatrix/i.test(name)) return { ok: false, reason: 'Importance-matrix data, not a model.' };
   if (/-\d{5}-of-\d{5}\.gguf$/i.test(name) && !/-00001-of-\d{5}\.gguf$/i.test(name)) return { ok: false, reason: 'A later part of a split GGUF: choose its first part (…-00001-of-…), the other parts load with it.' };
   const q = quantFromName(name);
@@ -221,7 +223,9 @@ export function projectorFor(src, files = []) {
   const name = fileName(src.url), base = baseName(name), projs = (files || []).filter((x) => /mmproj/i.test(x.name));
   const same = projs.filter((x) => baseName(x.name) === base);
   const models = (files || []).filter((x) => !/mmproj/i.test(x.name) && /\.gguf$/i.test(x.name));
-  const p = pickProjector(same.length ? same : models.length && models.every((x) => baseName(x.name) === base) ? projs.filter((x) => !baseName(x.name)) : []);
+  // a model in its own folder (e.g. models/Qwen4-35B-A3B/ with split parts): that folder's repo-style projector
+  const dir = (u) => String(u).split(/[?#]/)[0].replace(/[^/]*$/, ''), own = !/\/models\/$/.test(dir(src.url)) ? projs.filter((x) => dir(x.url) === dir(src.url) && !baseName(x.name)) : [];
+  const p = pickProjector(same.length ? same : models.length && models.every((x) => baseName(x.name) === base) ? projs.filter((x) => !baseName(x.name)) : own);
   if (p) return { url: p.url, name: p.name, size: p.size };
   const cat = CATALOG.find((e) => e.mmproj && e.file === name);
   return cat ? { url: hfFileUrl(cat.mmproj.repo, cat.mmproj.file), name: cat.mmproj.file, size: cat.mmproj.size } : null;
