@@ -181,7 +181,7 @@ export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.device
  */
 export function tabFit(bytes, tab = tabLimit) {
   if (!tab?.bytes) return null;
-  const budget = `the ~${fmtSize(tab.bytes)} ${tab.browser} budget${tab.source === 'measured' ? ' (measured)' : ''}`;
+  const budget = `the ~${fmtSize(tab.bytes)} ${tab.browser} budget${tab.source === 'measured' || tab.source === 'ram' ? ` (${tab.note})` : ''}`;
   if (bytes > tab.bytes) return { kind: 'bad', tab: true, overridable: true, reason: `${tabLimitText(tab)}. Needs ~${fmtSize(bytes)} in this tab, over ${budget}.` };
   if (bytes > TAB_TIGHT * tab.bytes) return { kind: 'tight', tab: true, reason: `Close to ${tab.browser}'s per-tab memory limit (${tab.limit}): needs ~${fmtSize(bytes)} of ${budget}; ${tab.browser} may close the tab. Chrome or Firefox have more room.` };
   return null;

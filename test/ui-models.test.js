@@ -214,12 +214,26 @@ test('Safari / WebKit: detection, per-tab budget, fit states and the Auto GPU bu
   assert.equal(isWebKit({ ua: 'Node.js/22' }), false);
   assert.equal(tabMemoryLimit({ ua: CHROME_MAC }), null);
   const tab = tabMemoryLimit({ ua: SAFARI });
-  assert.deepEqual(tab, { bytes: 6 * GiB, browser: 'Safari', limit: '~8–16 GB depending on RAM', source: 'default' });
+  assert.deepEqual(tab, { bytes: 6 * GiB, browser: 'Safari', limit: '~8–16 GB depending on RAM', source: 'default', note: 'default: Safari doesn\'t tell the page the Mac\'s RAM', ramGB: null });
   assert.equal(tabLimitText(tab), 'Doesn\'t fit in Safari (per-tab memory limit ~8–16 GB depending on RAM) — use Chrome or Firefox');
   assert.equal(tabMemoryLimit({ bytes: 3 * GiB, ua: CHROME_MAC }).bytes, 3 * GiB, 'an explicit budget applies anywhere');
   // the measured budget (web/safari-memory-probe.html) replaces the default
   globalThis.localStorage = { getItem: (k) => (k === 'llmwasm.safariBudgetGB' ? '5' : null) };
-  try { assert.deepEqual(tabMemoryLimit({ ua: SAFARI }), { bytes: 5 * GiB, browser: 'Safari', limit: '~8–16 GB depending on RAM', source: 'measured' }); } finally { delete globalThis.localStorage; }
+  try {
+    const m = tabMemoryLimit({ ua: SAFARI });
+    assert.deepEqual([m.bytes, m.source, m.note], [5 * GiB, 'measured', 'measured with the memory probe']);
+    assert.equal(tabMemoryLimit({ ua: SAFARI, ramGB: 128 }).source, 'measured', 'a measured budget wins over the RAM size');
+  } finally { delete globalThis.localStorage; }
+  // P-amd-2: the Mac's RAM set by the user: above 16 GB the budget is 12 GB (WebKit's 16 GB limit - 4 GB headroom)
+  const { safariTabLimitGB, safariBudgetGB } = await import('../src/js/tab-memory.js');
+  assert.deepEqual([8, 16, 18, 128].map(safariTabLimitGB), [8, 8, 16, 16]);
+  assert.deepEqual([8, 16, 18, 128].map(safariBudgetGB), [6, 6, 12, 12]);
+  const big = tabMemoryLimit({ ua: SAFARI, ramGB: 128 });
+  assert.deepEqual(big, { bytes: 12 * GiB, browser: 'Safari', limit: '~16 GB with 128 GB of RAM', source: 'ram', note: 'Mac RAM 128 GB: set by you', ramGB: 128 });
+  assert.equal(tabLimitText(big), 'Doesn\'t fit in Safari (per-tab memory limit ~16 GB with 128 GB of RAM) — use Chrome or Firefox');
+  assert.equal(tabMemoryLimit({ ua: SAFARI, ramGB: 16 }).bytes, 6 * GiB);
+  globalThis.localStorage = { getItem: (k) => (k === 'llmwasm.safariRamGB' ? '64' : null) };
+  try { assert.equal(tabMemoryLimit({ ua: SAFARI }).bytes, 12 * GiB, 'the stored RAM size'); } finally { delete globalThis.localStorage; }
 
   // Qwen4: over the budget whether on the GPU, with expert offload or on the CPU -> doesn't fit, overridable
   const q4 = CATALOG.find((e) => e.cfg.arch === 'qwen4exp').cfg;

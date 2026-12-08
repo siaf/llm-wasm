@@ -1412,6 +1412,7 @@ function fillSettings() {
   $('backend').value = settings.backend;
   updateBackendHint();
   buildGpuMemOptions();
+  buildMacRam();
   buildCtxOptions();
   const cat = source.kind === 'url' ? models?.catalogEntry(source.url, source.size) : null;
   const quant = cat?.quant || source.quant || (models ? models.quantFromName(source.kind === 'file' ? source.file.name : models.fileName(source.url)) : '') || '';
@@ -1477,6 +1478,31 @@ function buildGpuMemOptions() {
     + (o?.active ? ` Now: ${nf(o.slotsPerLayer)} of 256 experts per layer on the GPU${o.stats?.hitRate != null ? `, ${nf(o.stats.hitRate * 100, 1)}% hit rate` : ''}.` : '') + tableHint;
   $('gpumem-field').hidden = settings.backend === 'wasm';
 }
+
+// Safari (WebKit): its per-tab memory limit depends on the Mac's RAM, which the page can't read; the user can tell it
+// (src/js/tab-memory.js: above 16 GB of RAM the budget is 12 GB instead of 6 GB)
+const MAC_RAM_CHOICES = [8, 16, 18, 24, 32, 36, 48, 64, 96, 128, 192];
+function buildMacRam() {
+  const tab = models?.getTabLimit?.();
+  $('macram-field').hidden = tab?.browser !== 'Safari';
+  if ($('macram-field').hidden) return;
+  const sel = $('macRam');
+  sel.replaceChildren(el('option', { value: '', text: 'Not set' }), ...MAC_RAM_CHOICES.map((g) => el('option', { value: String(g), text: `${g} GB` })));
+  sel.value = tab.ramGB ? String(tab.ramGB) : '';
+  $('macRam-hint').textContent = 'Safari closes a tab that uses more than ~8 GB on Macs with 16 GB of RAM or less, ~16 GB with more, and can\'t tell '
+    + `this page which. Larger models are refused above the budget: now ${nf(tab.bytes / 2 ** 30)} GB (${tab.note}).`;
+}
+$('macRam').addEventListener('change', async () => {
+  const tm = await import('../src/js/tab-memory.js');
+  try { if ($('macRam').value) localStorage.setItem(tm.SAFARI_RAM_KEY, $('macRam').value); else localStorage.removeItem(tm.SAFARI_RAM_KEY); } catch { /* private mode */ }
+  models.setTabLimit(tm.tabMemoryLimit({ webkit: true }));
+  gpuEst = features.webgpu ? await backend.gpuMemory?.().catch(() => null) ?? null : gpuEst;
+  applyGpuMemory();
+  buildGpuMemOptions();
+  buildMacRam();
+  updateRequirements();
+  announce(`Safari memory budget: ${nf(models.getTabLimit().bytes / 2 ** 30)} GB.`);
+});
 
 /** Context options for the selected model with their memory use; options that can't fit are disabled. */
 function buildCtxOptions() {

@@ -2535,6 +2535,11 @@ copies of all ~20 GB of experts are in the same tab), and Safari has no multi-me
   `apple` adapter vendor outside Chrome / Firefox). The budget is `SAFARI_BUDGET_GB` = **6 GB** (the low end, 8 GB, minus
   headroom for the page, JS heap and the browser's own share: Safari doesn't tell the page its RAM size) or the value measured by the memory probe (below,
   `localStorage['llmwasm.safariBudgetGB']`).
+- **Mac RAM setting** (P-amd-2): Settings → Engine → **Mac memory (RAM)** (shown in WebKit only; `localStorage
+  ['llmwasm.safariRamGB']`). Above 16 GB of RAM the budget becomes **12 GB** (WebKit's 16 GB limit minus 4 GB of headroom:
+  the probe overshot to 17–23 GB before the periodic check killed the tab), else it stays 6 GB; a probe-measured budget
+  still wins. The texts say where the value comes from (*"… over the ~12.88 GB Safari budget (Mac RAM 128 GB: set by
+  you)"*, the setting's hint, the Auto GPU budget).
 - **Picker** (`web/models.js` `fitState` / `tabFit`): a model whose footprint (Qwen4: the smaller of its GPU (24.7 GB) and
   CPU footprints; dense models: the wasm plan / ≈ the GPU buffers) is over the budget shows **"Doesn't fit in Safari"**:
   "Doesn't fit in Safari (per-tab memory limit ~8–16 GB depending on RAM) — use Chrome or Firefox. Needs ~X GB in this tab, over the ~6.44 GB

@@ -413,6 +413,20 @@ test('Safari: Qwen4 doesn\'t fit (per-tab memory limit), Auto GPU budget capped,
   // Settings: Auto = the Safari budget, not "shared with RAM"
   await page.click('#open-settings');
   assert.match(await page.textContent('#gpuMemory option[value=auto]'), /^Auto \(6 GB, Safari per-tab memory limit\)$/);
+  // P-amd-2: the Mac's RAM, set by the user -> a 12 GB budget, said where it comes from; Qwen4 still doesn't fit
+  assert.equal(await page.isVisible('#macRam'), true);
+  assert.match(await page.textContent('#macRam-hint'), /now 6 GB \(default: Safari doesn't tell the page the Mac's RAM\)/);
+  await page.selectOption('#macRam', '128');
+  await page.waitForFunction(() => /now 12 GB \(Mac RAM 128 GB: set by you\)/.test(document.getElementById('macRam-hint').textContent));
+  assert.match(await page.textContent('#gpuMemory option[value=auto]'), /^Auto \(12 GB, Safari per-tab memory limit\)$/);
+  await page.keyboard.press('Escape');
+  await page.click('#choose-model');
+  await page.waitForSelector('#picker[open]');
+  await rowMatches(page, /Doesn't fit in Safari \(per-tab memory limit ~16 GB with 128 GB of RAM\) — use Chrome or Firefox\. Needs ~\d+\.\d+ GB in this tab, over the ~12\.88 GB Safari budget \(Mac RAM 128 GB: set by you\)\./);
+  await page.keyboard.press('Escape');
+  await page.click('#open-settings');
+  await page.selectOption('#macRam', '');
+  await page.waitForFunction(() => /now 6 GB/.test(document.getElementById('macRam-hint').textContent));
   await page.keyboard.press('Escape');
   // a load that reaches the engine anyway (saved model) is refused before allocating; "Load anyway" overrides
   await page.evaluate(() => {
