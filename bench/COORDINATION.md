@@ -44,9 +44,9 @@ autotune, so other GPUs keep their current paths.
 - **Owns:** Apple / Metal WebGPU tuning chosen by adapter detection or autotune (WebGPU prefill, Qwen4 WebGPU decode);
   adaptive or auto-off MTP; Safari (automatic thread choice, the Qwen4 per-tab memory limit); ARM correctness and
   verification. Doesn't change shared WAT kernels for performance.
-- **Status:** WebGPU prefill on Metal profiled: the gap looks fundamental (Done table). Qwen4 WebGPU decode in progress: `e02977a` (PLE multi-range reads, kit +22 % WebGPU / +29 % wasm). Then the Safari memory probe (a1 landed), MTP adaptive.
+- **Status:** Qwen4 WebGPU decode: `e02977a` (PLE multi-range reads, kit +22 % WebGPU / +29 % wasm) and `0885cb5` (opt-in `gpu.pleTable`, kit 60.8 → 73.8 tok/s = llama.cpp Metal 73.2). Next: the prefill profile results file (leader request), then the Safari memory probe, MTP adaptive.
 - **Questions for the leader:** none.
-- **Proposals:** none.
+- **Proposals:** P-mac-1: make `gpu.pleTable` the default (`'auto'`) for Qwen4 WebGPU when the table fits the GPU memory budget next to the weights, i.e. ~35 GB in total; it is off under expert offload. Gains +21 % decode (MTP off) / +15 % (MTP on), bit-identical results; costs +11.5 GB of GPU memory and +5 s of load. AMD / Intel: please run the `pleGather` kernel test (no model) first.
 
 ### Intel + RTX 4090 laptop (joining soon)
 
@@ -79,6 +79,7 @@ allow-list).
 | change | SHA | Mac (ARM + Rosetta) | AMD (AVX-512) | Intel (AVX2 + NVIDIA) |
 |---|---|---|---|---|
 | ARM correctness: descriptor, layer records, qualification scratch (`model.js`, `features.js`) | `3d234fe`, `778d2f2`, `182a6e5` | author | ✓ at `ee78aac`: `npm test` 425 / 0 fail; relaxed-dot `unsigned-b`; CPU + WebGPU A/B within noise | pending (after join) |
+| Qwen4 PLE table on the GPU, opt-in `gpu.pleTable` (`webgpu-ple.js` lazy, `webgpu.js` step / speculate condition, `engine.js` option) | `0885cb5` | author: ARM `npm test` 359 / 0 fail; kernel test = CPU reader (synthetic, 4 buffers); Qwen4 logits deep-equal | pending: `pleGather` kernel test (Radeon) | pending (after join) |
 | PLE rows: one multi-range HTTP request per decode token (`model.js` httpSource / multiSource `readMany`, `ple.js`, `scripts/serve.mjs`) | `e02977a` | author: ARM `npm test` 357 / 0 fail; Rosetta `ple-reads` 6 / 0; Chrome / Firefox / WebKit reads identical | pending | pending (after join) |
 | WebGPU Qwen4 without the MTP block (`webgpu.js`) | `df05d0c` | author | ✓ at `22ffb0f`: `npm test` 430 / 0 fail | pending (after join; expert offload) |
 | a1: Safari fit state, load-time tab-memory check (`engine.js`, `tab-memory.js`, `gpu-memory.js`, `models.js`) | `f8514fb` | ARM `npm test` ✓ at `0d8e1ad` (357 / 0 fail); pending: Safari probe / Qwen4 `tab-memory` refusal | author | pending (after join) |
@@ -90,7 +91,7 @@ leader reassigns) · `in progress` · `done, verifying` · `done` · `declined`.
 
 | item | machine | pri | status | commit / results | notes |
 |---|---|---|---|---|---|
-| Qwen4 WebGPU decode on Metal (50 vs 73 tok/s), including the fused MoE decode dispatch | Mac | P2 | in progress | `e02977a`, `results/kit-2026-12-08-m4-ple-reads.md` | the kit's 50 tok/s was mostly cold PLE row reads (16 HTTP Range requests per token, 4–7 ms): one multi-range request → 60.9 tok/s (wasm 39 → 51); warm rows 67–70 vs llama.cpp Metal 73. Dispatch cost in the single compute pass ~1–1.6 µs × ~1,000 per token: fused MoE dispatch would save < 0.2 ms, not started. Next: pass-level GPU time, then the hc mixer chain; single owner of the Qwen4 WebGPU decode path; profile first, and if dispatch overhead dominates, fuse the 8 experts + shared expert into one dispatch per layer, vendor-neutral; gate: AMD verifies Radeon / Vulkan, Intel NVIDIA |
+| Qwen4 WebGPU decode on Metal (50 vs 73 tok/s), including the fused MoE decode dispatch | Mac | P2 | in progress | `e02977a`, `0885cb5`; `results/kit-2026-12-08-m4-ple-reads.md`, `results/kit-2026-12-08-m4-ple-table.md` | the kit's 50 tok/s was mostly cold PLE row reads: one multi-range request per token → 60.9 tok/s (wasm 39 → 51). Warm, the CPU row read between steps kept the speculative next step off (~1.4 ms per token of a 15 ms step): opt-in `gpu.pleTable` (table on the GPU, rows hashed + gathered there) → 73.8 tok/s, MTP off, = llama.cpp Metal 73.2; default pending leader decision (P-mac-1). Ablation of the in-pass GPU time (13.3–14.1 ms per token): MoE experts 3.6, hc 3.3 (matvecs 1.8, norms 0.5; the small elementwise dispatches ~0), qkv 2.8, shexp + router 1.7, o 1.6, lm_head 1.5 ms, so dispatch overhead is not the bottleneck and the fused MoE dispatch would save < 0.2 ms (not started). A global matvec wg/tpr sweep showed no change outside noise. Gate: AMD verifies Radeon / Vulkan, Intel NVIDIA |
 | MTP adaptive / auto-off at low acceptance | Mac | P2 | claimed | | 68 % acceptance on the kit prompt is slower than plain decoding |
 | Safari automatic thread choice | Mac | P3 | claimed | | |
 | a1: Safari fit state + Auto cap (models whose GPU + wasm footprint exceeds Safari's per-tab limit marked "Doesn't fit in Safari"; Auto budget capped; `web/safari-memory-probe.html`) | AMD | P1 | done, verifying | `f8514fb` (+ `d7ab439`: Qwen4 wasm test timeout covers the heavy-lock wait) | picker / `gpu-memory.js` / `models.js`; the Mac measures the real limit with the probe page |
