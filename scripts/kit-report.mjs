@@ -137,7 +137,8 @@ for (const d of browserDocs) {
   const fam = d.browserName ?? browserFamily(d.browser?.userAgent);
   for (const s of d.summary ?? []) {
     if (!s.decodeTokS) continue;
-    const row = `${ENGINE[s.engine] ?? s.engine}${s.offload?.active ? ' (expert offload)' : ''} · ${fam}`;
+    // timer-bound: tokens arrived in bursts on a fixed interval (web/compare-common.js), so decode is the browser's timer's rate
+    const row = `${ENGINE[s.engine] ?? s.engine}${s.offload?.active ? ' (expert offload)' : ''}${s.timerBound ? ' (timer-bound)' : ''} · ${fam}`;
     put(d._model, row, machineKey(d), { decode: s.decodeTokS.median, prefill: s.prefillTokS?.median, threads: s.threads, threadsUsed: s.threadsUsed });
   }
 }

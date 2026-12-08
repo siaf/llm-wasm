@@ -248,10 +248,10 @@ async function runModel(p, i, prev, ctx) {
         const off = offloadSummary(info?.offload, g);
         const row = {
           engine: e, threads: s.t, run: s.r, loadMs: l.loadMs, info: l.info, ttftMs: g.ttftMs, prefillTokS: g.prefillTokS, decodeTokS: g.decodeTokS,
-          decodeTokSWall: g.decodeTokSWall, promptTokens: g.promptTokens, genTokens: g.genTokens, text: g.text, ids: g.ids, ...(off ? { offload: off } : {}),
+          decodeTokSWall: g.decodeTokSWall, burstGapMs: g.burstGapMs, timerBound: g.timerBound, promptTokens: g.promptTokens, genTokens: g.genTokens, text: g.text, ids: g.ids, ...(off ? { offload: off } : {}),
         };
         doc.runs.push(row);
-        log(`${p.name} run ${s.r + 1} ${e} t=${s.t}: prefill ${g.prefillTokS?.toFixed(0)} tok/s, decode ${g.decodeTokS?.toFixed(1)} tok/s, ttft ${g.ttftMs?.toFixed(0)} ms, load ${(l.loadMs / 1000).toFixed(1)} s`
+        log(`${p.name} run ${s.r + 1} ${e} t=${s.t}: prefill ${g.prefillTokS?.toFixed(0)} tok/s, decode ${g.decodeTokS?.toFixed(1)} tok/s (wall ${g.decodeTokSWall?.toFixed(1)}${g.timerBound ? `, TIMER-BOUND: tokens arrive every ${g.burstGapMs} ms` : ''}), ttft ${g.ttftMs?.toFixed(0)} ms, load ${(l.loadMs / 1000).toFixed(1)} s`
           + (off?.active ? ` | offload: budget ${(off.budgetBytes / GiB).toFixed(0)} GB, ${off.expertsResident}/${off.expertsTotal} experts on the GPU, decode hit ${(off.hitRate * 100).toFixed(1)}%, ${off.missesPerTok.toFixed(1)} uploads / ${off.uploadMBPerTok.toFixed(1)} MB per token, ${off.stopsPerTok.toFixed(1)} stops / token` : ''));
       } else if (s.kind === 'regimes') {
         const t = Math.min(8, navigator.hardwareConcurrency);
@@ -295,6 +295,7 @@ async function runModel(p, i, prev, ctx) {
       const offs = rs.map((x) => x.offload).filter((x) => x?.active);
       doc.summary.push({
         engine: e, threads: t, n: rs.length, decodeTokS: stat(rs.map((x) => x.decodeTokS)), prefillTokS: stat(rs.map((x) => x.prefillTokS)), ttftMs: stat(rs.map((x) => x.ttftMs)), loadMs: stat(rs.map((x) => x.loadMs)),
+        decodeTokSWall: stat(rs.map((x) => x.decodeTokSWall)), timerBound: rs.some((x) => x.timerBound),
         threadsUsed: [...new Set(rs.map((x) => (x.info?.backend === 'webgpu' ? 'gpu' : x.info?.threads != null ? `${x.info.threads}${x.info.prefillThreads && x.info.prefillThreads !== x.info.threads ? `/${x.info.prefillThreads}` : ''}` : null)).filter(Boolean))].join(','),
         memories: rs[0].info?.memories ?? null,
         ...(offs.length ? { offload: { ...offs[0], hitRate: median(offs.map((x) => x.hitRate)), missesPerTok: median(offs.map((x) => x.missesPerTok)), uploadMBPerTok: median(offs.map((x) => x.uploadMBPerTok)), stopsPerTok: median(offs.map((x) => x.stopsPerTok)), syncsPerTok: median(offs.map((x) => x.syncsPerTok)) } } : {}),
@@ -305,9 +306,9 @@ async function runModel(p, i, prev, ctx) {
   doc.elapsedMs = (doc.elapsedMs ?? 0) + (performance.now() - t0);
   await save(doc);
   const f = (s, d = 0) => (s ? `${s.median.toFixed(d)} (${s.min.toFixed(d)}–${s.max.toFixed(d)})` : '–');
-  log(`\n${p.name}\n| engine | threads | decode tok/s | prefill tok/s | TTFT ms | load ms |\n|---|---|---:|---:|---:|---:|`);
-  for (const s of doc.summary) log(`| ${s.engine} | ${s.threads}${s.threadsUsed ? ` (${s.threadsUsed})` : ''} | ${f(s.decodeTokS, 1)} | ${f(s.prefillTokS)} | ${f(s.ttftMs)} | ${f(s.loadMs)} |`);
-  for (const [e, v] of Object.entries(doc.engines)) if (v.error || v.skipped) log(`| ${e} | – | ${v.error ? `error: ${v.error}` : `skipped: ${v.skipped}`} | | | |`);
+  log(`\n${p.name}\n| engine | threads | decode tok/s | decode tok/s (wall) | prefill tok/s | TTFT ms | load ms |\n|---|---|---:|---:|---:|---:|---:|`);
+  for (const s of doc.summary) log(`| ${s.engine} | ${s.threads}${s.threadsUsed ? ` (${s.threadsUsed})` : ''} | ${f(s.decodeTokS, 1)} | ${f(s.decodeTokSWall, 1)}${s.timerBound ? ' (timer-bound)' : ''} | ${f(s.prefillTokS)} | ${f(s.ttftMs)} | ${f(s.loadMs)} |`);
+  for (const [e, v] of Object.entries(doc.engines)) if (v.error || v.skipped) log(`| ${e} | – | ${v.error ? `error: ${v.error}` : `skipped: ${v.skipped}`} | | | | |`);
   log(`saved: ${doc.file ?? '(not saved on the server)'}\n`);
   return doc;
 }

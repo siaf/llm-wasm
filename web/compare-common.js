@@ -83,12 +83,18 @@ window.benchFile = () => (fileInput?.files?.length > 1 ? [...fileInput.files] : 
     });
     const tEnd = now();
     const n = times.length;
+    // token arrival in bursts on a fixed interval (the gaps between bursts all ~equal and >= 40 ms; Firefox resolved
+    // WebGPU readbacks on a 100 ms device poll before the map poller): the decode rate is the timer's, not the engine's
+    const gaps = times.slice(1).map((t, i) => t - times[i]).filter((g) => g > 5).sort((x, y) => x - y);
+    const gMed = gaps.length ? gaps[gaps.length >> 1] : 0;
+    const timerBound = gaps.length >= 8 && gMed >= 40 && gaps.filter((g) => Math.abs(g - gMed) <= 0.05 * gMed).length >= 0.9 * gaps.length;
     return {
       ttftMs: n ? times[0] - t0 : null,
       totalMs: tEnd - t0,
       genTokens: r.genTokens ?? n,
       // wall decode rate from token arrival times (first..last), same method for every engine
       decodeTokSWall: n > 1 ? ((n - 1) * 1000) / (times[n - 1] - times[0]) : null,
+      burstGapMs: gaps.length ? +gMed.toFixed(1) : null, timerBound,
       chunks: n,
       prefillTokS: r.prefillTokS ?? null, decodeTokS: r.decodeTokS ?? null, promptTokens: r.promptTokens ?? null,
       cachedTokens: r.cachedTokens ?? null, ids: r.ids ?? ids, text: r.text ?? text, engineStats: r.raw ?? null,

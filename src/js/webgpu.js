@@ -79,13 +79,68 @@ export function adapterInfo(adapter) {
 }
 
 /**
+ * mapAsync that doesn't wait for a slow device poll. Some browsers resolve mapAsync only when the WebGPU device is next
+ * polled: Firefox 160 (wgpu) on a ~100 ms timer unless another WebGPU call comes in, so each readback took up to 100 ms
+ * (the M4 Max kit run: decode exactly 20.2 tok/s with one step in flight; 10.0 without). An empty queue.submit([]) polls
+ * the device. mode 'auto': one empty copy + map round trip at load; over 20 ms -> while a map is pending, poke the queue
+ * once per ~0.25 ms, on MessageChannel ticks (not timers: those are clamped to 4 ms). true / false: force on / off.
+ * Returns { map(buffer, mode, offset?, size?), enabled, probeMs, pokedMs }.
+ */
+export async function mapPoller(device, mode = 'auto') {
+  let pending = 0, running = false, enabled = mode === true, probeMs = null, pokedMs = null;
+  const mc = new MessageChannel();
+  let wake = null;
+  mc.port1.onmessage = () => wake?.();
+  const tick = () => new Promise((r) => { wake = r; mc.port2.postMessage(0); });
+  async function loop() {
+    running = true;
+    let last = 0;
+    while (pending > 0) {
+      const t = now();
+      if (t - last >= 0.25) { device.queue.submit([]); last = t; }
+      await tick();
+    }
+    running = false;
+  }
+  const map = (b, m, ...range) => {
+    const p = b.mapAsync(m, ...range);
+    if (!enabled) return p;
+    pending++;
+    const done = () => { pending--; };
+    p.then(done, done);
+    if (!running) loop();
+    return p;
+  };
+  if (mode === 'auto') {
+    // up to three round trips (Firefox answered the first in 18-20 ms, then each one at its 100 ms poll; Chrome 2-8 ms);
+    // when on: one poked round trip (pokedMs: if poking doesn't help either, multi-step decode is used - steps 'auto')
+    const src = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_SRC }), rb = device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const trip = async () => {
+      const enc = device.createCommandEncoder();
+      enc.copyBufferToBuffer(src, 0, rb, 0, 16);
+      device.queue.submit([enc.finish()]);
+      const t = now();
+      await map(rb, GPUMapMode.READ);
+      rb.unmap();
+      return now() - t;
+    };
+    probeMs = 0;
+    for (let i = 0; i < 3 && probeMs <= 15; i++) probeMs = Math.max(probeMs, await trip());
+    enabled = probeMs > 15;
+    if (enabled) pokedMs = await trip();
+    rb.destroy(); src.destroy();
+  }
+  return { map, get enabled() { return enabled; }, probeMs, pokedMs };
+}
+
+/**
  * Create the backend: device, pipelines, self-test, weights + KV cache on the GPU.
  * @returns backend { info, forward(token, pos, want), prefill(tokens, pos0, signal, want), logits(), argmax(), profile(), dispose() }
  *   want: 'logits' (read back all logits) | 'argmax' (read back the GPU argmax id) | 'none'
  */
 export async function createWebGPUBackend({
   src, header, cfg, ctx = 4096, batch = 256, onProgress = () => {}, signal, adapter, selfTest = true, stateSlots = 4,
-  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache', trace = false, offload = null, qsa = null, pleTable = 'auto',
+  matvec: mvOpt = {}, matmul: mmOpt = {}, maxBinding, tune = 'cache', trace = false, offload = null, qsa = null, pleTable = 'auto', mapPoll = 'auto', steps = 'auto',
 } = {}) {
   const t0 = now(), timings = {};
   const userProgress = onProgress;
@@ -110,6 +165,8 @@ export async function createWebGPUBackend({
   device.lost.then((i) => { lost = i; });
   const queue = device.queue;
   const B = GPUBufferUsage;
+  const poll = await mapPoller(device, mapPoll);
+  const mapAsync = poll.map;
   timings.deviceMs = now() - t0;
   const fail = (e) => { try { device.destroy(); } catch { /* already gone */ } throw e; };
   try {
@@ -361,7 +418,13 @@ export async function createWebGPUBackend({
     if (SS && 2 * stateBytes > maxChunk) throw new Error(`WebGPU: recurrent state ${2 * stateBytes} B exceeds the binding limit`);
     // checkpoint slots (engine.js), per layer [slot][conv 3*cd | ssm] so a layer binds only its own region and the
     // conv / delta-rule kernels can snapshot mid-batch; saveState / loadState copy layer by layer
-    const nSlots = SS ? Math.max(1, stateSlots) : 0;
+    // multi-step greedy decode (stepBatch): 'auto' = 8 steps per readback where readbacks stay slow even when the device is
+    // poked, else 1 (Firefox poked: 1 step + 1 in flight 105.7 tok/s vs 8 per readback 97.0; Chrome: 106.8 vs 100.1).
+    // Not with PLE (Qwen4's n-gram rows are read on the CPU per token), expert offload, MTP or routing traces.
+    const MAXSTEPS = 64, STEPS = PLE || OFFM || MTPON || trace ? 1 : steps === 'auto' ? (poll.pokedMs > 15 ? 8 : 1) : Math.max(1, Math.min(MAXSTEPS, steps | 0));
+    // + one slot for it (the state at the start of a batch, restored when a stop inside the batch leaves 2+ forwards past it)
+    const MSX = SS && STEPS > 1 ? 1 : 0;
+    const nSlots = SS ? Math.max(1, stateSlots) + MSX : 0, msSlot = nSlots - 1, mtpSlot = nSlots - 1 - MSX;
     let ckWords = 0;
     const layerWords = SS ? a64(3 * SS.convDim) + a64(SS.nV * SS.headV * SS.headK) : 0;
     for (const L of layers) if (L.type === 1) { L.ck = ckWords; ckWords += nSlots * layerWords; }
@@ -414,7 +477,7 @@ export async function createWebGPUBackend({
         mats = [tok, ...(out !== tok ? [out] : []), ...layers.flatMap(lmats), ...extraMats()];
         weightBytes = mats.reduce((a, M) => a + M.chunks.reduce((b, c) => b + c.size, 0), 0);
         XO = await OFFM.createOffload({
-          device, queue, layers, NE: MOE.nExpert, K8, nLayers, buf, bg, src, q4b, V, LOGITS, RES, LOGRB, get logitsArr() { return logitsArr; }, hasTs: features.includes('timestamp-query'),
+          device, queue, layers, NE: MOE.nExpert, K8, nLayers, buf, bg, src, q4b, V, LOGITS, RES, LOGRB, get logitsArr() { return logitsArr; }, hasTs: features.includes('timestamp-query'), mapAsync,
         }, offPlan, offload);
         await Promise.all([moePipes(mvCfg, true), moeGPipes(true)]);
       }
@@ -685,7 +748,7 @@ export async function createWebGPUBackend({
 
     // ------------------------------------------------------------ forward
     const logitsArr = new Float32Array(V);
-    let lastArgmax = -1, lastRoute = null;
+    let lastArgmax = -1, lastRoute = null, mb = null; // mb: multi-step greedy decode (stepBatch)
     const hasTs = features.includes('timestamp-query');
     let prof = null; // per-kernel GPU ms accumulated while profiling
     const nq = Math.max(progDecode.length, progPrefill.length + (progMtp?.length ?? 0), progVerify?.length ?? 0);
@@ -695,6 +758,7 @@ export async function createWebGPUBackend({
     const counters = { forwards: 0, encodeMs: 0, waitMs: 0, speculated: 0, specHits: 0 };
     if (XO) { counters.offload = XO.stats; XO.info.residentBytes = weightBytes + kvBytes + actBytes + checkpointBytes + qsaBytes; }
     const resRB = [RESRB, buf(16, B.MAP_READ | B.COPY_DST, 'res-rb2')];
+    const IDS = buf(4 * MAXSTEPS, B.COPY_SRC | B.COPY_DST, 'ids'), IDSRB = buf(4 * MAXSTEPS, B.MAP_READ | B.COPY_DST, 'ids-rb');
     let rbi = 0;
 
     /**
@@ -703,7 +767,8 @@ export async function createWebGPUBackend({
      */
     // kind: null (decode / prefill by T) | 'verify' (all-row logits / argmax) | 'mtp' (the draft block over T rows, h from
     // the ring); catchUp (MTP on): after a trunk forward, the MTP rows of its tokens in the same submission
-    function submit(T, pos0, tokens, want, snaps = [], kind = null, catchUp = false) {
+    // ids (multi-step greedy, stepBatch): { k, n } = step k of n: its argmax id goes to IDS[k]; the last step reads IDS back
+    function submit(T, pos0, tokens, want, snaps = [], kind = null, catchUp = false, ids = null) {
       if (lost) throw new Error(`WebGPU device lost: ${lost.message || lost.reason}`);
       if (T > tmax) throw new Error(`batch of ${T} > ${tmax}`);
       if (pos0 + T > ctx) throw new Error(`position ${pos0 + T} > ctx ${ctx}`);
@@ -768,17 +833,27 @@ export async function createWebGPUBackend({
         enc.copyBufferToBuffer(QRES, 0, QRB, 0, 16 * names.length);
       }
       const rows = kind === 'verify' ? T : 1, lb = rows * alignUp(V, 8) * 4;
-      const rb = want === 'logits' ? LOGRB : want === 'argmax' ? resRB[rbi++ & 1] : null;
+      const rb = want === 'logits' ? LOGRB : want === 'argmax' && !ids ? resRB[rbi++ & 1] : null;
       if (rb) enc.copyBufferToBuffer(want === 'logits' ? LOGITS : RES, 0, rb, 0, want === 'logits' ? lb : 16);
+      const idsLast = ids && ids.k === ids.n - 1;
+      if (ids) enc.copyBufferToBuffer(RES, 0, IDS, 4 * ids.k, 4);
+      if (idsLast) enc.copyBufferToBuffer(IDS, 0, IDSRB, 0, alignUp(4 * ids.n, 8));
       const routeN = ROUTED ? nLayers * T * K8 : 0;
       if (routeN) enc.copyBufferToBuffer(q4b.ROUTE, 0, q4b.ROUTERB, 0, routeN * 4);
       queue.submit([enc.finish()]);
       counters.encodeMs += now() - te;
       counters.forwards++;
       return (async () => {
-        if (rb) await rb.mapAsync(GPUMapMode.READ);
+        if (rb) await mapAsync(rb, GPUMapMode.READ);
+        if (idsLast) {
+          await mapAsync(IDSRB, GPUMapMode.READ);
+          const v = new Uint32Array(IDSRB.getMappedRange(0, alignUp(4 * ids.n, 8)).slice(0, 4 * ids.n));
+          IDSRB.unmap();
+          return v;
+        }
+        if (ids) return null; // a step of the batch before the last: nothing to read
         if (routeN) {
-          await q4b.ROUTERB.mapAsync(GPUMapMode.READ);
+          await mapAsync(q4b.ROUTERB, GPUMapMode.READ);
           lastRoute = new Uint32Array(q4b.ROUTERB.getMappedRange(0, routeN * 4).slice(0));
           q4b.ROUTERB.unmap();
         }
@@ -789,7 +864,7 @@ export async function createWebGPUBackend({
         } else if (want === 'argmax') res = kind === 'verify' ? Array.from(new Uint32Array(rb.getMappedRange(), 0, rows)) : new Uint32Array(rb.getMappedRange())[0];
         rb?.unmap();
         if (timed) {
-          await QRB.mapAsync(GPUMapMode.READ);
+          await mapAsync(QRB, GPUMapMode.READ);
           const ts = new BigUint64Array(QRB.getMappedRange(), 0, 2 * names.length);
           names.forEach((n, i) => { prof[n] = (prof[n] ?? 0) + Number(ts[2 * i + 1] - ts[2 * i]) / 1e6; });
           QRB.unmap();
@@ -808,13 +883,43 @@ export async function createWebGPUBackend({
     let stepPos0 = 0; // pos0 of the step being encoded (verification: per-token key splits)
     function splitsAt(p) { const nk = p + 1, s = Math.max(1, Math.min(maxSplit, Math.ceil(nk / 64))); return Math.ceil(nk / alignUp(Math.ceil(nk / s), 64)); }
     const speculate = (pos) => { spec = pos < ctx ? { pos, result: submit(1, pos, null, 'argmax') } : null; if (spec) counters.speculated++; };
+    // Multi-step greedy decode (STEPS > 1): a greedy forward runs STEPS forwards, each fed the previous one's on-device
+    // argmax, and reads their ids back once (mb = { pos0, n, ids, a: ids handed out }); the following forwards that ask
+    // for exactly those (token, pos) are served from it. A batch dropped early (a stop, sampling, a new prompt) left
+    // n - a forwards past the last accepted one: K / V there are overwritten before they're read, but the double-buffered
+    // recurrent state (Qwen3.5) is clobbered from the second one on - so the state at the batch start is saved to a
+    // spare checkpoint slot first, and restored + the accepted tokens re-run (decode kernels: the same state as token by
+    // token) when that happens.
     async function drop() {
+      if (mb) {
+        const b = mb;
+        mb = null;
+        if (MSX && b.n - b.a >= 2) {
+          await copyState(msSlot, b.pos0, false);
+          let r = null;
+          for (let i = 0; i < b.a; i++) r = submit(1, b.pos0 + i, [i ? b.ids[i - 1] : b.token], 'none');
+          await r;
+        }
+      }
       if (!spec) return;
       const s = spec;
       spec = null;
       await s.result.catch(() => {});
     }
+    async function stepBatch(token, pos0) {
+      if (mb && mb.pos0 + mb.a === pos0 && mb.a < mb.n && token === mb.ids[mb.a - 1]) { lastArgmax = mb.ids[mb.a++]; counters.specHits++; return; }
+      await drop();
+      const tw = now(), n = Math.min(STEPS, ctx - pos0);
+      if (MSX) await copyState(msSlot, pos0, true);
+      let r;
+      for (let k = 0; k < n; k++) r = submit(1, pos0 + k, k ? null : [token], 'argmax', [], null, false, { k, n });
+      const ids = await r;
+      mb = { pos0, n, ids, token, a: 1 };
+      lastArgmax = ids[0];
+      counters.waitMs += now() - tw;
+    }
     async function step(tokens, pos0, want, snaps, kind = null, catchUp = false) {
+      if (STEPS > 1 && want === 'argmax' && tokens.length === 1 && !snaps?.length && !kind && !prof) return stepBatch(tokens[0], pos0);
       const tw = now();
       let r;
       if (spec && want === 'argmax' && tokens.length === 1 && spec.pos === pos0 && tokens[0] === lastArgmax && !snaps?.length && !kind) {
@@ -852,9 +957,11 @@ export async function createWebGPUBackend({
           : `dequant to ${mmCfg.f16 ? 'f16' : 'f32'} tiles of ${mmCfg.bm}x${mmCfg.bn}x${mmCfg.bk} in workgroup memory, f32 accumulation`,
         wgsl: { packed4x8Dot: hasDot4 },
         kv: 'f16 (packed)', attention: `decode: ${AG} q heads per workgroup, split-K over up to ${maxSplit} chunks of <= ${ACH} keys; prefill: 16-query tiles, online softmax`,
-        greedy: 'on-device argmax, speculative next step',
+        greedy: STEPS > 1 ? `on-device argmax, ${STEPS} steps per readback` : 'on-device argmax, speculative next step',
       },
-      ctx, batch: tmax, weightBytes, kvBytes, qsaBytes, stateBytes, stateSlots: nSlots, checkpointBytes, activationBytes: actBytes, maxBindingBytes: maxChunk,
+      ctx, batch: tmax, weightBytes, kvBytes, qsaBytes, stateBytes, stateSlots: nSlots - (SS ? MSX : 0), checkpointBytes, activationBytes: actBytes, maxBindingBytes: maxChunk,
+      // readbacks: the device poked while a map is pending (mapPoller: browsers that poll the device on a timer)
+      mapPoll: { enabled: poll.enabled, probeMs: poll.probeMs == null ? null : +poll.probeMs.toFixed(1), pokedMs: poll.pokedMs == null ? null : +poll.pokedMs.toFixed(1) },
       chunks: mats.reduce((a, M) => a + M.chunks.length, 0), bytesRead: up.bytesRead, timings, tuning,
       // expert offload: the live cache state (slots, hit rate, uploads) or, with a budget the model fits, { active: false }
       offload: XO ? XO.info : OFFM ? { active: false, budgetBytes, expertBytes: offPlan?.expertBytes } : null, gpuMemory: gpuMem,
@@ -905,8 +1012,8 @@ export async function createWebGPUBackend({
       // verify -> every row's argmax / logits with a state snapshot after the first token; rollback -> to that snapshot
       ...(MTPON ? {
         mtpDraft: (tokens, pos0, want = 'logits') => step(tokens, pos0, want, [], 'mtp').then((v) => (want === 'logits' ? logitsArr : v)),
-        verify: (tokens, pos0, want = 'logits') => step(tokens, pos0, want, [{ pos: pos0 + 1, slot: nSlots - 1 }], 'verify'),
-        rollback: (pos) => copyState(nSlots - 1, pos, false),
+        verify: (tokens, pos0, want = 'logits') => step(tokens, pos0, want, [{ pos: pos0 + 1, slot: mtpSlot }], 'verify'),
+        rollback: (pos) => copyState(mtpSlot, pos, false),
         specMax: 1,
       } : {}),
       // snaps: [{pos, slot}] recurrent-state checkpoints taken by the conv / delta-rule kernels when they pass pos
@@ -1022,7 +1129,7 @@ export async function createWebGPUBackend({
         const slot = await acquire();
         const job = (async () => {
           const up = UP[slot], len = s.end - s.off, len4 = alignUp(len, 4);
-          if (!mapped[slot]) { await up.mapAsync(GPUMapMode.WRITE); mapped[slot] = true; }
+          if (!mapped[slot]) { await mapAsync(up, GPUMapMode.WRITE); mapped[slot] = true; }
           const tr = now();
           await src.readInto(s.off, new Uint8Array(up.getMappedRange(0, len4), 0, len));
           tm.readMs += now() - tr;
@@ -1063,7 +1170,7 @@ export async function createWebGPUBackend({
           loaded += s.pieces.reduce((a, pc) => a + pc.len, 0);
           onProgress({ phase: 'load', loaded, total });
           // the slot is free once the GPU has consumed the upload buffer (it can be mapped again)
-          await up.mapAsync(GPUMapMode.WRITE);
+          await mapAsync(up, GPUMapMode.WRITE);
           mapped[slot] = true;
         })().catch((e) => { failed ??= e; }).finally(() => release(slot));
         inflight.add(job);
@@ -1140,7 +1247,7 @@ export async function createWebGPUBackend({
           queue.submit([enc.finish()]);
           let ms;
           if (ts) {
-            await TQB.mapAsync(GPUMapMode.READ);
+            await mapAsync(TQB, GPUMapMode.READ);
             const v = new BigUint64Array(TQB.getMappedRange());
             ms = Number(v[1] - v[0]) / 1e6;
             TQB.unmap();
@@ -1153,7 +1260,7 @@ export async function createWebGPUBackend({
         const enc = device.createCommandEncoder();
         enc.copyBufferToBuffer(YT, 0, RBT, 0, n * 4);
         queue.submit([enc.finish()]);
-        await RBT.mapAsync(GPUMapMode.READ);
+        await mapAsync(RBT, GPUMapMode.READ);
         const y = new Float32Array(RBT.getMappedRange(0, n * 4).slice(0));
         RBT.unmap();
         return y;
@@ -1280,7 +1387,7 @@ export async function createWebGPUBackend({
           const lay = OFFM && !RAW_KINDS.has(kind) && OFFM.hostLayoutKinds.has(kind); // expert offload: host-side layout == GPU repack
           if (lay) enc.copyBufferToBuffer(W, 0, RB, (T + 1) * rows * 4, alignUp(qb + L.s, 4));
           queue.submit([enc.finish()]);
-          await RB.mapAsync(GPUMapMode.READ);
+          await mapAsync(RB, GPUMapMode.READ);
           const got = new Float32Array(RB.getMappedRange().slice(0));
           RB.unmap();
           if (lay) {

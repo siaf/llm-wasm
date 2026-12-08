@@ -83,8 +83,16 @@ Same kit folder, `./start-bench.sh` running; send back the new `results/kit-*.js
    reloads the tab ("This webpage was reloaded because it was using significant memory"); reload the page: the table
    shows the maximum that mode reached (saved before every step). Then press **Use as the Safari budget** and send back
    `results/kit-browser-safari-memprobe-*.json` (one per mode). The smallest maximum × 0.75 becomes the default
-   Safari budget (`SAFARI_BUDGET_GB` in `src/js/features.js`, now 6 GB from the ~8 GB crash of the M4 run). Optional:
+   Safari budget (`SAFARI_BUDGET_GB` in `src/js/tab-memory.js`, now 6 GB from the ~8 GB crash of the M4 run). Optional:
    the same page in Chrome (GPU only up to the 32 GB cap) to confirm Chrome has no such limit.
+2. **Firefox WebGPU readbacks (~20 min).** Firefox resolved WebGPU readbacks on a 100 ms device poll (decode exactly
+   20.2 tok/s); the engine now pokes the device while a readback is pending (`mapPoller`, on when a readback takes
+   over 15 ms). In Firefox: `http://localhost:8080/web/bench-kit.html?profile=m4&models=qwen3-0.6b-q8_0,qwen3.5-0.8b-q8_0,qwen4-35b-a3b-ud-q4_k_m&engines=llmwasm-webgpu&regimes=0&vision=0&label=m4-firefox-poll`,
+   Start. Expect decode near Chrome's (M4 Chrome: 309 / 352 / 49 tok/s; AMD Firefox here: 20 → 107 tok/s for 0.6B), the
+   log line `wall … tok/s` without `TIMER-BOUND`, and `mapPoll: {"enabled":true,"probeMs":~100,"pokedMs":~1}` in the
+   JSON's `engines.llmwasm-webgpu.gpu` / runs' `info.gpu`. Qwen4 couldn't be loaded in Firefox on the AMD iGPU: its
+   before (10.0 tok/s) / after is only measurable on the Mac. Optionally also Safari (does it poll on a timer too? the log
+   shows `mapPoll` and the flag).
 
 ## Any other machine — profile `minimal`
 

@@ -38,3 +38,5 @@ results/*
 !results/kit-native-*.json
 !results/kit-2*.md
 !results/kit-2*.svg
+!results/readback-*.json
+!results/readback-*.md

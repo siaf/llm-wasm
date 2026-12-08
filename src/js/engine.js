@@ -408,7 +408,7 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
     // GPU memory budget: MoE models keep the experts that don't fit in RAM (expert offload); other models ignore it
     const be = await mod.createWebGPUBackend({
       src, header, cfg, ctx: ctxLen, batch: gpu.batch ?? 256, onProgress, signal, adapter: r.adapter,
-      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache', stateSlots: stateSlots + (cfg.mtpOn ? 1 : 0), trace: gpu.trace,
+      selfTest: gpu.selfTest ?? true, matvec: gpu.matvec, matmul: gpu.matmul, maxBinding: gpu.maxBinding, tune: gpu.tune ?? 'cache', stateSlots: stateSlots + (cfg.mtpOn ? 1 : 0), trace: gpu.trace, mapPoll: gpu.mapPoll, steps: gpu.steps,
       offload: { ...gpu.offload, budgetBytes: gpu.budgetBytes ?? 'auto' }, qsa, pleTable: gpu.pleTable,
     });
     const g = be.info;

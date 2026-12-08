@@ -353,6 +353,54 @@ for (const { quant, file, weights, greedy } of Q35) {
   });
 }
 
+// multi-step greedy decode (decodeSteps: 8 forwards per readback, the map poller on) against token by token: the same
+// ids, also when a stop token lands inside a batch (forwards ran past it; Qwen3.5's recurrent state is rewound) and the
+// next turn continues from the live state
+for (const file of ['Qwen3-0.6B-Q8_0.gguf', 'Qwen3.5-0.8B-Q8_0.gguf']) {
+  test(`WebGPU ${file}: multi-step greedy decode == token by token (stop inside a batch, next turn)`, { skip: existsSync(model(file)) ? false : 'model not downloaded', timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const page = await openPage(model(file));
+    try {
+      const one = await page.evaluate(() => window.load('one', { backend: 'webgpu', ctx: 1024, gpu: { steps: 1, mapPoll: false } }));
+      const multi = await page.evaluate(() => window.load('multi', { backend: 'webgpu', ctx: 1024, gpu: { steps: 8, mapPoll: true } }));
+      assert.match(multi.gpu.kernels.greedy, /8 steps per readback/);
+      assert.match(one.gpu.kernels.greedy, /speculative next step/);
+      const r = await page.evaluate(async () => {
+        const run = async (name, input, opts, reset) => {
+          const e = window.engines[name];
+          if (reset) e.reset();
+          const ids = [];
+          let stats;
+          for await (const ev of e.generate(input, { temperature: 0, raw: true, ...opts })) { if (ev.type === 'token' && ev.id >= 0) ids.push(ev.id); else if (ev.type === 'done') stats = ev.stats; }
+          return { ids, stats };
+        };
+        const tok = window.engines.one.tokenizer;
+        const P = tok.encode('The three primary colors are');
+        const full = await run('one', P, { maxTokens: 40, ignoreEos: true }, true);
+        const m40 = await run('multi', P, { maxTokens: 40, ignoreEos: true }, true);
+        // a stop at generated token 3 = the batch's third id: 5 forwards past it
+        let k = 3;
+        while (full.ids.slice(0, k).includes(full.ids[k])) k++;
+        const stop = { maxTokens: 40, stopTokens: [full.ids[k]] };
+        const out = {};
+        for (const name of ['one', 'multi']) {
+          const a = await run(name, P, stop, true);
+          const P2 = [...P, ...a.ids, ...tok.encode(' Mixing them gives')];
+          const b = await run(name, P2, { maxTokens: 24, ignoreEos: true }, false);
+          out[name] = { a: a.ids, b: b.ids, stop: a.stats.stopReason, cached: b.stats.cachedTokens };
+        }
+        return { k, full: full.ids, m40: m40.ids, out };
+      });
+      assert.deepEqual(r.m40, r.full, '40 greedy tokens: 8 per readback == 1 per readback');
+      assert.deepEqual(r.out.multi.a, r.full.slice(0, r.k));
+      assert.deepEqual(r.out.one.a, r.full.slice(0, r.k));
+      assert.equal(r.out.multi.stop, 'eos');
+      assert.equal(r.out.multi.cached, r.out.one.cached, 'the next turn reuses the same prefix');
+      assert.deepEqual(r.out.multi.b, r.out.one.b, 'next turn after a stop inside a batch');
+    } finally { await page.close(); }
+  });
+}
+
 describe('WebGPU Qwen3.5-0.8B-Q8_0 vs the wasm engine', { skip: existsSync(model('Qwen3.5-0.8B-Q8_0.gguf')) ? false : 'model not downloaded' }, () => {
   test('long prompt: GPU and wasm greedy agree; on-device argmax == read-back logits', { timeout: 300e3 }, async (t) => {
     if (skip) return t.skip(skip);

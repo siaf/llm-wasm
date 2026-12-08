@@ -131,6 +131,7 @@ export function planOffload({ layers, NE, ff, dim, gpuLayout, maxChunk, budgetBy
  */
 export async function createOffload(env, plan, { policy = 'lfu', decode: decodeMode = 'resume', decay = 0.98, segLayers = 4, window = 3, predict = 0 } = {}) {
   const { device, queue, layers, NE, K8, nLayers, buf, bg, src, q4b, V, LOGITS, RES } = env;
+  const mapAsync = env.mapAsync ?? ((b, ...a) => b.mapAsync(...a)); // webgpu.js mapPoller (Firefox: no 100 ms poll wait)
   const B = GPUBufferUsage, S = B.STORAGE;
   const Cmax = Math.max(...plan.slots), stride = NE + Cmax;
   const mapOff = (l) => l * stride, invOff = (l) => l * stride + NE;
@@ -248,7 +249,7 @@ export async function createOffload(env, plan, { policy = 'lfu', decode: decodeM
     if (cur && cur.used) seal();
     if (cenc) { queue.submit([cenc.finish()]); cenc = null; }
     for (const r of sealed) {
-      r.ready = r.buf.mapAsync(GPUMapMode.WRITE).then(() => { r.map = new Uint8Array(r.buf.getMappedRange()); r.used = 0; r.ready = null; });
+      r.ready = mapAsync(r.buf, GPUMapMode.WRITE).then(() => { r.map = new Uint8Array(r.buf.getMappedRange()); r.used = 0; r.ready = null; });
     }
     sealed = [];
   }
@@ -346,7 +347,7 @@ export async function createOffload(env, plan, { policy = 'lfu', decode: decodeM
 
   const readRB = async (bytes) => {
     const t = now();
-    await RB.mapAsync(GPUMapMode.READ, 0, alignUp(bytes, 8));
+    await mapAsync(RB, GPUMapMode.READ, 0, alignUp(bytes, 8));
     stats.syncMs += now() - t;
     stats.syncs++;
     const v = new Uint32Array(RB.getMappedRange(0, alignUp(bytes, 8)).slice(0));
@@ -361,7 +362,7 @@ export async function createOffload(env, plan, { policy = 'lfu', decode: decodeM
   }
   async function readOut(want, v) {
     const lr = LOGRB(want);
-    if (lr) { await lr.mapAsync(GPUMapMode.READ); env.logitsArr.set(new Float32Array(lr.getMappedRange())); lr.unmap(); }
+    if (lr) { await mapAsync(lr, GPUMapMode.READ); env.logitsArr.set(new Float32Array(lr.getMappedRange())); lr.unmap(); }
     return want === 'argmax' ? v[4] : undefined;
   }
   const encode = (pass, r, T, ns, want) => {
@@ -425,7 +426,7 @@ export async function createOffload(env, plan, { policy = 'lfu', decode: decodeM
         queue.submit([enc.finish()]);
         stats.encodeMs += now() - te;
         stats.syncs++;
-        pend[k] = rb.mapAsync(GPUMapMode.READ);
+        pend[k] = mapAsync(rb, GPUMapMode.READ);
       };
       const read = (k) => { const rb = segRB(k), v = new Uint32Array(rb.getMappedRange().slice(0)); rb.unmap(); return v; };
       let k = 0, done = 0, v = null;

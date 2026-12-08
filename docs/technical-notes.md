@@ -1432,6 +1432,72 @@ dropped: RMSNorm fused into the matvec (each workgroup re-reducing x cost +0.9 m
 - Measured only on an AMD RDNA3 iGPU with Chrome / Edge on Windows (D3D12); NVIDIA, Apple, Intel,
   Safari and Firefox are untested — the kit records adapter, features and limits for that.
 
+### Readbacks: polled devices (Firefox) and multi-step decode
+
+The M4 Max kit run showed Firefox 161's WebGPU decode at exactly 20.2 tok/s on every model from 0.6B to 4B (10.0 for
+Qwen4 and at depth) and TTFTs of exactly 200 / 400 ms. Firefox 160 (Playwright's build, headed: its headless mode has no
+adapter) on the Radeon 860M here reproduces it: `mapAsync` resolves only when wgpu polls the device, every **100 ms**
+unless another WebGPU call comes in. With the speculative next step in flight that is 2 tokens per poll = 20 tok/s.
+
+Wait patterns tried (median of 8 round trips of an empty copy + `mapAsync`):
+
+| while the map is pending | round trip |
+|---|---:|
+| nothing (plain `await`) | 100.3 ms |
+| `queue.onSubmittedWorkDone()` raced with a timer | 100.4 ms |
+| `queue.writeBuffer` / `createBuffer` every 1 ms | 100.5–102 ms |
+| `requestAnimationFrame` + a canvas present | 33.4 ms |
+| `queue.submit([])` every 1 ms (`setTimeout`, clamped to ~4 ms) | 9.1 ms |
+| **`queue.submit([])` on MessageChannel ticks** | **1.2 ms** |
+
+An empty submit polls the device. **`mapPoller`** (`src/js/webgpu.js`): every `mapAsync` of the backend (readbacks,
+weight-upload staging buffers, autotune timestamps, the expert-offload readbacks / staging ring) goes through it; while a
+map is pending it calls `queue.submit([])` at most every 0.25 ms on MessageChannel ticks. `gpu.mapPoll: 'auto'`
+(default) turns it on when an empty round trip at load takes over 15 ms (up to 3 tries: Firefox answered the first in
+18–20 ms, then 100 ms each; Chrome 3–8 ms, so Chrome is unchanged), `true` / `false` force it.
+`engine.info.gpu.mapPoll` = `{ enabled, probeMs, pokedMs }`.
+
+**Multi-step decode** (`gpu.steps`, inside the backend's greedy step: `engine.js`'s generation loop is unchanged): a
+greedy forward runs n forwards, each fed the previous one's on-device argmax (the kernel already writes the next input
+token), collects their ids in a small buffer and reads them back once; the next n - 1 forwards the engine asks for are
+served from it. A batch dropped early (a stop token, a new prompt, sampling) leaves forwards past the last accepted
+token: K / V past the position are overwritten before they're read, but Qwen3.5's double-buffered recurrent state is
+clobbered by the second extra forward, so the state at the batch start is copied to a spare checkpoint slot first
+(allocated only when steps > 1) and, on such a drop, restored and the accepted tokens re-run with the decode kernels
+(same state as token by token; `test/webgpu.test.js` checks a stop inside a batch + the next turn, and fails without the
+restore). Not for Qwen4 (its
+n-gram embedding rows are read on the CPU per token), expert offload or MTP. Measured, it loses to one step + the
+speculative step in flight once readbacks are fast (the GPU idles between batches), so `steps: 'auto'` = 8 only when a
+poked round trip still takes over 15 ms, else 1 (unchanged behavior).
+
+`node scripts/readback-bench.mjs --browser firefox|chrome --variants …` (3 interleaved runs per variant, 128-token raw
+prompt, 128 greedy tokens, `results/readback-2026-12-08-*.md|json`), decode tok/s (engine; the wall clock agrees within
+1 %):
+
+| | Qwen3-0.6B Q8_0 | Qwen3.5-0.8B Q8_0 |
+|---|---:|---:|
+| Firefox 160, before (no poll, 1 step + 1 in flight) | 20.0 | 20.0 |
+| Firefox, poll, 1 step + 1 in flight (**new default**) | **107.3** | **82.3** |
+| Firefox, poll, 4 / 8 / 16 steps per readback | 93.2 / 97.0 / 98.7 | 75.9 / 77.7 / 77.7 |
+| Firefox, no poll, 8 steps per readback | 79.0 | 66.5 |
+| Chrome 158, before | 106.8 | 85.3 |
+| Chrome, new default (poll off: probe 3–7 ms) | 107.5 | 85.8 |
+| Chrome, 4 / 8 / 16 steps per readback | 95.2 / 100.1 / 103.6 | 80.0 / 81.8 / 82.5 |
+| Chrome, poll forced on | 84.5 | 68.6 |
+
+Greedy ids identical in every variant. Firefox prefill pp128 693 → 1381 and TTFT 187 → 94 ms (0.6B), a cold load
+35.7 → 23.0 s (of which 16 s are Firefox's first-load autotune with its slow pipeline compiles; cached later: 6 s).
+Firefox's WebGPU now matches Chrome here. Qwen4 couldn't be loaded in Firefox on this iGPU (`Mapping WebGPU buffer
+failed: Invalid buffer` while loading); its before / after is on the Mac to-do list.
+
+**Benchmark kit:** `web/compare-common.js` flags a run `timerBound` when its tokens arrive in bursts on a fixed interval
+(≥ 8 gaps over 5 ms, median ≥ 40 ms, 90 % within ±5 %; Firefox without the poller: bursts every 100.1 ms → flagged; with
+it: 9.5 ms → not); the kit logs the wall-clock rate and the flag per run and in the summary (`decodeTokSWall`,
+`timerBound`), `kit-report.mjs` marks such rows "(timer-bound)", and the runs record `info.gpu.mapPoll`.
+
+Not done: a GPU sampler (temperature / top-k / top-p on the device) — sampled decoding still reads the logits back every
+token (now ~1 ms per readback in Firefox too).
+
 ## Qwen3.5 (M5)
 
 M5 step 1: **Qwen3.5-0.8B text inference** (GGUF arch `qwen35`, unsloth/Qwen3.5-0.8B-GGUF Q8_0 and
