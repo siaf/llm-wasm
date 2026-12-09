@@ -35,6 +35,7 @@ def main():
     p.add_argument('--out')
     p.add_argument('--slow-ms', type=float, default=5000)
     p.add_argument('--note', help='a line under the title (e.g. machine state)')
+    p.add_argument('--pairs', help='outcome agreement for these label pairs (a:b,c:d); default: every run against the first')
     a = p.parse_args()
     runs = [json.load(open(x)) for x in a.files]
     L = ['# Browser-agent benchmark (BrowserGym MiniWoB++)', '']
@@ -79,7 +80,7 @@ def main():
                  f"{f(med([s.get('imageEncodeMs') for s in S if s.get('imageTokens')]))} | {f(med([s.get('ttftMs') for s in S]))} | {f(med([s.get('decodeMs') for s in S]))} | {f(med([s.get('genTokens') for s in S]))} | "
                  f"{f(med(dec_rate), 1)} | {f(100 * sum(s.get('forcedTokens') or 0 for s in S) / max(1, sum(s.get('genTokens') or 0 for s in S)) if any(s.get('forcedTokens') is not None for s in S) else None)} | {f(med([s.get('maskMs') for s in S]), 1)} | {slow} / {len(S)} | {f(mem / 1e9 if mem else None, 1)} |")
     L.append('')
-    L.append(f'Slow step: > {a.slow_ms / 1000:.0f} s per model request. Memory: peak resident set of the engine\'s process tree (Chrome or llama-server), sampled every 0.5 s.')
+    L.append(f'Slow step: > {a.slow_ms / 1000:.0f} s per model request. Memory: peak resident set of the engine\'s process tree (Chrome or llama-server), sampled every 0.5 s; it does not include WebGPU buffers (GPU memory), and llama-server\'s includes its memory-mapped model file.')
     L.append('')
     L.append('## Failures')
     L.append('')
@@ -123,8 +124,13 @@ def main():
         L.append('')
         L.append('| run A | run B | episodes | same outcome | both succeed | only A | only B | same first action |')
         L.append('|---|---|---:|---:|---:|---:|---:|---:|')
-        for i in range(len(runs)):
-            for j in range(i + 1, len(runs)):
+        if a.pairs:
+            lab = {r['label']: k for k, r in enumerate(runs)}
+            pairs = [tuple(lab[x] for x in p.split(':')) for p in a.pairs.split(',')]
+        else:  # every run against the first one
+            pairs = [(0, j) for j in range(1, len(runs))]
+        for i, j in pairs:
+            if True:
                 A = {(e['task'], e['seed']): e for e in runs[i]['episodes']}
                 B = {(e['task'], e['seed']): e for e in runs[j]['episodes']}
                 ks = sorted(set(A) & set(B))
@@ -143,6 +149,8 @@ def main():
         keep = {k: eng.get(k) for k in ('engine', 'backend', 'model', 'version', 'ctx', 'loadMs', 'build', 'threads', 'speculative', 'ngl') if eng.get(k) is not None}
         ld = [e['load1'] for e in r['episodes'] if e.get('load1') is not None]
         lt = f"; load average (1 min) per episode: median {med(ld):.1f}, max {max(ld):.1f}" if ld else ''
+        nc = sum(1 for e in r['episodes'] if e.get('contended'))
+        lt += f"; {nc} episode(s) ended with a foreign process busy (contended)" if nc else ''
         L.append(f"- `{os.path.basename(path)}` ({r['date']}): {json.dumps(keep)}{lt}")
     md = '\n'.join(L) + '\n'
     if a.out:

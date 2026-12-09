@@ -151,7 +151,8 @@ def foreign_busy(own_root, min_cpu):
         own.add(p)
         stack.extend(kids.get(p, []))
     # Playwright's browser for the MiniWoB pages is a child of this script, so it is covered by os.getpid()
-    return [f'{r[3]} ({r[2]}%)' for r in rows if len(r) == 4 and int(r[0]) not in own and float(r[2]) > min_cpu and 'kernel_task' not in r[3]]
+    ignore = re.compile(r'^(WindowServer|kernel_task|copilot-runtime|github|ps)$')  # as scripts/sustained.mjs
+    return [f'{os.path.basename(r[3])} ({r[2]}%)' for r in rows if len(r) == 4 and int(r[0]) not in own and float(r[2]) > min_cpu and not ignore.match(os.path.basename(r[3]))]
 
 
 def load_gate(a, own_root):
@@ -363,7 +364,7 @@ def main():
     p.add_argument('--forced', default='default', choices=['default', 'step', 'batch', 'off'], help='llm.wasm grammar-forced tokens (default: the engine default)')
     p.add_argument('--strict-bid', action='store_true', help='no bid normalization ("[12] button" -> "12")')
     p.add_argument('--max-load', type=float, default=0, help='load gate: before each episode wait while the 1-min load average is above this (0: off)')
-    p.add_argument('--foreign-cpu', type=float, default=60, help='load gate: also wait while a process outside this run uses more than this %% CPU')
+    p.add_argument('--foreign-cpu', type=float, default=20, help='load gate: also wait while a process outside this run uses more than this %% CPU')
     p.add_argument('--out')
     a = p.parse_args()
     if not os.environ.get('MINIWOB_URL'):
@@ -400,6 +401,10 @@ def main():
             try:
                 ep = run_episode(f'browsergym/miniwob.{task}', s, a, a.endpoint)
                 ep['gateWaitMs'] = gate_ms
+                if a.max_load > 0:
+                    busy = foreign_busy(health.get('pid'), a.foreign_cpu)
+                    if busy:
+                        ep['contended'] = busy[:4]  # a foreign process was busy at the episode's end: its timings are suspect
             except Exception as e:  # environment failures are recorded, not fatal
                 ep = {'task': task, 'family': FAMILY_OF.get(task, 'other'), 'seed': s, 'success': False, 'outcome': 'harness_error', 'error': repr(e)[:500], 'steps': 0, 'stepsDetail': [], 'failures': {}}
             R['episodes'].append(ep)

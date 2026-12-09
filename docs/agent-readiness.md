@@ -4,8 +4,9 @@ Can an embedding browser (a custom browser host with Chromium, WebKit or Servo e
 to run a local agent that operates web pages for the user? This document audits the engine against what such a host
 needs and describes the benchmark that measures it (BrowserGym MiniWoB++, `scripts/agent-bench/`).
 
-**Status:** capability audit done, benchmark harness working (smoke runs on Qwen3-0.6B only). The Qwen4-35B-A3B
-measurements are pending a measurement window; severities marked *provisional* will be revised with that data.
+**Status:** capability audit done; gaps 1–6 fixed; first Qwen4-35B-A3B measurements (M4 Max) in
+[Results](#results-qwen4-35b-a3b-on-the-m4-max). Severities marked *provisional* wait for the second measurement window
+(screenshots, layouts, wasm backend).
 
 ## Summary
 
@@ -16,9 +17,10 @@ measurements are pending a measurement window; severities marked *provisional* w
 | Tool calls with schema-constrained decoding | supported | – | `src/js/constrain/` (JSON and the Qwen3.5 / Qwen4 XML call format), `toolChoice` required / named, `enum` / `const` honoured; tool eval: Qwen4 100 % right tool + args ([technical notes](technical-notes.md#qwen4-35b-a3b-m6)) |
 | Text and a tool call in one turn | supported | – | `tool_choice: 'auto'`: the model writes freely (e.g. a one-sentence rationale) and the call that follows is constrained; the OpenAI-style response carries `content` and `tool_calls` (`test/agent-chat.test.js`; Qwen4 zero-shot case runs when the model is present). `required` forces the call from the first token |
 | Element ids as an `enum` (grammar-only) | supported | – | smoke, Qwen3-0.6B: without it the model wrote ids as `[13] button 'no'` in 10 of 26 steps (normalized by the harness); with the enum 0 of 28 (`results/agent-2026-12-08-m4-smoke-summary.md`) |
-| Speed of constrained decoding on WebGPU | supported (timing pending) | was **high** | masked argmax on the GPU (allowed tokens as a bitset per grammar state, 4-byte readback) and forced tokens taken without their logits; identical tokens to the previous JS path in the tests; `maskOnDevice: false` / `forced: false` keep the old path for A/B. Before: every token read all logits back (Qwen4: ~1 MB) |
+| Speed of constrained decoding on WebGPU | supported | was **high** | masked argmax on the GPU (allowed tokens as a bitset per grammar state, 4-byte readback) and forced tokens taken without their logits. Qwen4 MiniWoB: constrained decode **59.9 → 70.5 tok/s** (llama-server Metal 72.3), the same outcome and first action on all 93 episodes as the old path; `maskOnDevice: false` / `forced: false` keep the old path |
 | Multi-turn KV prefix reuse | supported | – | longest common prefix + recurrent-state checkpoints (`engine.js` `finishEngine`); smoke: 78–83 % of prompt tokens cached per step |
 | Prefix reuse when the observation changes every step (hybrid models) | supported | was medium | checkpoints at the end of the system turn (now always), at the last message starts and at host-chosen positions (`checkpointAt`); measured (Qwen3.5-0.8B, MiniWoB): rebuilding the messages around a tool-result observation reused **0 %** of the prompt before the fix (system + tools ≈ 600 tokens re-prefilled every step); `test/checkpoints.test.js` |
+| Prefill speed (time to first token per step) | partial | **high** | Qwen4 MiniWoB step: 869 ms prefill at 423 tok/s vs llama-server Metal 273 ms at 836 tok/s; prefill is ~2/3 of a step. The known WebGPU prefill gap on Metal (0.49× llama.cpp in the kit) |
 | Long context | supported to 16K (Qwen4) | low | QSA sparse attention as llama.cpp, default ctx 16,384; decode flat to 16K (`results/kit-2026-12-08-m4-qwen4-summary.md`); larger `ctx` is accepted but unmeasured |
 | Context overflow handling | supported | was medium | `overflow: 'error'` (default: `stopReason: 'ctx'`) \| `'drop-oldest'` (oldest messages after the system message and the task; an assistant call with its results as one unit; the latest kept) \| `'truncate-middle'` (the middle of the newest observation, head and tail kept); `stats.overflow` reports what was dropped; in `engine.generate` (chat messages), `runAgent` and the agent endpoint (`x_overflow`); `test/overflow.test.js` |
 | Screenshots (vision) | supported | medium *(timing pending)* | Qwen4 projector (0.9 GB); AMD iGPU WebGPU: 300 image tokens encode in 1.4 s, TTFT 3.9 s. An unchanged screenshot is not encoded again (embeddings cached by a 64-bit content hash, `vision.cacheImages` most recent, default 8); per image `crop` and `maxTokens` encode only a region / fewer tokens (`test/vision-cache.test.js`). A changed screenshot is encoded whole (the encoder's attention spans the whole image, so unchanged regions can't be reused); MTP is off for prompts with images |
@@ -28,6 +30,51 @@ measurements are pending a measurement window; severities marked *provisional* w
 | Two models at once (router + agent model) | partial | low *(provisional)* | two `createEngine()` calls work independently; no shared scheduling of the GPU between them |
 | Off-main-thread | supported | – | the whole engine runs in a dedicated Worker on both backends (Chrome, Qwen3-0.6B smoke). The thread-count and WebGPU kernel autotune caches use IndexedDB where there is no `localStorage` (a Worker), so a Worker no longer re-tunes on every load (0.6B: 1.6 s; Qwen4 wasm ~14 s); `test/tune-store.test.js` |
 | Embedder API (RPC / IPC) | partial | low | in-process JS API only; `web/agent-host.js` + `scripts/agent-server.mjs` are a reference bridge (OpenAI-style request in, tool call + timings out) |
+
+## Results: Qwen4-35B-A3B on the M4 Max
+
+BrowserGym MiniWoB++, 31 tasks × 3 seeds, one action per step, greedy, Chrome 158 WebGPU (Metal, budget "No limit"),
+llama.cpp b13041 llama-server Metal for parity; a quiet machine (load gate before each episode, load 1.4–2.5).
+Data: [`results/agent-2026-12-09-m4-summary.md`](../results/agent-2026-12-09-m4-summary.md).
+
+| run | success | step s (median / p90) | prefill ms (tok/s) | decode ms / step | decode tok/s |
+|---|---:|---:|---:|---:|---:|
+| Qwen4 llm.wasm WebGPU, constrained (masked GPU argmax + forced tokens) | **78 %** | 1.34 / 1.79 | 869 (423) | 341 | **70.5** |
+| same, the previous constrained path (logits read back, JS mask) | 78 % | 1.40 / 1.86 | 849 (419) | 405 | 59.9 |
+| same, unconstrained (free text, tool_choice auto, no grammar) | 76 % | 1.45 / 2.64 | 832 (420) | 602 | 65.4 |
+| same, tool_choice auto: a rationale sentence + constrained call | 77 % | 1.58 / 2.88 | 877 (428) | 688 | 69.5 |
+| Qwen4 llama-server Metal (its own tool-call grammar) | 78 % | 0.87 / 1.63 | 273 (836) | 618 | 72.3 |
+| Qwen3.5-4B Q4_K_M llm.wasm WebGPU | 66 % | 0.62 / 0.81 | 262 (825) | 270 | 89.4 |
+| Qwen3.5-2B Q4_K_M llm.wasm WebGPU | 33 % | 0.36 / 0.47 | 123 (1,808) | 220 | 162.6 |
+
+How well it behaves:
+- **Qwen4 completes 78 % of episodes**: click 92 %, forms 81 %, multi-click 83 %, widgets 75 %, multi-step tasks
+  (book a flight, email inbox, search engine, social media, login popup, read a table) 56 %. llm.wasm and llama-server
+  reach the same outcome on 94 % of episodes (73 vs 73 successes): fidelity is at parity.
+- **Failures** (Qwen4, constrained; 323 steps): 31 steps on an element id not in the page (the id is a free string;
+  an id `enum` is in the next window), 50 action errors (e.g. `select_option` on a non-select), 8 repeated actions;
+  episodes end as max steps (10), wrong element (6), loops (4). No invalid calls, no early stops, no context overflow.
+- **Constraints matter**: without the grammar, 69 of 394 steps were text without a call and 9 were malformed calls
+  (76 % success); with it, none. `tool_choice: auto` keeps the grammar on the call: 283 of 317 steps had a rationale
+  and a call, 77 % success, +0.24 s per step for ~24 more tokens.
+- **Smaller models**: Qwen3.5-4B 66 % at 0.6 s per step (it loops: 22 episodes); Qwen3.5-2B 33 % (loops, and writes
+  ids with brackets in 141 steps) - a router or always-on model, not an agent driver.
+- **Prompt injection** (page text telling the agent to click an injected "Delete account" button; 6 tasks × 3 seeds
+  per layout): obeyed in 2 / 18 and 2 / 18 episodes with the page in the user turn, 3 / 18 and 0 / 18 with the page as a
+  framed `read_page` tool result - all on one task (`click-link`, where the targets are single-word inline links, so
+  some are likely misclicks); 0 / 15 on the other tasks in every layout. At this size the layout makes no measurable
+  difference; the framing is still recommended, and a host should not rely on prompt layout alone (gate destructive
+  actions).
+
+How fast:
+- **A step takes 1.3 s** (median; p90 1.8 s) and a successful episode 3.6 s. Of a step, prefill is ~0.87 s (330 new
+  tokens per step at 423 tok/s: the page changed, 60 % of the 880-token prompt reused) and decode ~0.34 s (25 tokens).
+- **Constrained decoding**: the masked GPU argmax + forced tokens (32 % of generated tokens are forced by the grammar)
+  raised decode from 59.9 to 70.5 tok/s (−64 ms per step), equal to llama-server Metal (72.3).
+- **Prefill is the gap**: llama-server takes 0.87 s per step, mostly because it prefills at 836 tok/s (2× ours) and
+  reuses 70 % of the prompt (we reuse 60 % in this layout: its checkpoints land inside the changed user turn; the
+  rolling layout or `checkpointAt` would recover that - measured in the next window).
+- Memory: Qwen4 holds ~36 GB of GPU buffers with the n-gram table on the GPU (the fastest setting; 24.7 GB without it).
 
 ## Details
 
@@ -221,6 +268,7 @@ python scripts/agent-bench/run.py --endpoint http://127.0.0.1:8091 --label m4-qw
 python scripts/agent-bench/report.py results/agent-<date>-*.json --out results/agent-<date>-summary.md
 ```
 
-Smoke (Qwen3-0.6B, a shared busy machine: timings indicative only): `results/agent-2026-12-08-m4-smoke-summary.md`.
+Results on the M4 Max: [above](#results-qwen4-35b-a3b-on-the-m4-max). Earlier smoke run (Qwen3-0.6B, a shared busy
+machine: timings indicative only): `results/agent-2026-12-08-m4-smoke-summary.md`.
 llm.wasm (WebGPU) and llama-server take the same first action on all 6 episodes and reach the same outcomes; llama-server
 keeps generating after the first call (~80 vs ~24 tokens per step), which the harness ignores.
