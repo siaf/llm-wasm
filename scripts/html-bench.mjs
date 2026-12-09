@@ -71,7 +71,7 @@ const pages = {};
 for (const pid of pageIds) {
   const p = manifest.pages.find((x) => x.id === pid);
   if (!p) throw new Error(`unknown page ${pid}`);
-  const html = (await ensurePage(p)).toString('utf8');
+  const html = (await ensurePage(p, { offline: true })).toString('utf8');
   const h2t = htmlToText(html), rd = readerText(html);
   pages[pid] = { p, html, h2t, rd, chosen: extract === 'h2t' ? h2t : rd };
 }

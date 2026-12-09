@@ -66,7 +66,7 @@ function readHeader(path) {
 }
 
 async function buildSources() {
-  const pages = Object.fromEntries(await Promise.all(loadManifest().pages.map(async (p) => [p.id, (await ensurePage(p)).toString('utf8')])));
+  const pages = Object.fromEntries(await Promise.all(loadManifest().pages.map(async (p) => [p.id, (await ensurePage(p, { offline: true })).toString('utf8')])));
   const walk = (d, re) => readdirSync(join(root, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name), re) : re.test(e.name) ? [join(d, e.name)] : [])).sort();
   const code = [...walk('src/js', /\.js$/), ...walk('web', /\.js$/), ...walk('scripts', /\.mjs$/)]
     .map((f) => `// ---- ${f.replaceAll('\\', '/')} ----\n${readFileSync(join(root, f), 'utf8')}`).join('\n');
