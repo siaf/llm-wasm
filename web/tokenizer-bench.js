@@ -104,7 +104,7 @@ export function sizedInput(tok, text, target) {
 }
 
 const median = (a) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const repsFor = (tokens) => (tokens <= 20000 ? 7 : tokens <= 80000 ? 5 : 3);
+const repsFor = (tokens) => (tokens <= 20000 ? 9 : tokens <= 80000 ? 7 : 5);
 
 /**
  * Benchmark one input. Cold = pre-token cache cleared before each run (a new page: nothing cached), warm = the same
@@ -117,7 +117,7 @@ export function benchInput(tok, text, { reps } = {}) {
   const t00 = now();
   const ids = tok.encode(text, opts);
   const first = now() - t00;
-  reps ??= first > 5000 ? 1 : first > 1000 ? 3 : repsFor(ids.length);
+  reps ??= first > 5000 ? 2 : first > 1000 ? 3 : repsFor(ids.length);
   const cold = [], warm = [], nfc = [], regex = [];
   for (let r = 0; r < reps; r++) {
     tok.cache.clear();
@@ -158,7 +158,7 @@ export function benchInput(tok, text, { reps } = {}) {
   return {
     chars: text.length, utf8Bytes: new TextEncoder().encode(text).length, tokens: ids.length, reps,
     coldMs, warmMs: m(warm), nfcMs: m(nfc), regexMs: m(regex), restMs: +(coldMs - m(nfc) - m(regex)).toFixed(3),
-    coldMin: +Math.min(...cold).toFixed(3), coldMax: +Math.max(...cold).toFixed(3),
+    coldMin: +Math.min(...cold).toFixed(3), coldMax: +Math.max(...cold).toFixed(3), coldAll: cold.map((x) => +x.toFixed(3)),
     tokPerS: Math.round((ids.length * 1000) / coldMs), warmTokPerS: Math.round((ids.length * 1000) / m(warm)),
     usPerTok: +((coldMs * 1000) / ids.length).toFixed(3),
     decodeMs: m(dec), streamUsPerTok: +((m(stream) * 1000) / ids.length).toFixed(3),

@@ -19,7 +19,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync, readSync, closeSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, dirname } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tmpdir, loadavg } from 'node:os';
 import { createHash } from 'node:crypto';
 import { root, parseArgs, list, sleep, startServer, today } from './lib/common.mjs';
 import { describeMachine } from './lib/machine.mjs';
@@ -47,6 +47,11 @@ const LLAMA = join(root, 'tools', `llama.cpp-${args.build ?? 'b13041'}-metal`, '
 const median = (a) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const idsHash = (ids) => createHash('sha256').update(Array.from(ids).join(',')).digest('hex').slice(0, 16);
 const r1 = (x) => (x == null ? null : +x.toFixed(x < 10 ? 2 : 1));
+const r3 = (x) => +x.toFixed(3);
+// prefill tok/s of the quiet-machine M4 consolidated kit run (results/kit-2026-12-08-m4-consolidated-summary.md; pp128,
+// Chrome): long prompts prefill slower, so shares computed with these rates are upper bounds
+const PREFILL = { 'Qwen3-0.6B GPU': 4864, 'Qwen3.5-0.8B GPU': 4216, 'Qwen3.5-2B GPU': 1951, 'Qwen3.5-4B GPU': 858, 'Qwen4 GPU': 402, 'Qwen3.5-0.8B CPU': 1722, 'Qwen3.5-4B CPU': 178, 'Qwen4 CPU': 210 };
+const NATIVE = ['llama', 'hf', 'transformersjs'];
 
 function readHeader(path) {
   const fd = openSync(path, 'r');
@@ -105,16 +110,76 @@ for (const cat of cats) {
   }
 }
 tok.cache.clear();
-const reps = (n) => (n <= 20000 ? 5 : n <= 80000 ? 3 : 2);
+const reps = (n) => (n <= 20000 ? 7 : n <= 80000 ? 5 : 3);
+const rounds = Number(args.rounds ?? (smoke ? 1 : 3));
+const la = () => loadavg().map((x) => +x.toFixed(1));
+out.rounds = rounds;
+out.note = args.note ?? null;
+out.load = [];
+const raw = {};
+// engines interleaved in rounds (the order rotates each round): background load drifts, so each engine sees it alike
+for (let round = 0; round < rounds; round++) {
+  const order = engines.map((_, i) => engines[(i + round) % engines.length]);
+  for (const eng of order) {
+    console.log(`\n== round ${round + 1}/${rounds}: ${eng} (load ${la().join(' ')})`);
+    const load0 = la(), t0 = Date.now();
+    const res = await runEngine(eng);
+    out.load.push({ round: round + 1, engine: eng, loadStart: load0, loadEnd: la(), minutes: +((Date.now() - t0) / 60e3).toFixed(1) });
+    if (!res) continue;
+    (raw[eng] ??= []).push(res);
+    out.engines[eng] = aggregate(raw[eng]);
+    save();
+  }
+}
+save();
+console.log(`\nwrote ${relative(root, outBase)}.json / .md`);
+process.exit(0);
 
-for (const eng of engines) {
-  console.log(`\n== ${eng}`);
+/** One engine's rounds -> one result: median over every cold sample of every round, min of all, per-round medians. */
+function aggregate(list) {
+  const last = list.at(-1), groups = new Map();
+  for (const v of list) for (const r of v.rows) { const k = `${r.cat}@${r.target}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  const rows = [...groups.values()].map((rs) => {
+    const r0 = { ...rs[0] };
+    if (r0.coldMs != null) {
+      const all = rs.flatMap((r) => r.coldAll ?? [r.coldMs]);
+      for (const f of ['warmMs', 'nfcMs', 'regexMs', 'decodeMs', 'streamUsPerTok']) r0[f] = r3(median(rs.map((r) => r[f])));
+      Object.assign(r0, { coldMs: r3(median(all)), coldMin: r3(Math.min(...all)), coldMax: r3(Math.max(...all)), n: all.length, roundMedians: rs.map((r) => r.coldMs) });
+      r0.restMs = r3(r0.coldMs - r0.nfcMs - r0.regexMs);
+      r0.tokPerS = Math.round((r0.tokens * 1000) / r0.coldMs);
+      r0.tokPerSBest = Math.round((r0.tokens * 1000) / r0.coldMin);
+      r0.warmTokPerS = Math.round((r0.tokens * 1000) / r0.warmMs);
+      r0.usPerTok = r3((r0.coldMs * 1000) / r0.tokens);
+      r0.usPerTokBest = r3((r0.coldMin * 1000) / r0.tokens);
+      delete r0.coldAll; delete r0.reps;
+    } else {
+      const all = rs.flatMap((r) => r.msAll ?? [r.ms]);
+      Object.assign(r0, { ms: r1(median(all)), msMin: r1(Math.min(...all)), n: all.length, idsMatch: rs.every((r) => r.idsMatch), roundMedians: rs.map((r) => r.ms) });
+      if (r0.warmMs != null) r0.warmMs = r1(median(rs.map((r) => r.warmMs)));
+      r0.tokPerS = Math.round((r0.tokens * 1000) / Math.max(0.01, r0.ms));
+      r0.tokPerSBest = Math.round((r0.tokens * 1000) / Math.max(0.01, r0.msMin));
+      delete r0.msAll; delete r0.rawMs;
+    }
+    return r0;
+  });
+  const res = { ...last, rounds: list.length, rows };
+  if (Array.isArray(last.build)) res.build = last.build.map((b) => ({ ...b, buildMs: r1(median(list.map((v) => v.build.find((x) => x.model === b.model)?.buildMs).filter((x) => x != null))), buildMin: r1(Math.min(...list.map((v) => v.build.find((x) => x.model === b.model)?.buildMin ?? Infinity))) }));
+  if (last.worker) {
+    res.worker = { buildMs: median(list.map((v) => v.worker?.buildMs).filter((x) => x != null)), rows: last.worker.rows.map((w) => {
+      const ws = list.map((v) => v.worker?.rows.find((x) => x.tokens === w.tokens)).filter(Boolean);
+      return { ...w, roundTripMs: r1(median(ws.map((x) => x.roundTripMs))), roundTripMin: r1(Math.min(...ws.map((x) => x.roundTripMs))), workerEncodeMs: r1(median(ws.map((x) => x.workerEncodeMs))) };
+    }) };
+  }
+  return res;
+}
+
+async function runEngine(eng) {
   if (eng === 'node') {
     const rows = await runSweep(tok, bases, { sizes, cats, onRow: (r) => console.log(`${r.cat.padEnd(12)} ${String(r.tokens).padStart(7)} tok  cold ${r.coldMs.toFixed(1)} ms (${r.tokPerS} tok/s) warm ${r.warmMs.toFixed(1)}  nfc ${r.nfcMs.toFixed(1)} regex ${r.regexMs.toFixed(1)} rest ${r.restMs.toFixed(1)}  decode ${r.decodeMs.toFixed(1)} ms stream ${r.streamUsPerTok} us/tok`) });
-    out.engines.node = { version: process.version, rows };
+    return { version: process.version, rows };
   } else if (eng === 'llama') {
     const server = LLAMA;
-    if (!existsSync(server)) { console.log(`skip: ${server} missing (node scripts/native-bench.mjs --machine m4 downloads it)`); continue; }
+    if (!existsSync(server)) { console.log(`skip: ${server} missing (node scripts/native-bench.mjs --machine m4 downloads it)`); return null; }
     const port = 18000 + (process.pid % 1000);
     const proc = spawn(server, ['-m', join(modelsDir, MODELS[vocab].file), '--port', String(port), '-ngl', '0', '-c', '512', '-np', '1', '--no-warmup', '--log-disable'], { stdio: 'ignore' });
     try {
@@ -139,12 +204,12 @@ for (const eng of engines) {
         let r;
         const ms = [];
         for (let i = 0; i < reps(inp.tokens); i++) { r = await tokenize(inp.text); ms.push(r.ms); }
-        const row = { cat: inp.cat, target: inp.target, tokens: r.ids.length, ms: r1(Math.max(0, median(ms) - rtt)), rawMs: r1(median(ms)), idsMatch: idsHash(r.ids) === inp.hash };
+        const row = { cat: inp.cat, target: inp.target, tokens: r.ids.length, ms: r1(Math.max(0, median(ms) - rtt)), msAll: ms.map((x) => Math.max(0, x - rtt)), rawMs: r1(median(ms)), idsMatch: idsHash(r.ids) === inp.hash };
         row.tokPerS = Math.round((row.tokens * 1000) / Math.max(0.01, row.ms));
         rows.push(row);
         console.log(`${row.cat.padEnd(12)} ${String(row.tokens).padStart(7)} tok  ${row.ms} ms (raw ${row.rawMs}; ${row.tokPerS} tok/s)  ids ${row.idsMatch ? '=' : '≠'} JS`);
       }
-      out.engines.llama = { release: args.build ?? 'b13041', method: 'llama-server /tokenize round trip minus a 1-character request', tinyRoundTripMs: r1(rtt), rows };
+      return { release: args.build ?? 'b13041', method: 'llama-server /tokenize round trip minus a 1-character request', tinyRoundTripMs: r1(rtt), rows };
     } finally { proc.kill(); }
   } else if (eng === 'hf') {
     const py = args.python ?? process.env.LLM_WASM_PYTHON ?? 'python3';
@@ -154,17 +219,17 @@ for (const eng of engines) {
     writeFileSync(join(dir, 'job.json'), JSON.stringify(job));
     const p = spawnSync(py, [join(root, 'scripts', 'tokenizer-bench-hf.py'), MODELS[vocab].hf, join(dir, 'job.json')], { encoding: 'utf8', maxBuffer: 1 << 26 });
     rmSync(dir, { recursive: true, force: true });
-    if (p.status !== 0) { console.log(`skip hf: ${p.stderr.slice(-400)}`); continue; }
+    if (p.status !== 0) { console.log(`skip hf: ${p.stderr.slice(-400)}`); return null; }
     const res = JSON.parse(p.stdout.trim().split('\n').pop());
     const rows = res.rows.map((r) => {
       const inp = inputs.find((x) => x.key === r.key);
       const ms = median(r.ms);
-      return { cat: inp.cat, target: inp.target, tokens: r.tokens, ms: r1(ms), warmMs: r1(median(r.warmMs)), tokPerS: Math.round((r.tokens * 1000) / ms), idsMatch: r.idsHash === inp.hash };
+      return { cat: inp.cat, target: inp.target, tokens: r.tokens, ms: r1(ms), msAll: r.ms, warmMs: r1(median(r.warmMs)), tokPerS: Math.round((r.tokens * 1000) / ms), idsMatch: r.idsHash === inp.hash };
     });
     for (const row of rows) console.log(`${row.cat.padEnd(12)} ${String(row.tokens).padStart(7)} tok  ${row.ms} ms (${row.tokPerS} tok/s) warm ${row.warmMs}  ids ${row.idsMatch ? '=' : '≠'} JS`);
-    out.engines.hf = { version: res.version, repo: MODELS[vocab].hf, buildMs: r1(res.buildMs), rows };
+    return { version: res.version, repo: MODELS[vocab].hf, buildMs: r1(res.buildMs), rows };
   } else if (eng === 'transformersjs') {
-    if (!MODELS[vocab].hf) continue;
+    if (!MODELS[vocab].hf) return null;
     const { AutoTokenizer, env } = await import('@huggingface/transformers');
     const { version } = JSON.parse(readFileSync(join(root, 'node_modules', '@huggingface', 'transformers', 'package.json'), 'utf8'));
     let t0 = performance.now();
@@ -180,20 +245,18 @@ for (const eng of engines) {
         t0 = performance.now(); ht.encode(inp.text, { add_special_tokens: false }); ms.push(performance.now() - t0);
         t0 = performance.now(); ht.encode(inp.text, { add_special_tokens: false }); warm.push(performance.now() - t0);
       }
-      const row = { cat: inp.cat, target: inp.target, tokens: ids.length, ms: r1(median(ms)), warmMs: r1(median(warm)), idsMatch: idsHash(ids) === inp.hash };
+      const row = { cat: inp.cat, target: inp.target, tokens: ids.length, ms: r1(median(ms)), msAll: ms, warmMs: r1(median(warm)), idsMatch: idsHash(ids) === inp.hash };
       row.tokPerS = Math.round((row.tokens * 1000) / row.ms);
       rows.push(row);
       console.log(`${row.cat.padEnd(12)} ${String(row.tokens).padStart(7)} tok  ${row.ms} ms (${row.tokPerS} tok/s) warm ${row.warmMs}  ids ${row.idsMatch ? '=' : '≠'} JS`);
     }
-    out.engines.transformersjs = { version, env: env?.backends ? 'node' : undefined, loadMs: r1(loadMs), cacheCleared: !!ht.model?.cache, rows };
+    return { version, loadMs: r1(loadMs), cacheCleared: !!ht.model?.cache, rows };
   } else if (['chrome', 'firefox', 'safari'].includes(eng)) {
-    out.engines[eng] = await browserRun(eng);
-  } else console.log(`unknown engine ${eng}`);
-  save();
+    return browserRun(eng);
+  }
+  console.log(`unknown engine ${eng}`);
+  return null;
 }
-save();
-console.log(`\nwrote ${relative(root, outBase)}.json / .md`);
-process.exit(0);
 
 async function browserRun(name) {
   const server = await startServer();
@@ -235,68 +298,106 @@ async function browserRun(name) {
   }
 }
 
+
 function report(o) {
   const L = [];
   const engs = Object.keys(o.engines);
-  L.push(`# Tokenizer cost: ${o.label} (${o.date.slice(0, 10)})`, '');
-  L.push(`Machine: ${o.machine.cpu}, ${(o.machine.ramBytes / 2 ** 30).toFixed(0)} GB, ${o.machine.os}, Node ${o.machine.node}. Encode sweep vocab: \`${o.vocab}\`. Raw data: \`${relative(root, outBase)}.json\`.`, '');
-  L.push('## Tokenizer build at load (`Tokenizer.fromGGUF`, median of 5)', '', '| vocab | model file | vocab size | merges | header parse ms (Node) | build ms Node | ' + engs.filter((e) => Array.isArray(o.engines[e].build)).map((e) => `build ms ${e}`).join(' | ') + ' |');
-  L.push('|---|---|---:|---:|---:|---:|' + engs.filter((e) => Array.isArray(o.engines[e].build)).map(() => '---:|').join(''));
-  for (const [k, b] of Object.entries(o.build)) {
-    const br = engs.filter((e) => Array.isArray(o.engines[e].build)).map((e) => o.engines[e].build.find((x) => x.model === b.model)?.buildMs ?? '–');
-    L.push(`| ${k} | ${b.model} | ${b.node.vocab} | ${b.node.merges} | ${b.headerParseMs} | ${b.node.buildMs} | ${br.join(' | ')}${br.length ? ' |' : ''}`);
-  }
-  L.push('');
   const js = engs.filter((e) => o.engines[e].rows?.[0]?.coldMs != null);
+  const cmp = engs.filter((e) => NATIVE.includes(e));
+  const ms = (x) => (x == null ? '–' : x < 10 ? x.toFixed(2) : x < 100 ? x.toFixed(1) : x.toFixed(0));
+  const kt = (x) => (x == null ? '–' : x >= 1e6 ? (x / 1e6).toFixed(2) + ' M' : (x / 1e3).toFixed(1) + ' K');
+  const find = (e, cat, target) => o.engines[e]?.rows.find((r) => r.cat === cat && r.target === target);
+  const minOf = (r) => r?.coldMin ?? r?.msMin;
+  const loads = o.load.map((l) => l.loadStart[0]).concat(o.load.map((l) => l.loadEnd[0]));
+  L.push(`# Tokenizer cost: ${o.label} (${o.date.slice(0, 10)})`, '');
+  if (o.note) L.push(`**${o.note}**`, '');
+  L.push(`Machine: ${o.machine.cpu}, ${(o.machine.ramBytes / 2 ** 30).toFixed(0)} GB, ${o.machine.os}, Node ${o.machine.node}. Encode sweep vocab: \`${o.vocab}\` (Qwen3.5 / Qwen4, 248k tokens).`
+    + ` ${o.rounds} round(s); engines interleaved, order rotated each round. Cells: median of every cold sample of every round, with the minimum (best of N) in parentheses. 1-minute load average during the runs: ${loads.length ? `${Math.min(...loads).toFixed(0)}–${Math.max(...loads).toFixed(0)}` : '–'} (${o.machine.logicalCpus} logical CPUs). Raw data: \`${relative(root, outBase)}.json\`.`, '');
+  const uas = engs.filter((e) => o.engines[e].userAgent).map((e) => `${e}: \`${o.engines[e].userAgent}\``);
+  if (uas.length) L.push(`Browsers (main thread unless noted): ${uas.join('; ')}. Firefox is Playwright's Firefox build.`, '');
+  L.push('Cold = the tokenizer\'s pre-token cache cleared before each run (a new page); warm = the same text again. Inputs: `prose-en` Moby Dick (Project Gutenberg), `html-*` the Wikipedia "World War II" page (raw / minified / one tag per line), `code` this repo\'s JS, `json` `results/*.json`, `cjk` 紅樓夢 (Project Gutenberg); `adv-*` synthetic (letters without spaces, base64, runs of 16–4096 spaces between words, one 1M-character space run, digits, one punctuation run, `aaaa…`).', '');
+
+  L.push('## Tokenizer build at load (`Tokenizer.fromGGUF`, ms)', '');
+  const bEngs = engs.filter((e) => Array.isArray(o.engines[e].build));
+  L.push(`| vocab | vocab size | merges | GGUF header parse (Node) | Node | ${bEngs.join(' | ')} |`, `|---|---:|---:|---:|---:|${bEngs.map(() => '---:|').join('')}`);
+  for (const [k, b] of Object.entries(o.build)) L.push(`| ${k} | ${b.node.vocab} | ${b.node.merges} | ${b.headerParseMs} | ${b.node.buildMs} | ${bEngs.map((e) => o.engines[e].build.find((x) => x.model === b.model)?.buildMs ?? '–').join(' | ')} |`);
+  L.push('');
+
   if (js.length) {
-    L.push('## Encode throughput, JS tokenizer (tokens/s, cold: pre-token cache cleared)', '');
-    const keys = [...new Map(o.engines[js[0]].rows.map((r) => [`${r.cat}@${r.target}`, r])).values()];
-    L.push(`| input | tokens | ${js.map((e) => `${e} ms | ${e} tok/s`).join(' | ')} | ${js[0]} warm ms | ${js[0]} NFC / regex / rest ms | ${js[0]} decode ms | ${js[0]} stream µs/tok |`);
-    L.push(`|---|---:|${js.map(() => '---:|---:|').join('')}---:|---|---:|---:|`);
+    L.push('## Encode, JS tokenizer: ms (best) and tokens/s', '');
+    const keys = o.engines[js[0]].rows;
+    L.push(`| input | tokens | ${js.map((e) => `${e} ms`).join(' | ')} | ${js.map((e) => `${e} tok/s (best)`).join(' | ')} |`, `|---|---:|${js.map(() => '---:|').join('')}${js.map(() => '---:|').join('')}`);
     for (const k of keys) {
-      const cells = js.map((e) => { const r = o.engines[e].rows.find((x) => x.cat === k.cat && x.target === k.target); return r ? `${r.coldMs} | ${r.tokPerS}` : '– | –'; });
-      L.push(`| ${k.cat} ~${k.target / 1024}K | ${k.tokens} | ${cells.join(' | ')} | ${k.warmMs} | ${k.nfcMs} / ${k.regexMs} / ${k.restMs} | ${k.decodeMs} | ${k.streamUsPerTok} |`);
+      const rs = js.map((e) => find(e, k.cat, k.target));
+      L.push(`| ${k.cat} ~${k.target / 1024}K${k.short ? ' (all)' : ''} | ${k.tokens} | ${rs.map((r) => (r ? `${ms(r.coldMs)} (${ms(r.coldMin)})` : '–')).join(' | ')} | ${rs.map((r) => (r ? `${kt(r.tokPerS)} (${kt(r.tokPerSBest)})` : '–')).join(' | ')} |`);
     }
     L.push('');
-    L.push('### Scaling (µs per token at the largest vs the smallest size; ~1.0 = linear)', '', `| input | ${js.join(' | ')} |`, `|---|${js.map(() => '---:|').join('')}`);
-    for (const cat of [...new Set(keys.map((k) => k.cat))]) {
-      const cells = js.map((e) => {
-        const rs = o.engines[e].rows.filter((r) => r.cat === cat).sort((a, b) => a.tokens - b.tokens);
-        return rs.length > 1 ? (rs.at(-1).usPerTok / rs[0].usPerTok).toFixed(2) + ` (${rs[0].usPerTok} → ${rs.at(-1).usPerTok} µs)` : '–';
-      });
-      L.push(`| ${cat} | ${cells.join(' | ')} |`);
-    }
+    const n0 = js[0];
+    L.push(`### ${n0}: where the time goes (cold medians, ms), warm re-encode, decode`, '');
+    L.push('| input | tokens | NFC | pre-tokenizer regex | BPE + rest | warm (cache hit) | decode all | streaming decode µs/token |', '|---|---:|---:|---:|---:|---:|---:|---:|');
+    for (const r of o.engines[n0].rows) L.push(`| ${r.cat} ~${r.target / 1024}K | ${r.tokens} | ${ms(r.nfcMs)} | ${ms(r.regexMs)} | ${ms(r.restMs)} | ${ms(r.warmMs)} | ${ms(r.decodeMs)} | ${r.streamUsPerTok} |`);
     L.push('');
-  }
-  if (js.length) {
-    // prefill tok/s of the M4 consolidated kit run (pp128: short prompts; long prompts prefill slower, so these shares
-    // are upper bounds): results/kit-2026-12-08-m4-consolidated-summary.md
-    const PREFILL = { 'Qwen3.5-0.8B WebGPU': 4216, 'Qwen3.5-0.8B CPU': 1722, 'Qwen3.5-2B WebGPU': 1951, 'Qwen3.5-4B WebGPU': 858, 'Qwen3.5-4B CPU': 178, 'Qwen4 WebGPU': 402, 'Qwen4 CPU': 210 };
-    L.push('## Tokenization as a share of TTFT (cold tokenize ÷ (tokenize + prefill at the kit\'s pp128 rate); upper bound)', '');
-    L.push(`| engine | input | tokens | tokenize ms | ${Object.keys(PREFILL).join(' | ')} |`, `|---|---|---:|---:|${Object.keys(PREFILL).map(() => '---:|').join('')}`);
-    for (const e of js) for (const r of o.engines[e].rows.filter((x) => ['prose-en', 'html-raw', 'html-pretty', 'code', 'cjk'].includes(x.cat) && x.target >= 4096 && x.target <= 65536)) {
-      const cells = Object.values(PREFILL).map((rate) => `${((100 * r.coldMs) / (r.coldMs + (r.tokens * 1000) / rate)).toFixed(2)} %`);
-      L.push(`| ${e} | ${r.cat} ~${r.target / 1024}K | ${r.tokens} | ${r.coldMs} | ${cells.join(' | ')} |`);
+    L.push('### Scaling: best µs per token at each size (flat = linear)', '');
+    const sz = o.sizes;
+    for (const e of js) {
+      L.push(`${e}:`, '', `| input | ${sz.map((x) => `~${x / 1024}K`).join(' | ')} | largest ÷ smallest |`, `|---|${sz.map(() => '---:|').join('')}---:|`);
+      for (const cat of [...new Set(o.engines[e].rows.map((r) => r.cat))]) {
+        const rs = sz.map((t) => find(e, cat, t));
+        const have = rs.filter(Boolean);
+        L.push(`| ${cat} | ${rs.map((r) => (r ? r.usPerTokBest.toFixed(2) : '–')).join(' | ')} | ${have.length > 1 ? (have.at(-1).usPerTokBest / have[0].usPerTokBest).toFixed(2) : '–'} |`);
+      }
+      L.push('');
     }
-    L.push('', 'Main thread: `web/app.js` runs the engine (and so `encode()`) on the page\'s main thread; one encode is one uninterrupted task of the tokenize time above.', '');
   }
-  const cmp = engs.filter((e) => ['llama', 'hf', 'transformersjs'].includes(e));
+
   if (cmp.length && o.engines.node) {
-    L.push('## Same inputs through other tokenizers (ms, cold; ids = token ids identical to the JS tokenizer)', '');
-    L.push(`| input | tokens | JS (Node) | ${cmp.map((e) => `${e} | ids`).join(' | ')} |`, `|---|---:|---:|${cmp.map(() => '---:|:-:|').join('')}`);
+    L.push('## The same inputs through other tokenizers (ms, best in parentheses; ratio = JS best ÷ other best, > 1: JS slower)', '');
+    const jsE = ['node', ...js.filter((e) => e !== 'node')];
+    L.push(`| input | tokens | ${jsE.map((e) => `JS ${e}`).join(' | ')} | ${cmp.map((e) => `${e} | ids | node ÷ ${e} | ${jsE.includes('chrome') ? `chrome ÷ ${e}` : ''}`).join(' | ')} |`,
+      `|---|---:|${jsE.map(() => '---:|').join('')}${cmp.map(() => '---:|:-:|---:|---:|').join('')}`);
     for (const r of o.engines.node.rows) {
-      const cells = cmp.map((e) => { const x = o.engines[e].rows.find((y) => y.cat === r.cat && y.target === r.target); return x ? `${x.ms} | ${x.idsMatch ? '=' : '≠'}` : '– | –'; });
-      L.push(`| ${r.cat} ~${r.target / 1024}K | ${r.tokens} | ${r.coldMs} | ${cells.join(' | ')} |`);
+      const ch = find('chrome', r.cat, r.target);
+      const cells = cmp.map((e) => {
+        const x = find(e, r.cat, r.target);
+        if (!x) return '– | – | – | –';
+        return `${ms(x.ms)} (${ms(x.msMin)}) | ${x.idsMatch ? '=' : '≠'} | ${(r.coldMin / Math.max(0.01, x.msMin)).toFixed(2)} | ${ch ? (ch.coldMin / Math.max(0.01, x.msMin)).toFixed(2) : ''}`;
+      });
+      L.push(`| ${r.cat} ~${r.target / 1024}K | ${r.tokens} | ${jsE.map((e) => { const y = find(e, r.cat, r.target); return y ? `${ms(y.coldMs)} (${ms(y.coldMin)})` : '–'; }).join(' | ')} | ${cells.join(' | ')} |`);
     }
     L.push('');
-    if (o.engines.llama) L.push(`llama.cpp ${o.engines.llama.release}: \`llama-server\` \`/tokenize\` round trip minus a 1-character request (${o.engines.llama.tinyRoundTripMs} ms; includes JSON in / out).`);
-    if (o.engines.hf) L.push(`HF tokenizers ${o.engines.hf.version} (${o.engines.hf.repo}); build from tokenizer.json ${o.engines.hf.buildMs} ms.`);
-    if (o.engines.transformersjs) L.push(`transformers.js ${o.engines.transformersjs.version} (JS, like ours); load ${o.engines.transformersjs.loadMs} ms.`);
+    if (o.engines.llama) L.push(`- llama.cpp ${o.engines.llama.release}: \`llama-server\` \`/tokenize\` (CPU), round trip minus a 1-character request (${o.engines.llama.tinyRoundTripMs} ms; still includes JSON in / out of the ids).`);
+    if (o.engines.hf) L.push(`- HF tokenizers ${o.engines.hf.version} (Rust, Python binding; ${o.engines.hf.repo}), BPE cache cleared per cold run; special-token text encoded as text (\`encode_special_tokens\`).`);
+    if (o.engines.transformersjs) L.push(`- transformers.js ${o.engines.transformersjs.version}: also JS (an alternative, not a native baseline); it matches \`<|im_end|>\` text in the code input as a special token, hence ≠ there.`);
+    L.push('');
+  }
+
+  const browserMain = js.filter((e) => e !== 'node');
+  const shareEngs = browserMain.length ? browserMain : js;
+  if (shareEngs.length) {
+    L.push('## Tokenization as a share of TTFT', '');
+    L.push('share = tokenize ÷ (tokenize + prompt tokens ÷ prefill rate). Prefill rates from the quiet-machine M4 consolidated run (Chrome, pp128; long prompts prefill slower, so these are upper bounds); tokenize = this run\'s median (inflated by the background load) and, in parentheses, its best.', '');
+    L.push(`| engine | input | tokens | tokenize ms | ${Object.entries(PREFILL).map(([k, v]) => `${k} (${v} tok/s)`).join(' | ')} |`, `|---|---|---:|---:|${Object.keys(PREFILL).map(() => '---:|').join('')}`);
+    for (const e of shareEngs) for (const r of o.engines[e].rows.filter((x) => ['prose-en', 'html-raw', 'html-pretty', 'code', 'json', 'cjk'].includes(x.cat) && x.target >= 4096 && x.target <= 65536)) {
+      const sh = (t, rate) => (100 * t) / (t + (r.tokens * 1000) / rate);
+      L.push(`| ${e} | ${r.cat} ~${r.target / 1024}K | ${r.tokens} | ${ms(r.coldMs)} (${ms(r.coldMin)}) | ${Object.values(PREFILL).map((rate) => `${sh(r.coldMs, rate).toFixed(2)} % (${sh(r.coldMin, rate).toFixed(2)})`).join(' | ')} |`);
+    }
+    L.push('');
+    L.push('## Main thread', '');
+    L.push('`web/app.js` imports `engine.js` directly, so `encode()` runs on the page\'s main thread: one uninterrupted task per prompt (input events and rendering wait). Cold encode as one task, median (best):', '');
+    L.push(`| input | ${browserMain.map((e) => `${e} ms`).join(' | ')} |`, `|---|${browserMain.map(() => '---:|').join('')}`);
+    for (const r of o.engines[shareEngs[0]].rows.filter((x) => ['prose-en', 'html-raw', 'cjk', 'adv-spaces'].includes(x.cat) && x.target >= 16384)) {
+      L.push(`| ${r.cat} ~${r.target / 1024}K (${r.tokens} tok) | ${browserMain.map((e) => { const y = find(e, r.cat, r.target); return y ? `${ms(y.coldMs)} (${ms(y.coldMin)})` : '–'; }).join(' | ')} |`);
+    }
     L.push('');
   }
   for (const e of engs) if (o.engines[e].worker) {
-    L.push(`## ${e}: the same encode in a dedicated worker`, '', `Worker build ${o.engines[e].worker.buildMs?.toFixed?.(0)} ms.`, '', '| input | tokens | round trip ms (text in, ids out) | encode in worker ms |', '|---|---:|---:|---:|');
-    for (const r of o.engines[e].worker.rows) L.push(`| ${r.cat} | ${r.tokens} | ${r.roundTripMs} | ${r.workerEncodeMs} |`);
+    L.push(`### ${e}: the same encode in a dedicated worker`, '', `Worker build ${ms(o.engines[e].worker.buildMs)} ms.`, '', '| input | tokens | round trip ms, median (best) (text in, ids out) | encode in the worker ms |', '|---|---:|---:|---:|');
+    for (const r of o.engines[e].worker.rows) L.push(`| ${r.cat} | ${r.tokens} | ${ms(r.roundTripMs)} (${ms(r.roundTripMin)}) | ${ms(r.workerEncodeMs)} |`);
+    L.push('');
+  }
+  if (o.load.length) {
+    L.push('## Load during the runs', '', '| round | engine | minutes | load avg 1 / 5 / 15 min, start → end |', '|---:|---|---:|---|');
+    for (const l of o.load) L.push(`| ${l.round} | ${l.engine} | ${l.minutes} | ${l.loadStart.join(' / ')} → ${l.loadEnd.join(' / ')} |`);
     L.push('');
   }
   return L.join('\n');

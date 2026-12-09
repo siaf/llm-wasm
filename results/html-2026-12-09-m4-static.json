@@ -1,0 +1,2362 @@
+{
+ "kind": "llm-wasm-html-bench",
+ "date": "2026-12-09T01:31:57.532Z",
+ "label": "m4-static",
+ "machine": {
+  "hostname": "m4-static",
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v22.14.0",
+  "cpu": "Apple M4 Max",
+  "logicalCpus": 16,
+  "physicalCores": 16,
+  "coreTypes": {
+   "performance": 12,
+   "efficiency": 4
+  },
+  "ramBytes": 137438953472,
+  "memory": {
+   "type": "LPDDR5",
+   "size": "128 GB"
+  },
+  "gpus": [
+   {
+    "name": "Apple M4 Max",
+    "cores": "40",
+    "metal": "spdisplays_metal4"
+   }
+  ],
+  "os": "macOS 27.2.1 (26B131)",
+  "power": "AC",
+  "date": "2026-12-09T01:31:57.532Z",
+  "model": "MacBook Pro Mac16,6",
+  "chip": "Apple M4 Max"
+ },
+ "ctx": 65536,
+ "wasmBudget": 16384,
+ "extract": "reader",
+ "static": [
+  {
+   "id": "wiki-eiffel",
+   "kind": "encyclopedia (medium)",
+   "htmlBytes": 906132,
+   "h2tChars": 99451,
+   "readerChars": 51375,
+   "h2tMs": 3.61,
+   "readerMs": 10.57,
+   "forms": {
+    "raw": {
+     "chars": 900767,
+     "tokens": 302028,
+     "tokenizeMs": 90.83,
+     "breakdown": {
+      "chars": 900767,
+      "pieces": 244936,
+      "nfcMs": 0.43,
+      "regexMs": 39.31,
+      "classes": {
+       "ws": {
+        "pieces": 3137,
+        "chars": 4537,
+        "tokens": 3142,
+        "ms": 0.28,
+        "longest": 19
+       },
+       "cjk": {
+        "pieces": 24,
+        "chars": 89,
+        "tokens": 79,
+        "ms": 0.17,
+        "longest": 6
+       },
+       "word": {
+        "pieces": 136800,
+        "chars": 706435,
+        "tokens": 187252,
+        "ms": 53.81,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 32075,
+        "chars": 32075,
+        "tokens": 32075,
+        "ms": 0.27,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 72900,
+        "chars": 157631,
+        "tokens": 79480,
+        "ms": 2.18,
+        "longest": 17
+       }
+      },
+      "bpeMs": 56.71,
+      "tokens": 302028
+     }
+    },
+    "pretty": {
+     "chars": 1564307,
+     "tokens": 352677,
+     "tokenizeMs": 97.73,
+     "breakdown": {
+      "chars": 1564307,
+      "pieces": 282343,
+      "nfcMs": 0.71,
+      "regexMs": 53.09,
+      "classes": {
+       "ws": {
+        "pieces": 26480,
+        "chars": 633330,
+        "tokens": 26480,
+        "ms": 2.01,
+        "longest": 55
+       },
+       "cjk": {
+        "pieces": 24,
+        "chars": 89,
+        "tokens": 77,
+        "ms": 0.16,
+        "longest": 6
+       },
+       "word": {
+        "pieces": 136800,
+        "chars": 706132,
+        "tokens": 186140,
+        "ms": 54.56,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 32075,
+        "chars": 32075,
+        "tokens": 32075,
+        "ms": 0.27,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 86964,
+        "chars": 192681,
+        "tokens": 107905,
+        "ms": 2.46,
+        "longest": 17
+       }
+      },
+      "bpeMs": 59.46,
+      "tokens": 352677
+     }
+    },
+    "h2t": {
+     "chars": 99451,
+     "tokens": 29701,
+     "tokenizeMs": 26.01,
+     "breakdown": {
+      "chars": 99451,
+      "pieces": 25067,
+      "nfcMs": 0.07,
+      "regexMs": 4.43,
+      "classes": {
+       "ws": {
+        "pieces": 2477,
+        "chars": 3745,
+        "tokens": 2481,
+        "ms": 0.07,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 7,
+        "chars": 18,
+        "tokens": 15,
+        "ms": 0.06,
+        "longest": 3
+       },
+       "word": {
+        "pieces": 14317,
+        "chars": 84159,
+        "tokens": 18374,
+        "ms": 21.98,
+        "longest": 19
+       },
+       "digit": {
+        "pieces": 4655,
+        "chars": 4655,
+        "tokens": 4655,
+        "ms": 0.05,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 3611,
+        "chars": 6874,
+        "tokens": 4176,
+        "ms": 0.32,
+        "longest": 9
+       }
+      },
+      "bpeMs": 22.48,
+      "tokens": 29701
+     }
+    },
+    "reader": {
+     "chars": 51375,
+     "tokens": 13242,
+     "tokenizeMs": 11.65,
+     "breakdown": {
+      "chars": 51375,
+      "pieces": 12139,
+      "nfcMs": 0.02,
+      "regexMs": 2.13,
+      "classes": {
+       "ws": {
+        "pieces": 703,
+        "chars": 843,
+        "tokens": 703,
+        "ms": 0.03,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 8078,
+        "chars": 46409,
+        "tokens": 8995,
+        "ms": 10.18,
+        "longest": 19
+       },
+       "digit": {
+        "pieces": 1908,
+        "chars": 1908,
+        "tokens": 1908,
+        "ms": 0.03,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 1450,
+        "chars": 2215,
+        "tokens": 1636,
+        "ms": 0.16,
+        "longest": 9
+       }
+      },
+      "bpeMs": 10.4,
+      "tokens": 13242
+     }
+    }
+   }
+  },
+  {
+   "id": "wiki-wwii",
+   "kind": "encyclopedia (long)",
+   "htmlBytes": 2097052,
+   "h2tChars": 196941,
+   "readerChars": 125786,
+   "h2tMs": 8.44,
+   "readerMs": 25.72,
+   "forms": {
+    "raw": {
+     "chars": 2084948,
+     "tokens": 743780,
+     "tokenizeMs": 196.47,
+     "breakdown": {
+      "chars": 2084948,
+      "pieces": 604303,
+      "nfcMs": 1.08,
+      "regexMs": 103.57,
+      "classes": {
+       "ws": {
+        "pieces": 5378,
+        "chars": 7501,
+        "tokens": 5379,
+        "ms": 0.28,
+        "longest": 10
+       },
+       "cjk": {
+        "pieces": 52,
+        "chars": 195,
+        "tokens": 127,
+        "ms": 0.24,
+        "longest": 10
+       },
+       "word": {
+        "pieces": 301492,
+        "chars": 1563734,
+        "tokens": 426462,
+        "ms": 87.2,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 118723,
+        "chars": 118723,
+        "tokens": 118727,
+        "ms": 1.83,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 178658,
+        "chars": 394795,
+        "tokens": 193085,
+        "ms": 5.19,
+        "longest": 17
+       }
+      },
+      "bpeMs": 94.74,
+      "tokens": 743780
+     }
+    },
+    "pretty": {
+     "chars": 3356621,
+     "tokens": 850838,
+     "tokenizeMs": 201.5,
+     "breakdown": {
+      "chars": 3356621,
+      "pieces": 682758,
+      "nfcMs": 1.57,
+      "regexMs": 124.84,
+      "classes": {
+       "ws": {
+        "pieces": 55379,
+        "chars": 1206075,
+        "tokens": 55379,
+        "ms": 3.84,
+        "longest": 53
+       },
+       "cjk": {
+        "pieces": 52,
+        "chars": 197,
+        "tokens": 126,
+        "ms": 0.24,
+        "longest": 10
+       },
+       "word": {
+        "pieces": 301492,
+        "chars": 1564508,
+        "tokens": 424187,
+        "ms": 88.8,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 118723,
+        "chars": 118723,
+        "tokens": 118727,
+        "ms": 1.78,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 207112,
+        "chars": 467118,
+        "tokens": 252419,
+        "ms": 4.85,
+        "longest": 17
+       }
+      },
+      "bpeMs": 99.51,
+      "tokens": 850838
+     }
+    },
+    "h2t": {
+     "chars": 196941,
+     "tokens": 61449,
+     "tokenizeMs": 40.39,
+     "breakdown": {
+      "chars": 196941,
+      "pieces": 55173,
+      "nfcMs": 0.14,
+      "regexMs": 7.41,
+      "classes": {
+       "ws": {
+        "pieces": 4359,
+        "chars": 5883,
+        "tokens": 4359,
+        "ms": 0.09,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 16,
+        "chars": 48,
+        "tokens": 39,
+        "ms": 0.16,
+        "longest": 10
+       },
+       "word": {
+        "pieces": 25705,
+        "chars": 158812,
+        "tokens": 30978,
+        "ms": 32.39,
+        "longest": 22
+       },
+       "digit": {
+        "pieces": 14642,
+        "chars": 14642,
+        "tokens": 14642,
+        "ms": 0.17,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 10451,
+        "chars": 17556,
+        "tokens": 11431,
+        "ms": 0.42,
+        "longest": 12
+       }
+      },
+      "bpeMs": 33.23,
+      "tokens": 61449
+     }
+    },
+    "reader": {
+     "chars": 125786,
+     "tokens": 34716,
+     "tokenizeMs": 23.9,
+     "breakdown": {
+      "chars": 125786,
+      "pieces": 32082,
+      "nfcMs": 0.05,
+      "regexMs": 4.34,
+      "classes": {
+       "ws": {
+        "pieces": 906,
+        "chars": 948,
+        "tokens": 906,
+        "ms": 0.02,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 17651,
+        "chars": 109214,
+        "tokens": 19838,
+        "ms": 20.06,
+        "longest": 18
+       },
+       "digit": {
+        "pieces": 7454,
+        "chars": 7454,
+        "tokens": 7454,
+        "ms": 0.08,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 6071,
+        "chars": 8170,
+        "tokens": 6518,
+        "ms": 0.17,
+        "longest": 5
+       }
+      },
+      "bpeMs": 20.33,
+      "tokens": 34716
+     }
+    }
+   }
+  },
+  {
+   "id": "wiki-population",
+   "kind": "large table",
+   "htmlBytes": 1409943,
+   "h2tChars": 71335,
+   "readerChars": 19029,
+   "h2tMs": 4.63,
+   "readerMs": 15.27,
+   "forms": {
+    "raw": {
+     "chars": 1401574,
+     "tokens": 490946,
+     "tokenizeMs": 120.68,
+     "breakdown": {
+      "chars": 1401574,
+      "pieces": 404566,
+      "nfcMs": 0.7,
+      "regexMs": 73.15,
+      "classes": {
+       "ws": {
+        "pieces": 3240,
+        "chars": 4005,
+        "tokens": 3241,
+        "ms": 0.14,
+        "longest": 10
+       },
+       "cjk": {
+        "pieces": 28,
+        "chars": 142,
+        "tokens": 88,
+        "ms": 0.24,
+        "longest": 11
+       },
+       "word": {
+        "pieces": 206460,
+        "chars": 1047734,
+        "tokens": 279335,
+        "ms": 49.05,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 77137,
+        "chars": 77137,
+        "tokens": 77137,
+        "ms": 0.97,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 117701,
+        "chars": 272556,
+        "tokens": 131145,
+        "ms": 3,
+        "longest": 17
+       }
+      },
+      "bpeMs": 53.4,
+      "tokens": 490946
+     }
+    },
+    "pretty": {
+     "chars": 2163089,
+     "tokens": 556065,
+     "tokenizeMs": 119.64,
+     "breakdown": {
+      "chars": 2163089,
+      "pieces": 452705,
+      "nfcMs": 0.99,
+      "regexMs": 83.69,
+      "classes": {
+       "ws": {
+        "pieces": 32823,
+        "chars": 722777,
+        "tokens": 32823,
+        "ms": 2.19,
+        "longest": 39
+       },
+       "cjk": {
+        "pieces": 28,
+        "chars": 142,
+        "tokens": 86,
+        "ms": 0.26,
+        "longest": 11
+       },
+       "word": {
+        "pieces": 206460,
+        "chars": 1046679,
+        "tokens": 278371,
+        "ms": 50.38,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 77137,
+        "chars": 77137,
+        "tokens": 77137,
+        "ms": 0.6,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 136257,
+        "chars": 316354,
+        "tokens": 167648,
+        "ms": 3.28,
+        "longest": 17
+       }
+      },
+      "bpeMs": 56.71,
+      "tokens": 556065
+     }
+    },
+    "h2t": {
+     "chars": 71335,
+     "tokens": 26358,
+     "tokenizeMs": 12.64,
+     "breakdown": {
+      "chars": 71335,
+      "pieces": 23596,
+      "nfcMs": 0.08,
+      "regexMs": 3.41,
+      "classes": {
+       "ws": {
+        "pieces": 3022,
+        "chars": 3526,
+        "tokens": 3022,
+        "ms": 0.04,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 7,
+        "chars": 21,
+        "tokens": 17,
+        "ms": 0.08,
+        "longest": 6
+       },
+       "word": {
+        "pieces": 7760,
+        "chars": 51156,
+        "tokens": 9861,
+        "ms": 11.16,
+        "longest": 30
+       },
+       "digit": {
+        "pieces": 8361,
+        "chars": 8361,
+        "tokens": 8361,
+        "ms": 0.07,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 4446,
+        "chars": 8271,
+        "tokens": 5097,
+        "ms": 0.22,
+        "longest": 11
+       }
+      },
+      "bpeMs": 11.57,
+      "tokens": 26358
+     }
+    },
+    "reader": {
+     "chars": 19029,
+     "tokens": 9105,
+     "tokenizeMs": 3.15,
+     "breakdown": {
+      "chars": 19029,
+      "pieces": 8484,
+      "nfcMs": 0.01,
+      "regexMs": 0.92,
+      "classes": {
+       "ws": {
+        "pieces": 1181,
+        "chars": 1191,
+        "tokens": 1181,
+        "ms": 0.01,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 1619,
+        "chars": 10789,
+        "tokens": 1933,
+        "ms": 1.62,
+        "longest": 13
+       },
+       "digit": {
+        "pieces": 3907,
+        "chars": 3907,
+        "tokens": 3907,
+        "ms": 0.04,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 1777,
+        "chars": 3142,
+        "tokens": 2084,
+        "ms": 0.06,
+        "longest": 12
+       }
+      },
+      "bpeMs": 1.73,
+      "tokens": 9105
+     }
+    }
+   }
+  },
+  {
+   "id": "wiki-elements",
+   "kind": "large table",
+   "htmlBytes": 506449,
+   "h2tChars": 31829,
+   "readerChars": 12104,
+   "h2tMs": 2.04,
+   "readerMs": 8.45,
+   "forms": {
+    "raw": {
+     "chars": 501110,
+     "tokens": 173368,
+     "tokenizeMs": 47.01,
+     "breakdown": {
+      "chars": 501110,
+      "pieces": 146507,
+      "nfcMs": 0.26,
+      "regexMs": 24.86,
+      "classes": {
+       "ws": {
+        "pieces": 1129,
+        "chars": 1870,
+        "tokens": 1131,
+        "ms": 0.12,
+        "longest": 10
+       },
+       "cjk": {
+        "pieces": 30,
+        "chars": 109,
+        "tokens": 75,
+        "ms": 0.17,
+        "longest": 7
+       },
+       "word": {
+        "pieces": 75977,
+        "chars": 379148,
+        "tokens": 96488,
+        "ms": 23.21,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 24454,
+        "chars": 24454,
+        "tokens": 24454,
+        "ms": 0.19,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 44917,
+        "chars": 95529,
+        "tokens": 51220,
+        "ms": 1.48,
+        "longest": 17
+       }
+      },
+      "bpeMs": 25.17,
+      "tokens": 173368
+     }
+    },
+    "pretty": {
+     "chars": 1056530,
+     "tokens": 218583,
+     "tokenizeMs": 54.25,
+     "breakdown": {
+      "chars": 1056530,
+      "pieces": 181074,
+      "nfcMs": 0.52,
+      "regexMs": 32.03,
+      "classes": {
+       "ws": {
+        "pieces": 22658,
+        "chars": 528028,
+        "tokens": 22658,
+        "ms": 1.63,
+        "longest": 49
+       },
+       "cjk": {
+        "pieces": 30,
+        "chars": 109,
+        "tokens": 73,
+        "ms": 0.18,
+        "longest": 7
+       },
+       "word": {
+        "pieces": 75977,
+        "chars": 377223,
+        "tokens": 95710,
+        "ms": 23.49,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 24454,
+        "chars": 24454,
+        "tokens": 24454,
+        "ms": 0.19,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 57955,
+        "chars": 126716,
+        "tokens": 75688,
+        "ms": 1.86,
+        "longest": 17
+       }
+      },
+      "bpeMs": 27.35,
+      "tokens": 218583
+     }
+    },
+    "h2t": {
+     "chars": 31829,
+     "tokens": 13831,
+     "tokenizeMs": 6,
+     "breakdown": {
+      "chars": 31829,
+      "pieces": 11846,
+      "nfcMs": 0.02,
+      "regexMs": 1.35,
+      "classes": {
+       "ws": {
+        "pieces": 2180,
+        "chars": 2637,
+        "tokens": 2181,
+        "ms": 0.03,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 7,
+        "chars": 17,
+        "tokens": 14,
+        "ms": 0.04,
+        "longest": 3
+       },
+       "word": {
+        "pieces": 3795,
+        "chars": 20869,
+        "tokens": 5250,
+        "ms": 3.79,
+        "longest": 20
+       },
+       "digit": {
+        "pieces": 3580,
+        "chars": 3580,
+        "tokens": 3580,
+        "ms": 0.04,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 2284,
+        "chars": 4726,
+        "tokens": 2806,
+        "ms": 0.17,
+        "longest": 8
+       }
+      },
+      "bpeMs": 4.07,
+      "tokens": 13831
+     }
+    },
+    "reader": {
+     "chars": 12104,
+     "tokens": 7610,
+     "tokenizeMs": 1.45,
+     "breakdown": {
+      "chars": 12104,
+      "pieces": 6927,
+      "nfcMs": 0.01,
+      "regexMs": 0.64,
+      "classes": {
+       "ws": {
+        "pieces": 1635,
+        "chars": 1768,
+        "tokens": 1635,
+        "ms": 0.02,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 1082,
+        "chars": 5795,
+        "tokens": 1448,
+        "ms": 0.71,
+        "longest": 18
+       },
+       "digit": {
+        "pieces": 3271,
+        "chars": 3271,
+        "tokens": 3271,
+        "ms": 0.03,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 939,
+        "chars": 1270,
+        "tokens": 1256,
+        "ms": 0.04,
+        "longest": 8
+       }
+      },
+      "bpeMs": 0.8,
+      "tokens": 7610
+     }
+    }
+   }
+  },
+  {
+   "id": "wiki-vpt-archive",
+   "kind": "forum thread (discussion archive)",
+   "htmlBytes": 2501367,
+   "h2tChars": 296470,
+   "readerChars": 283634,
+   "h2tMs": 9.79,
+   "readerMs": 38.52,
+   "forms": {
+    "raw": {
+     "chars": 2500162,
+     "tokens": 863641,
+     "tokenizeMs": 149.48,
+     "breakdown": {
+      "chars": 2500162,
+      "pieces": 710333,
+      "nfcMs": 0.74,
+      "regexMs": 108.94,
+      "classes": {
+       "ws": {
+        "pieces": 6509,
+        "chars": 8476,
+        "tokens": 6521,
+        "ms": 0.19,
+        "longest": 10
+       },
+       "cjk": {
+        "pieces": 4,
+        "chars": 6,
+        "tokens": 5,
+        "ms": 0.01,
+        "longest": 3
+       },
+       "word": {
+        "pieces": 349271,
+        "chars": 1923794,
+        "tokens": 479930,
+        "ms": 53.07,
+        "longest": 45
+       },
+       "digit": {
+        "pieces": 184131,
+        "chars": 184131,
+        "tokens": 184131,
+        "ms": 1.38,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 170418,
+        "chars": 383755,
+        "tokens": 193054,
+        "ms": 4.66,
+        "longest": 32
+       }
+      },
+      "bpeMs": 59.31,
+      "tokens": 863641
+     }
+    },
+    "pretty": {
+     "chars": 3697627,
+     "tokens": 982121,
+     "tokenizeMs": 156.39,
+     "breakdown": {
+      "chars": 3697627,
+      "pieces": 794460,
+      "nfcMs": 1.08,
+      "regexMs": 122.99,
+      "classes": {
+       "ws": {
+        "pieces": 57675,
+        "chars": 1125681,
+        "tokens": 57675,
+        "ms": 3.75,
+        "longest": 73
+       },
+       "cjk": {
+        "pieces": 4,
+        "chars": 9,
+        "tokens": 8,
+        "ms": 0.02,
+        "longest": 3
+       },
+       "word": {
+        "pieces": 349271,
+        "chars": 1924588,
+        "tokens": 478414,
+        "ms": 50.16,
+        "longest": 45
+       },
+       "digit": {
+        "pieces": 184131,
+        "chars": 184131,
+        "tokens": 184131,
+        "ms": 1.4,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 203379,
+        "chars": 463218,
+        "tokens": 261893,
+        "ms": 5.17,
+        "longest": 32
+       }
+      },
+      "bpeMs": 60.5,
+      "tokens": 982121
+     }
+    },
+    "h2t": {
+     "chars": 296470,
+     "tokens": 82267,
+     "tokenizeMs": 31.5,
+     "breakdown": {
+      "chars": 296470,
+      "pieces": 75217,
+      "nfcMs": 0.09,
+      "regexMs": 10.13,
+      "classes": {
+       "ws": {
+        "pieces": 3628,
+        "chars": 3986,
+        "tokens": 3639,
+        "ms": 0.05,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 4,
+        "chars": 9,
+        "tokens": 8,
+        "ms": 0.01,
+        "longest": 3
+       },
+       "word": {
+        "pieces": 47870,
+        "chars": 259316,
+        "tokens": 53103,
+        "ms": 22.11,
+        "longest": 45
+       },
+       "digit": {
+        "pieces": 10599,
+        "chars": 10599,
+        "tokens": 10599,
+        "ms": 0.1,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 13116,
+        "chars": 22560,
+        "tokens": 14918,
+        "ms": 0.72,
+        "longest": 10
+       }
+      },
+      "bpeMs": 22.99,
+      "tokens": 82267
+     }
+    },
+    "reader": {
+     "chars": 283634,
+     "tokens": 78234,
+     "tokenizeMs": 30.91,
+     "breakdown": {
+      "chars": 283634,
+      "pieces": 72094,
+      "nfcMs": 0.09,
+      "regexMs": 9.68,
+      "classes": {
+       "ws": {
+        "pieces": 3321,
+        "chars": 3615,
+        "tokens": 3329,
+        "ms": 0.13,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 4,
+        "chars": 9,
+        "tokens": 8,
+        "ms": 0.01,
+        "longest": 3
+       },
+       "word": {
+        "pieces": 46513,
+        "chars": 251062,
+        "tokens": 51160,
+        "ms": 24.54,
+        "longest": 45
+       },
+       "digit": {
+        "pieces": 10515,
+        "chars": 10515,
+        "tokens": 10515,
+        "ms": 0.09,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 11741,
+        "chars": 18433,
+        "tokens": 13222,
+        "ms": 0.72,
+        "longest": 10
+       }
+      },
+      "bpeMs": 25.49,
+      "tokens": 78234
+     }
+    }
+   }
+  },
+  {
+   "id": "zhwiki-eiffel",
+   "kind": "encyclopedia (CJK)",
+   "htmlBytes": 432232,
+   "h2tChars": 35838,
+   "readerChars": 20555,
+   "h2tMs": 1.44,
+   "readerMs": 4.75,
+   "forms": {
+    "raw": {
+     "chars": 383952,
+     "tokens": 157235,
+     "tokenizeMs": 54.14,
+     "breakdown": {
+      "chars": 383952,
+      "pieces": 124966,
+      "nfcMs": 0.25,
+      "regexMs": 20.11,
+      "classes": {
+       "ws": {
+        "pieces": 2336,
+        "chars": 3631,
+        "tokens": 2337,
+        "ms": 0.13,
+        "longest": 10
+       },
+       "cjk": {
+        "pieces": 3692,
+        "chars": 23102,
+        "tokens": 15560,
+        "ms": 23.99,
+        "longest": 35
+       },
+       "word": {
+        "pieces": 56259,
+        "chars": 263010,
+        "tokens": 73413,
+        "ms": 15.05,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 28370,
+        "chars": 28370,
+        "tokens": 28370,
+        "ms": 0.23,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 34309,
+        "chars": 65839,
+        "tokens": 37555,
+        "ms": 1.21,
+        "longest": 17
+       }
+      },
+      "bpeMs": 40.61,
+      "tokens": 157235
+     }
+    },
+    "pretty": {
+     "chars": 703853,
+     "tokens": 187579,
+     "tokenizeMs": 61.58,
+     "breakdown": {
+      "chars": 703853,
+      "pieces": 147267,
+      "nfcMs": 0.39,
+      "regexMs": 22.7,
+      "classes": {
+       "ws": {
+        "pieces": 15950,
+        "chars": 303376,
+        "tokens": 15950,
+        "ms": 0.96,
+        "longest": 39
+       },
+       "cjk": {
+        "pieces": 3692,
+        "chars": 23613,
+        "tokens": 16061,
+        "ms": 25.54,
+        "longest": 35
+       },
+       "word": {
+        "pieces": 56259,
+        "chars": 261409,
+        "tokens": 73075,
+        "ms": 17.35,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 28370,
+        "chars": 28370,
+        "tokens": 28370,
+        "ms": 0.23,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 42996,
+        "chars": 87085,
+        "tokens": 54123,
+        "ms": 1.93,
+        "longest": 17
+       }
+      },
+      "bpeMs": 46.01,
+      "tokens": 187579
+     }
+    },
+    "h2t": {
+     "chars": 35838,
+     "tokens": 22837,
+     "tokenizeMs": 26.56,
+     "breakdown": {
+      "chars": 35838,
+      "pieces": 13134,
+      "nfcMs": 0.05,
+      "regexMs": 1.46,
+      "classes": {
+       "ws": {
+        "pieces": 1343,
+        "chars": 2075,
+        "tokens": 1346,
+        "ms": 0.03,
+        "longest": 3
+       },
+       "cjk": {
+        "pieces": 2186,
+        "chars": 15385,
+        "tokens": 10541,
+        "ms": 20.56,
+        "longest": 35
+       },
+       "word": {
+        "pieces": 1422,
+        "chars": 8885,
+        "tokens": 2480,
+        "ms": 3.8,
+        "longest": 22
+       },
+       "digit": {
+        "pieces": 5888,
+        "chars": 5888,
+        "tokens": 5888,
+        "ms": 0.06,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 2295,
+        "chars": 3605,
+        "tokens": 2582,
+        "ms": 0.24,
+        "longest": 6
+       }
+      },
+      "bpeMs": 24.69,
+      "tokens": 22837
+     }
+    },
+    "reader": {
+     "chars": 20555,
+     "tokens": 15325,
+     "tokenizeMs": 19.82,
+     "breakdown": {
+      "chars": 20555,
+      "pieces": 7537,
+      "nfcMs": 0.03,
+      "regexMs": 0.82,
+      "classes": {
+       "ws": {
+        "pieces": 737,
+        "chars": 1188,
+        "tokens": 737,
+        "ms": 0.02,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 1588,
+        "chars": 13213,
+        "tokens": 9136,
+        "ms": 17.28,
+        "longest": 35
+       },
+       "word": {
+        "pieces": 129,
+        "chars": 673,
+        "tokens": 223,
+        "ms": 0.32,
+        "longest": 15
+       },
+       "digit": {
+        "pieces": 4206,
+        "chars": 4206,
+        "tokens": 4206,
+        "ms": 0.04,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 877,
+        "chars": 1275,
+        "tokens": 1023,
+        "ms": 0.14,
+        "longest": 6
+       }
+      },
+      "bpeMs": 17.8,
+      "tokens": 15325
+     }
+    }
+   }
+  },
+  {
+   "id": "wikinews-monta",
+   "kind": "news article",
+   "htmlBytes": 100578,
+   "h2tChars": 5152,
+   "readerChars": 2014,
+   "h2tMs": 0.26,
+   "readerMs": 0.58,
+   "forms": {
+    "raw": {
+     "chars": 100509,
+     "tokens": 30003,
+     "tokenizeMs": 12.93,
+     "breakdown": {
+      "chars": 100509,
+      "pieces": 24462,
+      "nfcMs": 0.04,
+      "regexMs": 3.4,
+      "classes": {
+       "ws": {
+        "pieces": 1063,
+        "chars": 1859,
+        "tokens": 1064,
+        "ms": 0.09,
+        "longest": 10
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 14408,
+        "chars": 82220,
+        "tokens": 19036,
+        "ms": 8.96,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 2548,
+        "chars": 2548,
+        "tokens": 2548,
+        "ms": 0.02,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 6443,
+        "chars": 13882,
+        "tokens": 7355,
+        "ms": 0.53,
+        "longest": 11
+       }
+      },
+      "bpeMs": 9.6,
+      "tokens": 30003
+     }
+    },
+    "pretty": {
+     "chars": 142317,
+     "tokens": 33250,
+     "tokenizeMs": 12.97,
+     "breakdown": {
+      "chars": 142317,
+      "pieces": 26879,
+      "nfcMs": 0.05,
+      "regexMs": 4.34,
+      "classes": {
+       "ws": {
+        "pieces": 2277,
+        "chars": 41069,
+        "tokens": 2277,
+        "ms": 0.29,
+        "longest": 41
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 14408,
+        "chars": 81957,
+        "tokens": 18933,
+        "ms": 8.68,
+        "longest": 40
+       },
+       "digit": {
+        "pieces": 2548,
+        "chars": 2548,
+        "tokens": 2548,
+        "ms": 0.02,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 7646,
+        "chars": 16743,
+        "tokens": 9492,
+        "ms": 0.48,
+        "longest": 11
+       }
+      },
+      "bpeMs": 9.47,
+      "tokens": 33250
+     }
+    },
+    "h2t": {
+     "chars": 5152,
+     "tokens": 1160,
+     "tokenizeMs": 1.1,
+     "breakdown": {
+      "chars": 5152,
+      "pieces": 1053,
+      "nfcMs": 0,
+      "regexMs": 0.14,
+      "classes": {
+       "ws": {
+        "pieces": 69,
+        "chars": 114,
+        "tokens": 69,
+        "ms": 0,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 767,
+        "chars": 4721,
+        "tokens": 850,
+        "ms": 0.75,
+        "longest": 15
+       },
+       "digit": {
+        "pieces": 92,
+        "chars": 92,
+        "tokens": 92,
+        "ms": 0,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 125,
+        "chars": 225,
+        "tokens": 149,
+        "ms": 0.02,
+        "longest": 4
+       }
+      },
+      "bpeMs": 0.77,
+      "tokens": 1160
+     }
+    },
+    "reader": {
+     "chars": 2014,
+     "tokens": 465,
+     "tokenizeMs": 0.37,
+     "breakdown": {
+      "chars": 2014,
+      "pieces": 435,
+      "nfcMs": 0,
+      "regexMs": 0.06,
+      "classes": {
+       "ws": {
+        "pieces": 19,
+        "chars": 23,
+        "tokens": 19,
+        "ms": 0,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 305,
+        "chars": 1854,
+        "tokens": 330,
+        "ms": 0.3,
+        "longest": 15
+       },
+       "digit": {
+        "pieces": 50,
+        "chars": 50,
+        "tokens": 50,
+        "ms": 0,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 61,
+        "chars": 87,
+        "tokens": 66,
+        "ms": 0.01,
+        "longest": 3
+       }
+      },
+      "bpeMs": 0.31,
+      "tokens": 465
+     }
+    }
+   }
+  },
+  {
+   "id": "mdn-array",
+   "kind": "docs / reference",
+   "htmlBytes": 246650,
+   "h2tChars": 39926,
+   "readerChars": 38926,
+   "h2tMs": 0.96,
+   "readerMs": 2.29,
+   "forms": {
+    "raw": {
+     "chars": 246514,
+     "tokens": 71702,
+     "tokenizeMs": 16.79,
+     "breakdown": {
+      "chars": 246514,
+      "pieces": 60579,
+      "nfcMs": 0.08,
+      "regexMs": 8.45,
+      "classes": {
+       "ws": {
+        "pieces": 3757,
+        "chars": 36143,
+        "tokens": 3814,
+        "ms": 0.56,
+        "longest": 91
+       },
+       "cjk": {
+        "pieces": 12,
+        "chars": 36,
+        "tokens": 22,
+        "ms": 0.05,
+        "longest": 5
+       },
+       "word": {
+        "pieces": 31131,
+        "chars": 162778,
+        "tokens": 38462,
+        "ms": 9.31,
+        "longest": 22
+       },
+       "digit": {
+        "pieces": 8090,
+        "chars": 8090,
+        "tokens": 8090,
+        "ms": 0.07,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 17589,
+        "chars": 39467,
+        "tokens": 21314,
+        "ms": 0.73,
+        "longest": 9
+       }
+      },
+      "bpeMs": 10.72,
+      "tokens": 71702
+     }
+    },
+    "pretty": {
+     "chars": 381020,
+     "tokens": 82453,
+     "tokenizeMs": 17.78,
+     "breakdown": {
+      "chars": 381020,
+      "pieces": 68961,
+      "nfcMs": 0.11,
+      "regexMs": 9.61,
+      "classes": {
+       "ws": {
+        "pieces": 8221,
+        "chars": 162383,
+        "tokens": 8221,
+        "ms": 0.56,
+        "longest": 45
+       },
+       "cjk": {
+        "pieces": 12,
+        "chars": 40,
+        "tokens": 24,
+        "ms": 0.05,
+        "longest": 5
+       },
+       "word": {
+        "pieces": 31131,
+        "chars": 162738,
+        "tokens": 37820,
+        "ms": 7.72,
+        "longest": 22
+       },
+       "digit": {
+        "pieces": 8090,
+        "chars": 8090,
+        "tokens": 8090,
+        "ms": 0.07,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 21507,
+        "chars": 47769,
+        "tokens": 28298,
+        "ms": 0.67,
+        "longest": 9
+       }
+      },
+      "bpeMs": 9.07,
+      "tokens": 82453
+     }
+    },
+    "h2t": {
+     "chars": 39926,
+     "tokens": 10387,
+     "tokenizeMs": 4.41,
+     "breakdown": {
+      "chars": 39926,
+      "pieces": 9367,
+      "nfcMs": 0.02,
+      "regexMs": 1.25,
+      "classes": {
+       "ws": {
+        "pieces": 411,
+        "chars": 578,
+        "tokens": 411,
+        "ms": 0.01,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 6,
+        "chars": 16,
+        "tokens": 9,
+        "ms": 0.06,
+        "longest": 4
+       },
+       "word": {
+        "pieces": 6011,
+        "chars": 33707,
+        "tokens": 6511,
+        "ms": 3.86,
+        "longest": 16
+       },
+       "digit": {
+        "pieces": 510,
+        "chars": 510,
+        "tokens": 510,
+        "ms": 0.01,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 2429,
+        "chars": 5115,
+        "tokens": 2946,
+        "ms": 0.23,
+        "longest": 9
+       }
+      },
+      "bpeMs": 4.17,
+      "tokens": 10387
+     }
+    },
+    "reader": {
+     "chars": 38926,
+     "tokens": 10055,
+     "tokenizeMs": 4.15,
+     "breakdown": {
+      "chars": 38926,
+      "pieces": 9084,
+      "nfcMs": 0.01,
+      "regexMs": 1.19,
+      "classes": {
+       "ws": {
+        "pieces": 371,
+        "chars": 507,
+        "tokens": 371,
+        "ms": 0.01,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 5867,
+        "chars": 32938,
+        "tokens": 6345,
+        "ms": 2.88,
+        "longest": 16
+       },
+       "digit": {
+        "pieces": 487,
+        "chars": 487,
+        "tokens": 487,
+        "ms": 0.01,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 2359,
+        "chars": 4994,
+        "tokens": 2852,
+        "ms": 0.18,
+        "longest": 9
+       }
+      },
+      "bpeMs": 3.08,
+      "tokens": 10055
+     }
+    }
+   }
+  },
+  {
+   "id": "mdn-fetch",
+   "kind": "docs / guide",
+   "htmlBytes": 184869,
+   "h2tChars": 22597,
+   "readerChars": 22253,
+   "h2tMs": 0.51,
+   "readerMs": 1.22,
+   "forms": {
+    "raw": {
+     "chars": 184705,
+     "tokens": 53714,
+     "tokenizeMs": 14.8,
+     "breakdown": {
+      "chars": 184705,
+      "pieces": 45717,
+      "nfcMs": 0.06,
+      "regexMs": 6.39,
+      "classes": {
+       "ws": {
+        "pieces": 3288,
+        "chars": 34276,
+        "tokens": 3345,
+        "ms": 1.21,
+        "longest": 91
+       },
+       "cjk": {
+        "pieces": 17,
+        "chars": 56,
+        "tokens": 32,
+        "ms": 0.08,
+        "longest": 5
+       },
+       "word": {
+        "pieces": 21937,
+        "chars": 114379,
+        "tokens": 26749,
+        "ms": 6.15,
+        "longest": 25
+       },
+       "digit": {
+        "pieces": 7468,
+        "chars": 7468,
+        "tokens": 7468,
+        "ms": 0.07,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 13007,
+        "chars": 28526,
+        "tokens": 16120,
+        "ms": 0.54,
+        "longest": 8
+       }
+      },
+      "bpeMs": 8.05,
+      "tokens": 53714
+     }
+    },
+    "pretty": {
+     "chars": 234013,
+     "tokens": 57602,
+     "tokenizeMs": 12.57,
+     "breakdown": {
+      "chars": 234013,
+      "pieces": 49016,
+      "nfcMs": 0.07,
+      "regexMs": 6.55,
+      "classes": {
+       "ws": {
+        "pieces": 4793,
+        "chars": 80033,
+        "tokens": 4793,
+        "ms": 0.33,
+        "longest": 39
+       },
+       "cjk": {
+        "pieces": 17,
+        "chars": 60,
+        "tokens": 34,
+        "ms": 0.07,
+        "longest": 5
+       },
+       "word": {
+        "pieces": 21937,
+        "chars": 114470,
+        "tokens": 26492,
+        "ms": 5.8,
+        "longest": 25
+       },
+       "digit": {
+        "pieces": 7468,
+        "chars": 7468,
+        "tokens": 7468,
+        "ms": 0.06,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 14801,
+        "chars": 31982,
+        "tokens": 18815,
+        "ms": 0.45,
+        "longest": 6
+       }
+      },
+      "bpeMs": 6.71,
+      "tokens": 57602
+     }
+    },
+    "h2t": {
+     "chars": 22597,
+     "tokens": 5146,
+     "tokenizeMs": 2.69,
+     "breakdown": {
+      "chars": 22597,
+      "pieces": 4605,
+      "nfcMs": 0.01,
+      "regexMs": 0.66,
+      "classes": {
+       "ws": {
+        "pieces": 96,
+        "chars": 179,
+        "tokens": 96,
+        "ms": 0,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 6,
+        "chars": 16,
+        "tokens": 9,
+        "ms": 0.02,
+        "longest": 4
+       },
+       "word": {
+        "pieces": 3432,
+        "chars": 20019,
+        "tokens": 3584,
+        "ms": 1.79,
+        "longest": 25
+       },
+       "digit": {
+        "pieces": 52,
+        "chars": 52,
+        "tokens": 52,
+        "ms": 0,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 1019,
+        "chars": 2331,
+        "tokens": 1405,
+        "ms": 0.09,
+        "longest": 6
+       }
+      },
+      "bpeMs": 1.9,
+      "tokens": 5146
+     }
+    },
+    "reader": {
+     "chars": 22253,
+     "tokens": 5070,
+     "tokenizeMs": 2.48,
+     "breakdown": {
+      "chars": 22253,
+      "pieces": 4541,
+      "nfcMs": 0.01,
+      "regexMs": 0.64,
+      "classes": {
+       "ws": {
+        "pieces": 70,
+        "chars": 130,
+        "tokens": 70,
+        "ms": 0,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 3364,
+        "chars": 19716,
+        "tokens": 3505,
+        "ms": 1.88,
+        "longest": 25
+       },
+       "digit": {
+        "pieces": 46,
+        "chars": 46,
+        "tokens": 46,
+        "ms": 0,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 1061,
+        "chars": 2361,
+        "tokens": 1449,
+        "ms": 0.08,
+        "longest": 6
+       }
+      },
+      "bpeMs": 1.96,
+      "tokens": 5070
+     }
+    }
+   }
+  },
+  {
+   "id": "gutenberg-moby-dick",
+   "kind": "long-form book",
+   "htmlBytes": 1472551,
+   "h2tChars": 1218335,
+   "readerChars": 1213885,
+   "h2tMs": 30.82,
+   "readerMs": 36.45,
+   "forms": {
+    "raw": {
+     "chars": 1456881,
+     "tokens": 373617,
+     "tokenizeMs": 129.63,
+     "breakdown": {
+      "chars": 1456881,
+      "pieces": 329864,
+      "nfcMs": 0.52,
+      "regexMs": 51.7,
+      "classes": {
+       "ws": {
+        "pieces": 39436,
+        "chars": 143127,
+        "tokens": 39436,
+        "ms": 0.91,
+        "longest": 15
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 233199,
+        "chars": 1213511,
+        "tokens": 264355,
+        "ms": 83,
+        "longest": 21
+       },
+       "digit": {
+        "pieces": 3241,
+        "chars": 3241,
+        "tokens": 3241,
+        "ms": 0.03,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 53988,
+        "chars": 97002,
+        "tokens": 66585,
+        "ms": 1.42,
+        "longest": 6
+       }
+      },
+      "bpeMs": 85.36,
+      "tokens": 373617
+     }
+    },
+    "pretty": {
+     "chars": 1360975,
+     "tokens": 348350,
+     "tokenizeMs": 119.18,
+     "breakdown": {
+      "chars": 1360975,
+      "pieces": 305340,
+      "nfcMs": 0.47,
+      "regexMs": 50.28,
+      "classes": {
+       "ws": {
+        "pieces": 13269,
+        "chars": 56819,
+        "tokens": 13269,
+        "ms": 0.36,
+        "longest": 15
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 233199,
+        "chars": 1213636,
+        "tokens": 263867,
+        "ms": 81.25,
+        "longest": 21
+       },
+       "digit": {
+        "pieces": 3241,
+        "chars": 3241,
+        "tokens": 3241,
+        "ms": 0.03,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 55631,
+        "chars": 87279,
+        "tokens": 67973,
+        "ms": 1.47,
+        "longest": 5
+       }
+      },
+      "bpeMs": 83.11,
+      "tokens": 348350
+     }
+    },
+    "h2t": {
+     "chars": 1218335,
+     "tokens": 310136,
+     "tokenizeMs": 124.56,
+     "breakdown": {
+      "chars": 1218335,
+      "pieces": 269681,
+      "nfcMs": 0.42,
+      "regexMs": 51.4,
+      "classes": {
+       "ws": {
+        "pieces": 13818,
+        "chars": 13829,
+        "tokens": 13818,
+        "ms": 0.11,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 219172,
+        "chars": 1156448,
+        "tokens": 254104,
+        "ms": 90.58,
+        "longest": 21
+       },
+       "digit": {
+        "pieces": 970,
+        "chars": 970,
+        "tokens": 970,
+        "ms": 0.02,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 35721,
+        "chars": 47088,
+        "tokens": 41244,
+        "ms": 0.93,
+        "longest": 6
+       }
+      },
+      "bpeMs": 91.64,
+      "tokens": 310136
+     }
+    },
+    "reader": {
+     "chars": 1213885,
+     "tokens": 308827,
+     "tokenizeMs": 124.8,
+     "breakdown": {
+      "chars": 1213885,
+      "pieces": 268449,
+      "nfcMs": 0.42,
+      "regexMs": 41.23,
+      "classes": {
+       "ws": {
+        "pieces": 13671,
+        "chars": 13680,
+        "tokens": 13671,
+        "ms": 0.11,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 218596,
+        "chars": 1152879,
+        "tokens": 253467,
+        "ms": 92.22,
+        "longest": 21
+       },
+       "digit": {
+        "pieces": 673,
+        "chars": 673,
+        "tokens": 673,
+        "ms": 0.01,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 35509,
+        "chars": 46653,
+        "tokens": 41016,
+        "ms": 0.83,
+        "longest": 6
+       }
+      },
+      "bpeMs": 93.17,
+      "tokens": 308827
+     }
+    }
+   }
+  },
+  {
+   "id": "books-toscrape",
+   "kind": "product listing",
+   "htmlBytes": 50469,
+   "h2tChars": 1948,
+   "readerChars": 1034,
+   "h2tMs": 0.23,
+   "readerMs": 0.63,
+   "forms": {
+    "raw": {
+     "chars": 50449,
+     "tokens": 10931,
+     "tokenizeMs": 2.32,
+     "breakdown": {
+      "chars": 50449,
+      "pieces": 9320,
+      "nfcMs": 0.02,
+      "regexMs": 0.4,
+      "classes": {
+       "ws": {
+        "pieces": 1275,
+        "chars": 24158,
+        "tokens": 1646,
+        "ms": 0.46,
+        "longest": 74
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 4062,
+        "chars": 18404,
+        "tokens": 4458,
+        "ms": 1.11,
+        "longest": 15
+       },
+       "digit": {
+        "pieces": 1040,
+        "chars": 1040,
+        "tokens": 1040,
+        "ms": 0.01,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 2943,
+        "chars": 6847,
+        "tokens": 3787,
+        "ms": 0.14,
+        "longest": 9
+       }
+      },
+      "bpeMs": 1.72,
+      "tokens": 10931
+     }
+    },
+    "pretty": {
+     "chars": 69076,
+     "tokens": 11216,
+     "tokenizeMs": 1.83,
+     "breakdown": {
+      "chars": 69076,
+      "pieces": 9702,
+      "nfcMs": 0.02,
+      "regexMs": 0.5,
+      "classes": {
+       "ws": {
+        "pieces": 1378,
+        "chars": 42324,
+        "tokens": 1378,
+        "ms": 0.48,
+        "longest": 41
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 4062,
+        "chars": 18426,
+        "tokens": 4452,
+        "ms": 1.1,
+        "longest": 15
+       },
+       "digit": {
+        "pieces": 1040,
+        "chars": 1040,
+        "tokens": 1040,
+        "ms": 0.02,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 3222,
+        "chars": 7286,
+        "tokens": 4346,
+        "ms": 0.1,
+        "longest": 8
+       }
+      },
+      "bpeMs": 1.7,
+      "tokens": 11216
+     }
+    },
+    "h2t": {
+     "chars": 1948,
+     "tokens": 619,
+     "tokenizeMs": 0.27,
+     "breakdown": {
+      "chars": 1948,
+      "pieces": 554,
+      "nfcMs": 0,
+      "regexMs": 0.02,
+      "classes": {
+       "ws": {
+        "pieces": 129,
+        "chars": 254,
+        "tokens": 129,
+        "ms": 0,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 275,
+        "chars": 1485,
+        "tokens": 327,
+        "ms": 0.24,
+        "longest": 14
+       },
+       "digit": {
+        "pieces": 90,
+        "chars": 90,
+        "tokens": 90,
+        "ms": 0,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 60,
+        "chars": 119,
+        "tokens": 73,
+        "ms": 0.01,
+        "longest": 6
+       }
+      },
+      "bpeMs": 0.25,
+      "tokens": 619
+     }
+    },
+    "reader": {
+     "chars": 1034,
+     "tokens": 403,
+     "tokenizeMs": 0.13,
+     "breakdown": {
+      "chars": 1034,
+      "pieces": 355,
+      "nfcMs": 0,
+      "regexMs": 0.01,
+      "classes": {
+       "ws": {
+        "pieces": 54,
+        "chars": 106,
+        "tokens": 54,
+        "ms": 0,
+        "longest": 2
+       },
+       "cjk": {
+        "pieces": 0,
+        "chars": 0,
+        "tokens": 0,
+        "ms": 0,
+        "longest": 0
+       },
+       "word": {
+        "pieces": 120,
+        "chars": 612,
+        "tokens": 136,
+        "ms": 0.1,
+        "longest": 15
+       },
+       "digit": {
+        "pieces": 83,
+        "chars": 83,
+        "tokens": 83,
+        "ms": 0,
+        "longest": 1
+       },
+       "other": {
+        "pieces": 98,
+        "chars": 233,
+        "tokens": 130,
+        "ms": 0.01,
+        "longest": 6
+       }
+      },
+      "bpeMs": 0.11,
+      "tokens": 403
+     }
+    }
+   }
+  }
+ ],
+ "runs": []
+}
