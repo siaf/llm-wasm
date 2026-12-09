@@ -9,7 +9,7 @@
 //   engine.reset(); await engine.dispose();
 import { detectFeatures, isNode, wasmBuildName } from './features.js';
 import { createRuntime } from './runtime.js';
-import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError, defaultStateSlots, httpSource, applyQsa, defaultCtx, defaultSpeculative, MTP_ROWS, MTP_VERIFY } from './model.js';
+import { openSource, readHeader, loadModel, chooseCtx, planMemory, memoryError, defaultStateSlots, httpSource, applyQsa, defaultCtx, defaultSpeculative, MTP_ROWS, MTP_VERIFY, qsaPlan } from './model.js';
 import { qwen3Config, splitName } from './gguf.js';
 import { quantSetFor, headerKinds } from './quants.js';
 import { Tokenizer } from './tokenizer.js';
@@ -67,7 +67,7 @@ const now = () => performance.now();
 export async function createEngine({
   model, backend = 'auto', gpu = {}, threads = 'auto', ctx, onProgress = () => {}, batch = 128, chunk = 0, prefillChunk = 1, build,
   decodeThreads, prefillThreads, spin, signal, ctxStrict = false, autotune: autotuneMode = 'cache', warmupTokens = 16, stateCheckpoints, mmproj, vision = {},
-  memories = 'auto', qsa, speculative, tabMemory = 'auto',
+  memories = 'auto', qsa, speculative, tabMemory = 'auto', sessions = {},
 } = {}) {
   const tStart = now(), timings = {};
   const userProgress = onProgress;
@@ -117,6 +117,7 @@ export async function createEngine({
         e.info.requestedCtx = ctx ?? null;
         e.info.ctxClamped = !!ctx && e.info.ctx < Math.min(ctx, cfg.ctxLen || Infinity);
         if (mmproj) await e.loadVision(mmproj, { ...vision, onProgress, signal });
+        e.raw.sessionDefaults = { sessions, tabMemory, features };
         return e;
       }
       gpuFallback = r.reason;
@@ -182,6 +183,7 @@ export async function createEngine({
     engine.info.ctxClamped = !!ctx && ctxLen < Math.min(ctx, cfg.ctxLen || Infinity);
     if (gpuFallback) engine.info.gpuFallback = gpuFallback;
     if (mmproj) await engine.loadVision(mmproj, { ...vision, onProgress, signal });
+    engine.raw.sessionDefaults = { sessions, tabMemory, features };
     return engine;
   } catch (e) {
     await rt?.close();
@@ -207,7 +209,7 @@ export function tuneCandidates(poolSize) {
 
 async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk, prefillChunk, threads, decodeThreads, prefillThreads, onProgress, autotuneMode = 'cache', warmupTokens = 16, stateSlots = 4, ple = null, src = null }) {
   const V = cfg.vocabSize, poolSize = rt.pool?.size ?? 1;
-  let mtp = null; // Qwen4 MTP draft block (speculative decoding), set below when loaded
+  let mtp = null, mtpRing = null; // Qwen4 MTP draft block (speculative decoding) and its residual ring, set below when loaded
   const thr = { decode: 1, prefill: 1 };
 
   const logits = () => new Float32Array(rt.memory.buffer, m.logits, V);
@@ -345,6 +347,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     // residuals of recent positions are kept here (copied out of the forward's residual rows); every trunk forward is
     // followed by the MTP catch-up of its tokens (the draft block's KV cache follows the trunk's)
     const P = m.plan, hcd = cfg.hc.n * cfg.dim, V8 = Math.ceil(V / 8) * 8, ring = new Map(), specSlot = stateSlots;
+    mtpRing = ring;
     const row = (addr) => new Float32Array(rt.memory.buffer, addr, hcd).slice();
     const keep = (pos, h) => { ring.delete(pos); ring.set(pos, h); while (ring.size > 16) ring.delete(ring.keys().next().value); };
     const trunkRows = (n, single) => Array.from({ length: n }, (_, j) => row(single ? P.tbase + P.t.res : P.qb[0] + j * hcd * 4));
@@ -379,6 +382,8 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
     be.specMax = MTP_VERIFY - 1;
     info.speculative = 'mtp';
   }
+  // sessions (src/js/sessions.js wasmSessionStore): the per-position state copied out / back when conversations switch
+  be.makeSessionStore = (mod) => mod.wasmSessionStore({ rt, m, cfg, ctxLen, ple, ring: () => mtpRing, slotAddr, qsa: qsaPlan(cfg, ctxLen) });
   const engine = finishEngine({ be, tokenizer, ctxLen, info, template: templateFor(cfg), stateSlots });
   Object.assign(engine.raw, {
     rt, be, desc: m.desc, plan: m.plan,
@@ -470,18 +475,21 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
  * its system turn and the start of the first assistant turn after its last user query — so after a
  * multi-step agent run, the next user turn and a new conversation with the same tools still resume.
  */
-export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSlots = 4 }) {
-  let kvTokens = []; // tokens whose K/V are in the cache at positions 0..length-1
-  let busy = null, disposed = false;
+export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', stateSlots = 4, sessions: sessionsOpt = {} }) {
+  let disposed = false;
   const stopIds = new Set([tokenizer.tokenToId('<|im_end|>'), tokenizer.tokenToId('<|endoftext|>'), tokenizer.eosId].filter((x) => x != null));
   const recurrent = !!be.saveState && stateSlots > 0;
-  let checkpoints = [], clock = 0; // {slot, pos, tokens: the prompt prefix [0, pos), used}
+  let clock = 0;
   const samePrefix = (a, b, n) => { for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false; return true; };
-  const hasCheckpoint = (tokens, pos) => checkpoints.some((c) => c.pos === pos && samePrefix(c.tokens, tokens, pos));
-  // Checkpoints the current prompt wants kept (not evicted by its own new ones): the end of a leading system
-  // turn (a new conversation with the same system / tools block) and the first assistant turn after the last
-  // user query (an agent run's next user turn re-renders it differently: see the class comment).
-  let pinned = new Set();
+  const hasCheckpoint = (tokens, pos) => S.cks.some((c) => c.pos === pos && samePrefix(c.tokens, tokens, pos));
+  // The live conversation (the one whose state is on the device): S.kv = tokens whose K/V are in the cache at positions
+  // 0..length-1; S.cks = recurrent-state checkpoints {slot, pos, tokens: the prompt prefix [0, pos), used}; S.pinned =
+  // the checkpoints the current prompt wants kept (not evicted by its own new ones): the end of a leading system turn
+  // (a new conversation with the same system / tools block) and the first assistant turn after the last user query
+  // (an agent run's next user turn re-renders it differently: see the class comment). Sessions: see below.
+  const newConv = (o = {}) => ({ kv: [], cks: [], pinned: new Set(), id: 0, priority: 0, partition: null, store: null, used: 0, closed: false, ...o });
+  const main = newConv(); // engine.generate's conversation
+  let S = main;
   const IMS = tokenizer.tokenToId('<|im_start|>'), TR = tokenizer.tokenToId('<tool_response>');
   const [SYS, USER, ASSIST] = ['system', 'user', 'assistant'].map((r) => tokenizer.encode(r)[0]);
   function anchors(tokens) {
@@ -498,9 +506,9 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
   }
   // claim a slot (free or least recently used, sparing pinned ones) for a checkpoint at pos; the caller fills it
   function claimSlot(tokens, pos) {
-    const pool = checkpoints.filter((c) => !pinned.has(c));
-    const c = checkpoints.length < stateSlots ? { slot: checkpoints.length } : (pool.length ? pool : checkpoints).reduce((a, b) => (b.used < a.used ? b : a));
-    if (!checkpoints.includes(c)) checkpoints.push(c);
+    const pool = S.cks.filter((c) => !S.pinned.has(c));
+    const c = S.cks.length < stateSlots ? { slot: S.cks.length } : (pool.length ? pool : S.cks).reduce((a, b) => (b.used < a.used ? b : a));
+    if (!S.cks.includes(c)) S.cks.push(c);
     Object.assign(c, { pos, tokens: tokens.slice(0, pos), used: ++clock });
     return c;
   }
@@ -516,16 +524,63 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
   const imageItems = (input) => (Array.isArray(input) ? input.flatMap((m) => (Array.isArray(m?.content) ? m.content : []))
     .filter((it) => it && typeof it === 'object' && !('text' in it) && !(it.type === 'video' || 'video' in it)).map((it) => it.image ?? it.image_url ?? it) : []);
 
-  async function* run(input, {
+  // several conversations (engine.session): the lazily imported session manager (src/js/sessions.js) owns the queue,
+  // parking and preemption once a second conversation exists; until then requests take a simple lock
+  let mgr = null, busy = null;
+  const sessCfg = { ...sessionsOpt };
+  const lock = async (req) => {
+    if (mgr) return mgr.acquire(req);
+    while (busy) await busy;
+    if (mgr) return mgr.acquire(req);
+    let r;
+    busy = new Promise((res) => { r = res; });
+    req.unlock = () => { busy = null; r(); };
+    return true;
+  };
+  const unlock = (req) => (req.unlock ? req.unlock() : mgr?.release(req));
+
+  async function* run(sess, input, {
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
     seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor, onImage, images, speculative = true,
-    constraint = null, maskOnDevice = true, forced = 'step',
+    constraint = null, maskOnDevice = true, forced = 'step', priority,
   } = {}) {
-    while (busy) await busy;
     if (disposed) throw new Error('engine disposed');
-    let release, maskSet = false;
-    busy = new Promise((r) => { release = r; });
+    if (sess.closed) throw new Error('session closed');
+    const req = { s: sess, priority: priority ?? sess.priority, signal }, tq = now();
+    if (!(await lock(req))) {
+      yield { type: 'done', stats: { promptTokens: 0, cachedTokens: 0, genTokens: 0, prefillMs: 0, decodeMs: 0, prefillTokS: 0, decodeTokS: 0, queueMs: now() - tq, stopReason: 'abort' } };
+      return;
+    }
+    let maskSet = false, curBits = null;
+    const multi = () => !!mgr?.multi();
+    // preemption point (several sessions): false = aborted while preempted; on resume, the argmax mask is set again
+    const yieldPoint = async () => {
+      if (!multi()) return true;
+      if (!(await mgr.pause(req))) return false;
+      if (maskSet) be.setArgmaxMask(curBits);
+      return true;
+    };
+    let waitedMs = 0;
+    const waitTimed = async () => { const t = now(), n0 = mgr?.preemptions(), ok = await yieldPoint(); waitedMs += now() - t; return { ok, preempted: mgr?.preemptions() !== n0 }; };
+    // prefill pushing to S.kv; several sessions: in chunks of the backend's batch with preemption points between them
+    // (after a preemption the remaining snapshot marks are dropped: their slots may hold the restored checkpoints)
+    const prefillRun = async (toks, p0, w, snaps = []) => {
+      if (!multi()) { const k = await be.prefill(toks, p0, signal, w, snaps); S.kv.push(...toks.slice(0, k)); return k; }
+      const step = info.batch || toks.length;
+      let done = 0;
+      for (let i = 0; i < toks.length; i += step) {
+        if (i) { const y = await waitTimed(); if (!y.ok) break; if (y.preempted) snaps = []; }
+        const part = toks.slice(i, i + step), a = p0 + i, last = i + step >= toks.length;
+        const sn = snaps.filter((x) => (i ? x.pos > a : x.pos >= a) && x.pos <= a + part.length);
+        const k = await be.prefill(part, a, signal, last ? w : 'none', sn);
+        S.kv.push(...part.slice(0, k));
+        done += k;
+        if (k < part.length) break;
+      }
+      return done;
+    };
     try {
+      if (mgr) { await mgr.activate(sess); mgr.emit(sess, { type: 'started' }); }
       const isIds = ArrayBuffer.isView(input) || (Array.isArray(input) && typeof input[0] === 'number');
       const chat = (msgs) => formatChat(msgs, { enableThinking, template });
       const imgs = isIds ? [] : images ?? imageItems(input); // opts.images: the images of a raw prompt, in order
@@ -534,6 +589,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
         : raw ? input : chat([{ role: 'user', content: input }]));
       if (imgs.length) tokens = await vis.expand(tokens, imgs);
       const stats = { promptTokens: tokens.length, cachedTokens: 0, genTokens: 0, prefillMs: 0, decodeMs: 0, prefillTokS: 0, decodeTokS: 0, stopReason: '' };
+      if (multi()) stats.queueMs = now() - tq;
       if (imgs.length) Object.assign(stats, { images: imgs.length, imageTokens: 0, imageEncodeMs: 0 });
       if (logitsProcessor || constraint) stats.processorMs = 0;
       if (constraint) stats.forcedTokens = 0;
@@ -559,29 +615,29 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       const consStep = () => {
         const tc = now();
         if (forcedMode) next = cons.forced(generated);
-        if (next < 0 && maskDev) { be.setArgmaxMask(cons.bits(generated, V)); maskSet = true; }
+        if (next < 0 && maskDev) { curBits = cons.bits(generated, V); be.setArgmaxMask(curBits); maskSet = true; }
         stats.processorMs += now() - tc;
       };
       if (cons) consStep();
       const wantP = next >= 0 ? 'none' : want; // the first generated token is forced: the prompt's logits aren't needed
       // reuse the cached prefix (multi-turn); the last prompt token is always re-run for its logits
       let p = 0;
-      const lim = Math.min(kvTokens.length, tokens.length - 1);
-      while (p < lim && kvTokens[p] === tokens[p]) p++;
-      if (recurrent && p < kvTokens.length) {
+      const lim = Math.min(S.kv.length, tokens.length - 1);
+      while (p < lim && S.kv[p] === tokens[p]) p++;
+      if (recurrent && p < S.kv.length) {
         // the live recurrent state is past p: resume from the latest checkpoint inside the shared prefix
         let best = null;
-        for (const c of checkpoints) if (c.pos <= p && (!best || c.pos > best.pos) && samePrefix(c.tokens, tokens, c.pos)) best = c;
+        for (const c of S.cks) if (c.pos <= p && (!best || c.pos > best.pos) && samePrefix(c.tokens, tokens, c.pos)) best = c;
         if (best) { await be.loadState(best.slot, best.pos); best.used = ++clock; }
         p = best?.pos ?? 0;
       }
-      kvTokens.length = p;
+      S.kv.length = p;
       stats.cachedTokens = p;
       if (vis) yield* vis.prepare(tokens, p, { stats, onImage, writeRope: be.writeRope, ctx: ctxLen });
       if (recurrent) {
         const keep = anchors(tokens);
-        pinned = new Set(checkpoints.filter((c) => keep.includes(c.pos) && samePrefix(c.tokens, tokens, c.pos)));
-        for (const c of pinned) c.used = ++clock;
+        S.pinned = new Set(S.cks.filter((c) => keep.includes(c.pos) && samePrefix(c.tokens, tokens, c.pos)));
+        for (const c of S.pinned) c.used = ++clock;
       }
       let t0 = now();
       let done;
@@ -595,9 +651,8 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
           // one prefill: the backend copies the state into the claimed slots when it passes each mark
           const snaps = [];
           for (const c of marks.slice(-stateSlots)) if (!hasCheckpoint(tokens, c)) snaps.push({ pos: c, slot: claimSlot(tokens, c).slot });
-          done = await be.prefill(tokens.slice(p), p, signal, wantP, snaps);
-          kvTokens.push(...tokens.slice(p, p + done));
-          checkpoints = checkpoints.filter((c) => c.pos <= p + done); // marks past an abort were never written
+          done = await prefillRun(tokens.slice(p), p, wantP, snaps);
+          S.cks = S.cks.filter((c) => c.pos <= p + done); // marks past an abort were never written
         } else {
           // backends without in-batch snapshots: prefill in segments that end at the marks, save the
           // state at each, then run the last token for its logits
@@ -606,7 +661,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
           for (const c of marks) {
             if (c > at) {
               const k = await be.prefill(tokens.slice(at, c), at, signal, 'none');
-              kvTokens.push(...tokens.slice(at, at + k));
+              S.kv.push(...tokens.slice(at, at + k));
               done += k;
               if (k < c - at) break;
               at = c;
@@ -616,15 +671,15 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
           }
           if (at === n - 1 && !signal?.aborted) {
             await be.forward(tokens[n - 1], n - 1, wantP);
-            kvTokens.push(tokens[n - 1]);
+            S.kv.push(tokens[n - 1]);
             done++;
           }
         }
       } else {
-        done = await be.prefill(tokens.slice(p), p, signal, wantP);
-        kvTokens.push(...tokens.slice(p, p + done));
+        done = await prefillRun(tokens.slice(p), p, wantP);
       }
-      stats.prefillMs = now() - t0;
+      stats.prefillMs = now() - t0 - waitedMs;
+      if (waitedMs) stats.preemptedMs = waitedMs;
       stats.prefillTokS = done ? (done * 1000) / stats.prefillMs : 0;
       if (done < tokens.length - p) {
         stats.stopReason = 'abort';
@@ -640,7 +695,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       // MTP speculative decoding (backends with a draft block, be.verify): greedy = the same tokens as the loop below
       if (be.verify && speculative !== false && !logitsProcessor && !cons && !(repetitionPenalty && repetitionPenalty !== 1) && !imgs.length) {
         const { specDecode } = await import('./speculative.js');
-        const sp = { be, stats, decoder, generated, stops, maxTokens, ctxLen, signal, rng, onDevice, kvTokens, pos, sampling: { temperature, topK, topP, minP }, adaptive: speculative !== 'always' };
+        const sp = { be, stats, decoder, generated, stops, maxTokens, ctxLen, signal, rng, onDevice, kvTokens: S.kv, pos, sampling: { temperature, topK, topP, minP }, adaptive: speculative !== 'always', pause: multi() ? async () => { const t = now(), ok = await yieldPoint(); waitedMs += now() - t; return ok; } : null };
         yield* specDecode(sp);
         const tail = decoder.flush();
         if (tail) yield { type: 'token', text: tail, id: -1 };
@@ -652,7 +707,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       const flush = async () => {
         if (forcedMode === 'batch' && pend.length > 1) await be.prefill(pend.slice(), pos, null, want);
         else for (let i = 0; i < pend.length; i++) await be.forward(pend[i], pos + i, i === pend.length - 1 ? want : 'none');
-        kvTokens.push(...pend);
+        S.kv.push(...pend);
         pos += pend.length;
         forwards += pend.length;
         pend.length = 0;
@@ -686,17 +741,23 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
         t0 = now();
         pend.push(id);
         if (cons) consStep();
-        if (next < 0) await flush(); // the next pick needs the logits after this token
+        if (next < 0) {
+          // the next pick needs the logits after this token (several sessions: a preemption point before the forward)
+          const w0 = waitedMs;
+          if (multi() && !(await waitTimed()).ok) { stats.stopReason = 'abort'; break; }
+          t0 += waitedMs - w0;
+          await flush();
+        }
         stats.decodeMs += now() - t0;
       }
       const tail = decoder.flush();
       if (tail) yield { type: 'token', text: tail, id: -1 };
       stats.decodeTokS = forwards ? (forwards * 1000) / stats.decodeMs : 0;
+      if (waitedMs) stats.preemptedMs = waitedMs;
       yield { type: 'done', stats };
     } finally {
-      if (maskSet) be.setArgmaxMask(null);
-      busy = null;
-      release();
+      if (maskSet && (!mgr || mgr.running() === req)) be.setArgmaxMask(null);
+      unlock(req);
     }
   }
 
@@ -717,15 +778,40 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
      * opts.speculative (MTP draft block loaded): true (default: adaptive - drafts only while it beats plain decoding,
      * see speculative.js) | 'always' (draft every step) | false (plain decoding); stats.spec reports drafts / acceptance.
      */
-    generate: (input, opts) => run(input, opts),
-    /** Forget the KV cache and the recurrent-state checkpoints (next generate re-prefills everything). */
-    reset() { kvTokens = []; checkpoints = []; },
+    generate: (input, opts) => run(main, input, opts),
+    /**
+     * A conversation with its own state (several agent tabs / clients on one engine). opts: priority (default 0; per
+     * request: generate(input, { priority })), partition (host-supplied, e.g. a site or profile: prefix rows are shared
+     * only between sessions of the same partition; default none), onEvent({session, type: 'queued' (position) |
+     * 'started' | 'preempted' | 'resumed' | 'evicted'}). Requests of all sessions run one at a time by priority; see
+     * the sessions block of finishEngine for parking, eviction and preemption. engine.generate is the default session.
+     */
+    async session(opts = {}) {
+      if (disposed) throw new Error('engine disposed');
+      if (!mgr) {
+        while (busy) await busy;
+        if (!mgr) {
+          const mod = await import('./sessions.js');
+          be.sessionStore ??= be.makeSessionStore?.(mod);
+          if (engine.raw.sessionDefaults) await mod.configureSessions(engine, engine.raw.sessionDefaults);
+          mgr = mod.createSessions({ be, main, newConv, cfg: sessCfg, ctxLen, IMS, S: () => S, setS: (x) => { S = x; }, tick: () => ++clock, vis: () => vis, disposed: () => disposed });
+        }
+      }
+      return mgr.session(opts, (s, input, o) => run(s, input, o));
+    },
+    get sessions() { return mgr?.info() ?? null; },
+    /** Forget the KV cache and the recurrent-state checkpoints of the default conversation (next generate re-prefills everything). */
+    reset() { mgr?.drop(main, 'reset'); main.kv.length = 0; if (S === main) { main.cks = []; main.pinned = new Set(); } },
     /**
      * Load a vision projector (mmproj GGUF: Qwen3.5 / Qwen3-VL qwen3vl_merger): URL (browser: fetched + cached in
      * OPFS), file path (Node), Blob. opts: { minTokens, maxTokens (per image), onProgress, signal }. Returns info.vision.
      */
     async loadVision(mmproj, { onProgress, signal, ...opts } = {}) {
-      while (busy) await busy;
+      const req = { s: null, priority: Infinity };
+      await lock(req);
+      try { return await loadVisionNow(mmproj, { onProgress, signal, ...opts }); } finally { unlock(req); }
+    },
+    async loadVisionUnlocked(mmproj, { onProgress, signal, ...opts } = {}) {
       if (!be.loadVision) throw new Error(`image input is not supported on the ${info.backend} backend`);
       if (!VISION_ARCHS.includes(info.config.arch)) throw new Error(`image input needs a Qwen3.5 or Qwen4 model (this is ${info.config.arch})`);
       let input = mmproj;
@@ -752,21 +838,26 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
     async dispose() {
       if (disposed) return;
       disposed = true;
-      kvTokens = [];
-      checkpoints = [];
+      mgr?.dispose();
+      S.kv.length = 0;
+      S.cks = [];
       await be.close();
     },
     /** Low-level access (tests, benchmarks). forward/prefill invalidate the generate() prefix cache. */
     raw: {
-      invalidate() { kvTokens = []; },
+      /** sessions: { maxBytes, host, agingMs } (createEngine sets them from the memory budgets) */
+      setSessions(o) { for (const k of ['maxBytes', 'host', 'agingMs']) if (o[k] != null) sessCfg[k] = o[k]; mgr?.configure(sessCfg); },
+      invalidate() { S.kv.length = 0; },
       /** Recurrent-state checkpoints held (Qwen3.5): [{slot, pos}] */
-      checkpoints: () => checkpoints.map(({ slot, pos }) => ({ slot, pos })),
-      forward: (token, pos) => { kvTokens = []; return be.forward(token, pos, 'logits'); },
+      checkpoints: () => S.cks.map(({ slot, pos }) => ({ slot, pos })),
+      forward: (token, pos) => { S.kv.length = 0; return be.forward(token, pos, 'logits'); },
       /** snaps: [{pos, slot}] recurrent-state checkpoints taken inside the prefill (backends with be.snapshots) */
-      prefill: (tokens, pos0 = 0, snaps) => { kvTokens = []; return be.prefill(tokens, pos0, null, 'logits', snaps); },
+      prefill: (tokens, pos0 = 0, snaps) => { S.kv.length = 0; return be.prefill(tokens, pos0, null, 'logits', snaps); },
       logits: () => be.logits(),
     },
   };
+  const loadVisionNow = engine.loadVisionUnlocked;
+  delete engine.loadVisionUnlocked;
   return engine;
 }
 // Thread-tuning cache (browser main thread only; Node and workers have no localStorage).

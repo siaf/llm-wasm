@@ -206,6 +206,8 @@ const stream = engine.generate(messagesOrPrompt, {
                      // decoding), 'always', or false (off with a logitsProcessor, repetition penalty or images);
                      // stats.spec {drafts, accepted, acceptRate, draftMs, verifyMs, mode, msPerToken, switches}
 });
+// several conversations on one engine (browser-agent tabs): see docs/agent-readiness.md#one-engine-several-tabs
+const tab = await engine.session({ priority: 0, partition: 'site-a', onEvent });   // tab.generate(...), tab.close()
 for await (const ev of stream) {
   // {type: 'token', text, id} ... then {type: 'done', stats: {promptTokens, cachedTokens, genTokens,
   //   prefillMs, decodeMs, prefillTokS, decodeTokS, stopReason: 'eos'|'length'|'ctx'|'abort'}}

@@ -233,9 +233,9 @@ export const qsaPipelines = (compile, WG, Q, { RD, HD, AG, ACH, mq }) => [
  */
 export function qsaSetup(Q, e) {
   const { ctx, tmax, nAttn, buf, bg, pipes, f2u, SP, ROPE, STEP, XB, dim } = e; // e.P (uniform slots) is set later
-  const S = GPUBufferUsage.STORAGE, D = Q.keyLen, NQ = Q.heads * D, R = Q.ratio, nBlk = Math.ceil(ctx / R), MW = Math.ceil(ctx / 32);
+  const S = GPUBufferUsage.STORAGE, CP = GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST, D = Q.keyLen, NQ = Q.heads * D, R = Q.ratio, nBlk = Math.ceil(ctx / R), MW = Math.ceil(ctx / 32);
   const B = {
-    IK: Array.from({ length: nAttn }, () => buf(ctx * D * 2, S, 'qsa-k')), IP: Array.from({ length: nAttn }, () => buf(nBlk * D * 2, S, 'qsa-pool')),
+    IK: Array.from({ length: nAttn }, () => buf(ctx * D * 2, S | CP, 'qsa-k')), IP: Array.from({ length: nAttn }, () => buf(nBlk * D * 2, S | CP, 'qsa-pool')),
     XK: buf(tmax * D * 4, S, 'qsa-xk'), XQ: buf(tmax * NQ * 4, S, 'qsa-xq'), IQ: buf(tmax * NQ * 4, S, 'qsa-q'),
     SC: buf(tmax * nBlk * 4, S, 'qsa-scores'), M: buf(tmax * MW * 4, S, 'qsa-mask'),
   };
@@ -245,6 +245,8 @@ export function qsaSetup(Q, e) {
   const sp = (o, n) => ({ buffer: SP, offset: o * 4, size: n * 4 });
   return {
     bytes: nAttn * (ctx * D * 2 + nBlk * D * 2) + tmax * 4 * (D + 2 * NQ + nBlk + MW),
+    // per-position buffers (sessions, webgpu.js): raw keys [ctx][D] f16, pooled keys [ctx / R][D] f16 per layer
+    keys: { IK: B.IK, IP: B.IP, D, R },
     step(pos0, T) { now.pos0 = pos0; now.sparse = pos0 + T - 1 >= Q.topK + R - 1; },
     /** indexer records of attention layer L (lin: the program's matvec / matmul records) */
     recs(L, lin) {

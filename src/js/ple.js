@@ -62,6 +62,9 @@ export function createPleReader(src, header, cfg, ctx, { cacheRows = 65536, conc
   let pending = null; // a prefetch in flight
   return {
     width,
+    /** The token at each position (n-gram contexts), for sessions (engine.js): a copy of [0, n) / restore from `from` on */
+    history: (n) => tokAt.slice(0, n),
+    setHistory(h, from = 0) { tokAt.set(h.subarray(from), from); tokAt.fill(-1, h.length); },
     prefetch(tokens, pos0) {
       const before = pending;
       pending = (async () => {

@@ -123,9 +123,9 @@ export async function setupPleTable({ header, P, maxChunk, maxBuffers = 4, ctx, 
   const d = bad ? { on: false, reason: bad } : pleTableDecision({ mode, bytes, webkit, ...budget });
   if (!d.on) return { info: { mode, on: false, bytes: 0, reason: d.reason } };
   const U = GPUBufferUsage, chunks = Array.from({ length: n }, (_, c) => (Math.min(nRows, (c + 1) * rpc) - c * rpc) * rb);
-  const bufs = chunks.map((size) => buf(size, U.STORAGE | U.COPY_DST, 'ple-table')), HIST = buf(ctx * 4, U.STORAGE, 'ple-hist');
+  const bufs = chunks.map((size) => buf(size, U.STORAGE | U.COPY_DST, 'ple-table')), HIST = buf(ctx * 4, U.STORAGE | U.COPY_SRC | U.COPY_DST, 'ple-hist');
   return {
-    chunks, info: { mode, on: true, bytes, chunks: n, reason: d.reason }, code: () => pleGather(P, rpc, n),
+    chunks, info: { mode, on: true, bytes, chunks: n, reason: d.reason }, code: () => pleGather(P, rpc, n), HIST,
     // pleGather's bindings: TOK, HIST, PE, the step uniform, the table chunks
     entries: (TOK, PE, STEP) => ({ 1: TOK, 2: HIST, 3: PE, 4: STEP, ...Object.fromEntries(bufs.map((b, c) => [5 + c, b])) }),
     // read the table from the model source in 64 MB pieces (4 in flight) into the chunk buffers

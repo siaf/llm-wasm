@@ -19,7 +19,7 @@ measurements are pending a measurement window; severities marked *provisional* w
 | Speed of constrained decoding on WebGPU | supported (timing pending) | was **high** | masked argmax on the GPU (allowed tokens as a bitset per grammar state, 4-byte readback) and forced tokens taken without their logits; identical tokens to the previous JS path in the tests; `maskOnDevice: false` / `forced: false` keep the old path for A/B. Before: every token read all logits back (Qwen4: ~1 MB) |
 | Multi-turn KV prefix reuse | supported | – | longest common prefix + recurrent-state checkpoints (`engine.js` `finishEngine`); smoke: 78–83 % of prompt tokens cached per step |
 | Prefix reuse when the observation changes every step (hybrid models) | partial | medium *(provisional)* | Qwen3.5 / Qwen4 resume only from a checkpoint: the last two `<|im_start|>`, n − 1 (`engine.js:573`) and the pinned end of the system turn (`engine.js:487`). With the page in the last user turn, only system + tools are reused |
-| Several tabs / clients on one engine | partial | **high** for multi-tab agents, low for one agent | one KV cache per engine (`engine.js:474`) and 3–4 state slots (`model.js:462`): interleaved conversations evict each other's prefix and re-prefill. Calls are serialized (`engine.js:523`): no queue, priorities or preemption other than aborting the running call |
+| Several tabs / clients on one engine | supported | was **high** | `engine.session({ priority, partition, onEvent })`: a conversation each; parked state (KV rows, recurrent state, checkpoints, QSA keys, PLE history, MTP ring) in GPU buffers or host memory within a budget, LRU eviction; a priority queue with aging, abort while queued, preemption at token / prefill-chunk boundaries; tests: interleaved, preempted (sampled + constrained) and evicted runs give the same tokens as alone (wasm, WebGPU) |
 | Long context | supported to 16K (Qwen4) | low | QSA sparse attention as llama.cpp, default ctx 16,384; decode flat to 16K (`results/kit-2026-12-08-m4-qwen4-summary.md`); larger `ctx` is accepted but unmeasured |
 | Context overflow handling | partial | medium | a prompt ≥ ctx returns `stopReason: 'ctx'` with no tokens (`engine.js:539`); no truncation or summarization hook. `engine.tokenizer` lets the host count tokens; `runAgent` caps tool results at 8,000 characters |
 | Screenshots (vision) | supported | medium *(provisional)* | Qwen4 projector (0.9 GB); AMD iGPU WebGPU: 300 image tokens encode in 1.4 s, TTFT 3.9 s. Every new screenshot is encoded (8 recent embeddings cached by content, `vision.js:352`); MTP is off for prompts with images |
@@ -34,18 +34,37 @@ measurements are pending a measurement window; severities marked *provisional* w
 
 ### One engine, several tabs
 
-An embedding browser would load a large model once and share it, so several agent tabs, the chat panel and page
-features become clients of one engine. Today the engine holds one conversation state:
-- `generate()` calls run one at a time (`while (busy) await busy`). There is no request queue with priorities: a
-  user-facing request waits for a background agent step unless the host aborts that step. An abort takes effect
-  within one prefill chunk or one decode token.
-- The KV cache keeps one token sequence. Requests from different conversations share only their common prefix
-  (e.g. the same system prompt and tools). For Qwen3.5 / Qwen4 the recurrent state can resume only from 3–4
-  checkpoints, so two interleaved agents re-prefill their whole conversation on each switch.
-- What would fix it: session handles, each with its own saved recurrent state and token history (the KV cache of
-  the 10 attention layers of Qwen4 could stay shared by position only if sessions don't overlap; otherwise a per
-  session KV region or a save / restore of the state and KV rows). Size of the problem: an agent step on Qwen4 with
-  ~2–4K tokens of page re-prefilled costs seconds (prefill ~400 tok/s on M4 Max WebGPU), every switch.
+An embedding browser loads a large model once and shares it: agent tabs, the chat panel and page features are
+clients of one engine.
+
+```js
+const tab = await engine.session({ priority: 0, partition: 'site:example.com', onEvent: (e) => ui.show(e) });
+for await (const ev of tab.generate(messages, { signal, priority })) …   // same events as engine.generate
+tab.queuePosition; tab.state;   // 'live' | 'parked' | 'empty'
+tab.reset(); tab.close();       // close releases its parked memory
+engine.sessions                 // { sessions, parked, parkedBytes, maxBytes, host, evictions, preemptions, queued }
+```
+
+- **One request at a time**, ordered by priority (higher first; a waiting request gains +1 per `agingMs`, 10 s, so
+  low-priority work can't starve), FIFO within a priority. Events: `queued` (with the queue position), `started`,
+  `preempted`, `resumed`, `evicted`. A request whose `signal` aborts while queued leaves the queue
+  (`stopReason: 'abort'`).
+- **Preemption**: a request of a higher priority takes over at the next decode-token or prefill-chunk boundary (128
+  tokens on wasm, 256 on WebGPU; also between MTP cycles). The preempted conversation is parked and resumes exactly
+  where it was: grammar state, sampler RNG, generated text and device state are kept; the tests check that a
+  preempted, sampled, constrained generation equals an uninterrupted one.
+- **Parking**: switching conversations copies the live one's state out - its K/V rows, the recurrent state, up to 2
+  checkpoints, Qwen4's QSA keys / PLE token history / MTP residual ring - and restores the next one, so a conversation
+  continues without re-prefilling. Stores live in GPU buffers when the GPU memory budget is known and leaves ≥ 1 GiB,
+  else in host memory (also under expert offload). Budget: min(1 GiB, the room left in the GPU budget or the
+  browser's per-tab budget); `createEngine({ sessions: { maxBytes, host } })` overrides. Over budget, the least
+  recently used parked conversation is evicted to its token list (it re-prefills on its next request; a preempted one
+  is rebuilt from its tokens when it resumes).
+- **Isolation**: prefix rows are reused across conversations only within one `partition` (a site or a profile,
+  chosen by the host). A conversation never starts from another partition's cached rows: a cache hit is visible in
+  the time to first token, so reuse across sites would leak that another tab saw the same content (a timing side
+  channel). The default `engine.generate` conversation has no partition.
+- Not done: batched decoding of several conversations in one forward (continuous batching).
 
 ### Constrained decoding cost
 

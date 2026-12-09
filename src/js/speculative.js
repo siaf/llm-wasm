@@ -80,6 +80,8 @@ export async function* specDecode(c) {
   yield* out.splice(0);
   while (ok) {
     if (signal?.aborted) { stats.stopReason = 'abort'; break; }
+    // several sessions (engine.js): a preemption point between cycles (x is known; nothing is read from the backend)
+    if (c.pause && !(await c.pause())) { stats.stopReason = 'abort'; break; }
     t0 = now();
     if (pos + 1 >= ctxLen) {
       // no room for a verification: the last position the plain way

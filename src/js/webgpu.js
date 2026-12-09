@@ -387,7 +387,8 @@ export async function createWebGPUBackend({
     const outNormAt = layers.length * normStride;
     const kvLayer = nKvHeads * ctx * HD * 2;
     const KC = [], VC = [];
-    for (let l = 0; l < nAttn; l++) { KC.push(buf(kvLayer, B.STORAGE, 'k')); VC.push(buf(kvLayer, B.STORAGE, 'v')); }
+    // (copy usages: sessions park / restore rows of the cache)
+    for (let l = 0; l < nAttn; l++) { KC.push(buf(kvLayer, B.STORAGE | B.COPY_SRC | B.COPY_DST, 'k')); VC.push(buf(kvLayer, B.STORAGE | B.COPY_SRC | B.COPY_DST, 'v')); }
     // Gated DeltaNet: f32 parameters (conv taps [cd][4], ssm_a, dt_bias, ssm_norm) and the recurrent states:
     // STATE = 2 slots (even / odd token count, see webgpu-kernels.js) of [layer][conv 3*cd | ssm nV*dv*dk] f32
     const a64 = (n) => alignUp(n, 64);
@@ -973,6 +974,7 @@ export async function createWebGPUBackend({
       chunks: mats.reduce((a, M) => a + M.chunks.length, 0), bytesRead: up.bytesRead, timings, tuning,
       // expert offload: the live cache state (slots, hit rate, uploads) or, with a budget the model fits, { active: false }
       offload: XO ? XO.info : OFFM ? { active: false, budgetBytes, expertBytes: offPlan?.expertBytes } : null, gpuMemory: gpuMem,
+      memoryBudget: { bytes: budgetBytes === 'auto' ? null : budgetBytes ?? null, known: !!budgetKnown }, // sessions (engine.js): GPU room for parked conversations
       pleTable: PLT?.info, // gpu.pleTable (Qwen4): { mode, on, bytes, chunks?, reason } (webgpu-ple.js pleTableDecision)
     };
     if (SS) info.kernels.deltanet = 'conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots';
@@ -1000,6 +1002,9 @@ export async function createWebGPUBackend({
       }
       queue.submit([enc.finish()]);
     };
+    // sessions (src/js/sessions.js gpuSessionStore): the per-position state copied out / back when conversations switch
+    const makeSessionStore = (mod) => mod.gpuSessionStore({ device, queue, mapAsync, drop, KC, VC, nAttn, nKvHeads, HD, ctx, QX, PLT, MTPB, SS, layers, STATE, CKB,
+      stateBytes, layerWords, PLE, pleSt, pleWords, pleCk, pleReader, resetArgmax: () => { lastArgmax = -1; } });
     const stateApi = SS ? {
       saveState: (slot, pos) => copyState(slot, pos, true),
       loadState: (slot, pos) => copyState(slot, pos, false),
@@ -1008,6 +1013,7 @@ export async function createWebGPUBackend({
     const api = {
       info,
       ...stateApi,
+      makeSessionStore,
       // M-RoPE rows of slots [from, ...) (images; engine.js) and the vision encoder (src/js/webgpu-vision.js)
       writeRope: (from, rows) => queue.writeBuffer(ROPE, from * RD * 4, rows),
       async loadVision(vsrc, vheader, opts) {

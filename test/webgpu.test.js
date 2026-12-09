@@ -448,6 +448,48 @@ for (const file of ['Qwen3-0.6B-Q8_0.gguf', 'Qwen3.5-0.8B-Q8_0.gguf']) {
   });
 }
 
+for (const file of ['Qwen3-0.6B-Q8_0.gguf', 'Qwen3.5-0.8B-Q8_0.gguf']) {
+  test(`WebGPU ${file}: sessions - parked in GPU buffers or host memory, interleaved and preempted runs == alone`, { skip: existsSync(model(file)) ? false : 'model not downloaded', timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const page = await openPage(model(file));
+    try {
+      await page.evaluate(() => window.load('g', { backend: 'webgpu', ctx: 1024 }));
+      const r = await page.evaluate(async () => {
+        const e = window.engines.g, G = { temperature: 0, maxTokens: 12 };
+        const sys = { role: 'system', content: 'You are a concise assistant.' };
+        const A1 = [sys, { role: 'user', content: 'Name three colors of the rainbow.' }], B1 = [sys, { role: 'user', content: 'Capital of Italy, one word?' }];
+        const col = async (st, on) => { const ids = []; let text = '', stats; for await (const ev of st) { if (ev.type === 'token') { ids.push(ev.id); text += ev.text; await on?.(ids.length); } else if (ev.type === 'done') stats = ev.stats; } return { ids, text, stats }; };
+        const t2 = (r) => [...A1, { role: 'assistant', content: r.text }, { role: 'user', content: 'And one more?' }];
+        e.reset();
+        const ref1 = await col(e.generate(A1, G)), ref2 = await col(e.generate(t2(ref1), G));
+        const refLong = await (async () => { e.reset(); return col(e.generate(A1, { ...G, maxTokens: 24 })); })();
+        const out = {};
+        for (const host of [false, true]) {
+          e.raw.setSessions({ host, maxBytes: 2 ** 30 });
+          const a = await e.session(), b = await e.session({ priority: 1 });
+          const a1 = await col(a.generate(A1, G));
+          await col(b.generate(B1, G));
+          const a2 = await col(a.generate(t2(a1), G));
+          let hi = null;
+          const c = await e.session();
+          const pre = await col(c.generate(A1, { ...G, maxTokens: 24 }), (n) => { if (n === 5) hi = col(b.generate(B1, G)); });
+          await hi;
+          out[host ? 'host' : 'gpu'] = { a1: a1.ids, a2: a2.ids, cached: a2.stats.cachedTokens, pre: pre.ids, preempted: e.sessions.preemptions };
+          a.close(); b.close(); c.close();
+        }
+        return { ref1: ref1.ids, ref2: ref2.ids, refCached: ref2.stats.cachedTokens, refLong: refLong.ids, out };
+      });
+      for (const [k, o] of Object.entries(r.out)) {
+        assert.deepEqual(o.a1, r.ref1, k);
+        assert.deepEqual(o.a2, r.ref2, `${k}: turn 2 after another conversation`);
+        assert.equal(o.cached, r.refCached, `${k}: restored prefix`);
+        assert.deepEqual(o.pre, r.refLong, `${k}: preempted + resumed`);
+        assert.ok(o.preempted >= 1);
+      }
+    } finally { await page.close(); }
+  });
+}
+
 describe('WebGPU Qwen3.5-0.8B-Q8_0 vs the wasm engine', { skip: existsSync(model('Qwen3.5-0.8B-Q8_0.gguf')) ? false : 'model not downloaded' }, () => {
   test('long prompt: GPU and wasm greedy agree; on-device argmax == read-back logits', { timeout: 300e3 }, async (t) => {
     if (skip) return t.skip(skip);
