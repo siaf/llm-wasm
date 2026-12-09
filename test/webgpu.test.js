@@ -684,4 +684,47 @@ describe('WebGPU Qwen4-35B-A3B (MoE)', { skip: Q4_PARTS.every((p) => existsSync(
     assert.ok(Object.values(vs).some((v) => v.mean < 0.014 && v.dPpl < 0.005), `no llama.cpp realization within bounds: ${fmt('cpu')}; ${fmt('metal')}`);
     console.log(`Qwen4 QSA (top_k 16) vs llama.cpp ${fmt('cpu')}; ${fmt('metal')}`);
   });
+
+  test('sessions: interleaved and preempted conversations past top_k (QSA keys, PLE history on the GPU, MTP ring parked) == alone', { timeout: 600e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const text = readFileSync(join(root, 'bench', 'ppl', 'alice-ch1-2.txt'), 'utf8').slice(0, 11000);
+    await page.evaluate(() => window.unload('gpu'));
+    const li = await page.evaluate(() => window.load('gpu', { backend: 'webgpu', ctx: 4096, gpu: { budgetBytes: Infinity } }));
+    const r = await page.evaluate(async (doc) => {
+      const e = window.engines.gpu, G = { temperature: 0, maxTokens: 16 };
+      const A1 = [{ role: 'system', content: doc }, { role: 'user', content: 'Who is the main character? One sentence.' }];
+      const B1 = [{ role: 'user', content: 'Capital of Italy, one word?' }];
+      const col = async (st, on) => { const ids = []; let text = '', stats; for await (const ev of st) { if (ev.type === 'token') { ids.push(ev.id); text += ev.text; await on?.(ids.length); } else if (ev.type === 'done') stats = ev.stats; } return { ids, text, stats }; };
+      const t2 = (r) => [...A1, { role: 'assistant', content: r.text }, { role: 'user', content: 'Where does she go? One sentence.' }];
+      e.reset();
+      const ref1 = await col(e.generate(A1, G)), ref2 = await col(e.generate(t2(ref1), G));
+      e.reset();
+      const refLong = await col(e.generate(A1, { ...G, maxTokens: 32 }));
+      const out = {};
+      for (const host of [false, true]) {
+        e.raw.setSessions({ host, maxBytes: 4 * 2 ** 30 });
+        const a = await e.session(), b = await e.session({ priority: 1 });
+        const a1 = await col(a.generate(A1, G));
+        await col(b.generate(B1, G));
+        const parked = e.sessions.parkedBytes;
+        const a2 = await col(a.generate(t2(a1), G));
+        let hi = null;
+        const c = await e.session();
+        const pre = await col(c.generate(A1, { ...G, maxTokens: 32 }), (n) => { if (n === 6) hi = col(b.generate(B1, G)); });
+        await hi;
+        out[host ? 'host' : 'gpu'] = { a1: a1.ids, a2: a2.ids, cached: a2.stats.cachedTokens, pre: pre.ids, preempted: e.sessions.preemptions, parked };
+        a.close(); b.close(); c.close();
+      }
+      return { prompt: ref1.stats.promptTokens, ref1: ref1.ids, ref2: ref2.ids, refCached: ref2.stats.cachedTokens, refLong: refLong.ids, spec: refLong.stats.spec?.drafts ?? 0, out };
+    }, text);
+    assert.ok(li.gpu.qsa && r.prompt > 2100, `QSA active: ${r.prompt}-token prompt`);
+    for (const [k, o] of Object.entries(r.out)) {
+      assert.deepEqual(o.a1, r.ref1, k);
+      assert.deepEqual(o.a2, r.ref2, `${k}: turn 2 after another conversation`);
+      assert.equal(o.cached, r.refCached, `${k}: restored prefix`);
+      assert.deepEqual(o.pre, r.refLong, `${k}: preempted + resumed`);
+      assert.ok(o.preempted >= 1);
+    }
+    console.log(`Qwen4 sessions: ${r.prompt}-token prompt (QSA), pleTable ${li.gpu.pleTable?.on}, MTP drafts ${r.spec}; parked ${(r.out.gpu.parked / 2 ** 20).toFixed(0)} MiB; GPU and host stores == alone`);
+  });
 });
