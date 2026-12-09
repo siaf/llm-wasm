@@ -126,7 +126,7 @@ export async function* runAgent(engine, messages, {
       return call;
     }).filter(Boolean);
 
-    for await (const ev of engine.generate(prompt, { ...sampling, maxTokens, signal, logitsProcessor: constraint?.process })) {
+    for await (const ev of engine.generate(prompt, { ...sampling, maxTokens, signal, constraint })) {
       if (ev.type === 'done') { stats = ev.stats; break; }
       if (ev.id >= 0) generated.push(ev.id);
       if (ev.id === THINK) { thinking = true; continue; }

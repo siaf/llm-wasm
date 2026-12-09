@@ -519,10 +519,11 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
   async function* run(input, {
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
     seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor, onImage, images, speculative = true,
+    constraint = null, maskOnDevice = true, forced = 'step',
   } = {}) {
     while (busy) await busy;
     if (disposed) throw new Error('engine disposed');
-    let release;
+    let release, maskSet = false;
     busy = new Promise((r) => { release = r; });
     try {
       const isIds = ArrayBuffer.isView(input) || (Array.isArray(input) && typeof input[0] === 'number');
@@ -534,7 +535,8 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       if (imgs.length) tokens = await vis.expand(tokens, imgs);
       const stats = { promptTokens: tokens.length, cachedTokens: 0, genTokens: 0, prefillMs: 0, decodeMs: 0, prefillTokS: 0, decodeTokS: 0, stopReason: '' };
       if (imgs.length) Object.assign(stats, { images: imgs.length, imageTokens: 0, imageEncodeMs: 0 });
-      if (logitsProcessor) stats.processorMs = 0;
+      if (logitsProcessor || constraint) stats.processorMs = 0;
+      if (constraint) stats.forcedTokens = 0;
       if (!tokens.length) throw new Error('empty prompt');
       if (tokens.length >= ctxLen) {
         stats.stopReason = 'ctx';
@@ -542,9 +544,26 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
         return;
       }
       // greedy without a processor / penalty: the backend may pick on the device (WebGPU: argmax
-      // kernel, 4-byte readback instead of all logits); identical result to sample()'s argmax
-      const onDevice = !!be.argmaxOnDevice && !(temperature > 0) && !logitsProcessor && (!repetitionPenalty || repetitionPenalty === 1);
-      const want = onDevice ? 'argmax' : 'logits';
+      // kernel, 4-byte readback instead of all logits); identical result to sample()'s argmax.
+      // A constraint (grammar: constrain/tool-constraint.js protocol) keeps that: the allowed tokens go to the device as a
+      // bitset for a masked argmax (maskOnDevice; false = the JS path: all logits read back and masked in JS).
+      const cons = constraint, greedyPlain = !(temperature > 0) && !logitsProcessor && (!repetitionPenalty || repetitionPenalty === 1);
+      const maskDev = !!cons && maskOnDevice !== false && !!be.setArgmaxMask && greedyPlain;
+      const onDevice = !!be.argmaxOnDevice && greedyPlain && (!cons || maskDev), consJS = cons && !maskDev;
+      const want = onDevice ? 'argmax' : 'logits', V = info.config?.vocabSize;
+      // forced tokens (the grammar allows exactly one): taken without their logits; 'step' runs them one by one without
+      // a readback (same arithmetic as plain decoding), 'batch' prefills a run of them in one forward
+      const forcedMode = cons && forced ? (forced === 'batch' ? 'batch' : 'step') : null;
+      const generated = [];
+      let next = -1;
+      const consStep = () => {
+        const tc = now();
+        if (forcedMode) next = cons.forced(generated);
+        if (next < 0 && maskDev) { be.setArgmaxMask(cons.bits(generated, V)); maskSet = true; }
+        stats.processorMs += now() - tc;
+      };
+      if (cons) consStep();
+      const wantP = next >= 0 ? 'none' : want; // the first generated token is forced: the prompt's logits aren't needed
       // reuse the cached prefix (multi-turn); the last prompt token is always re-run for its logits
       let p = 0;
       const lim = Math.min(kvTokens.length, tokens.length - 1);
@@ -576,7 +595,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
           // one prefill: the backend copies the state into the claimed slots when it passes each mark
           const snaps = [];
           for (const c of marks.slice(-stateSlots)) if (!hasCheckpoint(tokens, c)) snaps.push({ pos: c, slot: claimSlot(tokens, c).slot });
-          done = await be.prefill(tokens.slice(p), p, signal, want, snaps);
+          done = await be.prefill(tokens.slice(p), p, signal, wantP, snaps);
           kvTokens.push(...tokens.slice(p, p + done));
           checkpoints = checkpoints.filter((c) => c.pos <= p + done); // marks past an abort were never written
         } else {
@@ -596,13 +615,13 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
             await saveCheckpoint(tokens, c);
           }
           if (at === n - 1 && !signal?.aborted) {
-            await be.forward(tokens[n - 1], n - 1, want);
+            await be.forward(tokens[n - 1], n - 1, wantP);
             kvTokens.push(tokens[n - 1]);
             done++;
           }
         }
       } else {
-        done = await be.prefill(tokens.slice(p), p, signal, want);
+        done = await be.prefill(tokens.slice(p), p, signal, wantP);
         kvTokens.push(...tokens.slice(p, p + done));
       }
       stats.prefillMs = now() - t0;
@@ -617,10 +636,9 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       const stops = new Set([...(ignoreEos ? [] : stopIds), ...stopTokens]);
       const recent = tokens.slice(-64);
       const decoder = tokenizer.createDecoder();
-      const generated = [];
       let pos = tokens.length, forwards = 0;
       // MTP speculative decoding (backends with a draft block, be.verify): greedy = the same tokens as the loop below
-      if (be.verify && speculative !== false && !logitsProcessor && !(repetitionPenalty && repetitionPenalty !== 1) && !imgs.length) {
+      if (be.verify && speculative !== false && !logitsProcessor && !cons && !(repetitionPenalty && repetitionPenalty !== 1) && !imgs.length) {
         const { specDecode } = await import('./speculative.js');
         const sp = { be, stats, decoder, generated, stops, maxTokens, ctxLen, signal, rng, onDevice, kvTokens, pos, sampling: { temperature, topK, topP, minP }, adaptive: speculative !== 'always' };
         yield* specDecode(sp);
@@ -629,14 +647,28 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
         yield { type: 'done', stats };
         return;
       }
+      // pend: generated tokens whose forward hasn't run yet (a run of forced tokens and the token before it)
+      const pend = [];
+      const flush = async () => {
+        if (forcedMode === 'batch' && pend.length > 1) await be.prefill(pend.slice(), pos, null, want);
+        else for (let i = 0; i < pend.length; i++) await be.forward(pend[i], pos + i, i === pend.length - 1 ? want : 'none');
+        kvTokens.push(...pend);
+        pos += pend.length;
+        forwards += pend.length;
+        pend.length = 0;
+      };
       for (;;) {
         if (signal?.aborted) { stats.stopReason = 'abort'; break; }
         t0 = now();
         let id;
-        if (onDevice) id = be.argmax();
-        else {
-          if (logitsProcessor) {
-            logitsProcessor(be.logits(), generated);
+        if (next >= 0) { id = next; next = -1; stats.forcedTokens++; }
+        else if (onDevice) {
+          id = be.argmax();
+          if (maskDev && !(id < V)) throw new Error('constrained decoding: the grammar allows no token');
+        } else {
+          if (logitsProcessor || consJS) {
+            if (logitsProcessor) logitsProcessor(be.logits(), generated);
+            if (consJS) cons.process(be.logits(), generated);
             stats.processorMs += now() - t0;
           }
           id = sample(be.logits(), { temperature, topK, topP, minP, repetitionPenalty, recent, rng });
@@ -649,20 +681,20 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
         if (recent.length > 64) recent.shift();
         yield { type: 'token', text: decoder.push(id), id };
         if (stats.genTokens >= maxTokens) { stats.stopReason = 'length'; break; }
-        if (pos >= ctxLen) { stats.stopReason = 'ctx'; break; }
+        if (pos + pend.length >= ctxLen) { stats.stopReason = 'ctx'; break; }
         if (signal?.aborted) { stats.stopReason = 'abort'; break; }
         t0 = now();
-        await be.forward(id, pos, want);
+        pend.push(id);
+        if (cons) consStep();
+        if (next < 0) await flush(); // the next pick needs the logits after this token
         stats.decodeMs += now() - t0;
-        kvTokens.push(id);
-        pos++;
-        forwards++;
       }
       const tail = decoder.flush();
       if (tail) yield { type: 'token', text: tail, id: -1 };
       stats.decodeTokS = forwards ? (forwards * 1000) / stats.decodeMs : 0;
       yield { type: 'done', stats };
     } finally {
+      if (maskSet) be.setArgmaxMask(null);
       busy = null;
       release();
     }
@@ -675,6 +707,11 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
      * Async iterator of {type:'token', text, id} ... {type:'done', stats}. `input`: chat messages, a
      * user string (or exact prompt with raw), or an array of prompt token ids (used as-is).
      * opts.logitsProcessor(logits, generatedIds) runs before each sample and may edit the logits in place.
+     * opts.constraint: a grammar (createToolCallConstraint: forced / bits / process over the generated ids). Greedy on a
+     * backend with a device argmax (WebGPU), the allowed tokens go to the device as a bitset (masked argmax: no logits
+     * readback, the speculative next step off); opts.maskOnDevice false = the JS path (logits read back and masked).
+     * opts.forced ('step' default | 'batch' | false): a token the grammar allows alone is taken without its logits
+     * ('step': one decode forward each, without a readback; 'batch': a run of them in one prefill); stats.forcedTokens.
      * Images: {type: 'image', image} content items (or opts.images for a raw prompt with <|image_pad|> tokens); events
      * {type: 'image', status: 'encoding' | 'encoded', ...} while new ones are encoded, opts.onImage({done, total}) progress.
      * opts.speculative (MTP draft block loaded): true (default: adaptive - drafts only while it beats plain decoding,

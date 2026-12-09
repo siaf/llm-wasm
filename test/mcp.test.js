@@ -95,11 +95,11 @@ test('agent loop calls an MCP tool and feeds the result back', { skip: existsSyn
   const prompts = [];
   const engine = {
     tokenizer: tok,
-    async *generate(prompt, { logitsProcessor } = {}) {
+    async *generate(prompt, { constraint } = {}) {
       prompts.push(tok.decode(prompt));
       const ids = tok.encode(script[prompts.length - 1]), dec = tok.createDecoder(), gen = [];
       for (const id of ids) {
-        logitsProcessor?.(new Float32Array(tok.vocabSize), gen);
+        constraint?.process(new Float32Array(tok.vocabSize), gen);
         gen.push(id);
         yield { type: 'token', id, text: dec.push(id) };
       }

@@ -1,7 +1,7 @@
 // In-page engine host for the browser-agent benchmark (scripts/agent-server.mjs drives this page with Playwright).
 // The whole step runs in the page, as an embedding browser would run it: chat template with the tool definitions,
 // tokenize, prefix reuse (multi-turn KV cache / recurrent-state checkpoints), prefill, schema-constrained tool-call
-// decoding (logitsProcessor), parsing. Node only forwards OpenAI-style requests and responses.
+// decoding (engine.generate({ constraint })), parsing. Node only forwards OpenAI-style requests and responses.
 //
 //   window.load({ backend, ctx, gpu, ... })   the model / projector come from the #file / #mmproj inputs
 //   window.chat(body)                         OpenAI /v1/chat/completions body (tools, tool_choice, images as data: URLs)
@@ -57,7 +57,8 @@ const fnOf = (t) => (t.type === 'function' && t.function ? t.function : t);
  * (tokenizeMs, cachedTokens, prefillMs, imageEncodeMs, ttftMs, decodeMs, processorMs, totalMs).
  * Extensions: `x_constraint_tools` (schemas for the grammar only, e.g. the current element ids as an enum; the prompt
  * renders `tools`), `parallel_tool_calls: false` (default here: stop after the first call, as the action space has
- * one action per step), `chat_template_kwargs.enable_thinking`.
+ * one action per step), `chat_template_kwargs.enable_thinking`, `x_mask_on_device: false` (constrained decoding's JS path:
+ * logits read back and masked in JS), `x_forced` ('step' | 'batch' | false: grammar-forced tokens).
  */
 window.chat = async (body) => {
   if (!engine) throw new Error('no model loaded');
@@ -82,7 +83,7 @@ window.chat = async (body) => {
   const opts = {
     maxTokens: Number(body.max_completion_tokens ?? body.max_tokens ?? 256), temperature, topK: body.top_k ?? (temperature > 0 ? 20 : 0),
     topP: body.top_p ?? (temperature > 0 ? 0.8 : 1), minP: 0, repetitionPenalty: 1, seed: body.seed, enableThinking,
-    logitsProcessor: constraint?.process, stopTokens: single && CLOSE != null ? [CLOSE] : [], ...(images.length ? { images, raw: true } : {}),
+    constraint, ...(body.x_mask_on_device === false ? { maskOnDevice: false } : {}), ...(body.x_forced !== undefined ? { forced: body.x_forced } : {}), stopTokens: single && CLOSE != null ? [CLOSE] : [], ...(images.length ? { images, raw: true } : {}),
   };
   let text = '', stats = null, ttftMs = null, imageEncodeMs = 0, sawClose = false;
   const calls = [], content = [];
@@ -122,7 +123,7 @@ window.chat = async (body) => {
     x_timings: {
       templateMs, tokenizeMs, promptTokens: stats?.promptTokens ?? ids.length, cachedTokens: stats?.cachedTokens ?? 0, prefilledTokens: (stats?.promptTokens ?? 0) - (stats?.cachedTokens ?? 0),
       prefillMs: stats?.prefillMs ?? 0, imageEncodeMs: stats?.imageEncodeMs ?? imageEncodeMs, imageTokens: stats?.imageTokens ?? 0, ttftMs, decodeMs: stats?.decodeMs ?? 0, genTokens: stats?.genTokens ?? 0,
-      processorMs: stats?.processorMs ?? 0, constraint: constraint ? { ...constraint.stats } : null, stopReason: stats?.stopReason ?? null, closeAdded: sawClose, spec: stats?.spec ?? null, totalMs,
+      processorMs: stats?.processorMs ?? 0, forcedTokens: stats?.forcedTokens ?? 0, constraint: constraint ? { ...constraint.stats } : null, stopReason: stats?.stopReason ?? null, closeAdded: sawClose, spec: stats?.spec ?? null, totalMs,
       raw: text,
     },
   };

@@ -101,7 +101,7 @@ def step_timings(resp, request_ms):
             'promptTokens': x['promptTokens'], 'cachedTokens': x['cachedTokens'], 'prefilledTokens': x['prefilledTokens'],
             'tokenizeMs': x['tokenizeMs'], 'templateMs': x['templateMs'], 'prefillMs': x['prefillMs'], 'imageEncodeMs': x.get('imageEncodeMs', 0),
             'imageTokens': x.get('imageTokens', 0), 'ttftMs': x['ttftMs'], 'decodeMs': x['decodeMs'], 'genTokens': x['genTokens'],
-            'maskMs': x['processorMs'], 'engineMs': x['totalMs'], 'requestMs': request_ms, 'stopReason': x['stopReason'],
+            'maskMs': x['processorMs'], 'forcedTokens': x.get('forcedTokens'), 'engineMs': x['totalMs'], 'requestMs': request_ms, 'stopReason': x['stopReason'],
             'raw': x.get('raw'),  # generated text (offline analysis, e.g. the share of grammar-forced tokens)
         }
     return {
@@ -148,6 +148,10 @@ def run_episode(env_id, seed, a, endpoint):
                 'temperature': 0, 'max_tokens': a.max_tokens}
         if a.unconstrained:
             body['x_constrained'] = False
+        if a.decode_path == 'js':
+            body['x_mask_on_device'] = False
+        if a.forced != 'default':
+            body['x_forced'] = False if a.forced == 'off' else a.forced
         if a.bid_enum and bids:
             ebid = {**BID, 'enum': sorted(bids, key=lambda s: (len(s), s))}
             body['x_constraint_tools'] = [{'type': 'function', 'function': {**t, 'parameters': {**t['parameters'], 'properties': {**t['parameters']['properties'], 'bid': ebid}}}} for t in TOOLS]
@@ -253,6 +257,8 @@ def main():
     p.add_argument('--history', default='last', choices=['last', 'append'])
     p.add_argument('--bid-enum', action='store_true', help='llm.wasm: constrain bid to the ids in the current page (grammar only)')
     p.add_argument('--unconstrained', action='store_true', help='llm.wasm: free decoding (tool_choice auto, no grammar): the cost of constrained decoding')
+    p.add_argument('--decode-path', default='device', choices=['device', 'js'], help='llm.wasm constrained decoding: masked argmax on the device, or logits read back + JS mask (the previous path)')
+    p.add_argument('--forced', default='default', choices=['default', 'step', 'batch', 'off'], help='llm.wasm grammar-forced tokens (default: the engine default)')
     p.add_argument('--strict-bid', action='store_true', help='no bid normalization ("[12] button" -> "12")')
     p.add_argument('--out')
     a = p.parse_args()
@@ -266,7 +272,7 @@ def main():
     R = {'date': dt.datetime.now().isoformat(timespec='seconds'), 'label': a.label, 'engine': health,
          'settings': {'benchmark': 'BrowserGym MiniWoB++', 'tasks': tasks, 'seeds': a.seeds, 'seed0': a.seed0, 'maxSteps': a.max_steps,
                       'maxTokens': a.max_tokens, 'obs': a.obs, 'history': a.history, 'bidEnum': a.bid_enum, 'greedy': True,
-                      'toolChoice': 'auto' if a.unconstrained else 'required', 'constrained': not a.unconstrained, 'thinking': False, 'bidNormalization': not a.strict_bid},
+                      'toolChoice': 'auto' if a.unconstrained else 'required', 'constrained': not a.unconstrained, 'decodePath': a.decode_path, 'forced': a.forced, 'thinking': False, 'bidNormalization': not a.strict_bid},
          'episodes': []}
     if os.path.exists(out):
         prev = json.load(open(out))

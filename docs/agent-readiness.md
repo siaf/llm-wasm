@@ -15,7 +15,7 @@ measurements are pending a measurement window; severities marked *provisional* w
 | Timeouts | partial | low | none built in; `AbortSignal.timeout(ms)` works through `signal` |
 | Tool calls with schema-constrained decoding | supported | – | `src/js/constrain/` (JSON and the Qwen3.5 / Qwen4 XML call format), `toolChoice` required / named, `enum` / `const` honoured; tool eval: Qwen4 100 % right tool + args ([technical notes](technical-notes.md#qwen4-35b-a3b-m6)) |
 | Element ids as an `enum` (grammar-only) | supported | – | smoke, Qwen3-0.6B: without it the model wrote ids as `[13] button 'no'` in 10 of 26 steps (normalized by the harness); with the enum 0 of 28 (`results/agent-2026-12-08-m4-smoke-summary.md`) |
-| Speed of constrained decoding on WebGPU | partial | **high** *(provisional)* | a logits processor turns off the on-device argmax (`engine.js:546`) and MTP speculative decoding (`engine.js:623`): every token reads all logits back to JS (Qwen4: 248K × 4 B ≈ 1 MB) and masks in JS. Smoke, Qwen3-0.6B WebGPU: 166 vs 205 tok/s decode, constrained vs free |
+| Speed of constrained decoding on WebGPU | supported (timing pending) | was **high** | masked argmax on the GPU (allowed tokens as a bitset per grammar state, 4-byte readback) and forced tokens taken without their logits; identical tokens to the previous JS path in the tests; `maskOnDevice: false` / `forced: false` keep the old path for A/B. Before: every token read all logits back (Qwen4: ~1 MB) |
 | Multi-turn KV prefix reuse | supported | – | longest common prefix + recurrent-state checkpoints (`engine.js` `finishEngine`); smoke: 78–83 % of prompt tokens cached per step |
 | Prefix reuse when the observation changes every step (hybrid models) | partial | medium *(provisional)* | Qwen3.5 / Qwen4 resume only from a checkpoint: the last two `<|im_start|>`, n − 1 (`engine.js:573`) and the pinned end of the system turn (`engine.js:487`). With the page in the last user turn, only system + tools are reused |
 | Several tabs / clients on one engine | partial | **high** for multi-tab agents, low for one agent | one KV cache per engine (`engine.js:474`) and 3–4 state slots (`model.js:462`): interleaved conversations evict each other's prefix and re-prefill. Calls are serialized (`engine.js:523`): no queue, priorities or preemption other than aborting the running call |
@@ -48,17 +48,18 @@ features become clients of one engine. Today the engine holds one conversation s
 
 ### Constrained decoding cost
 
-Every action is a short tool call (~18–25 tokens with the XML call format). With a logits processor the engine:
-- reads all logits back from the GPU for every token instead of a 4-byte argmax;
-- runs the grammar mask in JS (smoke: 2–4 ms per step in total, the trie build ~0.2 s once per tokenizer);
-- turns off MTP speculative decoding.
+Every action is a short tool call (~18–25 tokens with the XML call format). Before the fix, a constrained step on
+WebGPU read all logits back to JS (V × 4 B: ~1 MB on Qwen4), masked them in JS, and turned off the backend's
+speculative next step. Now (`generate({ constraint })`):
+- **masked argmax on the GPU**: the grammar state's allowed tokens go to the device as a bitset (cached per state,
+  uploaded only when it changes); the argmax kernel skips disallowed ids, so a step reads back 4 bytes;
+- **forced tokens**: when the grammar allows exactly one token (3 of 19 steps of a Qwen3 JSON call, 9 of 28 of an XML
+  call: the opening `<tool_call>` under `tool_choice: required`, newlines after names, the closing `</tool_call>`), it
+  is taken without its logits; a forced closing tag ends the call without the forward before it;
+- the old path stays selectable (`maskOnDevice: false`, `forced: false`); the tests check identical tokens on every
+  path. MTP stays off under a constraint (masked verification of drafted rows: only if the measurements need it).
 
-Many tokens of a call are forced by the grammar (`<function=click>`, `<parameter=bid>`, closing tags): today each
-still costs a forward pass and a full readback. Two engine changes would recover most of it (proposals, to be sized
-with the Qwen4 data):
-1. a masked argmax on the GPU (upload the allowed-token mask, pick on the device) for greedy steps;
-2. a forced-token fast path: when the mask allows exactly one token, take it without reading logits, and
-   prefill runs of forced tokens in one batch (jump-forward decoding).
+Before / after timing on Qwen4 is in the measurement window (constrained vs unconstrained decode tok/s, per-step time).
 
 ### Prefix reuse when the page changes every step
 

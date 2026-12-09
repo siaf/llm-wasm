@@ -196,7 +196,12 @@ const stream = engine.generate(messagesOrPrompt, {
   seed, enableThinking: false, signal, raw: false,   // raw: the string is the exact prompt (no chat template)
   stopTokens: [], ignoreEos: false,
   logitsProcessor,   // optional (logits: Float32Array, generatedIds: number[]) => void, edits logits in place
-                     // before each sample (constrained decoding); its time is in stats.processorMs
+                     // before each sample; its time is in stats.processorMs
+  constraint,        // optional grammar (createToolCallConstraint, constrained tool calls): greedy on WebGPU the
+                     // allowed tokens go to a masked argmax on the GPU (no logits readback); time in stats.processorMs
+  maskOnDevice: true,// false: the constraint's JS path (all logits read back and masked in JS, as before)
+  forced: 'step',    // a token the grammar allows alone is taken without its logits: 'step' (a forward each, no
+                     // readback; same arithmetic as plain decoding), 'batch' (a run in one prefill), false; stats.forcedTokens
   speculative: true, // with a draft block loaded (Qwen4 MTP): adaptive speculative decoding (drafts while it beats plain
                      // decoding), 'always', or false (off with a logitsProcessor, repetition penalty or images);
                      // stats.spec {drafts, accepted, acceptRate, draftMs, verifyMs, mode, msPerToken, switches}
@@ -313,7 +318,7 @@ transcript lacks the empty think block), so the previous exchange is prefilled o
 eval (24 prompts, ~900-token tools prompt), each question prefills 17–21 tokens on average.
 
 **Constrained decoding** (`src/js/constrain/`): once the model emits `<tool_call>`, a
-`logitsProcessor` allows only tokens that keep `\n{"name": <tool enum>, "arguments": <that
+constraint (`generate({ constraint })`) allows only tokens that keep `\n{"name": <tool enum>, "arguments": <that
 tool's schema>}\n` valid. After the closing brace only `</tool_call>` is allowed, and special
 tokens are never allowed inside the call. Outside a call the model is free (it decides whether to
 call a tool). If the model spells the tag as plain-text tokens (`<`, `tool`, `_call`, `>`), which
@@ -334,6 +339,21 @@ the parser also accepts, the constraint engages from the bytes after the tag as 
   cached per automaton state (allow list, or deny list when most tokens pass). In a free string
   the mask needs only the 4,744 tokens (3%) that contain `"`, `\` or a control byte: plain tokens
   always continue the string.
+- **On the device** (WebGPU, greedy): the mask goes to the GPU as a bitset over the V logits (`maskBits`, cached on
+  the mask object, so once per grammar state; 31 KB for Qwen4's 248K vocabulary, uploaded only when the state's
+  mask changes). `argmax1` has a masked variant (one bit test per logit), so a constrained step reads back 4 bytes
+  instead of all logits (~1 MB on Qwen4). The backend's speculative next step and multi-step decode stay off while a
+  mask is set (the next mask depends on this step's token); MTP is off under a constraint. `maskOnDevice: false`
+  keeps the JS path for A/B. Tests (`test/constrained-decode.test.js`, `test/webgpu.test.js`): identical tokens on
+  the JS path, the masked GPU argmax, forced tokens and the multi-step backend (Qwen3-0.6B JSON calls, Qwen3.5-0.8B
+  XML calls).
+- **Forced tokens**: the grammar is byte-level, so a fixed literal (`\n<parameter=`) can still be spelled by several
+  tokens; exactly one token is allowed in 3 of 19 steps of a Qwen3 JSON call and 9 of 28 of a Qwen3.5 XML call
+  (the first `<tool_call>` under `toolChoice: 'required'`, newlines after names, the closing `</tool_call>`). Such a
+  token is taken without its logits (`forced: 'step'`, default: its forward runs without a readback; a forced stop
+  token, e.g. `</tool_call>`, ends the call without the forward before it; a forced first token skips the prompt's
+  logits); `'batch'` prefills a run of forced tokens in one forward (prefill kernels: numerically like a prompt
+  prefill; identical tokens in the tests).
 - Measured without a model, on Qwen3's vocabulary, while other benchmarks loaded the machine: mask +
   bookkeeping costs **0.06 ms/token warm** (random walks over the 5 test schemas) and 0.12
   ms/token cold (canonical calls, empty cache). The worst single step is about 8 ms, a cold

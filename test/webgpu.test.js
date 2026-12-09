@@ -405,6 +405,49 @@ for (const file of ['Qwen3-0.6B-Q8_0.gguf', 'Qwen3.5-0.8B-Q8_0.gguf']) {
   });
 }
 
+for (const file of ['Qwen3-0.6B-Q8_0.gguf', 'Qwen3.5-0.8B-Q8_0.gguf']) {
+  test(`WebGPU ${file}: constrained tool calls - masked argmax on the GPU and forced tokens == the JS path (logits read back)`, { skip: existsSync(model(file)) ? false : 'model not downloaded', timeout: 300e3 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const page = await openPage(model(file));
+    try {
+      await page.evaluate(() => window.load('g', { backend: 'webgpu', ctx: 1024 }));
+      await page.evaluate(() => window.load('m', { backend: 'webgpu', ctx: 1024, gpu: { steps: 8, mapPoll: true } }));
+      const r = await page.evaluate(async () => {
+        const BID = { type: 'string' };
+        const tools = [
+          { name: 'click', description: 'Click an element.', parameters: { type: 'object', properties: { bid: BID }, required: ['bid'] } },
+          { name: 'fill', description: 'Type into a text field.', parameters: { type: 'object', properties: { bid: BID, value: { type: 'string' } }, required: ['bid', 'value'] } },
+        ];
+        const page = "[12] button 'submit'\n[16] textbox ''\n[18] button 'cancel'";
+        const e = window.engines.g, tok = e.tokenizer;
+        const { formatChat, toolSchema } = await import('../../src/js/tools-template.js');
+        const { templateFor } = await import('../../src/js/chat-template.js');
+        const template = templateFor(e.info.config), close = tok.tokenToId('</tool_call>');
+        const out = [];
+        for (const [goal, choice] of [['Click on the "cancel" button.', 'required'], ['Enter "Myron" into the text field.', 'required'], ['Say in one sentence what you will do, then call the function: click "submit".', 'auto']]) {
+          const P = tok.encode(formatChat([{ role: 'user', content: goal + '\n' + page }], { tools: tools.map(toolSchema), enableThinking: false, template }));
+          const o = { temperature: 0, maxTokens: 48, stopTokens: [close] }, run = (name, mode) => window.genTool(name, P, tools, o, { toolChoice: choice, ...mode });
+          out.push({ goal, choice, js: await run('g', { maskOnDevice: false, forced: false }), dev: await run('g', { forced: false }), step: await run('g', { forced: 'step' }),
+            batch: await run('g', { forced: 'batch' }), multi: await run('m', { forced: 'step' }) });
+        }
+        // the mask is cleared after a constrained call: plain greedy as before
+        const plain = async (name) => { const ids = []; for await (const ev of window.engines[name].generate(tok.encode('The capital of France is'), { temperature: 0, raw: true, maxTokens: 6, ignoreEos: true })) if (ev.type === 'token') ids.push(ev.id); return ids; };
+        window.engines.g.reset();
+        return { out, plainAfter: await plain('g'), plainFresh: await (async () => { await window.load('f', { backend: 'webgpu', ctx: 1024 }); return plain('f'); })() };
+      });
+      for (const c of r.out) {
+        if (c.choice === 'required') assert.ok(c.js.text.startsWith('<tool_call>'), c.js.text);
+        assert.deepEqual(c.dev.ids, c.js.ids, `masked GPU argmax: ${c.goal}`);
+        assert.deepEqual(c.step.ids, c.js.ids, `+ forced step: ${c.goal}`);
+        assert.deepEqual(c.multi.ids, c.js.ids, `multi-step backend: ${c.goal}`);
+        if (c.choice === 'required') assert.ok(c.step.stats.forcedTokens >= 1);
+        if (JSON.stringify(c.batch.ids) !== JSON.stringify(c.js.ids)) console.log(`forced batch differs (${c.goal}): ${c.batch.text} vs ${c.js.text}`);
+      }
+      assert.deepEqual(r.plainAfter, r.plainFresh, 'greedy after a constrained call');
+    } finally { await page.close(); }
+  });
+}
+
 describe('WebGPU Qwen3.5-0.8B-Q8_0 vs the wasm engine', { skip: existsSync(model('Qwen3.5-0.8B-Q8_0.gguf')) ? false : 'model not downloaded' }, () => {
   test('long prompt: GPU and wasm greedy agree; on-device argmax == read-back logits', { timeout: 300e3 }, async (t) => {
     if (skip) return t.skip(skip);

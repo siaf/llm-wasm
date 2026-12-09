@@ -85,6 +85,19 @@ window.gen = async (name, input, opts = {}, processor = false) => {
   }
   return { ids, text, stats, calls };
 };
+// constrained tool call (src/js/constrain/tool-constraint.js protocol): mode { maskOnDevice, forced } of engine.generate
+window.genTool = async (name, input, tools, opts = {}, { toolChoice = 'required', format, ...mode } = {}) => {
+  const e = window.engines[name];
+  e.reset();
+  const { createToolCallConstraint } = await import('../../src/js/constrain/tool-constraint.js');
+  const constraint = createToolCallConstraint({ tokenizer: e.tokenizer, tools, toolChoice, format: format ?? (e.info.config.arch === 'qwen3' ? 'json' : 'xml') });
+  const ids = [];
+  let text = '', stats;
+  for await (const ev of e.generate(input, { ...opts, constraint, ...mode })) {
+    if (ev.type === 'token') { if (ev.id >= 0) ids.push(ev.id); text += ev.text; } else stats = ev.stats;
+  }
+  return { ids, text, stats, constraint: { ...constraint.stats } };
+};
 // vision: the projector from #mmproj; images from #image (a Blob, decoded by the engine) or raw {width, height, data}
 const img = (x) => (x === 'file' ? document.getElementById('image').files[0] : { ...x, data: Uint8Array.from(x.data) });
 window.loadVision = async (name, opts = {}) => window.engines[name].loadVision(document.getElementById('mmproj').files[0], opts);

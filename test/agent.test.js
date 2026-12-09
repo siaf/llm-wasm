@@ -23,7 +23,7 @@ before(() => {
 
 /**
  * Mock engine: each generate() "wants" to write the next scripted text. Every step it scores all
- * tokens (prefix of the remaining text, or a one-byte substitution of it), lets the logitsProcessor
+ * tokens (prefix of the remaining text, or a one-byte substitution of it), lets the constraint
  * mask them, and takes the argmax — so a constraint can override what the "model" wants.
  * Keeps a KV-token list to report cachedTokens like the real engine.
  */
@@ -36,7 +36,7 @@ function mockEngine(script, tok = globalTok(), info) {
     tokenizer: tok,
     info,
     prompts,
-    async *generate(prompt, { logitsProcessor, maxTokens = 512, signal } = {}) {
+    async *generate(prompt, { constraint, maxTokens = 512, signal } = {}) {
       prompt = Array.from(prompt);
       prompts.push(prompt);
       let p = 0;
@@ -60,7 +60,7 @@ function mockEngine(script, tok = globalTok(), info) {
           if (miss === 0) logits[id] = 1000 + b.length;
           else if (miss === 1) logits[id] = 500 + b.length; // one substituted byte
         }
-        logitsProcessor?.(logits, gen);
+        constraint?.process(logits, gen);
         let best = 0;
         for (let i = 1; i < V; i++) if (logits[i] > logits[best]) best = i;
         if (best === IM_END) { stopReason = 'eos'; break; }

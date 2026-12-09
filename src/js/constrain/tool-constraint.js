@@ -8,7 +8,7 @@
 // `<|im_end|>`). `toolChoice` can forbid calls ('none') or force one at the first generated token
 // ('required' / a tool name; meant for thinking-off prompts).
 import { compileToolCallGrammar, advBytes, K } from './json-grammar.js';
-import { createMasker, applyMask } from './token-mask.js';
+import { createMasker, applyMask, maskBits } from './token-mask.js';
 import { compileXmlToolCallGrammar } from './xml-tool-grammar.js';
 
 const now = () => performance.now();
@@ -27,7 +27,11 @@ export function prepareConstraint(tokenizer) {
  * @param {{name: string, parameters?: object}[]} o.tools
  * @param {'auto'|'required'|'none'|{name: string}} [o.toolChoice='auto']
  * @param {'json'|'xml'} [o.format='json']  call body: Qwen3 JSON or Qwen3.5 XML
- * @returns {{process(logits: Float32Array, generated: number[]): void, stats: object, readonly inCall: boolean}}
+ * @returns {{process(logits: Float32Array, generated: number[]): void, mask(generated: number[]): object|null,
+ *   forced(generated: number[]): number, bits(generated: number[], V: number): Uint32Array|null, stats: object, readonly inCall: boolean}}
+ *   The object is also the engine's `generate({ constraint })` protocol (engine.js): `forced` = the only allowed token
+ *   (-1 if more or none are), `bits` = the allowed tokens as a bitset (null: unconstrained) for a masked argmax on the
+ *   device, `process` = the JS path (mask the logits in place). All advance the grammar over `generated` idempotently.
  */
 export function createToolCallConstraint({ tokenizer, tools, toolChoice = 'auto', format = 'json' }) {
   const OPEN = tokenizer.tokenToId('<tool_call>'), CLOSE = tokenizer.tokenToId('</tool_call>');
@@ -43,7 +47,9 @@ export function createToolCallConstraint({ tokenizer, tools, toolChoice = 'auto'
   const onlyOpen = { allow: Int32Array.of(OPEN), size: 1 }, onlyClose = { allow: Int32Array.of(CLOSE), size: 1 };
   const noOpen = { deny: Int32Array.of(OPEN), size: tokenizer.vocabSize - 1, vocabSize: Infinity };
 
-  function process(logits, generated) {
+  let memoN = -1, memo = null; // the mask for the current generated.length
+  function mask(generated) {
+    if (memoN === generated.length) return memo;
     const t0 = now();
     const h0 = masker.stats.hits, b0 = masker.stats.masks;
     for (; seen < generated.length; seen++) {
@@ -67,19 +73,29 @@ export function createToolCallConstraint({ tokenizer, tools, toolChoice = 'auto'
       }
     }
     stats.steps++;
+    let m = null;
     if (state) {
       stats.constrainedSteps++;
-      applyMask(logits, state.k === K.DONE ? onlyClose : masker.maskFor(state));
-    } else if (!grammar || toolChoice === 'none') {
-      applyMask(logits, noOpen);
-    } else if (forceFirst && generated.length === 0) {
-      applyMask(logits, onlyOpen);
-    }
+      m = state.k === K.DONE ? onlyClose : masker.maskFor(state);
+    } else if (!grammar || toolChoice === 'none') m = noOpen;
+    else if (forceFirst && generated.length === 0) m = onlyOpen;
     stats.cacheHits += masker.stats.hits - h0;
     stats.masksBuilt += masker.stats.masks - b0;
     const dt = now() - t0;
     stats.ms += dt;
     if (dt > stats.maxMs) stats.maxMs = dt;
+    memoN = generated.length;
+    memo = m;
+    return m;
   }
-  return { process, stats, get inCall() { return state != null; } };
+  function process(logits, generated) {
+    const m = mask(generated);
+    if (!m) return;
+    const t0 = now();
+    applyMask(logits, m);
+    stats.ms += now() - t0;
+  }
+  const forced = (generated) => { const m = mask(generated); return m?.allow?.length === 1 ? m.allow[0] : -1; };
+  const bits = (generated, V) => { const m = mask(generated); if (!m) return null; const t0 = now(); const w = maskBits(m, V); stats.ms += now() - t0; return w; };
+  return { process, mask, forced, bits, stats, get inCall() { return state != null; } };
 }

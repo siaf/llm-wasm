@@ -99,7 +99,7 @@ async function loadEngine() {
   let kv = [];
   return {
     tokenizer: tok, info: { dryRun: true, config: { arch } }, current: null,
-    async *generate(prompt, { logitsProcessor } = {}) {
+    async *generate(prompt, { constraint } = {}) {
       const c = this.current;
       const call = c.tool && { name: c.tool, arguments: Object.fromEntries(Object.entries(c.args ?? {}).map(([k, m]) => [k, example(m)]).filter(([, v]) => v !== undefined)) };
       const text = !call ? 'Here is my answer.' : arch === 'qwen35' || arch === 'qwen4exp' ? renderToolCall35(call) : `<tool_call>\n${toJson(call)}\n</tool_call>`;
@@ -108,7 +108,7 @@ async function loadEngine() {
       kv = [...prompt];
       const ids = tok.encode(text), dec = tok.createDecoder(), gen = [];
       for (const id of ids) {
-        logitsProcessor?.(new Float32Array(tok.vocabSize), gen);
+        constraint?.process(new Float32Array(tok.vocabSize), gen);
         gen.push(id);
         yield { type: 'token', id, text: dec.push(id) };
       }

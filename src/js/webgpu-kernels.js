@@ -1208,11 +1208,14 @@ fn argred(li: u32, v: f32, k: u32) {
   }
   workgroupBarrier();
 }`;
-export const argmax1 = () => /* wgsl */ `
+// masked (constrained decoding): only ids whose bit is set in M (one bit per logit) are candidates; a block without
+// any keeps (-3e38, 0xffffffff), so it never wins over an allowed id
+export const argmax1 = (masked = false) => /* wgsl */ `
 struct PS { n: u32, p1: u32, p2: u32, p3: u32 }
 @group(0) @binding(0) var<uniform> p: PS;
 @group(0) @binding(1) var<storage, read> L: array<f32>;
 @group(0) @binding(2) var<storage, read_write> AM: array<u32>;
+${masked ? '@group(0) @binding(5) var<storage, read> M: array<u32>;' : ''}
 ${ARGRED}
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
@@ -1220,7 +1223,7 @@ fn main(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: ve
   var k = 0xffffffffu;
   for (var j = 0u; j < 4u; j++) {
     let i = wid.x * 1024u + j * 256u + li;
-    if (i < p.n) { let x = L[wid.y * p.p1 + i]; if (x > v) { v = x; k = i; } }
+    if (i < p.n${masked ? ' && ((M[i >> 5u] >> (i & 31u)) & 1u) != 0u' : ''}) { let x = L[wid.y * p.p1 + i]; if (x > v) { v = x; k = i; } }
   }
   argred(li, v, k);
   let a = 2u * (wid.y * ((p.n + 1023u) / 1024u) + wid.x);

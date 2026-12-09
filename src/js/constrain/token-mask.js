@@ -156,3 +156,20 @@ export function applyMask(logits, m) {
   logits.fill(-Infinity);
   for (let i = 0; i < a.length; i++) logits[a[i]] = vals[i];
 }
+
+/**
+ * The mask as a bitset over the model's V output rows (bit id set = allowed; for a masked argmax on the device).
+ * Cached on the mask object (masks are cached per grammar state, so each state builds its bitset once).
+ */
+export function maskBits(m, V) {
+  if (m.bits?.V === V) return m.bits.words;
+  const words = new Uint32Array(Math.ceil(V / 32));
+  if (m.deny) {
+    const n = Math.min(V, m.vocabSize ?? V);
+    words.fill(0xffffffff, 0, n >>> 5);
+    for (let i = n & ~31; i < n; i++) words[i >>> 5] |= 1 << (i & 31);
+    for (const id of m.deny) if (id < V) words[id >>> 5] &= ~(1 << (id & 31));
+  } else for (const id of m.allow) if (id < V) words[id >>> 5] |= 1 << (id & 31);
+  m.bits = { V, words };
+  return words;
+}

@@ -325,7 +325,7 @@ export async function createWebGPUBackend({
     let mvCfg = { wg: mvOpt.wg ?? 256, tpr: mvOpt.tpr ?? 64 };
     const jobs = [
       compile('rmsnorm', WG.rmsnorm), compile('rope', () => WG.rope(HD, RD, QS)), compile('attn', () => WG.attnDecode(HD, AG, ACH)), compile('attnp', () => WG.attnPrefill(HD)),
-      compile('combine', () => WG.attnCombine(HD)), compile('swiglu', WG.swiglu), compile('argmax1', WG.argmax1), compile('argmax2', WG.argmax2),
+      compile('combine', () => WG.attnCombine(HD)), compile('swiglu', WG.swiglu), compile('argmax1', () => WG.argmax1()), compile('argmax1m', () => WG.argmax1(true)), compile('argmax2', WG.argmax2),
       mvPipes(mvCfg), mmPipes(mmCfg),
       ...(cfg.attnGate ? [compile('gate', () => WG.attnGate(HD, QS))] : []),
       ...(SS ? [compile('dnConv', WG.dnConv), compile('dnNorm', () => WG.dnNorm(SS.headK)), compile('dnRecur', () => WG.dnRecur(SS.headK)),
@@ -444,6 +444,9 @@ export async function createWebGPUBackend({
     const XQ = buf(tmax * xqCols, S, 'xq'), XSB = buf(tmax * (xqCols / 32) * 16, S, 'xs'); // int8 activations (dot4I8Packed prefill)
     const H = buf(tmax * hid * 4, SD, 'h'), LOGITS = buf(NV * alignUp(V, 8) * 4, S | B.COPY_SRC, 'logits');
     const TOK = buf(tmax * 4, SD, 'tok'), RES = buf(16, S | B.COPY_SRC, 'res'), AM = buf(NV * 8 * Math.ceil(V / 1024), S, 'argmax');
+    // constrained greedy decoding: the allowed tokens as a bitset for the masked argmax (setArgmaxMask)
+    const MASK = buf(alignUp(Math.ceil(V / 32), 4) * 4, SD, 'argmax-mask');
+    let argMaskOn = false, argMaskWords = null;
     const PART = buf(NV * nHeads * maxSplit * (HD + 2) * 4, S, 'part'), ROPE = buf(ctx * RD * 4, SD, 'rope');
     const STEP = buf(48, B.UNIFORM | B.COPY_DST, 'step'), STEP2 = MTPON ? buf(48, B.UNIFORM | B.COPY_DST, 'step2') : null;
     const LOGRB = buf(NV * alignUp(V, 8) * 4, B.MAP_READ | B.COPY_DST, 'logits-rb'), RESRB = buf(16, B.MAP_READ | B.COPY_DST, 'res-rb');
@@ -577,6 +580,12 @@ export async function createWebGPUBackend({
         { name: 'deltanet', pipe: pipes.dnGated, bg: bg(pipes.dnGated, { 0: P.slot([inprojRows, cd, inner, L.sp.no, f2u(cfg.rmsEps), 0, 0, 0]), 1: QKV, 2: SP, 5: ATT }), size: (T) => [SS.nV, T, 1] },
       ];
     };
+    // last-row argmax: plain, or masked by MASK while setArgmaxMask holds a bitset (constrained greedy decoding)
+    const argmaxRecs = () => [
+      { name: 'argmax', pipe: pipes.argmax1, bg: bg(pipes.argmax1, { 0: pArg, 1: LOGITS, 2: AM }), size: (T, ns, want) => (want === 'argmax' && !argMaskOn ? [Math.ceil(V / 1024), 1, 1] : null) },
+      { name: 'argmax', pipe: pipes.argmax1m, bg: bg(pipes.argmax1m, { 0: pArg, 1: LOGITS, 2: AM, 5: MASK }), size: (T, ns, want) => (want === 'argmax' && argMaskOn ? [Math.ceil(V / 1024), 1, 1] : null) },
+      { name: 'argmax', pipe: pipes.argmax2, bg: bg(pipes.argmax2, { 0: pArg, 2: AM, 3: RES, 4: TOK }), size: (T, ns, want) => (want === 'argmax' ? [1, 1, 1] : null) },
+    ];
     function program(decode) {
       const recs = [...embedRecs];
       layers.forEach((L, l) => {
@@ -609,8 +618,7 @@ export async function createWebGPUBackend({
       });
       // final norm (of the last token) + lm_head + optional argmax
       recs.push(...ifOut([norm('rmsnorm', outNormAt, X, XB, 1), ...mvRecs('lm_head', out, XB, LOGITS, 'set')]));
-      recs.push({ name: 'argmax', pipe: pipes.argmax1, bg: bg(pipes.argmax1, { 0: pArg, 1: LOGITS, 2: AM }), size: (T, ns, want) => (want === 'argmax' ? [Math.ceil(V / 1024), 1, 1] : null) });
-      recs.push({ name: 'argmax', pipe: pipes.argmax2, bg: bg(pipes.argmax2, { 0: pArg, 2: AM, 3: RES, 4: TOK }), size: (T, ns, want) => (want === 'argmax' ? [1, 1, 1] : null) });
+      recs.push(...argmaxRecs());
       return recs;
     }
     // Qwen4 MoE program (see reference-qwen4.js): hc residual HRES, per layer [PLE] -> hc mix -> DeltaNet / attention
@@ -733,8 +741,7 @@ export async function createWebGPUBackend({
       }
       // the final hc mixer of the last token (no output_norm) + lm_head + optional argmax
       if (!MTPP) recs.push(...ifOut([...mix(qp.head, hcHead, 1), ...mvRecs('lm_head', out, XB, LOGITS, 'set')]));
-      recs.push({ name: 'argmax', pipe: pipes.argmax1, bg: bg(pipes.argmax1, { 0: pArg, 1: LOGITS, 2: AM }), size: (T, ns, want) => (want === 'argmax' ? [Math.ceil(V / 1024), 1, 1] : null) });
-      recs.push({ name: 'argmax', pipe: pipes.argmax2, bg: bg(pipes.argmax2, { 0: pArg, 2: AM, 3: RES, 4: TOK }), size: (T, ns, want) => (want === 'argmax' ? [1, 1, 1] : null) });
+      recs.push(...argmaxRecs());
       return recs;
     }
     const progDecode = (Q4X ? programQ4 : program)(true), progPrefill = (Q4X ? programQ4 : program)(false);
@@ -919,10 +926,11 @@ export async function createWebGPUBackend({
       counters.waitMs += now() - tw;
     }
     async function step(tokens, pos0, want, snaps, kind = null, catchUp = false) {
-      if (STEPS > 1 && want === 'argmax' && tokens.length === 1 && !snaps?.length && !kind && !prof) return stepBatch(tokens[0], pos0);
+      // (masked argmax: the next step's mask depends on this step's token, so no multi-step batch or speculative step)
+      if (STEPS > 1 && want === 'argmax' && tokens.length === 1 && !snaps?.length && !kind && !prof && !argMaskOn) return stepBatch(tokens[0], pos0);
       const tw = now();
       let r;
-      if (spec && want === 'argmax' && tokens.length === 1 && spec.pos === pos0 && tokens[0] === lastArgmax && !snaps?.length && !kind) {
+      if (spec && want === 'argmax' && tokens.length === 1 && spec.pos === pos0 && tokens[0] === lastArgmax && !snaps?.length && !kind && !argMaskOn) {
         r = spec.result;
         spec = null;
         counters.specHits++;
@@ -934,7 +942,7 @@ export async function createWebGPUBackend({
       if (kind) { const v = await r; counters.waitMs += now() - tw; return v; }
       // no speculation while profiling: two in-flight timed submits would share the query buffers; nor with PLE
       // n-gram embeddings read by the CPU (the next token's rows are fetched from the file; not with gpu.pleTable)
-      if (want === 'argmax' && !prof && (!PLE || PLT?.chunks) && !XO) speculate(pos0 + tokens.length);
+      if (want === 'argmax' && !prof && (!PLE || PLT?.chunks) && !XO && !argMaskOn) speculate(pos0 + tokens.length);
       const v = await r;
       if (want === 'argmax') lastArgmax = v;
       counters.waitMs += now() - tw;
@@ -1032,6 +1040,16 @@ export async function createWebGPUBackend({
       /** gpu.trace (MoE): expert ids of the last forward, [layer][token][k] (Uint32Array) */
       routing: () => lastRoute,
       argmaxOnDevice: true,
+      /**
+       * Constrained greedy decoding: until changed, 'argmax' forwards pick among the tokens whose bit is set in `words`
+       * (Uint32Array over the V logits; null = all). Uploaded only when it's another array (callers cache one per grammar
+       * state). A pending speculative / multi-step result, computed without it, is dropped by the next step.
+       */
+      setArgmaxMask(words) {
+        if (words && words !== argMaskWords) queue.writeBuffer(MASK, 0, words);
+        argMaskWords = words ?? argMaskWords;
+        argMaskOn = !!words;
+      },
       counters,
       /** Per-kernel GPU time (ms, timestamp queries) of the forwards run inside fn(); null without timestamp-query. */
       async profile(fn) {
