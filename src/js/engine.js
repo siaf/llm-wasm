@@ -465,7 +465,8 @@ async function createGpuEngine({ src, header, cfg, tokenizer, features, ctx, onP
  * Recurrent models (Qwen3.5 Gated DeltaNet layers: be.saveState exists): the KV-prefix trick alone can't
  * rewind - the recurrent state after token p can't be recovered from the state after later tokens.
  * So the engine keeps up to `stateSlots` checkpoints (state copies, LRU) taken while prefilling a prompt:
- * at its last two <|im_start|> tokens and before its last token. A new prompt that shares a prefix with
+ * at the end of its system turn, at positions the host asks for (opts.checkpointAt), at its last two <|im_start|>
+ * tokens and before its last token (in that priority). A new prompt that shares a prefix with
  * the cached tokens continues from the live state if the prefix covers everything cached (append-only
  * chats and agent loops, raw continuations), else from the latest checkpoint inside the shared prefix
  * (regenerate: n-1; edited last message: its <|im_start|>; next turn, whose template re-renders the
@@ -542,7 +543,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
   async function* run(sess, input, {
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
     seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor, onImage, images, speculative = true,
-    constraint = null, maskOnDevice = true, forced = 'step', priority,
+    constraint = null, maskOnDevice = true, forced = 'step', priority, checkpointAt = [],
   } = {}) {
     if (disposed) throw new Error('engine disposed');
     if (sess.closed) throw new Error('session closed');
@@ -642,15 +643,20 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       let t0 = now();
       let done;
       if (recurrent) {
-        // Checkpoints at the last two <|im_start|> of the prompt (start of the last user turn: an edited
-        // last message; start of the assistant header: the next turn, whose re-rendered history drops this
-        // turn's empty <think> block) and at n-1 (regenerate).
-        const n = tokens.length, ims = tokenizer.tokenToId('<|im_start|>'), marks = [n - 1];
-        for (let i = n - 2; i >= p && marks.length < 3; i--) if (tokens[i] === ims) marks.unshift(i);
+        // Checkpoints, most useful first, up to stateSlots: the end of a leading system turn (system + tools: the next
+        // step of an agent that rebuilds its messages, a new conversation with the same tools), host-chosen positions
+        // (opts.checkpointAt, e.g. where an agent's per-step observation starts), the last two <|im_start|> of the
+        // prompt (start of the last message: an edited last message, an agent's replaced observation; start of the
+        // assistant header: the next turn, whose re-rendered history drops this turn's empty <think> block) and n-1
+        // (regenerate).
+        const n = tokens.length, ims = IMS, sysEnd = tokens[0] === ims && tokens[1] === SYS ? tokens.indexOf(ims, 1) : -1, lastIms = [];
+        for (let i = n - 2; i >= p && lastIms.length < 2; i--) if (tokens[i] === ims) lastIms.push(i);
+        const marks = [...new Set([sysEnd, ...checkpointAt, ...lastIms, n - 1].filter((x) => Number.isInteger(x) && x >= 0 && x >= p && x <= n - 1))]
+          .slice(0, stateSlots).sort((a, b) => a - b);
         if (be.snapshots) {
           // one prefill: the backend copies the state into the claimed slots when it passes each mark
           const snaps = [];
-          for (const c of marks.slice(-stateSlots)) if (!hasCheckpoint(tokens, c)) snaps.push({ pos: c, slot: claimSlot(tokens, c).slot });
+          for (const c of marks) if (!hasCheckpoint(tokens, c)) snaps.push({ pos: c, slot: claimSlot(tokens, c).slot });
           done = await prefillRun(tokens.slice(p), p, wantP, snaps);
           S.cks = S.cks.filter((c) => c.pos <= p + done); // marks past an abort were never written
         } else {
@@ -658,6 +664,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
           // state at each, then run the last token for its logits
           let at = p;
           done = 0;
+          if (marks.at(-1) !== n - 1) marks.push(n - 1); // the segments end with the last token's forward
           for (const c of marks) {
             if (c > at) {
               const k = await be.prefill(tokens.slice(at, c), at, signal, 'none');
@@ -771,6 +778,9 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
      * opts.constraint: a grammar (createToolCallConstraint: forced / bits / process over the generated ids). Greedy on a
      * backend with a device argmax (WebGPU), the allowed tokens go to the device as a bitset (masked argmax: no logits
      * readback, the speculative next step off); opts.maskOnDevice false = the JS path (logits read back and masked).
+     * opts.checkpointAt: prompt positions where hybrid models (Qwen3.5 / Qwen4) should keep a recurrent-state checkpoint
+     * (e.g. where an agent's per-step observation starts, so the next step resumes there); the end of the system turn
+     * and the last message starts are taken anyway.
      * opts.forced ('step' default | 'batch' | false): a token the grammar allows alone is taken without its logits
      * ('step': one decode forward each, without a readback; 'batch': a run of them in one prefill); stats.forcedTokens.
      * Images: {type: 'image', image} content items (or opts.images for a raw prompt with <|image_pad|> tokens); events

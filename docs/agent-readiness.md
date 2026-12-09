@@ -18,8 +18,7 @@ measurements are pending a measurement window; severities marked *provisional* w
 | Element ids as an `enum` (grammar-only) | supported | – | smoke, Qwen3-0.6B: without it the model wrote ids as `[13] button 'no'` in 10 of 26 steps (normalized by the harness); with the enum 0 of 28 (`results/agent-2026-12-08-m4-smoke-summary.md`) |
 | Speed of constrained decoding on WebGPU | supported (timing pending) | was **high** | masked argmax on the GPU (allowed tokens as a bitset per grammar state, 4-byte readback) and forced tokens taken without their logits; identical tokens to the previous JS path in the tests; `maskOnDevice: false` / `forced: false` keep the old path for A/B. Before: every token read all logits back (Qwen4: ~1 MB) |
 | Multi-turn KV prefix reuse | supported | – | longest common prefix + recurrent-state checkpoints (`engine.js` `finishEngine`); smoke: 78–83 % of prompt tokens cached per step |
-| Prefix reuse when the observation changes every step (hybrid models) | partial | medium *(provisional)* | Qwen3.5 / Qwen4 resume only from a checkpoint: the last two `<|im_start|>`, n − 1 (`engine.js:573`) and the pinned end of the system turn (`engine.js:487`). With the page in the last user turn, only system + tools are reused |
-| Several tabs / clients on one engine | supported | was **high** | `engine.session({ priority, partition, onEvent })`: a conversation each; parked state (KV rows, recurrent state, checkpoints, QSA keys, PLE history, MTP ring) in GPU buffers or host memory within a budget, LRU eviction; a priority queue with aging, abort while queued, preemption at token / prefill-chunk boundaries; tests: interleaved, preempted (sampled + constrained) and evicted runs give the same tokens as alone (wasm, WebGPU) |
+| Prefix reuse when the observation changes every step (hybrid models) | supported | was medium | checkpoints at the end of the system turn (now always), at the last message starts and at host-chosen positions (`checkpointAt`); measured (Qwen3.5-0.8B, MiniWoB): rebuilding the messages around a tool-result observation reused **0 %** of the prompt before the fix (system + tools ≈ 600 tokens re-prefilled every step); `test/checkpoints.test.js` |
 | Long context | supported to 16K (Qwen4) | low | QSA sparse attention as llama.cpp, default ctx 16,384; decode flat to 16K (`results/kit-2026-12-08-m4-qwen4-summary.md`); larger `ctx` is accepted but unmeasured |
 | Context overflow handling | partial | medium | a prompt ≥ ctx returns `stopReason: 'ctx'` with no tokens (`engine.js:539`); no truncation or summarization hook. `engine.tokenizer` lets the host count tokens; `runAgent` caps tool results at 8,000 characters |
 | Screenshots (vision) | supported | medium *(provisional)* | Qwen4 projector (0.9 GB); AMD iGPU WebGPU: 300 image tokens encode in 1.4 s, TTFT 3.9 s. Every new screenshot is encoded (8 recent embeddings cached by content, `vision.js:352`); MTP is off for prompts with images |
@@ -99,17 +98,27 @@ how often the agent obeys injected text with the page in the user turn vs as a f
 
 ### Prefix reuse when the page changes every step
 
-Two prompt layouts were measured in the harness (`--history last|append`):
-- **last** (BrowserGym's default): system + tools, then one user turn with the goal, the previous actions and the
-  current page. Each step changes the user turn, so attention-only models reuse everything before the first changed
-  token, and hybrid models (Qwen3.5, Qwen4) reuse the system turn only (its end is a pinned checkpoint).
-- **append**: a growing conversation; each action's result and the new page come back as a tool turn. Every step
-  extends the previous prompt, so the live state continues and only the new turn is prefilled, but the context grows
-  by a page per step and needs truncation (see overflow).
+The engine reuses the longest prefix shared with the previous prompt. Attention-only models can resume anywhere;
+hybrid models (Qwen3.5, Qwen4: Gated DeltaNet layers with a recurrent state) resume from the live state when the new
+prompt extends everything cached, else from a recurrent-state checkpoint. Checkpoints (up to the engine's 3–4 slots,
+in this priority): the end of the system turn, host-chosen positions (`generate(input, { checkpointAt: [pos] })`), the
+start of the last message, the assistant header, the last prompt token.
 
-Host guidance: put everything stable first (system prompt, tools, goal), then the changing parts. An explicit
-"checkpoint here" option in `generate()` (a position to snapshot the recurrent state at) would let a host keep the
-goal and history reusable on hybrid models; propose only if the Qwen4 runs show the re-prefilled share matters.
+Measured reuse per step (share of the prompt not prefilled again; Qwen3.5-0.8B on WebGPU, 6 MiniWoB tasks × 2 seeds,
+token counts only; `scripts/agent-bench/run.py --history … --observation …`):
+
+| layout | what changes each step | reused |
+|---|---|---:|
+| `last`, page in the user turn | the one user turn (goal + history + page) | 81 % (system + tools) |
+| `last`, page as a `read_page` tool result | the user turn (history) and the tool result | **0 %** before the fix: the end of the system turn wasn't checkpointed when more than one message followed; now system + tools |
+| `append` (growing conversation, page as tool result) | nothing: each step extends the prompt | 66 % (the live state continues; the context grows by a page per step) |
+| `rolling` (append; the previous page shrinks to its result line) | the previous observation message | 60–61 % |
+
+Recommended layout for an embedder: fixed system prompt + tools; the goal; the action history as assistant tool calls
+with short results; **only the latest observation carries the page**, as the last message (the `rolling` layout).
+Everything before the replaced observation is stable and resumes from the checkpoint at its start; the context grows
+by a short result per step instead of a page. Hosts with their own layout pass `checkpointAt` (e.g. where the
+volatile part starts). Precise reuse and time per step on Qwen4 are in the measurement window.
 
 ### Context limits
 

@@ -182,8 +182,11 @@ def run_episode(env_id, seed, a, endpoint):
                 if a.observation == 'tool':
                     convo = [{'role': 'system', 'content': system}, {'role': 'user', 'content': f'# Goal\n{goal}'}, read_call,
                              {'role': 'tool', 'tool_call_id': 'page_0', 'content': framed(tree)}]
+                elif a.history == 'rolling':
+                    convo = [{'role': 'system', 'content': system}, {'role': 'user', 'content': f'# Goal\n{goal}'}, {'role': 'user', 'content': page}]
                 else:
                     convo = [{'role': 'system', 'content': system}, {'role': 'user', 'content': f'# Goal\n{goal}\n\n{page}'}]
+                page_at = len(convo) - 1
             messages = convo
         body = {'messages': messages, 'tools': OPENAI_TOOLS + ([{'type': 'function', 'function': READ_PAGE}] if a.observation == 'tool' else []),
                 'tool_choice': 'auto' if a.unconstrained or a.tool_choice == 'auto' else 'required', 'parallel_tool_calls': False,
@@ -255,7 +258,7 @@ def run_episode(env_id, seed, a, endpoint):
                 stop = 'loop'
         if action is None:
             history.append('(no valid action)')
-            if a.history == 'append':
+            if a.history != 'last':
                 convo.append({'role': 'assistant', 'content': msg.get('content') or ''})
                 convo.append({'role': 'user', 'content': 'Call exactly one of the functions.'})
             steps.append(rec)
@@ -267,12 +270,19 @@ def run_episode(env_id, seed, a, endpoint):
         if err and rec.get('error') != 'hallucinated_id':
             fail('action_error'); rec['error'] = 'action_error'; rec['message'] = err[:200]
         history.append(action + (f'  -> error: {err.splitlines()[0][:120]}' if err else ''))
-        if a.history == 'append':
+        if a.history != 'last':
+            if a.history == 'rolling':
+                # only the latest observation carries the page: the earlier one shrinks to its result line, so the
+                # prompt is stable up to that message (prefix reuse: a checkpoint at its start)
+                pm = convo[page_at]
+                pm['content'] = (pm['content'].split('\n\n')[0] if pm.get('role') == 'tool' and not pm['content'].startswith(UNTRUSTED) else '') + '\n(earlier page omitted)'
+                pm['content'] = pm['content'].lstrip('\n')
             convo.append({'role': 'assistant', 'content': '', 'tool_calls': [{'type': 'function', 'id': f'call_{k}', 'function': calls[0]['function']}]})
             result = (f'Error: {err.splitlines()[0][:200]}' if err else 'OK')
             tree2 = flatten_axtree_to_str(obs['axtree_object'])
             convo[-1]['content'] = msg.get('content') or ''
             convo.append({'role': 'tool', 'tool_call_id': f'call_{k}', 'content': f'{result}\n\n' + (framed(tree2) if a.observation == 'tool' else f'# Current page (accessibility tree)\n{tree2}')})
+            page_at = len(convo) - 1
         rec['reward'] = reward
         steps.append(rec)
         if terminated or truncated or stop == 'loop':
@@ -307,7 +317,7 @@ def main():
     p.add_argument('--max-steps', type=int, default=10)
     p.add_argument('--max-tokens', type=int, default=128)
     p.add_argument('--obs', default='axtree', choices=['axtree', 'axtree+screenshot'])
-    p.add_argument('--history', default='last', choices=['last', 'append'])
+    p.add_argument('--history', default='last', choices=['last', 'append', 'rolling'], help='last: one user turn rebuilt each step; append: a growing conversation; rolling: append, earlier pages elided')
     p.add_argument('--bid-enum', action='store_true', help='llm.wasm: constrain bid to the ids in the current page (grammar only)')
     p.add_argument('--tool-choice', default='required', choices=['required', 'auto'], help='auto: a one-sentence rationale, then the (constrained) call')
     p.add_argument('--observation', default='user', choices=['user', 'tool'], help='the page in the user turn, or as an untrusted read_page tool result')
