@@ -1,0 +1,3867 @@
+{
+ "date": "2026-12-09T02:08:08.356Z",
+ "machine": {
+  "cpu": "Apple M4 Max",
+  "logicalCpus": 16,
+  "ramBytes": 137438953472,
+  "os": "Darwin 27.2.0",
+  "node": "v22.14.0",
+  "batteryStatus": null,
+  "date": "2026-12-09T02:08:08.356Z"
+ },
+ "opts": {
+  "models": [
+   "qwen3-0.6b",
+   "qwen3-1.7b",
+   "qwen35-0.8b",
+   "qwen35-4b"
+  ],
+  "engines": [
+   "llmwasm",
+   "webllm",
+   "transformersjs"
+  ],
+  "rounds": 2,
+  "gens": 3,
+  "label": "m4",
+  "headed": false
+ },
+ "versions": {
+  "llmwasm": "llm.wasm 649b49e (WebGPU backend)",
+  "webllm": "@mlc-ai/web-llm 0.2.89",
+  "transformersjs": "@huggingface/transformers 4.3.2"
+ },
+ "runs": [
+  {
+   "model": "Qwen3-0.6B",
+   "load1": 4.4,
+   "engine": "llmwasm",
+   "source": "Qwen3-0.6B-Q4_K_M.gguf",
+   "round": 0,
+   "loadMs": 1184.8999999761581,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q6_k",
+       "q4_k"
+      ],
+      "matvec": "f32 dequant, 64 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 2 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step"
+     },
+     "chunks": 155,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 0.8,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": false,
+      "matvec": {
+       "wg": 64,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "candidates": {
+       "matvec": [
+        {
+         "wg": 256,
+         "tpr": 64,
+         "ms": 1.769472
+        },
+        {
+         "wg": 256,
+         "tpr": 32,
+         "ms": 1.572864
+        },
+        {
+         "wg": 128,
+         "tpr": 32,
+         "ms": 1.507328
+        },
+        {
+         "wg": 64,
+         "tpr": 64,
+         "ms": 1.31072
+        },
+        {
+         "wg": 128,
+         "tpr": 16,
+         "ms": 1.6384
+        },
+        {
+         "wg": 64,
+         "tpr": 16,
+         "ms": 1.245184
+        }
+       ],
+       "matmul": [
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 0.458752
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 0.589824,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.32768
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.524288,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.32768
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 1.376256,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 4.784128,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 0.786432,
+         "slower": true
+        }
+       ]
+      },
+      "timer": "timestamp-query"
+     }
+    },
+    "gpuBytes": 883488768,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 390491136,
+    "kvBytes": 469762048,
+    "scratchBytes": 23235584,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 570.4850000143051,
+     "headerMs": 115.68999993801117,
+     "deviceMs": 2.5850000381469727,
+     "compileMs": 5.740000009536743,
+     "selfTestMs": 7.360000014305115,
+     "uploadMs": 118.91499996185303,
+     "readMs": 334.29499983787537,
+     "tuneMs": 337.0199999809265,
+     "totalMs": 1184.6699999570847
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 4778.79410713121,
+     "decodeTokS": 331.13877825160114,
+     "decodeTokSWall": 330.8282428413588,
+     "ttftMs": 26.9099999666214,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the current state of the world.\nAnswer:\n\nThe evolution of computing has led to th"
+    },
+    {
+     "prefillTokS": 4773.447686998364,
+     "decodeTokS": 327.19731019911586,
+     "decodeTokSWall": 326.98249229607586,
+     "ttftMs": 26.899999976158142,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the current state of the world.\nAnswer:\n\nThe evolution of computing has led to th"
+    },
+    {
+     "prefillTokS": 4747.774473994316,
+     "decodeTokS": 329.39528735790606,
+     "decodeTokSWall": 329.17757450256784,
+     "ttftMs": 27.0349999666214,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the current state of the world.\nAnswer:\n\nThe evolution of computing has led to th"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "load1": 4.3,
+   "engine": "llmwasm",
+   "source": "Qwen3-0.6B-Q8_0.gguf",
+   "round": 0,
+   "loadMs": 1214.2949999570847,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 64 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 32x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 2 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step"
+     },
+     "chunks": 141,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 0.8,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": false,
+      "matvec": {
+       "wg": 64,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 32,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "candidates": {
+       "matvec": [
+        {
+         "wg": 256,
+         "tpr": 64,
+         "ms": 0.393216
+        },
+        {
+         "wg": 256,
+         "tpr": 32,
+         "ms": 0.458752,
+         "slower": true
+        },
+        {
+         "wg": 128,
+         "tpr": 32,
+         "ms": 0.393216,
+         "slower": true
+        },
+        {
+         "wg": 64,
+         "tpr": 64,
+         "ms": 0.393216,
+         "slower": true
+        },
+        {
+         "wg": 128,
+         "tpr": 16,
+         "ms": 0.32768
+        },
+        {
+         "wg": 64,
+         "tpr": 16,
+         "ms": 0.262144
+        }
+       ],
+       "matmul": [
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 0.393216
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 0.589824,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.32768
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.524288,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.262144
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 1.31072,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 4.718592,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 0.786432,
+         "slower": true
+        }
+       ]
+      },
+      "timer": "timestamp-query"
+     }
+    },
+    "gpuBytes": 1126231040,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 633233408,
+    "kvBytes": 469762048,
+    "scratchBytes": 23235584,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 742.7850000858307,
+     "headerMs": 109.55499994754791,
+     "deviceMs": 3.0199999809265137,
+     "compileMs": 6.240000009536743,
+     "selfTestMs": 6.159999966621399,
+     "uploadMs": 108.36500000953674,
+     "readMs": 286.7150000333786,
+     "tuneMs": 219.8049999475479,
+     "totalMs": 1214.0750000476837
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 5221.293088912551,
+     "decodeTokS": 360.1559733027093,
+     "decodeTokSWall": 359.5849200212629,
+     "ttftMs": 24.65499997138977,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    },
+    {
+     "prefillTokS": 5173.8075970355185,
+     "decodeTokS": 354.466416197497,
+     "decodeTokSWall": 354.11554763848335,
+     "ttftMs": 24.860000014305115,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    },
+    {
+     "prefillTokS": 5243.752567596441,
+     "decodeTokS": 362.0554491661993,
+     "decodeTokSWall": 361.79759278862167,
+     "ttftMs": 24.490000009536743,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "load1": 4.3,
+   "engine": "webllm",
+   "source": "Qwen3-0.6B-q4f16_1-MLC",
+   "round": 0,
+   "loadMs": 8480.509999990463,
+   "info": {
+    "modelId": "Qwen3-0.6B-q4f16_1-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3-0.6B-q4f16_1-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3-0.6B-q4f16_1_cs1k-webgpu.wasm",
+    "vramRequiredMB": 1403.34,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 4284.518828451883,
+     "decodeTokS": 117.60783809047227,
+     "decodeTokSWall": 115.99709550377679,
+     "ttftMs": 30.049999952316284,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of computing technology has changed the way in which people use computers, and what are the implication"
+    },
+    {
+     "prefillTokS": 3879.963624219393,
+     "decodeTokS": 120.10535224357606,
+     "decodeTokSWall": 118.62728613920405,
+     "ttftMs": 33.144999980926514,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of computing technology has changed the way in which people use computers, and what are the implication"
+    },
+    {
+     "prefillTokS": 3603.603605538662,
+     "decodeTokS": 119.67245549094274,
+     "decodeTokSWall": 118.32169525792247,
+     "ttftMs": 35.674999952316284,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of computing technology has changed the way in which people use computers, and what are the implication"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "load1": 4.1,
+   "engine": "webllm",
+   "source": "Qwen3-0.6B-q0f16-MLC",
+   "round": 0,
+   "loadMs": 25613.93499994278,
+   "info": {
+    "modelId": "Qwen3-0.6B-q0f16-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3-0.6B-q0f16-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3-0.6B-q0f16_cs1k-webgpu.wasm",
+    "vramRequiredMB": 2220.38,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 4333.107656238826,
+     "decodeTokS": 111.04844587522871,
+     "decodeTokSWall": 109.89866823446309,
+     "ttftMs": 29.705000042915344,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    },
+    {
+     "prefillTokS": 4467.713790803441,
+     "decodeTokS": 116.193961611669,
+     "decodeTokSWall": 115.51230161286287,
+     "ttftMs": 28.800000071525574,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    },
+    {
+     "prefillTokS": 4337.512708958514,
+     "decodeTokS": 115.2005805059702,
+     "decodeTokSWall": 114.44070484611717,
+     "ttftMs": 29.6599999666214,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "load1": 4,
+   "engine": "transformersjs",
+   "source": "Qwen3-0.6B-ONNX:q4f16",
+   "round": 0,
+   "loadMs": 13128.734999895096,
+   "info": {
+    "source": "onnx-community/Qwen3-0.6B-ONNX:q4f16",
+    "device": "webgpu"
+   },
+   "gens": [
+    {
+     "prefillTokS": 2253.9179448138784,
+     "decodeTokS": 161.0540799173786,
+     "decodeTokSWall": 161.0540799173786,
+     "ttftMs": 57.09499990940094,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has been shaped by the following factors: (a) the development of new technologies (b) the ec"
+    },
+    {
+     "prefillTokS": 2318.420574380715,
+     "decodeTokS": 167.2461019774646,
+     "decodeTokSWall": 167.2461019774646,
+     "ttftMs": 55.50999999046326,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has been shaped by the following factors: (a) the development of new technologies (b) the ec"
+    },
+    {
+     "prefillTokS": 2370.589869223005,
+     "decodeTokS": 174.19093797584688,
+     "decodeTokSWall": 174.19093797584688,
+     "ttftMs": 54.265000104904175,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has been shaped by the following factors: (a) the development of new technologies (b) the ec"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "load1": 4.1,
+   "engine": "transformersjs",
+   "source": "Qwen3-0.6B-ONNX:q4f16",
+   "round": 1,
+   "loadMs": 896.835000038147,
+   "info": {
+    "source": "onnx-community/Qwen3-0.6B-ONNX:q4f16",
+    "device": "webgpu"
+   },
+   "gens": [
+    {
+     "prefillTokS": 2310.6778598081537,
+     "decodeTokS": 170.1375166523079,
+     "decodeTokSWall": 170.1375166523079,
+     "ttftMs": 55.66499996185303,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has been shaped by the following factors: (a) the development of new technologies (b) the ec"
+    },
+    {
+     "prefillTokS": 2322.838217143551,
+     "decodeTokS": 179.82937451541628,
+     "decodeTokSWall": 179.83064769659947,
+     "ttftMs": 55.375,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has been shaped by the following factors: (a) the development of new technologies (b) the ec"
+    },
+    {
+     "prefillTokS": 2379.1821582425323,
+     "decodeTokS": 168.9885966027102,
+     "decodeTokSWall": 168.9885966027102,
+     "ttftMs": 54.03999996185303,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has been shaped by the following factors: (a) the development of new technologies (b) the ec"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "load1": 4.1,
+   "engine": "webllm",
+   "source": "Qwen3-0.6B-q0f16-MLC",
+   "round": 1,
+   "loadMs": 868.0350000858307,
+   "info": {
+    "modelId": "Qwen3-0.6B-q0f16-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3-0.6B-q0f16-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3-0.6B-q0f16_cs1k-webgpu.wasm",
+    "vramRequiredMB": 2220.38,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 4335.309046115249,
+     "decodeTokS": 110.93979982676515,
+     "decodeTokSWall": 110.15795089000324,
+     "ttftMs": 29.669999957084656,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    },
+    {
+     "prefillTokS": 4384.312374380328,
+     "decodeTokS": 112.8532774083266,
+     "decodeTokSWall": 112.22104895233589,
+     "ttftMs": 29.31500005722046,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    },
+    {
+     "prefillTokS": 4430.598825316034,
+     "decodeTokS": 111.00428284009566,
+     "decodeTokSWall": 110.43862394847395,
+     "ttftMs": 29.009999990463257,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "load1": 4.7,
+   "engine": "webllm",
+   "source": "Qwen3-0.6B-q4f16_1-MLC",
+   "round": 1,
+   "loadMs": 558.6549999713898,
+   "info": {
+    "modelId": "Qwen3-0.6B-q4f16_1-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3-0.6B-q4f16_1-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3-0.6B-q4f16_1_cs1k-webgpu.wasm",
+    "vramRequiredMB": 1403.34,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 4716.285906604345,
+     "decodeTokS": 132.9536650041362,
+     "decodeTokSWall": 131.79332316410702,
+     "ttftMs": 27.2849999666214,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of computing technology has changed the way in which people use computers, and what are the implication"
+    },
+    {
+     "prefillTokS": 4706.747554812328,
+     "decodeTokS": 132.4268524638541,
+     "decodeTokSWall": 131.61167301751308,
+     "ttftMs": 27.325000047683716,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of computing technology has changed the way in which people use computers, and what are the implication"
+    },
+    {
+     "prefillTokS": 4746.8941161340745,
+     "decodeTokS": 131.32587422625087,
+     "decodeTokSWall": 130.53622636091313,
+     "ttftMs": 27.069999933242798,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of computing technology has changed the way in which people use computers, and what are the implication"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "load1": 4.5,
+   "engine": "llmwasm",
+   "source": "Qwen3-0.6B-Q8_0.gguf",
+   "round": 1,
+   "loadMs": 255.1599999666214,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 64 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 32x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 2 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step"
+     },
+     "chunks": 141,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 0.8,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": true,
+      "matvec": {
+       "wg": 64,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 32,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "date": 1796782092222
+     }
+    },
+    "gpuBytes": 1126231040,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 633233408,
+    "kvBytes": 469762048,
+    "scratchBytes": 23235584,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 7.014999985694885,
+     "headerMs": 112.91999995708466,
+     "deviceMs": 2.5850000381469727,
+     "compileMs": 1.6699999570846558,
+     "selfTestMs": 5.445000052452087,
+     "uploadMs": 100.73000001907349,
+     "readMs": 274.22500014305115,
+     "tuneMs": 6.045000076293945,
+     "totalMs": 254.9300000667572
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 5089.463225500686,
+     "decodeTokS": 335.5660367769993,
+     "decodeTokSWall": 335.2161748276532,
+     "ttftMs": 25.274999976158142,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    },
+    {
+     "prefillTokS": 5031.446529563613,
+     "decodeTokS": 331.9089993429736,
+     "decodeTokSWall": 331.30722872141973,
+     "ttftMs": 25.570000052452087,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    },
+    {
+     "prefillTokS": 4891.096683603481,
+     "decodeTokS": 345.0008830907853,
+     "decodeTokSWall": 344.32274164828505,
+     "ttftMs": 26.28500008583069,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the development of the Internet and the Internet of Things (IoT).\nAnswer:\n\nThe ev"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "load1": 4.3,
+   "engine": "llmwasm",
+   "source": "Qwen3-0.6B-Q4_K_M.gguf",
+   "round": 1,
+   "loadMs": 229.38999998569489,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q6_k",
+       "q4_k"
+      ],
+      "matvec": "f32 dequant, 64 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 2 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step"
+     },
+     "chunks": 155,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 0.8,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": true,
+      "matvec": {
+       "wg": 64,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "date": 1796782089591
+     }
+    },
+    "gpuBytes": 883488768,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 390491136,
+    "kvBytes": 469762048,
+    "scratchBytes": 23235584,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 4.4700000286102295,
+     "headerMs": 115.51999998092651,
+     "deviceMs": 2.559999942779541,
+     "compileMs": 2.1549999713897705,
+     "selfTestMs": 7.4100000858306885,
+     "uploadMs": 77.09500002861023,
+     "readMs": 168.92499995231628,
+     "tuneMs": 1.8849999904632568,
+     "totalMs": 229.16999995708466
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 4705.882365315843,
+     "decodeTokS": 327.35755441990796,
+     "decodeTokSWall": 327.1172471560782,
+     "ttftMs": 27.31500005722046,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the current state of the world.\nAnswer:\n\nThe evolution of computing has led to th"
+    },
+    {
+     "prefillTokS": 4749.536169704062,
+     "decodeTokS": 330.15740972689093,
+     "decodeTokSWall": 329.9729785948177,
+     "ttftMs": 27.039999961853027,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the current state of the world.\nAnswer:\n\nThe evolution of computing has led to th"
+    },
+    {
+     "prefillTokS": 4731.9778271955,
+     "decodeTokS": 330.4709863522074,
+     "decodeTokSWall": 330.26043769694894,
+     "ttftMs": 27.134999990463257,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of computing has led to the current state of the world.\nAnswer:\n\nThe evolution of computing has led to th"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-1.7B",
+   "load1": 4.3,
+   "engine": "llmwasm",
+   "source": "Qwen3-1.7B-Q4_K_M.gguf",
+   "round": 0,
+   "loadMs": 2099.930000066757,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q6_k",
+       "q4_k"
+      ],
+      "matvec": "f32 dequant, 128 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 2 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step"
+     },
+     "chunks": 155,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 2,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": false,
+      "matvec": {
+       "wg": 128,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "candidates": {
+       "matvec": [
+        {
+         "wg": 256,
+         "tpr": 64,
+         "ms": 0.524288
+        },
+        {
+         "wg": 256,
+         "tpr": 32,
+         "ms": 0.524288,
+         "slower": true
+        },
+        {
+         "wg": 128,
+         "tpr": 32,
+         "ms": 0.524288,
+         "slower": true
+        },
+        {
+         "wg": 64,
+         "tpr": 64,
+         "ms": 0.524288,
+         "slower": true
+        },
+        {
+         "wg": 128,
+         "tpr": 16,
+         "ms": 0.458752
+        },
+        {
+         "wg": 64,
+         "tpr": 16,
+         "ms": 0.458752
+        }
+       ],
+       "matmul": [
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 1.245184
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 1.441792,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.917504
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 1.245184,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 1.048576
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 5.111808,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 15.663104,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 3.211264,
+         "slower": true
+        }
+       ]
+      },
+      "timer": "timestamp-query"
+     }
+    },
+    "gpuBytes": 1605493760,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 1100961792,
+    "kvBytes": 469762048,
+    "scratchBytes": 34769920,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 1322.2699999809265,
+     "headerMs": 113.9099999666214,
+     "deviceMs": 3.7899999618530273,
+     "compileMs": 2.509999990463257,
+     "selfTestMs": 12.625,
+     "uploadMs": 191.43499994277954,
+     "readMs": 576.7750002145767,
+     "tuneMs": 434.3000000715256,
+     "totalMs": 2099.7150000333786
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 2089.1137553583308,
+     "decodeTokS": 180.67361380954898,
+     "decodeTokSWall": 180.59140128851092,
+     "ttftMs": 61.40499997138977,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the first computer was built. The first computer was built in 1943, in a room of 1000 cubic feet, with a 1000 vacuum tu"
+    },
+    {
+     "prefillTokS": 2078.090753154401,
+     "decodeTokS": 181.43764330208492,
+     "decodeTokSWall": 181.36638866427276,
+     "ttftMs": 61.69500005245209,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the first computer was built. The first computer was built in 1943, in a room of 1000 cubic feet, with a 1000 vacuum tu"
+    },
+    {
+     "prefillTokS": 2093.042270621902,
+     "decodeTokS": 182.78641330618345,
+     "decodeTokSWall": 182.679928930546,
+     "ttftMs": 61.25,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the first computer was built. The first computer was built in 1943, in a room of 1000 cubic feet, with a 1000 vacuum tu"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-1.7B",
+   "load1": 4.1,
+   "engine": "webllm",
+   "source": "Qwen3-1.7B-q4f16_1-MLC",
+   "round": 0,
+   "loadMs": 21282.330000042915,
+   "info": {
+    "modelId": "Qwen3-1.7B-q4f16_1-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3-1.7B-q4f16_1-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3-1.7B-q4f16_1_cs1k-webgpu.wasm",
+    "vramRequiredMB": 2036.66,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 2383.3907491264927,
+     "decodeTokS": 104.37512580631696,
+     "decodeTokSWall": 103.6015825733409,
+     "ttftMs": 53.860000014305115,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of the computer has changed over time. 1. 1940s: The first computers were large and slow. 2. 1950s: The"
+    },
+    {
+     "prefillTokS": 2390.5126495026307,
+     "decodeTokS": 105.69109078148124,
+     "decodeTokSWall": 105.1947137614658,
+     "ttftMs": 53.69000005722046,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of the computer has changed over time. 1. 1940s: The first computers were large and slow. 2. 1950s: The"
+    },
+    {
+     "prefillTokS": 2394.089589826777,
+     "decodeTokS": 105.62516384368116,
+     "decodeTokSWall": 105.08199705066306,
+     "ttftMs": 53.580000042915344,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of the computer has changed over time. 1. 1940s: The first computers were large and slow. 2. 1950s: The"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-1.7B",
+   "load1": 3.6,
+   "engine": "transformersjs",
+   "source": "Qwen3-1.7B-ONNX:q4f16",
+   "round": 0,
+   "error": "page.evaluate: Error: Can't create a session. ERROR_CODE: 6, ERROR_MESSAGE: std::bad_alloc"
+  },
+  {
+   "model": "Qwen3-1.7B",
+   "load1": 3.3,
+   "engine": "transformersjs",
+   "source": "Qwen3-1.7B-ONNX:q4f16",
+   "round": 1,
+   "error": "page.evaluate: Error: Can't create a session. ERROR_CODE: 6, ERROR_MESSAGE: std::bad_alloc"
+  },
+  {
+   "model": "Qwen3-1.7B",
+   "load1": 3.3,
+   "engine": "webllm",
+   "source": "Qwen3-1.7B-q4f16_1-MLC",
+   "round": 1,
+   "loadMs": 806.4800000190735,
+   "info": {
+    "modelId": "Qwen3-1.7B-q4f16_1-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3-1.7B-q4f16_1-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3-1.7B-q4f16_1_cs1k-webgpu.wasm",
+    "vramRequiredMB": 2036.66,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 2384.5007474864387,
+     "decodeTokS": 106.79223866208258,
+     "decodeTokSWall": 106.0875013052104,
+     "ttftMs": 53.8400000333786,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of the computer has changed over time. 1. 1940s: The first computers were large and slow. 2. 1950s: The"
+    },
+    {
+     "prefillTokS": 2413.273003243949,
+     "decodeTokS": 105.23917048735078,
+     "decodeTokSWall": 104.75609153289612,
+     "ttftMs": 53.200000047683716,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of the computer has changed over time. 1. 1940s: The first computers were large and slow. 2. 1950s: The"
+    },
+    {
+     "prefillTokS": 2428.8425025461815,
+     "decodeTokS": 105.40906178258854,
+     "decodeTokSWall": 104.84819713937867,
+     "ttftMs": 52.83999991416931,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the development of the computer has changed over time. 1. 1940s: The first computers were large and slow. 2. 1950s: The"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3-1.7B",
+   "load1": 3.1,
+   "engine": "llmwasm",
+   "source": "Qwen3-1.7B-Q4_K_M.gguf",
+   "round": 1,
+   "loadMs": 340.75999999046326,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q6_k",
+       "q4_k"
+      ],
+      "matvec": "f32 dequant, 128 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 2 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step"
+     },
+     "chunks": 155,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 0.6,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": true,
+      "matvec": {
+       "wg": 128,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "date": 1796782168932
+     }
+    },
+    "gpuBytes": 1605493760,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 1100961792,
+    "kvBytes": 469762048,
+    "scratchBytes": 34769920,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 13.230000019073486,
+     "headerMs": 114.92000007629395,
+     "deviceMs": 2.825000047683716,
+     "compileMs": 2.384999990463257,
+     "selfTestMs": 6.955000042915344,
+     "uploadMs": 180.11500000953674,
+     "readMs": 521.0599998235703,
+     "tuneMs": 1.784999966621399,
+     "totalMs": 340.52999997138977
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 2023.2355967587548,
+     "decodeTokS": 178.95641634329576,
+     "decodeTokSWall": 178.81153686283938,
+     "ttftMs": 63.394999980926514,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the first computer was built. The first computer was built in 1943, in a room of 1000 cubic feet, with a 1000 vacuum tu"
+    },
+    {
+     "prefillTokS": 2104.2248875504924,
+     "decodeTokS": 181.6101816844832,
+     "decodeTokSWall": 181.51543954167246,
+     "ttftMs": 60.955000042915344,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the first computer was built. The first computer was built in 1943, in a room of 1000 cubic feet, with a 1000 vacuum tu"
+    },
+    {
+     "prefillTokS": 2083.5028911730933,
+     "decodeTokS": 181.04062719660482,
+     "decodeTokSWall": 180.97613110081937,
+     "ttftMs": 61.53000009059906,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the first computer was built. The first computer was built in 1943, in a room of 1000 cubic feet, with a 1000 vacuum tu"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "load1": 2.9,
+   "engine": "llmwasm",
+   "source": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "round": 0,
+   "loadMs": 1356.3799999952316,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q6_k",
+       "q4_k",
+       "q5_k",
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 64 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 32x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 4 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step",
+      "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+     },
+     "chunks": 161,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 0.9,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": false,
+      "matvec": {
+       "wg": 64,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 32,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "candidates": {
+       "matvec": [
+        {
+         "wg": 256,
+         "tpr": 64,
+         "ms": 0.917504
+        },
+        {
+         "wg": 256,
+         "tpr": 32,
+         "ms": 0.786432
+        },
+        {
+         "wg": 128,
+         "tpr": 32,
+         "ms": 0.720896
+        },
+        {
+         "wg": 64,
+         "tpr": 64,
+         "ms": 0.720896
+        },
+        {
+         "wg": 128,
+         "tpr": 16,
+         "ms": 0.65536
+        },
+        {
+         "wg": 64,
+         "tpr": 16,
+         "ms": 0.589824
+        }
+       ],
+       "matmul": [
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 0.458752
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 0.65536,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.393216
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.589824,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.32768
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 1.507328,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 5.505024,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 0.98304,
+         "slower": true
+        }
+       ]
+      },
+      "timer": "timestamp-query"
+     }
+    },
+    "gpuBytes": 719859712,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 519561216,
+    "kvBytes": 50331648,
+    "scratchBytes": 69160960,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 661.1650000810623,
+     "headerMs": 286.6599999666214,
+     "deviceMs": 3.3049999475479126,
+     "compileMs": 14.245000004768372,
+     "selfTestMs": 16.134999990463257,
+     "uploadMs": 101.38499999046326,
+     "readMs": 256.424999833107,
+     "tuneMs": 255.9300000667572,
+     "totalMs": 1356.1600000858307
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 3996.253515901771,
+     "decodeTokS": 304.65863838133146,
+     "decodeTokSWall": 304.3665819942066,
+     "ttftMs": 32.15499997138977,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    },
+    {
+     "prefillTokS": 4021.3634881376624,
+     "decodeTokS": 304.68421996154626,
+     "decodeTokSWall": 304.490637574947,
+     "ttftMs": 31.915000081062317,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    },
+    {
+     "prefillTokS": 4027.056792021945,
+     "decodeTokS": 305.6815855808713,
+     "decodeTokSWall": 305.4867342520149,
+     "ttftMs": 31.87999999523163,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "load1": 2.9,
+   "engine": "llmwasm",
+   "source": "Qwen3.5-0.8B-Q8_0.gguf",
+   "round": 0,
+   "loadMs": 1793.4900000095367,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 128 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 4 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step",
+      "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+     },
+     "chunks": 121,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 2.4,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": false,
+      "matvec": {
+       "wg": 128,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "candidates": {
+       "matvec": [
+        {
+         "wg": 256,
+         "tpr": 64,
+         "ms": 0.786432
+        },
+        {
+         "wg": 256,
+         "tpr": 32,
+         "ms": 0.786432,
+         "slower": true
+        },
+        {
+         "wg": 128,
+         "tpr": 32,
+         "ms": 0.589824
+        },
+        {
+         "wg": 64,
+         "tpr": 64,
+         "ms": 0.589824
+        },
+        {
+         "wg": 128,
+         "tpr": 16,
+         "ms": 0.458752
+        },
+        {
+         "wg": 64,
+         "tpr": 16,
+         "ms": 0.524288
+        }
+       ],
+       "matmul": [
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 0.458752
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 0.65536,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.32768
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.589824,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 0.32768
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 1.507328,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 5.373952,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 0.917504,
+         "slower": true
+        }
+       ]
+      },
+      "timer": "timestamp-query"
+     }
+    },
+    "gpuBytes": 999186432,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 798887936,
+    "kvBytes": 50331648,
+    "scratchBytes": 69160960,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 957.4299999475479,
+     "headerMs": 364.4500000476837,
+     "deviceMs": 4.340000033378601,
+     "compileMs": 1.9249999523162842,
+     "selfTestMs": 6.110000014305115,
+     "uploadMs": 175.0199999809265,
+     "readMs": 520.4000000953674,
+     "tuneMs": 265.414999961853,
+     "totalMs": 1793.2799999713898
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 4450.625870738681,
+     "decodeTokS": 341.0906843201075,
+     "decodeTokSWall": 340.71093226022805,
+     "ttftMs": 28.87999999523163,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    },
+    {
+     "prefillTokS": 4375.320458754509,
+     "decodeTokS": 343.3406779989119,
+     "decodeTokSWall": 343.071707442578,
+     "ttftMs": 29.355000019073486,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    },
+    {
+     "prefillTokS": 4439.049760036889,
+     "decodeTokS": 341.50342165601313,
+     "decodeTokSWall": 341.269414749508,
+     "ttftMs": 28.929999947547913,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "load1": 2.8,
+   "engine": "webllm",
+   "source": "Qwen3.5-0.8B-q4f16_1-MLC",
+   "round": 0,
+   "loadMs": 10131.019999980927,
+   "info": {
+    "modelId": "Qwen3.5-0.8B-q4f16_1-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3.5-0.8B-q4f16_1-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3.5-0.8B-q4f16_1_cs1k-webgpu.wasm",
+    "vramRequiredMB": 1629.49,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 1370.229621070172,
+     "decodeTokS": 89.80405747295865,
+     "decodeTokSWall": 89.15659267132735,
+     "ttftMs": 93.5900000333786,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed over time.\n\n<think>\nHere's a thinking process that leads to the suggested response"
+    },
+    {
+     "prefillTokS": 1369.0571687627341,
+     "decodeTokS": 90.3085422913135,
+     "decodeTokSWall": 89.8558415141063,
+     "ttftMs": 93.65500009059906,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed over time.\n\n<think>\nHere's a thinking process that leads to the suggested response"
+    },
+    {
+     "prefillTokS": 1372.506969902308,
+     "decodeTokS": 78.19137803113269,
+     "decodeTokSWall": 77.60606671541774,
+     "ttftMs": 93.42000007629395,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed over time.\n\n<think>\nHere's a thinking process that leads to the suggested response"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "load1": 2.5,
+   "engine": "webllm",
+   "source": "Qwen3.5-0.8B-q0f16-MLC",
+   "round": 0,
+   "loadMs": 33250.27499997616,
+   "info": {
+    "modelId": "Qwen3.5-0.8B-q0f16-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3.5-0.8B-q0f16-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3.5-0.8B-q0f16_cs1k-webgpu.wasm",
+    "vramRequiredMB": 2660.27,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 1339.6127688527233,
+     "decodeTokS": 80.84460328186715,
+     "decodeTokSWall": 80.33398697065931,
+     "ttftMs": 95.70500004291534,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe hi"
+    },
+    {
+     "prefillTokS": 1334.3062640563478,
+     "decodeTokS": 79.80519990574189,
+     "decodeTokSWall": 79.42166022230357,
+     "ttftMs": 96.10500001907349,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe hi"
+    },
+    {
+     "prefillTokS": 1333.4722365588398,
+     "decodeTokS": 77.43076195799948,
+     "decodeTokSWall": 76.99652909569788,
+     "ttftMs": 96.12999999523163,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe hi"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "load1": 3,
+   "engine": "transformersjs",
+   "source": "Qwen3.5-0.8B-ONNX:q4f16",
+   "round": 0,
+   "loadMs": 12574.090000033379,
+   "info": {
+    "source": "onnx-community/Qwen3.5-0.8B-ONNX:q4f16",
+    "device": "webgpu"
+   },
+   "gens": [
+    {
+     "prefillTokS": 45.799505509089094,
+     "decodeTokS": 60.79332900696818,
+     "decodeTokSWall": 60.79332900696818,
+     "ttftMs": 2795.789999961853,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe ev"
+    },
+    {
+     "prefillTokS": 51.869426822271436,
+     "decodeTokS": 61.676533293329754,
+     "decodeTokSWall": 61.676533293329754,
+     "ttftMs": 2468.7000000476837,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe ev"
+    },
+    {
+     "prefillTokS": 50.79869034626451,
+     "decodeTokS": 61.60114471133571,
+     "decodeTokSWall": 61.60099531416217,
+     "ttftMs": 2520.729999899864,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe ev"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "load1": 5,
+   "engine": "transformersjs",
+   "source": "Qwen3.5-0.8B-ONNX:q4f16",
+   "round": 1,
+   "loadMs": 980.8150000572205,
+   "info": {
+    "source": "onnx-community/Qwen3.5-0.8B-ONNX:q4f16",
+    "device": "webgpu"
+   },
+   "gens": [
+    {
+     "prefillTokS": 50.82693033329252,
+     "decodeTokS": 60.83526337541808,
+     "decodeTokSWall": 60.83526337541808,
+     "ttftMs": 2518.6449999809265,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe ev"
+    },
+    {
+     "prefillTokS": 49.26876302678222,
+     "decodeTokS": 62.812361671203526,
+     "decodeTokSWall": 62.81251700186387,
+     "ttftMs": 2598.9499999284744,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe ev"
+    },
+    {
+     "prefillTokS": 50.47796321437415,
+     "decodeTokS": 61.873048196636816,
+     "decodeTokSWall": 61.873048196636816,
+     "ttftMs": 2536.0749999284744,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe ev"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "load1": 4.9,
+   "engine": "webllm",
+   "source": "Qwen3.5-0.8B-q0f16-MLC",
+   "round": 1,
+   "loadMs": 1169.3249999284744,
+   "info": {
+    "modelId": "Qwen3.5-0.8B-q0f16-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3.5-0.8B-q0f16-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3.5-0.8B-q0f16_cs1k-webgpu.wasm",
+    "vramRequiredMB": 2660.27,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 1243.5031823107188,
+     "decodeTokS": 77.65945411428194,
+     "decodeTokSWall": 77.04954832155701,
+     "ttftMs": 103.13499999046326,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe hi"
+    },
+    {
+     "prefillTokS": 1318.228631572771,
+     "decodeTokS": 80.26087941903381,
+     "decodeTokSWall": 79.84508795318276,
+     "ttftMs": 97.3199999332428,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe hi"
+    },
+    {
+     "prefillTokS": 1316.0600453686093,
+     "decodeTokS": 79.14054609046029,
+     "decodeTokSWall": 78.60078229486409,
+     "ttftMs": 97.42000007629395,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit changed the history of computing.\n\n<think>\n\n</think>\n\nThe hi"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "load1": 4.8,
+   "engine": "webllm",
+   "source": "Qwen3.5-0.8B-q4f16_1-MLC",
+   "round": 1,
+   "loadMs": 741.0249999761581,
+   "info": {
+    "modelId": "Qwen3.5-0.8B-q4f16_1-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3.5-0.8B-q4f16_1-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3.5-0.8B-q4f16_1_cs1k-webgpu.wasm",
+    "vramRequiredMB": 1629.49,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 1362.0643784785937,
+     "decodeTokS": 89.98572277326288,
+     "decodeTokSWall": 89.12155618242252,
+     "ttftMs": 94.16499996185303,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed over time.\n\n<think>\nHere's a thinking process that leads to the suggested response"
+    },
+    {
+     "prefillTokS": 1271.796908665583,
+     "decodeTokS": 90.72757087973784,
+     "decodeTokSWall": 90.09999680260361,
+     "ttftMs": 100.9099999666214,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed over time.\n\n<think>\nHere's a thinking process that leads to the suggested response"
+    },
+    {
+     "prefillTokS": 1363.3700805560218,
+     "decodeTokS": 92.38480090953614,
+     "decodeTokSWall": 91.75339289001518,
+     "ttftMs": 94.05499994754791,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed over time.\n\n<think>\nHere's a thinking process that leads to the suggested response"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "load1": 4.6,
+   "engine": "llmwasm",
+   "source": "Qwen3.5-0.8B-Q8_0.gguf",
+   "round": 1,
+   "loadMs": 510.5,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 128 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 4 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step",
+      "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+     },
+     "chunks": 121,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 0.6,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": true,
+      "matvec": {
+       "wg": 128,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "date": 1796782239819
+     }
+    },
+    "gpuBytes": 999186432,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 798887936,
+    "kvBytes": 50331648,
+    "scratchBytes": 69160960,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 11.360000014305115,
+     "headerMs": 310.4249999523163,
+     "deviceMs": 2.4049999713897705,
+     "compileMs": 2,
+     "selfTestMs": 6.055000066757202,
+     "uploadMs": 149.07500004768372,
+     "readMs": 408.80500066280365,
+     "tuneMs": 1.350000023841858,
+     "totalMs": 510.2700001001358
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 4445.988196234838,
+     "decodeTokS": 350.9935607014907,
+     "decodeTokSWall": 350.64468919610135,
+     "ttftMs": 28.929999947547913,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    },
+    {
+     "prefillTokS": 4505.455830706998,
+     "decodeTokS": 350.80934733730646,
+     "decodeTokSWall": 350.4946942553982,
+     "ttftMs": 28.514999985694885,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    },
+    {
+     "prefillTokS": 4456.048734334535,
+     "decodeTokS": 349.62628528495327,
+     "decodeTokSWall": 349.25130970157085,
+     "ttftMs": 28.8400000333786,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "load1": 4.6,
+   "engine": "llmwasm",
+   "source": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "round": 1,
+   "loadMs": 501.52999997138977,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q6_k",
+       "q4_k",
+       "q5_k",
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 64 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 32x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 4 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step",
+      "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+     },
+     "chunks": 161,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 0.8,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": true,
+      "matvec": {
+       "wg": 64,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 32,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "date": 1796782236502
+     }
+    },
+    "gpuBytes": 719859712,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 519561216,
+    "kvBytes": 50331648,
+    "scratchBytes": 69160960,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 5.34499990940094,
+     "headerMs": 319.125,
+     "deviceMs": 2.490000009536743,
+     "compileMs": 13.955000042915344,
+     "selfTestMs": 9.690000057220459,
+     "uploadMs": 116.28500008583069,
+     "readMs": 303.2599997520447,
+     "tuneMs": 5.085000038146973,
+     "totalMs": 501.3249999284744
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 4066.0736951221666,
+     "decodeTokS": 314.41869671224936,
+     "decodeTokSWall": 314.064914992272,
+     "ttftMs": 31.615000009536743,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    },
+    {
+     "prefillTokS": 4073.1901414232248,
+     "decodeTokS": 311.9894857561811,
+     "decodeTokSWall": 311.72146331070564,
+     "ttftMs": 31.549999952316284,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    },
+    {
+     "prefillTokS": 4049.992087415046,
+     "decodeTokS": 314.7303728279188,
+     "decodeTokSWall": 314.4148046729252,
+     "ttftMs": 31.68499994277954,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the history of computing has changed from the 1940s to the present day.\n\n<think>\n\n</think>\n\nThe history of computing is"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-4B",
+   "load1": 4.6,
+   "engine": "llmwasm",
+   "source": "Qwen3.5-4B-Q4_K_M.gguf",
+   "round": 0,
+   "loadMs": 4820.284999966621,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q6_k",
+       "q4_k",
+       "q5_k",
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 64 threads, 16 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 4 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step",
+      "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+     },
+     "chunks": 214,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 2.7,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": false,
+      "matvec": {
+       "wg": 64,
+       "tpr": 16
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "candidates": {
+       "matvec": [
+        {
+         "wg": 256,
+         "tpr": 64,
+         "ms": 0.851968
+        },
+        {
+         "wg": 256,
+         "tpr": 32,
+         "ms": 0.786432
+        },
+        {
+         "wg": 128,
+         "tpr": 32,
+         "ms": 0.851968,
+         "slower": true
+        },
+        {
+         "wg": 64,
+         "tpr": 64,
+         "ms": 0.786432
+        },
+        {
+         "wg": 128,
+         "tpr": 16,
+         "ms": 0.786432
+        },
+        {
+         "wg": 64,
+         "tpr": 16,
+         "ms": 0.720896
+        }
+       ],
+       "matmul": [
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 2.162688
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 2.686976,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 1.507328
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 2.097152
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 1.769472
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 9.17504,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 32.047104,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 5.439488,
+         "slower": true
+        }
+       ]
+      },
+      "timer": "timestamp-query"
+     }
+    },
+    "gpuBytes": 3181422592,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 2726123520,
+    "kvBytes": 134217728,
+    "scratchBytes": 163008512,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 3101.2549999952316,
+     "headerMs": 355.664999961853,
+     "deviceMs": 4.75,
+     "compileMs": 3.350000023841858,
+     "selfTestMs": 9.975000023841858,
+     "uploadMs": 571.8700000047684,
+     "readMs": 1912.3049986362457,
+     "tuneMs": 744.6950000524521,
+     "totalMs": 4820.074999928474
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 862.9698294882885,
+     "decodeTokS": 90.01729462878268,
+     "decodeTokSWall": 89.91309580548774,
+     "ttftMs": 148.5199999809265,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit led to the miniaturization of computers and the rise of pers"
+    },
+    {
+     "prefillTokS": 861.807776606949,
+     "decodeTokS": 90.64209572798381,
+     "decodeTokSWall": 90.53289659271861,
+     "ttftMs": 148.67000007629395,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit led to the miniaturization of computers and the rise of pers"
+    },
+    {
+     "prefillTokS": 838.2449244271734,
+     "decodeTokS": 80.32687347655155,
+     "decodeTokSWall": 80.22057499882514,
+     "ttftMs": 152.8199999332428,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit led to the miniaturization of computers and the rise of pers"
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-4B",
+   "load1": 3.9,
+   "engine": "webllm",
+   "source": "Qwen3.5-4B-q4f16_1-MLC",
+   "round": 0,
+   "loadMs": 54665.390000104904,
+   "info": {
+    "modelId": "Qwen3.5-4B-q4f16_1-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3.5-4B-q4f16_1-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3.5-4B-q4f16_1_cs1k-webgpu.wasm",
+    "vramRequiredMB": 3867.82,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 592.3731953220774,
+     "decodeTokS": 46.022163116766535,
+     "decodeTokSWall": 45.714697094744636,
+     "ttftMs": 216.32999992370605,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of hardware and software has led to the modern computing landscape.\n\n<think>\n\n</think>\n\nThe evolution of "
+    },
+    {
+     "prefillTokS": 590.4467560934027,
+     "decodeTokS": 46.29705575889313,
+     "decodeTokSWall": 46.01999514506262,
+     "ttftMs": 217.00499999523163,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of hardware and software has led to the modern computing landscape.\n\n<think>\n\n</think>\n\nThe evolution of "
+    },
+    {
+     "prefillTokS": 571.0334367573215,
+     "decodeTokS": 44.38642753708582,
+     "decodeTokSWall": 44.13384718729426,
+     "ttftMs": 224.3550000190735,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of hardware and software has led to the modern computing landscape.\n\n<think>\n\n</think>\n\nThe evolution of "
+    }
+   ]
+  },
+  {
+   "model": "Qwen3.5-4B",
+   "load1": 5.6,
+   "engine": "transformersjs",
+   "source": "Qwen3.5-4B-ONNX:q4f16",
+   "round": 0,
+   "loadMs": 61415.41499996185,
+   "info": {
+    "source": "onnx-community/Qwen3.5-4B-ONNX:q4f16",
+    "device": "webgpu"
+   },
+   "gens": [
+    {
+     "prefillTokS": 28.2416692595202,
+     "decodeTokS": 41.58623659157755,
+     "decodeTokSWall": 41.58623659157755,
+     "ttftMs": 4533.294999957085,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit enabled the miniaturization of computers and the subsequent "
+    },
+    {
+     "prefillTokS": 25.879550908868232,
+     "decodeTokS": 40.22175807081506,
+     "decodeTokSWall": 40.22182176336787,
+     "ttftMs": 4947,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit enabled the miniaturization of computers and the subsequent "
+    },
+    {
+     "prefillTokS": 26.08119810503795,
+     "decodeTokS": 38.91628861223122,
+     "decodeTokSWall": 38.91628861223122,
+     "ttftMs": 4908.785000085831,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit enabled the miniaturization of computers and the subsequent "
+    }
+   ]
+  }
+ ],
+ "adapter": {
+  "vendor": "apple",
+  "architecture": "metal-3"
+ },
+ "summary": [
+  {
+   "model": "Qwen3-0.6B",
+   "engine": "llmwasm",
+   "source": "Qwen3-0.6B-Q4_K_M.gguf",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 707.1449999809265,
+    "min": 229.38999998569489,
+    "max": 1184.8999999761581,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 4748.655321849189,
+    "min": 4705.882365315843,
+    "max": 4778.79410713121,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 329.7763485423985,
+    "min": 327.19731019911586,
+    "max": 331.13877825160114,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 329.5752765486927,
+    "min": 326.98249229607586,
+    "max": 330.8282428413588,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 4.35,
+    "min": 4.3,
+    "max": 4.4,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "engine": "llmwasm",
+   "source": "Qwen3-0.6B-Q8_0.gguf",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 734.727499961853,
+    "min": 255.1599999666214,
+    "max": 1214.2949999570847,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 5131.635411268102,
+    "min": 4891.096683603481,
+    "max": 5243.752567596441,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 349.7336496441411,
+    "min": 331.9089993429736,
+    "max": 362.0554491661993,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 349.2191446433842,
+    "min": 331.30722872141973,
+    "max": 361.79759278862167,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 4.4,
+    "min": 4.3,
+    "max": 4.5,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "engine": "webllm",
+   "source": "Qwen3-0.6B-q4f16_1-MLC",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 4519.5824999809265,
+    "min": 558.6549999713898,
+    "max": 8480.509999990463,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 4495.633191632105,
+    "min": 3603.603605538662,
+    "max": 4746.8941161340745,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 125.71561323491346,
+    "min": 117.60783809047227,
+    "max": 132.9536650041362,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 124.58175625005859,
+    "min": 115.99709550377679,
+    "max": 131.79332316410702,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 4.5,
+    "min": 4.3,
+    "max": 4.7,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "engine": "webllm",
+   "source": "Qwen3-0.6B-q0f16-MLC",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 13240.985000014305,
+    "min": 868.0350000858307,
+    "max": 25613.93499994278,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 4360.9125416694205,
+    "min": 4333.107656238826,
+    "max": 4467.713790803441,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 111.95086164177766,
+    "min": 110.93979982676515,
+    "max": 116.193961611669,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 111.32983645040491,
+    "min": 109.89866823446309,
+    "max": 115.51230161286287,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 4.1,
+    "min": 4.1,
+    "max": 4.1,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "engine": "transformersjs",
+   "source": "Qwen3-0.6B-ONNX:q4f16",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 7012.784999966621,
+    "min": 896.835000038147,
+    "max": 13128.734999895096,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 2320.629395762133,
+    "min": 2253.9179448138784,
+    "max": 2379.1821582425323,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 169.56305662750907,
+    "min": 161.0540799173786,
+    "max": 179.82937451541628,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 169.56305662750907,
+    "min": 161.0540799173786,
+    "max": 179.83064769659947,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 4.05,
+    "min": 4,
+    "max": 4.1,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3-1.7B",
+   "engine": "llmwasm",
+   "source": "Qwen3-1.7B-Q4_K_M.gguf",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 1220.3450000286102,
+    "min": 340.75999999046326,
+    "max": 2099.930000066757,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 2086.308323265712,
+    "min": 2023.2355967587548,
+    "max": 2104.2248875504924,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 181.23913524934488,
+    "min": 178.95641634329576,
+    "max": 182.78641330618345,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 181.17125988254605,
+    "min": 178.81153686283938,
+    "max": 182.679928930546,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 3.7,
+    "min": 3.1,
+    "max": 4.3,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3-1.7B",
+   "engine": "webllm",
+   "source": "Qwen3-1.7B-q4f16_1-MLC",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 11044.405000030994,
+    "min": 806.4800000190735,
+    "max": 21282.330000042915,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 2392.301119664704,
+    "min": 2383.3907491264927,
+    "max": 2428.8425025461815,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 105.51711281313484,
+    "min": 104.37512580631696,
+    "max": 106.79223866208258,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 104.96509709502087,
+    "min": 103.6015825733409,
+    "max": 106.0875013052104,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 3.6999999999999997,
+    "min": 3.3,
+    "max": 4.1,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3-1.7B",
+   "engine": "transformersjs",
+   "source": "Qwen3-1.7B-ONNX:q4f16",
+   "n": 0,
+   "errors": [
+    "page.evaluate: Error: Can't create a session. ERROR_CODE: 6, ERROR_MESSAGE: std::bad_alloc",
+    "page.evaluate: Error: Can't create a session. ERROR_CODE: 6, ERROR_MESSAGE: std::bad_alloc"
+   ],
+   "loadMs": null,
+   "prefillTokS": null,
+   "decodeTokS": null,
+   "decodeTokSWall": null,
+   "promptTokens": null,
+   "load1": {
+    "median": 3.45,
+    "min": 3.3,
+    "max": 3.6,
+    "n": 2
+   },
+   "rounds": 0
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "engine": "llmwasm",
+   "source": "Qwen3.5-0.8B-Q4_K_M.gguf",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 928.9549999833107,
+    "min": 501.52999997138977,
+    "max": 1356.3799999952316,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 4038.5244397184956,
+    "min": 3996.253515901771,
+    "max": 4073.1901414232248,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 308.8355356685262,
+    "min": 304.65863838133146,
+    "max": 314.7303728279188,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 308.6040987813603,
+    "min": 304.3665819942066,
+    "max": 314.4148046729252,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 3.75,
+    "min": 2.9,
+    "max": 4.6,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "engine": "llmwasm",
+   "source": "Qwen3.5-0.8B-Q8_0.gguf",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 1151.9950000047684,
+    "min": 510.5,
+    "max": 1793.4900000095367,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 4448.30703348676,
+    "min": 4375.320458754509,
+    "max": 4505.455830706998,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 346.4834816419326,
+    "min": 341.0906843201075,
+    "max": 350.9935607014907,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 346.1615085720744,
+    "min": 340.71093226022805,
+    "max": 350.64468919610135,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 3.75,
+    "min": 2.9,
+    "max": 4.6,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "engine": "webllm",
+   "source": "Qwen3.5-0.8B-q4f16_1-MLC",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 5436.022499978542,
+    "min": 741.0249999761581,
+    "max": 10131.019999980927,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 1366.213624659378,
+    "min": 1271.796908665583,
+    "max": 1372.506969902308,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 90.1471325322882,
+    "min": 78.19137803113269,
+    "max": 92.38480090953614,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 89.50621709271682,
+    "min": 77.60606671541774,
+    "max": 91.75339289001518,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 3.8,
+    "min": 2.8,
+    "max": 4.8,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "engine": "webllm",
+   "source": "Qwen3.5-0.8B-q0f16-MLC",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 17209.799999952316,
+    "min": 1169.3249999284744,
+    "max": 33250.27499997616,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 1325.8504340658055,
+    "min": 1243.5031823107188,
+    "max": 1339.6127688527233,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 79.47287299810108,
+    "min": 77.43076195799948,
+    "max": 80.84460328186715,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 79.01122125858383,
+    "min": 76.99652909569788,
+    "max": 80.33398697065931,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 3.7,
+    "min": 2.5,
+    "max": 4.9,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3.5-0.8B",
+   "engine": "transformersjs",
+   "source": "Qwen3.5-0.8B-ONNX:q4f16",
+   "n": 6,
+   "errors": [],
+   "loadMs": {
+    "median": 6777.4525000452995,
+    "min": 980.8150000572205,
+    "max": 12574.090000033379,
+    "n": 2
+   },
+   "prefillTokS": {
+    "median": 50.63832678031933,
+    "min": 45.799505509089094,
+    "max": 51.869426822271436,
+    "n": 6
+   },
+   "decodeTokS": {
+    "median": 61.63883900233273,
+    "min": 60.79332900696818,
+    "max": 62.812361671203526,
+    "n": 6
+   },
+   "decodeTokSWall": {
+    "median": 61.63876430374596,
+    "min": 60.79332900696818,
+    "max": 62.81251700186387,
+    "n": 6
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 4.0,
+    "min": 3,
+    "max": 5,
+    "n": 2
+   },
+   "rounds": 2
+  },
+  {
+   "model": "Qwen3.5-4B",
+   "engine": "llmwasm",
+   "source": "Qwen3.5-4B-Q4_K_M.gguf",
+   "n": 3,
+   "errors": [],
+   "loadMs": {
+    "median": 4820.284999966621,
+    "min": 4820.284999966621,
+    "max": 4820.284999966621,
+    "n": 1
+   },
+   "prefillTokS": {
+    "median": 861.807776606949,
+    "min": 838.2449244271734,
+    "max": 862.9698294882885,
+    "n": 3
+   },
+   "decodeTokS": {
+    "median": 90.01729462878268,
+    "min": 80.32687347655155,
+    "max": 90.64209572798381,
+    "n": 3
+   },
+   "decodeTokSWall": {
+    "median": 89.91309580548774,
+    "min": 80.22057499882514,
+    "max": 90.53289659271861,
+    "n": 3
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 4.6,
+    "min": 4.6,
+    "max": 4.6,
+    "n": 1
+   },
+   "rounds": 1
+  },
+  {
+   "model": "Qwen3.5-4B",
+   "engine": "webllm",
+   "source": "Qwen3.5-4B-q4f16_1-MLC",
+   "n": 3,
+   "errors": [],
+   "loadMs": {
+    "median": 54665.390000104904,
+    "min": 54665.390000104904,
+    "max": 54665.390000104904,
+    "n": 1
+   },
+   "prefillTokS": {
+    "median": 590.4467560934027,
+    "min": 571.0334367573215,
+    "max": 592.3731953220774,
+    "n": 3
+   },
+   "decodeTokS": {
+    "median": 46.022163116766535,
+    "min": 44.38642753708582,
+    "max": 46.29705575889313,
+    "n": 3
+   },
+   "decodeTokSWall": {
+    "median": 45.714697094744636,
+    "min": 44.13384718729426,
+    "max": 46.01999514506262,
+    "n": 3
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 3.9,
+    "min": 3.9,
+    "max": 3.9,
+    "n": 1
+   },
+   "rounds": 1
+  },
+  {
+   "model": "Qwen3.5-4B",
+   "engine": "transformersjs",
+   "source": "Qwen3.5-4B-ONNX:q4f16",
+   "n": 3,
+   "errors": [],
+   "loadMs": {
+    "median": 61415.41499996185,
+    "min": 61415.41499996185,
+    "max": 61415.41499996185,
+    "n": 1
+   },
+   "prefillTokS": {
+    "median": 26.08119810503795,
+    "min": 25.879550908868232,
+    "max": 28.2416692595202,
+    "n": 3
+   },
+   "decodeTokS": {
+    "median": 40.22175807081506,
+    "min": 38.91628861223122,
+    "max": 41.58623659157755,
+    "n": 3
+   },
+   "decodeTokSWall": {
+    "median": 40.22182176336787,
+    "min": 38.91628861223122,
+    "max": 41.58623659157755,
+    "n": 3
+   },
+   "promptTokens": 128,
+   "load1": {
+    "median": 5.6,
+    "min": 5.6,
+    "max": 5.6,
+    "n": 1
+   },
+   "rounds": 1
+  }
+ ],
+ "discarded": {
+  "runs": 3,
+  "reason": "Qwen3.5-4B round 2 ran under foreign load (rustc + another project's node jobs, 1-min load 7.0-8.8); discarded. Qwen3.5-4B is single-round (load 3.9-5.6).",
+  "load1": [
+   7.2,
+   7,
+   8.8
+  ]
+ },
+ "note": "Not matched-weight comparisons: llm.wasm runs GGUF (Q4_K_M / Q8_0), WebLLM its MLC builds (q4f16_1: 4-bit, f16 activations; q0f16: unquantized f16), transformers.js ONNX q4f16 exports (MatMulNBits 4-bit, f16 activations). Each engine runs its own closest prebuilt variant of the same model."
+}
