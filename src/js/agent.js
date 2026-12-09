@@ -73,13 +73,15 @@ export const TOOL_SYSTEM_PROMPT_V1 = 'You are a helpful assistant with access to
  * @param {'qwen3'|'qwen35'} [opts.template]  chat / tool-call format; default from engine.info.config.arch (qwen35: XML calls)
  * @param {string} [opts.systemPrompt]  prepended as a system message if there is none (e.g. TOOL_SYSTEM_PROMPT)
  * @param {number} [opts.maxResultChars=8000]  longer tool results are truncated (with a note) before they go into the context; 0 = never
+ * @param {'error'|'drop-oldest'|'truncate-middle'} [opts.overflow='error']  when the transcript + maxTokens outgrows the engine's ctx: re-render it
+ *   without the oldest messages or with the middle of the newest tool result cut (src/js/overflow.js; reported in step_start / step stats)
  * @param {AbortSignal} [opts.signal]
  * @param {(ev: object) => void} [opts.onEvent]
  *   ...sampling options for engine.generate (temperature, topK, topP, minP, repetitionPenalty, seed)
  */
 export async function* runAgent(engine, messages, {
   tools = [], maxSteps = 4, constrained = true, toolChoice = 'auto', enableThinking = false, maxTokens = 512,
-  toolTimeoutMs = 30000, exactTemplate = false, systemPrompt, maxResultChars = 8000, signal, onEvent, template, toolContext, ...sampling
+  toolTimeoutMs = 30000, exactTemplate = false, systemPrompt, maxResultChars = 8000, signal, onEvent, template, toolContext, overflow = 'error', ...sampling
 } = {}) {
   const tok = engine.tokenizer;
   template ??= templateFor(engine.info?.config);
@@ -100,7 +102,17 @@ export async function* runAgent(engine, messages, {
   const steps = [];
   let stopReason = 'max_steps', finalText = '', callSeq = 0;
   for (let step = 1; step <= maxSteps; step++) {
-    yield emit({ type: 'step_start', step, promptTokens: prompt.length });
+    // the transcript outgrew the context (prompt + maxTokens): re-render it under the overflow policy (src/js/overflow.js)
+    let overflowReport = null;
+    const budget = (engine.info?.ctx ?? Infinity) - maxTokens;
+    if (overflow !== 'error' && prompt.length > budget) {
+      const { fitMessages } = await import('./overflow.js');
+      const count = (ms) => tok.encode(formatChat(ms, { tools: schemas, enableThinking, template })).length;
+      const fit = fitMessages(transcript, { policy: overflow, budget, tokenizer: tok, count });
+      prompt = tok.encode(formatChat(fit.messages, { tools: schemas, enableThinking, template }));
+      overflowReport = fit.report;
+    }
+    yield emit({ type: 'step_start', step, promptTokens: prompt.length, ...(overflowReport ? { overflow: overflowReport } : {}) });
     const choice = step === 1 ? toolChoice : toolChoice === 'none' ? 'none' : 'auto';
     const constraint = tools.length && (constrained || choice !== 'auto') ? createToolCallConstraint({ tokenizer: tok, tools, toolChoice: choice, format }) : null;
     const parser = createToolCallParser({ tools });
@@ -146,7 +158,7 @@ export async function* runAgent(engine, messages, {
     }
     for (const out of route(parser.end())) yield emit(out);
 
-    const stepStats = { step, ...stats, prefilledTokens: stats.promptTokens - stats.cachedTokens, calls: calls.length };
+    const stepStats = { step, ...stats, prefilledTokens: stats.promptTokens - stats.cachedTokens, calls: calls.length, ...(overflowReport ? { overflow: overflowReport } : {}) };
     if (constraint) stepStats.constraint = { ...constraint.stats };
     steps.push(stepStats);
     yield emit({ type: 'step', step, stats: stepStats });

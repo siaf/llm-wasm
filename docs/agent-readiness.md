@@ -20,7 +20,7 @@ measurements are pending a measurement window; severities marked *provisional* w
 | Multi-turn KV prefix reuse | supported | – | longest common prefix + recurrent-state checkpoints (`engine.js` `finishEngine`); smoke: 78–83 % of prompt tokens cached per step |
 | Prefix reuse when the observation changes every step (hybrid models) | supported | was medium | checkpoints at the end of the system turn (now always), at the last message starts and at host-chosen positions (`checkpointAt`); measured (Qwen3.5-0.8B, MiniWoB): rebuilding the messages around a tool-result observation reused **0 %** of the prompt before the fix (system + tools ≈ 600 tokens re-prefilled every step); `test/checkpoints.test.js` |
 | Long context | supported to 16K (Qwen4) | low | QSA sparse attention as llama.cpp, default ctx 16,384; decode flat to 16K (`results/kit-2026-12-08-m4-qwen4-summary.md`); larger `ctx` is accepted but unmeasured |
-| Context overflow handling | partial | medium | a prompt ≥ ctx returns `stopReason: 'ctx'` with no tokens (`engine.js:539`); no truncation or summarization hook. `engine.tokenizer` lets the host count tokens; `runAgent` caps tool results at 8,000 characters |
+| Context overflow handling | supported | was medium | `overflow: 'error'` (default: `stopReason: 'ctx'`) \| `'drop-oldest'` (oldest messages after the system message and the task; an assistant call with its results as one unit; the latest kept) \| `'truncate-middle'` (the middle of the newest observation, head and tail kept); `stats.overflow` reports what was dropped; in `engine.generate` (chat messages), `runAgent` and the agent endpoint (`x_overflow`); `test/overflow.test.js` |
 | Screenshots (vision) | supported | medium *(provisional)* | Qwen4 projector (0.9 GB); AMD iGPU WebGPU: 300 image tokens encode in 1.4 s, TTFT 3.9 s. Every new screenshot is encoded (8 recent embeddings cached by content, `vision.js:352`); MTP is off for prompts with images |
 | Greedy / deterministic | supported | – | `temperature: 0` = argmax; MTP greedy = plain greedy token for token; seeded sampling. Backends are not bit-identical (wasm int8 activations vs WebGPU f32): near-ties can differ |
 | Per-step telemetry | supported | low | `done.stats`: prompt / cached / generated tokens, prefill / decode ms and tok/s, stop reason, mask ms, image tokens and encode ms, MTP acceptance. Missing: prefill progress events (a long page prefill shows no progress) |
@@ -125,8 +125,14 @@ volatile part starts). Precise reuse and time per step on Qwen4 are in the measu
 - Qwen4: default ctx 16,384 with sparse attention; prefill 342–444 tok/s (WebGPU) and 87–145 tok/s (wasm) at 2K–16K
   on the M4 Max (`results/kit-2026-12-08-m4-qwen4-summary.md`). A 16K-token page costs ~40 s on WebGPU: page
   observations must be pruned (visible, interactive elements only) long before the context limit.
-- Overflow: the engine refuses a prompt that doesn't fit (`stopReason: 'ctx'`) and stops decoding at the limit. It
-  has no truncation or summarization policy; the host counts tokens with `engine.tokenizer.encode()` and trims.
+- Overflow: by default the engine refuses a prompt that doesn't fit (`stopReason: 'ctx'`) and stops decoding at the
+  limit. `generate(messages, { overflow: 'drop-oldest' | 'truncate-middle', overflowReserve })` (also `runAgent`'s
+  `overflow` and the agent endpoint's `x_overflow`) fits chat messages to ctx minus the room kept for the answer:
+  drop the oldest messages after the system message and the first user message (the task), an assistant tool call
+  and its results together, never the latest; or cut the middle of the newest observation (the last tool result,
+  else the last user message) around a `[… N tokens omitted …]` marker; drop-oldest also cuts when dropping isn't
+  enough. `stats.overflow` = `{ policy, budget, before, after, dropped: [{ indices, roles, tokens }], truncated }`.
+  Summarizing old turns is left to the host (it needs a model call of its own).
 
 ### Vision
 

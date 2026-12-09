@@ -48,7 +48,16 @@ export function createAgentChat(engine) {
   const enableThinking = body.chat_template_kwargs?.enable_thinking ?? false;
   const { messages, images } = await toMessages(body.messages ?? []);
   const tTpl = now();
-  const prompt = formatChat(messages, { tools: tools.map(toolSchema), enableThinking, template });
+  const renderMsgs = (ms) => formatChat(ms, { tools: tools.map(toolSchema), enableThinking, template });
+  let prompt = renderMsgs(messages), overflow = null;
+  // x_overflow: 'drop-oldest' | 'truncate-middle' when the prompt + x_overflow_reserve (default max_tokens) exceeds ctx
+  const budget = engine.info.ctx - Number(body.x_overflow_reserve ?? body.max_tokens ?? 256);
+  if (body.x_overflow && body.x_overflow !== 'error' && !images.length && engine.tokenizer.encode(prompt).length > budget) {
+    const { fitMessages } = await import('../src/js/overflow.js');
+    const fit = fitMessages(messages, { policy: body.x_overflow, budget, tokenizer: engine.tokenizer, count: (ms) => engine.tokenizer.encode(renderMsgs(ms)).length });
+    prompt = renderMsgs(fit.messages);
+    overflow = fit.report;
+  }
   const tTok = now();
   const ids = engine.tokenizer.encode(prompt);
   const tokenizeMs = now() - tTok, templateMs = tTok - tTpl;
@@ -103,7 +112,7 @@ export function createAgentChat(engine) {
     x_timings: {
       templateMs, tokenizeMs, promptTokens: stats?.promptTokens ?? ids.length, cachedTokens: stats?.cachedTokens ?? 0, prefilledTokens: (stats?.promptTokens ?? 0) - (stats?.cachedTokens ?? 0),
       prefillMs: stats?.prefillMs ?? 0, imageEncodeMs: stats?.imageEncodeMs ?? imageEncodeMs, imageTokens: stats?.imageTokens ?? 0, ttftMs, decodeMs: stats?.decodeMs ?? 0, genTokens: stats?.genTokens ?? 0,
-      processorMs: stats?.processorMs ?? 0, forcedTokens: stats?.forcedTokens ?? 0, constraint: constraint ? { ...constraint.stats } : null, stopReason: stats?.stopReason ?? null, closeAdded: sawClose, spec: stats?.spec ?? null, totalMs,
+      processorMs: stats?.processorMs ?? 0, forcedTokens: stats?.forcedTokens ?? 0, overflow, constraint: constraint ? { ...constraint.stats } : null, stopReason: stats?.stopReason ?? null, closeAdded: sawClose, spec: stats?.spec ?? null, totalMs,
       raw: text,
     },
   };

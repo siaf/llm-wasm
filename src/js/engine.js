@@ -543,7 +543,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
   async function* run(sess, input, {
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
     seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor, onImage, images, speculative = true,
-    constraint = null, maskOnDevice = true, forced = 'step', priority, checkpointAt = [],
+    constraint = null, maskOnDevice = true, forced = 'step', priority, checkpointAt = [], overflow = 'error', overflowReserve,
   } = {}) {
     if (disposed) throw new Error('engine disposed');
     if (sess.closed) throw new Error('session closed');
@@ -588,9 +588,18 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       if (imgs.length && !vis) throw new Error('image input needs a vision projector: engine.loadVision(mmproj) (or createEngine({ mmproj }))');
       let tokens = isIds ? Array.from(input) : tokenizer.encode(typeof input !== 'string' ? chat(input)
         : raw ? input : chat([{ role: 'user', content: input }]));
+      // chat messages that don't fit (with room for the answer): the overflow policy (src/js/overflow.js), reported in stats
+      let fit = null;
+      const budget = ctxLen - (overflowReserve ?? Math.min(maxTokens, 512));
+      if (overflow !== 'error' && Array.isArray(input) && !isIds && !imgs.length && tokens.length > budget) {
+        const { fitMessages } = await import('./overflow.js');
+        fit = fitMessages(input, { policy: overflow, budget, tokenizer, count: (m) => tokenizer.encode(chat(m)).length });
+        tokens = tokenizer.encode(chat(fit.messages));
+      }
       if (imgs.length) tokens = await vis.expand(tokens, imgs);
       const stats = { promptTokens: tokens.length, cachedTokens: 0, genTokens: 0, prefillMs: 0, decodeMs: 0, prefillTokS: 0, decodeTokS: 0, stopReason: '' };
       if (multi()) stats.queueMs = now() - tq;
+      if (fit) stats.overflow = fit.report;
       if (imgs.length) Object.assign(stats, { images: imgs.length, imageTokens: 0, imageEncodeMs: 0 });
       if (logitsProcessor || constraint) stats.processorMs = 0;
       if (constraint) stats.forcedTokens = 0;
@@ -781,6 +790,8 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
      * opts.checkpointAt: prompt positions where hybrid models (Qwen3.5 / Qwen4) should keep a recurrent-state checkpoint
      * (e.g. where an agent's per-step observation starts, so the next step resumes there); the end of the system turn
      * and the last message starts are taken anyway.
+     * opts.overflow (chat messages longer than ctx minus opts.overflowReserve, default min(maxTokens, 512)): 'error'
+     * (default: stopReason 'ctx') | 'drop-oldest' | 'truncate-middle' (src/js/overflow.js); stats.overflow says what was cut.
      * opts.forced ('step' default | 'batch' | false): a token the grammar allows alone is taken without its logits
      * ('step': one decode forward each, without a readback; 'batch': a run of them in one prefill); stats.forcedTokens.
      * Images: {type: 'image', image} content items (or opts.images for a raw prompt with <|image_pad|> tokens); events
