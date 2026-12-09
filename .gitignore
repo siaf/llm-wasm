@@ -52,3 +52,5 @@ results/*
 bench/pages/cache/
 !results/codegen-*.json
 !results/codegen-*.md
+!results/webdriver-*.json
+!results/webdriver-*.md

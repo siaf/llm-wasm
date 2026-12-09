@@ -117,10 +117,10 @@ export function engineGenerator(eng, { maxTokens = 4096, temperature = 0, enable
  * Each fix round sends [system, request, the previous answer, the problems]: older rounds are dropped, so the context
  * stays bounded and the system prompt + request stay a reusable prefix.
  *
- * @param {{generate: Function, evaluate: (code: string, checks: object[], o: {signal?: AbortSignal, round: number}) => Promise<object>,
- *   prompt: string, checks?: object[], maxRounds?: number, signal?: AbortSignal, systemPrompt?: string}} o
+ * @param {{generate: Function, evaluate: (code: string, checks: object[], o: {signal?: AbortSignal, round: number, task?: object}) => Promise<object>,
+ *   prompt: string, checks?: object[], maxRounds?: number, signal?: AbortSignal, systemPrompt?: string, task?: object}} o
  */
-export async function* codeLoop({ generate, evaluate, prompt, checks = [], maxRounds = 3, signal, systemPrompt = CODE_SYSTEM_PROMPT }) {
+export async function* codeLoop({ generate, evaluate, prompt, checks = [], maxRounds = 3, signal, systemPrompt = CODE_SYSTEM_PROMPT, task }) {
   const base = [{ role: 'system', content: systemPrompt }, { role: 'user', content: prompt }];
   let messages = base, code = '', ok = false;
   const rounds = [];
@@ -138,7 +138,7 @@ export async function* codeLoop({ generate, evaluate, prompt, checks = [], maxRo
     let report;
     if (!x.code) report = { errors: [], checks: [], fatal: 'The answer has no ```html code block with the app.' };
     else {
-      report = await evaluate(x.code, checks, { signal, round });
+      report = await evaluate(x.code, checks, { signal, round, task });
       if (!x.complete && stats?.stopReason === 'length') report = { ...report, fatal: 'The file was cut off (the answer hit the token limit): write a shorter file.' };
     }
     const list = problems(report);
@@ -174,7 +174,7 @@ export async function runSuite({ tasks, generate, evaluate, maxRounds = 3, signa
   for (const task of tasks) {
     if (signal?.aborted) break;
     const t0 = now();
-    const loop = codeLoop({ generate, evaluate, prompt: task.prompt, checks: task.checks, maxRounds, signal, systemPrompt });
+    const loop = codeLoop({ generate, evaluate, prompt: task.prompt, checks: task.checks, maxRounds, signal, systemPrompt, task });
     let done = null;
     if (consume) done = await consume(task, loop);
     else {

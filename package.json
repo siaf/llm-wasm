@@ -25,7 +25,9 @@
     "bench:vision": "node scripts/build.mjs && node scripts/bench-vision.mjs",
     "bench:native": "node scripts/native-bench.mjs",
     "report:kit": "node scripts/kit-report.mjs",
-    "report:charts": "node scripts/report-charts.mjs"
+    "report:charts": "node scripts/report-charts.mjs",
+    "bench:codegen": "node scripts/build.mjs && node scripts/code-bench.mjs",
+    "agent:webdriver": "node scripts/webdriver-agent.mjs"
   },
   "license": "MIT",
   "devDependencies": {
