@@ -485,6 +485,7 @@ const ctxSnapText = (src = source) => (ctxSnap?.key === modelKey(src)
 async function loadModel(src = source) {
   if (loading) return;
   if (gen) await stopGeneration();
+  codeUi?.stop();
   loading = true;
   source = src;
   delete $('onboard').dataset.forced;
@@ -533,6 +534,7 @@ async function loadModel(src = source) {
     updateSuggestions();
     refreshCacheState();
     if (settings.tools.enabled) getToolsUi().then((tu) => tu.prepare()).catch((e) => console.warn(e));
+    codeUi?.update();
     prompt.focus();
     stickToBottom(true);
   } catch (e) {
@@ -911,6 +913,31 @@ async function getToolsUi() {
   return toolsUi;
 }
 
+// ---------- Code mode (lazy: web/code-ui.js) ----------
+let codeUi = null;
+async function getCodeUi() {
+  if (!codeUi) {
+    const { createCodeUi } = await import('./code-ui.js');
+    codeUi = createCodeUi({
+      el, icon, $, announce, nf, copyButton,
+      getEngine: () => (loading ? null : engine),
+      isBusy: () => !!gen,
+      onExit: () => { setMode('chat'); if (!engine) $('load-btn').focus(); },
+    });
+  }
+  return codeUi;
+}
+async function setMode(mode) {
+  const code = mode === 'code';
+  document.body.dataset.mode = code ? 'code' : 'chat';
+  $('code-view').hidden = !code;
+  $('code-mode').setAttribute('aria-pressed', String(code));
+  history.replaceState(null, '', code ? '#code' : location.pathname + location.search);
+  if (code) (await getCodeUi()).show();
+  else if (engine) prompt.focus();
+}
+$('code-mode').addEventListener('click', () => setMode(document.body.dataset.mode === 'code' ? 'chat' : 'code'));
+
 // tools aren't offered in chats with images yet (the reply is a plain answer)
 const chatHasImages = () => attachments.length > 0 || chat.some((m) => m.images?.some((a) => !brokenImages.has(a.blob)));
 function updateToolsToggle() {
@@ -957,6 +984,7 @@ async function send(text) {
   text = text.trim();
   const images = attachments.slice();
   if ((!text && !images.length) || !engine || gen || loading) return;
+  if (codeUi?.busy) { showNotice('Code mode is still generating: stop it there or wait for it to finish.'); return; }
   // images need the add-on: its download starts now if the user hasn't answered the prompt yet; an unknown
   // projector (the user has to pick the file) keeps the message in the composer until it's chosen
   if (images.length && !engine.info?.vision && !visionPromise) {
@@ -1706,7 +1734,8 @@ async function boot() {
   setOnboardMode('intro');
   await refreshCacheState();
   showView();
-  window.llmUI = { get engine() { return engine; }, get backend() { return backend; }, get source() { return source; }, settings, chat };
+  window.llmUI = { get engine() { return engine; }, get backend() { return backend; }, get source() { return source; }, settings, chat, get code() { return codeUi; }, setMode };
+  if (location.hash === '#code') await setMode('code');
   document.body.dataset.ready = '1';
   if (isCached && params.get('autoload') !== '0') loadModel(source);
 }

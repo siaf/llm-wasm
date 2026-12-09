@@ -50,3 +50,5 @@ results/*
 !results/html-*.json
 !results/html-*.md
 bench/pages/cache/
+!results/codegen-*.json
+!results/codegen-*.md

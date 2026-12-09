@@ -190,7 +190,9 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
     const tPrefill = performance.now();
     const seen = Array.isArray(lastMsg?.content) ? lastMsg.content.filter((x) => x.type === 'image').length : 0;
     // raw prompts are continuations (chat template + partial answer): just finish the thought
+    const codeMode = conv.some((m) => m.role === 'system' && /```html code block/.test(textOf(m.content)));
     const text = raw ? ' — and that completes the continued answer.'
+      : codeMode ? mockCode(conv)
       : (enableThinking ? `<think>\n${thinkingFor(last)}\n</think>\n\n` : '')
         + (seen ? `I can see **${seen} image${seen > 1 ? 's' : ''}** here. (Mock engine: image input is simulated; load the real Qwen3.5 model to have the picture described.)` : answerFor(last));
     let gen = 0;
@@ -231,6 +233,22 @@ export async function createEngine({ model, backend = 'auto', threads = 'auto', 
     reset() { past = 0; },
     async dispose() { disposed = true; },
   };
+}
+
+// Code mode (web/code-gen.js): a canned app. The counter's first version has a bug (a misspelled id) so the UI tests
+// see a failed check and a fix round; the answer to a fix request is the corrected file.
+function mockCode(conv) {
+  const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => x.text ?? '').join('') : '');
+  const request = textOf(conv.find((m) => m.role === 'user')?.content ?? '');
+  const fixing = conv.filter((m) => m.role === 'user').length > 1;
+  const page = (body, script = '') => `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>App</title>\n<style>\n  body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; background: #111111; color: #fff; }\n  button { font-size: 1.25rem; margin: .25rem; padding: .5rem 1rem; }\n</style>\n</head>\n<body>\n${body}\n${script ? `<script>\n${script}\n</script>\n` : ''}</body>\n</html>`;
+  let code;
+  if (/id="count"/.test(request)) {
+    const resetId = fixing ? 'reset' : 'rest';
+    code = page('<main>\n  <span id="count">0</span>\n  <button id="inc">+1</button>\n  <button id="dec">-1</button>\n  <button id="reset">Reset</button>\n</main>',
+      `  let n = 0;\n  const show = () => { document.getElementById('count').textContent = n; };\n  document.getElementById('inc').addEventListener('click', () => { n++; show(); });\n  document.getElementById('dec').addEventListener('click', () => { n--; show(); });\n  document.getElementById('${resetId}').addEventListener('click', () => { n = 0; show(); });`);
+  } else code = page('<h1 id="title">Hello, world!</h1>');
+  return `${fixing ? 'The reset button was looked up by a misspelled id; fixed.' : 'A single file with inline CSS and JavaScript.'}\n\n\`\`\`html\n${code}\n\`\`\``;
 }
 
 function thinkingFor(q) {
