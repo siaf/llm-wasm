@@ -60,8 +60,8 @@ def main():
     L.append('')
     L.append('## Time per step and per episode')
     L.append('')
-    L.append('| run | steps / episode | episode s (successful) | step s (p90) | prompt tok | prefilled tok | cached % | tokenize ms | prefill ms | prefill tok/s | img encode ms | TTFT ms | decode ms | gen tok | decode tok/s | mask ms | slow steps | peak RSS GB |')
-    L.append('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
+    L.append('| run | steps / episode | episode s (successful) | step s (p90) | prompt tok | prefilled tok | cached % | tokenize ms | prefill ms | prefill tok/s | img encode ms | TTFT ms | decode ms | gen tok | decode tok/s | forced % | mask ms | slow steps | peak RSS GB |')
+    L.append('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
     for r in runs:
         eps = r['episodes']
         S = [s for e in eps for s in e['stepsDetail'] if 'promptTokens' in s]
@@ -77,7 +77,7 @@ def main():
         L.append(f"| {r['label']} | {f(med([e['steps'] for e in eps]), 1)} | {f(med(ep_s), 1)} | {f(med(step_s), 2)} ({f(p90(step_s), 2)}) | {f(med(pt))} | {f(med([s.get('prefilledTokens') for s in S]))} | "
                  f"{f(100 * cached / tot if tot else None)} | {f(med([s.get('tokenizeMs') for s in S]), 1)} | {f(med([s.get('prefillMs') for s in S]))} | {f(med(pre_rate))} | "
                  f"{f(med([s.get('imageEncodeMs') for s in S if s.get('imageTokens')]))} | {f(med([s.get('ttftMs') for s in S]))} | {f(med([s.get('decodeMs') for s in S]))} | {f(med([s.get('genTokens') for s in S]))} | "
-                 f"{f(med(dec_rate), 1)} | {f(med([s.get('maskMs') for s in S]), 1)} | {slow} / {len(S)} | {f(mem / 1e9 if mem else None, 1)} |")
+                 f"{f(med(dec_rate), 1)} | {f(100 * sum(s.get('forcedTokens') or 0 for s in S) / max(1, sum(s.get('genTokens') or 0 for s in S)) if any(s.get('forcedTokens') is not None for s in S) else None)} | {f(med([s.get('maskMs') for s in S]), 1)} | {slow} / {len(S)} | {f(mem / 1e9 if mem else None, 1)} |")
     L.append('')
     L.append(f'Slow step: > {a.slow_ms / 1000:.0f} s per model request. Memory: peak resident set of the engine\'s process tree (Chrome or llama-server), sampled every 0.5 s.')
     L.append('')
@@ -141,7 +141,9 @@ def main():
     for r, path in zip(runs, a.files):
         eng = r['engine']
         keep = {k: eng.get(k) for k in ('engine', 'backend', 'model', 'version', 'ctx', 'loadMs', 'build', 'threads', 'speculative', 'ngl') if eng.get(k) is not None}
-        L.append(f"- `{os.path.basename(path)}` ({r['date']}): {json.dumps(keep)}")
+        ld = [e['load1'] for e in r['episodes'] if e.get('load1') is not None]
+        lt = f"; load average (1 min) per episode: median {med(ld):.1f}, max {max(ld):.1f}" if ld else ''
+        L.append(f"- `{os.path.basename(path)}` ({r['date']}): {json.dumps(keep)}{lt}")
     md = '\n'.join(L) + '\n'
     if a.out:
         open(a.out, 'w').write(md)

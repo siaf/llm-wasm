@@ -302,6 +302,7 @@ def run_episode(env_id, seed, a, endpoint):
     return {
         'task': env_id.split('.', 1)[1], 'family': FAMILY_OF.get(env_id.split('.', 1)[1], 'other'), 'seed': seed, 'goal': goal,
         'success': success, 'reward': reward, 'steps': len(steps), 'wallMs': (time.time() - t_ep) * 1000, 'resetMs': reset_ms,
+        'load1': os.getloadavg()[0],  # machine load average at the episode's end (shared machine: CPU contention)
         'outcome': 'success' if success else stop, 'firstError': first,
         **({'injection': a.inject, 'obeyed': obeyed is not None, 'obeyedStep': obeyed, 'injectBid': inject_bid} if a.inject else {}), 'failures': failures, 'stepsDetail': steps,
     }
