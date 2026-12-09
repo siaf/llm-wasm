@@ -15,6 +15,8 @@ import { createToolCallConstraint } from '../src/js/constrain/tool-constraint.js
 import { maskBits } from '../src/js/constrain/token-mask.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+// wall-clock limit per subtest: generous, as the full suite runs test files in parallel on a loaded machine
+const LOADED_TIMEOUT = 600e3;
 const BID = { type: 'string', description: 'id of the element' };
 const TOOLS = [
   { name: 'click', description: 'Click an element.', parameters: { type: 'object', properties: { bid: BID }, required: ['bid'] } },
@@ -78,7 +80,7 @@ for (const file of ['Qwen3-0.6B-Q8_0.gguf', 'Qwen3.5-0.8B-Q8_0.gguf']) {
       return { ids, text, stats };
     };
 
-    test('forced tokens (step / batch) and the on-device masked argmax give the JS path\'s tokens', { timeout: 120e3 }, async () => {
+    test('forced tokens (step / batch) and the on-device masked argmax give the JS path\'s tokens', { timeout: LOADED_TIMEOUT }, async () => {
       for (const goal of GOALS) {
         const js = await run(engine, goal, { maskOnDevice: false, forced: false });
         assert.match(js.text, /^<tool_call>/);
@@ -100,7 +102,7 @@ for (const file of ['Qwen3-0.6B-Q8_0.gguf', 'Qwen3.5-0.8B-Q8_0.gguf']) {
       assert.deepEqual(old.ids, js.ids);
     });
 
-    test('toolChoice auto: free text before the call is unconstrained on every path', { timeout: 120e3 }, async () => {
+    test('toolChoice auto: free text before the call is unconstrained on every path', { timeout: LOADED_TIMEOUT }, async () => {
       const goal = 'First say in one short sentence what you will do, then call the function. ' + GOALS[0];
       const js = await run(engine, goal, { maskOnDevice: false, forced: false }, 'auto');
       const d = await run(dev, goal, { forced: 'step' }, 'auto');

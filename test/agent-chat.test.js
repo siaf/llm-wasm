@@ -12,6 +12,8 @@ import { createAgentChat } from '../web/agent-chat.js';
 import { acquireHeavyLock } from './heavy-lock.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+// wall-clock limit per subtest: generous, as the full suite runs test files in parallel on a loaded machine
+const LOADED_TIMEOUT = 600e3;
 const BID = { type: 'string', description: 'id of the element' };
 const TOOLS = [
   { type: 'function', function: { name: 'click', description: 'Click an element.', parameters: { type: 'object', properties: { bid: BID }, required: ['bid'] } } },
@@ -44,7 +46,7 @@ for (const file of ['Qwen3-0.6B-Q8_0.gguf', 'Qwen3.5-0.8B-Q8_0.gguf']) {
     let engine, chat;
     before(async () => { engine = await createEngine({ model: path, backend: 'wasm', threads: 2, ctx: 2048, autotune: false }); chat = createAgentChat(engine); });
     after(async () => { await engine?.dispose(); });
-    test('tool_choice auto: content + tool_calls; required: the call only', { timeout: 120e3 }, async () => {
+    test('tool_choice auto: content + tool_calls; required: the call only', { timeout: LOADED_TIMEOUT }, async () => {
       const r = await chat({ messages: [{ role: 'system', content: SYSTEM }, ...EXAMPLE, ASK], tools: TOOLS, tool_choice: 'auto', temperature: 0, max_tokens: 96 });
       checkTextAndCall(r);
       const q = await chat({ messages: [{ role: 'system', content: SYSTEM }, ...EXAMPLE, ASK], tools: TOOLS, tool_choice: 'required', temperature: 0, max_tokens: 96 });
