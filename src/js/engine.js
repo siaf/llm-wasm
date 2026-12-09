@@ -698,6 +698,9 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       } else {
         done = await prefillRun(tokens.slice(p), p, wantP);
       }
+      // a prefill without a readback (the first token is forced) only queued the GPU work: wait for it, so its time is
+      // the prefill's and not the first decode step's (WebGPU be.sync: one queue round trip)
+      if (wantP === 'none' && done && be.sync) await be.sync();
       stats.prefillMs = now() - t0 - waitedMs;
       if (waitedMs) stats.preemptedMs = waitedMs;
       stats.prefillTokS = done ? (done * 1000) / stats.prefillMs : 0;

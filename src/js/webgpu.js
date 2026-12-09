@@ -1045,6 +1045,8 @@ export async function createWebGPUBackend({
       /** gpu.trace (MoE): expert ids of the last forward, [layer][token][k] (Uint32Array) */
       routing: () => lastRoute,
       argmaxOnDevice: true,
+      /** Resolves when the work queued so far has run (timing a step that read nothing back). */
+      sync: () => queue.onSubmittedWorkDone(),
       /**
        * Constrained greedy decoding: until changed, 'argmax' forwards pick among the tokens whose bit is set in `words`
        * (Uint32Array over the V logits; null = all). Uploaded only when it's another array (callers cache one per grammar
