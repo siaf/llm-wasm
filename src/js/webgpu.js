@@ -13,6 +13,8 @@
 import { GGML_TYPE, GGML_TYPES, inprojParts, f16ToF32 } from './gguf.js';
 import { KIND, KINDS, kindOfType, ggufRowBytes, SUPPORTED_TYPES } from './quants.js';
 import * as WG from './webgpu-kernels.js';
+// autotune cache: localStorage on a page, IndexedDB in a Worker
+import { readTuneStore as readStore, writeTuneStore as writeStore } from './tune-store.js';
 
 const MiB = 1 << 20;
 const STAGE = 32 * MiB; // bytes per staging slab (file read + GPU upload unit)
@@ -24,9 +26,6 @@ const SLOT = 256; // uniform slot stride (minUniformBufferOffsetAlignment)
 const alignUp = (n, a) => Math.ceil(n / a) * a;
 const now = () => performance.now();
 const f2u = (f) => new Uint32Array(Float32Array.of(f).buffer)[0];
-// autotune cache (browser main thread; workers / Node have no localStorage)
-const readStore = (k) => { try { return JSON.parse(globalThis.localStorage?.getItem(k) ?? 'null'); } catch { return null; } };
-const writeStore = (k, v) => { try { globalThis.localStorage?.setItem(k, JSON.stringify(v)); } catch { /* unavailable */ } };
 
 /** Bytes of the q / s regions of a rows x cols matrix of `kind` in the GPU layout. */
 export function gpuLayout(kind, rows, cols) {
@@ -1219,7 +1218,7 @@ export async function createWebGPUBackend({
     // Times candidate decode-matvec (threads per row, workgroup size) and prefill-matmul (tile shape,
     // f16 tiles when 'shader-f16' exists) configs on a real gate and down matrix (mid layer: the
     // file's dominant quant kinds), checks each against the default config's output, keeps the
-    // fastest. The choice is cached in localStorage per adapter, features, weight kinds and shape.
+    // fastest. The choice is cached (localStorage, or IndexedDB in a Worker) per adapter, features, weight kinds and shape.
     async function autotune() {
       const fixedMv = mvOpt.wg != null || mvOpt.tpr != null, fixedMm = ['bm', 'bn', 'bk', 'f16'].some((k) => mmOpt[k] != null);
       if (tune === false || (fixedMv && fixedMm)) return null;
@@ -1229,7 +1228,7 @@ export async function createWebGPUBackend({
       const okMm = (c) => c && [16, 32, 64, 128].includes(c.bm) && [16, 32, 64, 128].includes(c.bn) && [16, 32, 64].includes(c.bk) && (!c.f16 || features.includes('shader-f16'))
         && (!c.i8 || hasDot4) && !(c.i8 && c.f16) && wgMem(c) <= DL.maxComputeWorkgroupStorageSize;
       if (tune === 'cache') {
-        const c = readStore(key);
+        const c = await readStore(key);
         if (c && okMv(c.matvec) && okMm(c.matmul)) {
           if (!fixedMv) mvCfg = c.matvec;
           if (!fixedMm) mmCfg = c.matmul;
@@ -1356,7 +1355,7 @@ export async function createWebGPUBackend({
       if (Number.isFinite(bmm.ms)) mmCfg = { bm: bmm.bm, bn: bmm.bn, bk: bmm.bk, f16: bmm.f16, i8: bmm.i8 };
       await Promise.all([mvPipes(mvCfg), mmPipes(mmCfg)]);
       // a pinned half isn't a tuning result: don't cache it as one for later default loads
-      if (!fixedMv && !fixedMm) writeStore(key, { matvec: mvCfg, matmul: mmCfg, date: Date.now() });
+      if (!fixedMv && !fixedMm) await writeStore(key, { matvec: mvCfg, matmul: mmCfg, date: Date.now() });
       return { cached: false, matvec: mvCfg, matmul: mmCfg, candidates: { matvec: mvRes, matmul: mmRes }, timer: ts ? 'timestamp-query' : 'wall clock' };
     }
 

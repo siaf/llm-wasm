@@ -15,6 +15,7 @@ import { quantSetFor, headerKinds } from './quants.js';
 import { Tokenizer } from './tokenizer.js';
 import { formatChat, templateFor } from './chat-template.js';
 import { sample, createRng } from './sampler.js';
+import { readTuneStore, writeTuneStore } from './tune-store.js';
 
 const MiB = 1 << 20;
 const VISION_HEADROOM_MB = 1536; // vision projector weights (Q8_0) + activations of the largest image
@@ -28,7 +29,7 @@ const now = () => performance.now();
  *   the kernel self-test and the model loads onto it, else wasm (info.gpuFallback says why); 'webgpu'
  *   throws instead of falling back (and also accepts a software adapter)
  * @param {object} [o.gpu]  WebGPU options: { batch: prefill tokens per pass (256), selfTest (true), tune ('cache' | 'always' | false: kernel config
- *   autotune, cached per adapter + model shape in localStorage), matvec: {wg, tpr}, matmul: {bm, bn, bk, f16} (fixed configs),
+ *   autotune, cached per adapter + model shape in localStorage / IndexedDB in a Worker), matvec: {wg, tpr}, matmul: {bm, bn, bk, f16} (fixed configs),
  *   maxBinding: cap on bytes per weight buffer (tests; default: the device's binding / buffer limits),
  *   budgetBytes: GPU memory budget, 'auto' (default: src/js/gpu-memory.js estimate) | bytes | Infinity - MoE models whose weights
  *   exceed it keep the other weights + a cache of the most used experts on the GPU and the rest in RAM (expert offload),
@@ -48,7 +49,7 @@ const now = () => performance.now();
  * @param {string} [o.build]  force a wasm build (llm, llm-simd, llm-scalar, *-st)
  * @param {AbortSignal} [o.signal]  aborts download/load
  * @param {'cache'|'always'|false} [o.autotune='cache']  threads 'auto': reuse the decode/prefill thread
- *   counts tuned on an earlier load (localStorage, keyed by CPU count, pool size, build and model shape),
+ *   counts tuned on an earlier load (localStorage, IndexedDB in a Worker; keyed by CPU count, pool size, build and model shape),
  *   or always re-tune, or never tune (use the whole pool)
  * @param {number} [o.warmupTokens=16]  JIT warm-up batch run before tuning (a smaller one mis-tunes)
  * @param {string|URL|Blob} [o.mmproj]  vision projector GGUF (Qwen3.5 / Qwen3-VL mmproj) loaded after the model; or
@@ -263,7 +264,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
   let tuning = null;
   if (poolSize > 1 && threads === 'auto' && (decodeThreads == null || prefillThreads == null)) {
     const key = `llm-wasm:tune:v3:${features.hardwareConcurrency}:${poolSize}:${rt.buildName}:${cfg.nLayers}x${cfg.dim}x${cfg.hiddenDim}x${cfg.vocabSize}`;
-    const cached = autotuneMode === 'cache' ? readTune(key) : null;
+    const cached = autotuneMode === 'cache' ? await readTune(key) : null;
     if (cached && cached.decode <= poolSize && cached.prefill <= poolSize) {
       // no JIT warm-up needed here: TTFT of the first generation after load was measured equal
       // with and without it (~175 ms, 128-token prompt); the warm-up only matters for tuning
@@ -272,7 +273,7 @@ async function makeEngine({ rt, m, cfg, tokenizer, features, ctxLen, tmax, chunk
       tuning = { cached: true, decode: [], prefill: [], ms: 0, date: cached.date };
     } else if (autotuneMode !== false) {
       tuning = await autotune();
-      writeTune(key, { decode: thr.decode, prefill: thr.prefill, date: Date.now() });
+      await writeTune(key, { decode: thr.decode, prefill: thr.prefill, date: Date.now() });
     }
   }
   // autotune's warm-up runs on the whole pool; restore explicitly requested counts
@@ -884,13 +885,13 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
   delete engine.loadVisionUnlocked;
   return engine;
 }
-// Thread-tuning cache (browser main thread only; Node and workers have no localStorage).
-function readTune(key) {
+// Thread-tuning cache: localStorage on a page, IndexedDB in a Worker (tune-store.js), none in Node.
+async function readTune(key) {
   try {
-    const v = JSON.parse(globalThis.localStorage?.getItem(key) ?? 'null');
+    const v = await readTuneStore(key);
     return v && Number.isInteger(v.decode) && Number.isInteger(v.prefill) && v.decode > 0 && v.prefill > 0 ? v : null;
   } catch { return null; }
 }
 function writeTune(key, v) {
-  try { globalThis.localStorage?.setItem(key, JSON.stringify(v)); } catch { /* storage unavailable */ }
+  return writeTuneStore(key, v).catch(() => {});
 }

@@ -26,7 +26,7 @@ measurements are pending a measurement window; severities marked *provisional* w
 | Per-step telemetry | supported | low | `done.stats`: prompt / cached / generated tokens, prefill / decode ms and tok/s, stop reason, mask ms, image tokens and encode ms, MTP acceptance. Missing: prefill progress events (a long page prefill shows no progress) |
 | Memory residency, unload, reload | supported | low | `dispose()` returns the memory; reload from OPFS / HTTP ranges. Qwen4 loads in ~24–50 s (22 GB repacked) |
 | Two models at once (router + agent model) | partial | low *(provisional)* | two `createEngine()` calls work independently; no shared scheduling of the GPU between them |
-| Off-main-thread | supported | low | the whole engine runs in a dedicated Worker on both backends (Chrome, Qwen3-0.6B smoke). The thread-tune cache uses `localStorage` (`engine.js:738`), absent in workers: `threads: 'auto'` re-tunes on every load (0.6B: 1.6 s; Qwen4 wasm ~14 s); pass `decodeThreads` / `prefillThreads` or `autotune: false` |
+| Off-main-thread | supported | – | the whole engine runs in a dedicated Worker on both backends (Chrome, Qwen3-0.6B smoke). The thread-count and WebGPU kernel autotune caches use IndexedDB where there is no `localStorage` (a Worker), so a Worker no longer re-tunes on every load (0.6B: 1.6 s; Qwen4 wasm ~14 s); `test/tune-store.test.js` |
 | Embedder API (RPC / IPC) | partial | low | in-process JS API only; `web/agent-host.js` + `scripts/agent-server.mjs` are a reference bridge (OpenAI-style request in, tool call + timings out) |
 
 ## Details
