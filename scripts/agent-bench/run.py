@@ -330,6 +330,11 @@ def main():
     a = p.parse_args()
     if not os.environ.get('MINIWOB_URL'):
         sys.exit('set MINIWOB_URL to file://<miniwob-plusplus>/miniwob/html/miniwob/')
+    # local pages only: the agent never drives live third-party sites
+    if not re.match(r'^(file://|https?://(localhost|127\.0\.0\.1)(:\d+)?/)', os.environ['MINIWOB_URL']):
+        sys.exit('MINIWOB_URL must be a local page (file:// or http://localhost); this benchmark does not run on live sites')
+    if not re.match(r'^https?://(localhost|127\.0\.0\.1)(:\d+)?$', a.endpoint.rstrip('/')):
+        sys.exit('--endpoint must be a local server (http://127.0.0.1:<port>)')
     import browsergym.miniwob  # noqa: F401 (registers the environments)
     tasks = PRESETS.get(a.tasks) or [t.strip() for t in a.tasks.split(',') if t.strip()]
     root = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..'))

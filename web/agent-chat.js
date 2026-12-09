@@ -19,7 +19,9 @@ async function toMessages(messages) {
     const content = [];
     for (const p of m.content) {
       if (p?.type === 'image_url') {
-        const blob = await (await fetch(p.image_url?.url ?? p.image_url)).blob();
+        const url = String(p.image_url?.url ?? p.image_url);
+        if (!url.startsWith('data:')) throw new Error('image_url: only data: URLs (no network fetches)');
+        const blob = await (await fetch(url)).blob();
         images.push(blob);
         content.push({ type: 'image', image: blob });
       } else content.push({ type: 'text', text: typeof p === 'string' ? p : p.text ?? '' });

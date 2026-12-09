@@ -188,6 +188,9 @@ click / fill / select / press actions, close to what a browser's agent API expos
 (single click, multi-click, forms, widgets, multi-step: book a flight, email inbox, search engine, social media,
 login popup, read a table), plus four visual tasks for the screenshot comparison. No coordinate or drag tasks.
 
+- **Local pages only:** MiniWoB++ from a local checkout (`file://`), local fixtures and the injection set; the runner
+  refuses a non-local `MINIWOB_URL` or endpoint, and the agent endpoint takes images only as `data:` URLs. No live
+  third-party sites, no bot-detection evasion.
 - **Agent:** one action per step, greedy, thinking off, `tool_choice: required`, constrained tool call, at most 10
   steps; the prompt holds the goal, previous actions (with errors) and the current tree (`--history last`) or a
   growing conversation (`--history append`).
