@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>llm.wasm in a Worker</title></head>
+<body>
+<!-- Driven by test/worker.test.js: each run() starts a new dedicated Worker that loads the model File. -->
+<input type="file" id="file" accept=".gguf">
+<script type="module">
+window.run = () => new Promise((res) => {
+  const w = new Worker(new URL('./engine-worker.js', import.meta.url), { type: 'module' });
+  w.onmessage = (e) => { res(e.data); w.terminate(); };
+  w.onerror = (e) => res({ ok: false, error: e.message });
+  w.postMessage({ file: document.getElementById('file').files[0] });
+});
+window.ready = true;
+</script>
+</body>
+</html>
