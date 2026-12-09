@@ -122,3 +122,21 @@ One 21.8 GB download serves all three.
 |---|---:|---|---|---|---|---:|---:|---:|---:|
 | UD-Q5_K_XL | 43.2 | WebGPU | yes, PLE on CPU | 141/144, 0.43 | 139/144, 0.43 | 323 | 55.9 / 55.4 | 27 | 16 |
 | UD-Q5_K_XL | 43.2 | wasm | yes, 8 memories | 137/144, 0.60 | 136/144, 0.27 | 172 | 40.6 / 41.8 | 27 | 40 |
+
+## Files used (deleted from the M4 after the runs; re-download and verify)
+
+The runs above used these files, from `unsloth/Qwen4-35B-A3B-GGUF` (`https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/<path>`) unless
+the path names another repo. After a download, `shasum -a 256 <file>` must print the SHA-256 below (it is also Hugging Face's
+LFS id). Shard 2 is the same file (the Q8_0 n-gram table) in Q8_0, UD-Q6_K and UD-Q8_K_XL. UD-Q4_K_M stays on the machine.
+
+| file | bytes | SHA-256 |
+|---|---:|---|
+| `Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf` | 38,232,743,776 | `6c05843b3969dfe5cddd363859390cbd3c945442feee71928c03a15ac539ba04` |
+| `Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf` | 21,760,487,616 | `537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e` |
+| `UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00001-of-00002.gguf` | 27,838,636,640 | `22db74d363c3e30d1c5d6aee2a73cecbf845cb4d072119bafe2b942cd26639a3` |
+| `UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00002-of-00002.gguf` | 15,360,344,256 | `936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e` |
+| `UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf` | 29,186,981,984 | `7a514ffeccea084e8e3713aac9b63f0df1d14c39b2aa806b845ae2645d4d550a` |
+| `UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf` | 21,760,487,616 | `537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e` |
+| `UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf` | 40,530,169,952 | `30782cc438e6bf541166a1794252426276413fcb038ad1acd742ebc543011ee8` |
+| `UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf` | 21,760,487,616 | `537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e` |
+| `Qwen/Qwen3-14B-GGUF:Qwen3-14B-Q6_K.gguf` | 12,121,937,248 | `ec1f1d1421d7636a23e17645cac6fda39ee4b5f1f11e42eb09238089705ef699` |
