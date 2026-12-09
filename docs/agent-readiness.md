@@ -21,7 +21,7 @@ measurements are pending a measurement window; severities marked *provisional* w
 | Prefix reuse when the observation changes every step (hybrid models) | supported | was medium | checkpoints at the end of the system turn (now always), at the last message starts and at host-chosen positions (`checkpointAt`); measured (Qwen3.5-0.8B, MiniWoB): rebuilding the messages around a tool-result observation reused **0 %** of the prompt before the fix (system + tools ≈ 600 tokens re-prefilled every step); `test/checkpoints.test.js` |
 | Long context | supported to 16K (Qwen4) | low | QSA sparse attention as llama.cpp, default ctx 16,384; decode flat to 16K (`results/kit-2026-12-08-m4-qwen4-summary.md`); larger `ctx` is accepted but unmeasured |
 | Context overflow handling | supported | was medium | `overflow: 'error'` (default: `stopReason: 'ctx'`) \| `'drop-oldest'` (oldest messages after the system message and the task; an assistant call with its results as one unit; the latest kept) \| `'truncate-middle'` (the middle of the newest observation, head and tail kept); `stats.overflow` reports what was dropped; in `engine.generate` (chat messages), `runAgent` and the agent endpoint (`x_overflow`); `test/overflow.test.js` |
-| Screenshots (vision) | supported | medium *(provisional)* | Qwen4 projector (0.9 GB); AMD iGPU WebGPU: 300 image tokens encode in 1.4 s, TTFT 3.9 s. Every new screenshot is encoded (8 recent embeddings cached by content, `vision.js:352`); MTP is off for prompts with images |
+| Screenshots (vision) | supported | medium *(timing pending)* | Qwen4 projector (0.9 GB); AMD iGPU WebGPU: 300 image tokens encode in 1.4 s, TTFT 3.9 s. An unchanged screenshot is not encoded again (embeddings cached by a 64-bit content hash, `vision.cacheImages` most recent, default 8); per image `crop` and `maxTokens` encode only a region / fewer tokens (`test/vision-cache.test.js`). A changed screenshot is encoded whole (the encoder's attention spans the whole image, so unchanged regions can't be reused); MTP is off for prompts with images |
 | Greedy / deterministic | supported | – | `temperature: 0` = argmax; MTP greedy = plain greedy token for token; seeded sampling. Backends are not bit-identical (wasm int8 activations vs WebGPU f32): near-ties can differ |
 | Per-step telemetry | supported | low | `done.stats`: prompt / cached / generated tokens, prefill / decode ms and tok/s, stop reason, mask ms, image tokens and encode ms, MTP acceptance. Missing: prefill progress events (a long page prefill shows no progress) |
 | Memory residency, unload, reload | supported | low | `dispose()` returns the memory; reload from OPFS / HTTP ranges. Qwen4 loads in ~24–50 s (22 GB repacked) |
@@ -137,10 +137,19 @@ volatile part starts). Precise reuse and time per step on Qwen4 are in the measu
 ### Vision
 
 Qwen3.5 and Qwen4 take images (`{type: 'image', image}` content items; projector loaded with `mmproj` or
-`engine.loadVision()`). A 498 × 321 MiniWoB screenshot is 160 image tokens; a 1280 × 720 viewport ~900 tokens. Each
-step's screenshot is new, so it is encoded and prefilled every step, and MTP is off for that prompt. Cost on the AMD
-iGPU (Qwen4, WebGPU): 300 tokens encode in 1.4 s, TTFT 3.9 s. Text-first observation (accessibility tree) with
-screenshots or crops only on demand is the cheaper default; the benchmark measures text vs text + screenshot.
+`engine.loadVision()`). A 498 × 321 MiniWoB screenshot is 160 image tokens; a 1280 × 720 viewport ~900 tokens. Cost on
+the AMD iGPU (Qwen4, WebGPU): 300 tokens encode in 1.4 s, TTFT 3.9 s. MTP is off for prompts with images.
+- **Unchanged screenshots are not encoded again**: images are identified by a 64-bit hash of their size and pixels
+  (any object with the same pixels matches; 64 bits so a page can't craft a collision with an earlier screenshot),
+  and the embeddings of the `vision.cacheImages` most recently used images (default 8) are kept. The same image also
+  keeps the same placeholder tokens, so prefix reuse covers it.
+- **Crops and token caps**: `{type: 'image', image, crop: {x, y, width, height}, maxTokens}` encodes only that region
+  and/or at most that many tokens (e.g. the element the agent asks about, or a low-detail overview).
+- A changed screenshot is encoded whole: the vision encoder's attention spans the whole image, so embeddings of
+  unchanged regions can't be reused; send crops of the changed region instead.
+
+Text-first observation (accessibility tree), with screenshots or crops only on demand, is the cheaper default; the
+benchmark measures text vs text + screenshot.
 
 ### Engine compatibility by host engine
 

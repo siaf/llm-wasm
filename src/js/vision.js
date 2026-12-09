@@ -237,12 +237,25 @@ export function quantizeQ8_0(x, out) {
   }
 }
 
-/** FNV-1a 32-bit hash of an image's size and pixels (prefix-cache identity of an image). */
+/**
+ * 64-bit content hash of an image's size and pixels (two independent FNV-1a-style lanes): the identity of an image for
+ * the embedding cache and prefix reuse. 64 bits, as a page could otherwise craft a screenshot whose 32-bit hash
+ * collides with an earlier one (the model would then see the earlier image).
+ */
 export function imageHash(img) {
-  let h = 0x811c9dc5 ^ img.width ^ (img.height << 16);
+  let h = (0x811c9dc5 ^ img.width ^ (img.height << 16)) >>> 0, g = (0x6a09e667 ^ img.height ^ (img.width << 16)) >>> 0;
   const d = img.data;
-  for (let i = 0; i < d.length; i++) h = Math.imul(h ^ d[i], 0x01000193);
-  return h >>> 0;
+  for (let i = 0; i < d.length; i++) { h = Math.imul(h ^ d[i], 0x01000193); g = Math.imul((g ^ d[i]) + i, 0x5bd1e995); g ^= g >>> 15; }
+  return (h >>> 0).toString(16).padStart(8, '0') + (g >>> 0).toString(16).padStart(8, '0');
+}
+
+/** A region {x, y, width, height} (pixels, clamped to the image) of an RGB image. */
+export function cropImage(img, { x = 0, y = 0, width, height }) {
+  const x0 = Math.max(0, Math.min(img.width - 1, Math.floor(x))), y0 = Math.max(0, Math.min(img.height - 1, Math.floor(y)));
+  const w = Math.max(1, Math.min(img.width - x0, Math.floor(width ?? img.width))), h = Math.max(1, Math.min(img.height - y0, Math.floor(height ?? img.height)));
+  const data = new Uint8Array(w * h * 3);
+  for (let r = 0; r < h; r++) data.set(img.data.subarray(((y0 + r) * img.width + x0) * 3, ((y0 + r) * img.width + x0 + w) * 3), r * w * 3);
+  return { width: w, height: h, data };
 }
 
 /**
@@ -256,9 +269,10 @@ export function imageHash(img) {
  */
 export const IMG_STRIDE = 8192;
 export class ImageContext {
-  constructor(encoder, { padId, config }) {
-    Object.assign(this, { encoder, padId, config });
-    this.images = new Map(); this.byKey = []; this.decoded = new WeakMap(); this.spans = []; this.clock = 0;
+  // cacheImages: embeddings of the most recently used images kept (an unchanged screenshot isn't encoded again)
+  constructor(encoder, { padId, config, cacheImages = 8 }) {
+    Object.assign(this, { encoder, padId, config, cacheImages });
+    this.images = new Map(); this.byKey = []; this.decoded = new WeakMap(); this.hashes = new WeakMap(); this.spans = []; this.clock = 0;
   }
   imageOf(id) { return this.byKey[Math.floor((-1 - id) / IMG_STRIDE)]; }
   row(id) {
@@ -271,15 +285,22 @@ export class ImageContext {
     if (!this.decoded.has(x)) this.decoded.set(x, await decodeImage(x));
     return this.decoded.get(x);
   }
-  /** tokens with <|image_pad|> -> tokens with the images' placeholder ids (items: the prompt's image items, in order) */
+  /**
+   * tokens with <|image_pad|> -> tokens with the images' placeholder ids (items: the prompt's image items, in order; an
+   * item may be { src, crop: {x, y, width, height}, maxTokens }: encode only that region / at most that many tokens)
+   */
   async expand(tokens, items) {
     const list = [];
     for (const x of items) {
-      const img = await this.rgb(x), h = `${imageHash(img)}:${img.width}x${img.height}`;
+      const wrap = x && typeof x === 'object' && 'src' in x && (x.crop || x.maxTokens) ? x : null, mt = wrap?.maxTokens;
+      let img = await this.rgb(wrap ? wrap.src : x);
+      if (wrap?.crop) img = cropImage(img, wrap.crop);
+      if (!this.hashes.has(img)) this.hashes.set(img, imageHash(img));
+      const h = `${this.hashes.get(img)}:${img.width}x${img.height}:${mt ?? ''}`;
       let e = this.images.get(h);
       if (!e) {
-        const { nx, ny } = this.encoder.grid(img.width, img.height);
-        e = { key: this.byKey.length, nx, ny, n: nx * ny, emb: null, used: 0 };
+        const { nx, ny } = this.encoder.grid(img.width, img.height, mt ? { maxTokens: mt } : undefined);
+        e = { key: this.byKey.length, nx, ny, n: nx * ny, emb: null, used: 0, maxTokens: mt };
         this.images.set(h, e);
         this.byKey.push(e);
       }
@@ -342,15 +363,15 @@ export class ImageContext {
       idx++;
       if (!e.emb) {
         yield { type: 'image', status: 'encoding', index: idx, count: need.size, tokens: e.n };
-        const r = await this.encoder.encode(e.img, { onProgress: (pr) => onImage?.({ index: idx, count: need.size, ...pr }) });
+        const r = await this.encoder.encode(e.img, { onProgress: (pr) => onImage?.({ index: idx, count: need.size, ...pr }), ...(e.maxTokens ? { maxTokens: e.maxTokens } : {}) });
         e.emb = r.embeddings;
         stats.imageEncodeMs += r.ms;
         yield { type: 'image', status: 'encoded', index: idx, count: need.size, tokens: e.n, ms: r.ms, width: r.width, height: r.height, nx: r.nx, ny: r.ny };
       }
       if (stats.imageTokens != null) stats.imageTokens += e.n;
     }
-    // embeddings of the 8 most recently used images are kept
-    for (const e of this.byKey.filter((x) => x.emb).sort((a, b) => b.used - a.used).slice(8)) if (!need.has(e)) e.emb = null;
+    // embeddings of the cacheImages most recently used images are kept
+    for (const e of this.byKey.filter((x) => x.emb).sort((a, b) => b.used - a.used).slice(this.cacheImages)) if (!need.has(e)) e.emb = null;
     const sp = this.spansOf(tokens), key = (s) => JSON.stringify(s.filter((x) => x.s0 + x.n > p));
     if (key(sp) !== key(this.spans)) writeRope(p, this.ropeRows(sp, p, ctx));
     this.spans = sp;

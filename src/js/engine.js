@@ -54,7 +54,9 @@ const now = () => performance.now();
  * @param {string|URL|Blob} [o.mmproj]  vision projector GGUF (Qwen3.5 / Qwen3-VL mmproj) loaded after the model; or
  *   later with engine.loadVision(mmproj). Chat messages may then contain {type: 'image', image} items (image:
  *   {width, height, data: RGB u8} or, in browsers, a Blob / ImageBitmap)
- * @param {{minTokens?: number, maxTokens?: number}} [o.vision]  image token budget (default 8..2116 tokens per image, as llama.cpp)
+ * @param {{minTokens?: number, maxTokens?: number, cacheImages?: number}} [o.vision]  image token budget (default 8..2116 tokens per image, as llama.cpp;
+ *   per image: {type: 'image', image, maxTokens, crop: {x, y, width, height}}); cacheImages: embeddings of the most recently used
+ *   images kept (default 8; an unchanged screenshot is not encoded again, matched by a 64-bit content hash)
  * @param {{topK?: number}|false} [o.qsa]  Qwen4 sparse attention: topK overrides the GGUF's indexer top_k (checks against llama.cpp
  *   --override-kv qwen4exp.attention.indexer.top_k=int:N); false = dense attention at every length (differs from llama.cpp past top_k keys)
  * @param {'auto'|number} [o.memories='auto']  wasm backend: 'auto' = one wasm memory, or - for models that don't fit
@@ -523,7 +525,8 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
   let vis = null;
   be.imageRow = (id) => vis.row(id);
   const imageItems = (input) => (Array.isArray(input) ? input.flatMap((m) => (Array.isArray(m?.content) ? m.content : []))
-    .filter((it) => it && typeof it === 'object' && !('text' in it) && !(it.type === 'video' || 'video' in it)).map((it) => it.image ?? it.image_url ?? it) : []);
+    .filter((it) => it && typeof it === 'object' && !('text' in it) && !(it.type === 'video' || 'video' in it))
+    .map((it) => (it.crop || it.maxTokens ? { src: it.image ?? it.image_url, crop: it.crop, maxTokens: it.maxTokens } : it.image ?? it.image_url ?? it)) : []);
 
   // several conversations (engine.session): the lazily imported session manager (src/js/sessions.js) owns the queue,
   // parking and preemption once a second conversation exists; until then requests take a simple lock
@@ -845,7 +848,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
         const v = await be.loadVision(src, await readHeader(src), { onProgress, signal, ...opts });
         if (v.cfg.projDim !== info.config.dim) throw new Error(`vision projector output ${v.cfg.projDim} != model dim ${info.config.dim} (mmproj of another model?)`);
         const { ImageContext } = await import('./vision.js');
-        vis = new ImageContext(v, { padId: tokenizer.tokenToId('<|image_pad|>'), config: info.config });
+        vis = new ImageContext(v, { padId: tokenizer.tokenToId('<|image_pad|>'), config: info.config, cacheImages: opts.cacheImages });
       } finally { await src.close(); }
       info.vision = vis.encoder.info;
       return info.vision;

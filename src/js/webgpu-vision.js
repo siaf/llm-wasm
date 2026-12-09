@@ -283,13 +283,13 @@ export async function createGpuVision(gpu, src, header, { onProgress = () => {},
   const info = { backend: 'webgpu', weightBytes, loadMs: performance.now() - t0, config: cfg, limits: imageLimits(cfg, { minTokens, maxTokens }), matmul: `Q8_0 weights x f32 activations, ${mm.bm}x${mm.bn}x${mm.bk} tiles` };
   return {
     cfg, info,
-    grid: (width, height) => {
-      const r = smartResize(width, height, cfg, { minTokens, maxTokens }), a = cfg.patch * cfg.merge;
+    grid: (width, height, o = {}) => {
+      const r = smartResize(width, height, cfg, { minTokens, maxTokens: o.maxTokens ?? maxTokens }), a = cfg.patch * cfg.merge;
       return { nx: r.width / a, ny: r.height / a };
     },
-    async encode(img, { onProgress: prog = () => {} } = {}) {
+    async encode(img, { onProgress: prog = () => {}, maxTokens: mt } = {}) {
       const tA = performance.now();
-      const pre = preprocess(img, cfg, { minTokens, maxTokens }), n = pre.nPatches;
+      const pre = preprocess(img, cfg, { minTokens, maxTokens: mt ?? maxTokens }), n = pre.nPatches;
       if (!act || act.n !== n) build(n);
       const pe = positionEmbeddings(posTable, cfg, pre);
       for (let t = 0; t < n; t++) for (let e = 0; e < D; e++) pe[t * D + e] += patchBias[e];

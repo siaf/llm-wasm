@@ -115,14 +115,14 @@ export async function createWasmVision(rt, src, header, { threads, chunk = 1, on
   return {
     cfg, info,
     /** Number of image tokens (nx x ny merged patches) of an image of this size. */
-    grid: (width, height) => {
-      const r = smartResize(width, height, cfg, { minTokens, maxTokens }), a = cfg.patch * cfg.merge;
+    grid: (width, height, o = {}) => {
+      const r = smartResize(width, height, cfg, { minTokens, maxTokens: o.maxTokens ?? maxTokens }), a = cfg.patch * cfg.merge;
       return { nx: r.width / a, ny: r.height / a };
     },
     /** img {width, height, data: RGB u8} -> { embeddings [nTokens][projDim] f32, nx, ny, width, height, ms } */
-    async encode(img, { onProgress: prog = () => {}, onLayer } = {}) {
+    async encode(img, { onProgress: prog = () => {}, onLayer, maxTokens: mt } = {}) {
       const tA = performance.now();
-      const pre = preprocess(img, cfg, { minTokens, maxTokens }), n = pre.nPatches;
+      const pre = preprocess(img, cfg, { minTokens, maxTokens: mt ?? maxTokens }), n = pre.nPatches;
       const r = ensure(n);
       const pe = positionEmbeddings(posTable, cfg, pre);
       for (let t = 0; t < n; t++) for (let e = 0; e < D; e++) pe[t * D + e] += patchBias[e];
