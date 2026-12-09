@@ -16,12 +16,13 @@ import { join, basename } from 'node:path';
 import { root, parseArgs, list, stats, fmtStat, startServer, resolveModel, modelUrl, machineInfo, today } from './lib/common.mjs';
 import { scrubbedJson } from './lib/scrub.mjs';
 import { execFileSync } from 'node:child_process';
+import { loadavg } from 'node:os';
 
 const { chromium } = createRequire(join(root, 'package.json'))('playwright');
 const MODELS = {
   'qwen3-0.6b': { name: 'Qwen3-0.6B', llmwasm: ['models/Qwen3-0.6B-Q4_K_M.gguf', 'models/Qwen3-0.6B-Q8_0.gguf'], webllm: ['Qwen3-0.6B-q4f16_1-MLC', 'Qwen3-0.6B-q0f16-MLC'], transformersjs: ['onnx-community/Qwen3-0.6B-ONNX:q4f16'] },
   'qwen3-1.7b': { name: 'Qwen3-1.7B', llmwasm: ['models/Qwen3-1.7B-Q4_K_M.gguf'], webllm: ['Qwen3-1.7B-q4f16_1-MLC'], transformersjs: ['onnx-community/Qwen3-1.7B-ONNX:q4f16'] },
-  'qwen35-0.8b': { name: 'Qwen3.5-0.8B', llmwasm: ['models/Qwen3.5-0.8B-Q8_0.gguf'], webllm: ['Qwen3.5-0.8B-q4f16_1-MLC', 'Qwen3.5-0.8B-q0f16-MLC'], transformersjs: ['onnx-community/Qwen3.5-0.8B-ONNX:q4f16'] },
+  'qwen35-0.8b': { name: 'Qwen3.5-0.8B', llmwasm: ['models/Qwen3.5-0.8B-Q4_K_M.gguf', 'models/Qwen3.5-0.8B-Q8_0.gguf'], webllm: ['Qwen3.5-0.8B-q4f16_1-MLC', 'Qwen3.5-0.8B-q0f16-MLC'], transformersjs: ['onnx-community/Qwen3.5-0.8B-ONNX:q4f16'] },
   'qwen35-4b': { name: 'Qwen3.5-4B', llmwasm: ['models/Qwen3.5-4B-Q4_K_M.gguf'], webllm: ['Qwen3.5-4B-q4f16_1-MLC'], transformersjs: ['onnx-community/Qwen3.5-4B-ONNX:q4f16'] },
 };
 const PAGES = { llmwasm: 'compare-llmwasm', webllm: 'compare-webllm', transformersjs: 'compare-transformersjs' };
@@ -74,10 +75,10 @@ try {
     for (let r = 0; r < opts.rounds; r++) {
       const order = r % 2 ? [...variants].reverse() : variants;
       for (const [e, s] of order) {
-        const run = { model: M.name, ...(await oneRun(e, s, r)) };
+        const run = { model: M.name, load1: +loadavg()[0].toFixed(1), ...(await oneRun(e, s, r)) };
         results.runs.push(run);
         const S = (k) => fmtStat(stats((run.gens ?? []).map((g) => g[k])), 1);
-        log(`${M.name} r${r} ${e.padEnd(14)} ${run.source.padEnd(40)} ${run.error ? 'ERROR ' + run.error : `load ${(run.loadMs / 1000).toFixed(1)} s, prefill ${S('prefillTokS')}, decode ${S('decodeTokS')} (wall ${S('decodeTokSWall')})`}`);
+        log(`${M.name} r${r} [load ${run.load1}] ${e.padEnd(14)} ${run.source.padEnd(40)} ${run.error ? 'ERROR ' + run.error : `load ${(run.loadMs / 1000).toFixed(1)} s, prefill ${S('prefillTokS')}, decode ${S('decodeTokS')} (wall ${S('decodeTokSWall')})`}`);
         save();
       }
     }
@@ -95,14 +96,14 @@ for (const m of opts.models) for (const e of opts.engines) for (const s of MODEL
   rows.push({
     model: MODELS[m].name, engine: e, source: basename(s), n: gs.length, errors: rs.filter((x) => x.error).map((x) => x.error),
     loadMs: stats(rs.map((x) => x.loadMs)), prefillTokS: stats(gs.map((g) => g.prefillTokS)), decodeTokS: stats(gs.map((g) => g.decodeTokS)),
-    decodeTokSWall: stats(gs.map((g) => g.decodeTokSWall)), promptTokens: gs[0]?.promptTokens ?? null,
+    decodeTokSWall: stats(gs.map((g) => g.decodeTokSWall)), promptTokens: gs[0]?.promptTokens ?? null, load1: stats(rs.map((x) => x.load1)),
   });
 }
 results.summary = rows;
 save();
 const L = [`### Browser WebGPU engines — ${results.date.slice(0, 10)} (${opts.label})`, '',
   `${results.machine.cpu}, ${(results.machine.ramBytes / 2 ** 30).toFixed(0)} GB, ${results.machine.os}; adapter ${results.adapter?.vendor} ${results.adapter?.architecture}. ${Object.entries(results.versions).map(([k, v]) => `${k}: ${v}`).join('; ')}.`,
-  `Each engine runs its own prebuilt weights / quantization (not identical math). 128-token raw prompt, 128 greedy tokens, EOS ignored; ${opts.rounds} rounds × ${opts.gens} generations, median (min–max).`, '',
+  `Each engine runs its own prebuilt weights / quantization (not identical math). 128-token raw prompt, 128 greedy tokens, EOS ignored; ${opts.rounds} rounds × ${opts.gens} generations, median (min–max). 1-min load average at the start of the runs: ${fmtStat(stats(results.runs.map((x) => x.load1)), 1)}.`, '',
   '| model | engine | weights | prompt tokens | prefill tok/s | decode tok/s | decode tok/s (token arrival) | load s |', '|---|---|---|---:|---:|---:|---:|---:|'];
 for (const r of rows) {
   if (!r.n) { L.push(`| ${r.model} | ${r.engine} | ${r.source} | – | ${r.errors[0] ?? 'not run'} | | | |`); continue; }
