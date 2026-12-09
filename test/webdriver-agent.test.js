@@ -126,7 +126,7 @@ test('task checks over WebDriver: every reference app passes, each check on a fr
     for (const c of r.checks) assert.ok(c.ok, `${task.id}: "${c.name}": ${c.error}`);
   }
   const bad = await runChecks(wd, server.put('bad.html', '<!doctype html>\n<p>x</p>\n<script>\nnope();\n</script>'), taskById('hello').checks);
-  assert.ok(bad.errors.some((e) => /nope is not defined \(line 4\)/.test(e)), JSON.stringify(bad.errors));
+  assert.ok(bad.errors.some((e) => /(nope is not defined|Can't find variable: nope) \(line 4\)/.test(e)), JSON.stringify(bad.errors));
   assert.ok(bad.checks.every((c) => !c.ok));
 });
 

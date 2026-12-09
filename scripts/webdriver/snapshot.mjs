@@ -102,7 +102,8 @@ export async function snapshot(wd, { roles = 'webdriver', maxNodes = 250, state 
       try {
         const [role, label] = await Promise.all([wd.computedRole(n.ref), wd.computedLabel(n.ref)]);
         state.computed = true;
-        if (role && role !== 'generic' && role !== 'none') n.role = role;
+        // a <select> stays a combobox / listbox (WebKit reports a pop-up <select> as a button): actions depend on it
+        if (role && role !== 'generic' && role !== 'none' && !n.options) n.role = role;
         if (label) n.name = String(label).replace(/\s+/g, ' ').trim().slice(0, 100);
       } catch (e) {
         if (!state.computed) { state.computed = false; state.computedError = e.error ?? e.message; break; }
