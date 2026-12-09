@@ -1,0 +1,79 @@
+{
+ "kind": "llm-wasm-eval-kl",
+ "date": "2026-12-08T22:12:15.110Z",
+ "label": "m4",
+ "model": "Qwen3-1.7B-Q8_0",
+ "file": "Qwen3-1.7B-Q8_0.gguf",
+ "nCtx": 512,
+ "backend": "wasm",
+ "threads": 6,
+ "machine": {
+  "cpu": "Apple M4 Max",
+  "logicalCpus": 16,
+  "ramBytes": 137438953472,
+  "os": "Darwin 27.2.0",
+  "node": "v22.14.0",
+  "batteryStatus": null,
+  "date": "2026-12-08T22:12:15.110Z"
+ },
+ "texts": {
+  "alice-ch1-2.txt": {
+   "llamaCpu": {
+    "ppl": 15.4529,
+    "pplErr": 0.93112,
+    "seconds": 13.329122415999999
+   },
+   "llamaGpuVsCpu": {
+    "meanKl": 0.003431,
+    "maxKl": 0.216388,
+    "p99Kl": 0.041833,
+    "medianKl": 0.00121,
+    "sameTop1": 0.97077,
+    "ppl": 15.300151,
+    "seconds": 2.0275809169999994
+   },
+   "positions": 2805,
+   "chunks": 11,
+   "llmwasm": {
+    "meanKl": 0.00454059457094754,
+    "medianKl": 0.001512634409314088,
+    "p99Kl": 0.06114625153879216,
+    "maxKl": 0.4083146635237186,
+    "sameTop1": 0.9700534759358289,
+    "meanAbsDLogpNext": 0.08395644093834286,
+    "ppl": 15.27560650437722,
+    "pplLlama": 15.407244084421183,
+    "seconds": 39.242181958
+   }
+  },
+  "beagle-ch1-3.txt": {
+   "llamaCpu": {
+    "ppl": 19.5318,
+    "pplErr": 0.60708,
+    "seconds": 47.017154167
+   },
+   "llamaGpuVsCpu": {
+    "meanKl": 0.001339,
+    "maxKl": 0.05912,
+    "p99Kl": 0.008813,
+    "medianKl": 0.000841,
+    "sameTop1": 0.98155,
+    "ppl": 19.543258,
+    "seconds": 6.816042667000001
+   },
+   "positions": 11220,
+   "chunks": 44,
+   "llmwasm": {
+    "meanKl": 0.0016719413920147632,
+    "medianKl": 0.000993531441658632,
+    "p99Kl": 0.010962053520733905,
+    "maxKl": 0.07783886348232542,
+    "sameTop1": 0.9775401069518717,
+    "meanAbsDLogpNext": 0.049833961655027986,
+    "ppl": 19.558797624458602,
+    "pplLlama": 19.44129480976697,
+    "seconds": 171.46591995799997
+   }
+  }
+ }
+}

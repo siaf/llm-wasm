@@ -258,7 +258,7 @@ const L = [];
 const pct = (x) => (x == null ? '–' : `${(100 * x).toFixed(1)}`);
 L.push(`# Model-quality evals: ${modelName} (${R.date.slice(0, 10)})`, '');
 L.push(`lm-evaluation-harness ${R.lmEval}, llm.wasm \`${R.commit}\`; greedy, thinking off, the GGUF chat template, few-shot as multi-turn, seed 1234; limit = lm-eval's first N docs per task (per subject for mmlu_llama). `
-  + Object.entries(R.engines).map(([k, e]) => `${k}: ${e.info.engine}${e.info.version ? ` ${e.info.version}` : ''}${e.info.build ? ` (${e.info.build}, ${e.info.backend})` : ''}${e.info.ngl != null ? ` -ngl ${e.info.ngl}` : ''}, ${e.info.threads} threads`).join('; ') + '.', '');
+  + Object.entries(R.engines).map(([k, e]) => `${k}: ${e.info.engine}${e.info.version ? ` ${e.info.version}` : ''}${e.info.backend === 'webgpu' ? ' (WebGPU in Chrome)' : e.info.build ? ` (${e.info.build}, ${e.info.backend}), ${e.info.threads} threads` : ''}${e.info.ngl != null ? ` -ngl ${e.info.ngl}${e.info.ngl ? ' (Metal / GPU)' : ''}, ${e.info.threads} threads` : ''}`).join('; ') + '.', '');
 L.push(`| task | metric | n | ${engines.join(' | ')} | ${ka && kb ? 'identical responses | both right / only ' + ka + ' / only ' + kb + ' |' : ''}`);
 L.push(`|---|---|---:|${engines.map(() => '---:').join('|')}|${ka && kb ? '---:|---:|' : ''}`);
 for (const t of [...Object.keys(tasks), ...Object.keys(loglik)]) {

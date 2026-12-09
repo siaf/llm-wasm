@@ -11,7 +11,8 @@ checks, and both reuse existing tooling.
    tasks through an OpenAI-compatible llm.wasm endpoint (`scripts/eval-server.mjs`). The same tasks also run through
    llama.cpp's `llama-server` from the same release, with the same GGUF, chat template, greedy decoding and limits.
 
-Results: `results/eval-<date>-<label>-<model>.json|md` and `results/eval-kl-<date>-<label>-<model>.json|md`. The older
+Results: `results/eval-<date>-<label>-<model>.json|md` and `results/eval-kl-<date>-<label>-<model>.json|md`. Summary of the
+M4 runs (all GGUFs, Qwen4 task suite, vendor numbers): [eval-2026-12-08-m4-summary.md](../results/eval-2026-12-08-m4-summary.md). The older
 quality checks are perplexity (`scripts/quant-bench.mjs`, `bench/ppl/`) and the tool-calling eval
 (`scripts/tool-eval.mjs`, [technical notes](technical-notes.md#tool-calling--mcp-m35)).
 

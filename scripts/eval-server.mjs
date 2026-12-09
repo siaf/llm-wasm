@@ -55,6 +55,9 @@ const template = templateFor(engine.info.config);
 const info = { model: name, backend, ctx: engine.info.ctx, template, threads: engine.info.threads, build: engine.info.build ?? engine.info.remote ?? engine.info.backend };
 console.log(`loaded ${name} in ${((performance.now() - t0) / 1000).toFixed(1)} s: ${JSON.stringify(info)}`);
 
+// SIGTERM / SIGINT (eval-run.mjs stops the server): release the engine (WebGPU: Chrome and its static server) and exit
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { engine.dispose().catch(() => {}).finally(() => process.exit(0)); setTimeout(() => process.exit(0), 10e3).unref(); });
+
 const { routes } = createOpenAiApi({ engine, name, info, meta: metaGet, thinking: thinkingDefault });
 
 let queue = Promise.resolve();
