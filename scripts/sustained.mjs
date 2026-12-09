@@ -26,6 +26,15 @@ const opts = {
   tokens: Number(a.tokens ?? 2048), runs: Number(a.runs ?? 5), window: Number(a.window ?? 256), label: a.label ?? 'machine',
   foreignMax: Number(a['foreign-max'] ?? 20),
 };
+// seconds since the last keyboard / mouse input (macOS IOHIDSystem); the display state matters for a headed browser
+const hidIdle = () => {
+  if (process.platform !== 'darwin') return null;
+  try { const m = /"HIDIdleTime" = (\d+)/.exec(execFileSync('ioreg', ['-c', 'IOHIDSystem', '-d', '4'], { encoding: 'utf8' })); return m ? Math.round(Number(m[1]) / 1e9) : null; } catch { return null; }
+};
+const displayAwake = () => {
+  if (process.platform !== 'darwin') return null;
+  try { return /PreventUserIdleDisplaySleep\s+1/.test(execFileSync('pmset', ['-g', 'assertions'], { encoding: 'utf8' })); } catch { return null; }
+};
 const IGNORE = /^(WindowServer|kernel_task|copilot-runtime|github|ps)$/;
 // processes outside this script's tree using more than foreignMax % CPU: [{pid, cpu, name}]
 function foreign() {
@@ -122,12 +131,12 @@ for (const model of opts.models) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const quiet = await waitQuiet();
       const t0 = Date.now();
-      row = { model: basename(model), engine, load1: +loadavg()[0].toFixed(2), quietWaitS: quiet.waitedS, attempt };
+      row = { model: basename(model), engine, load1: +loadavg()[0].toFixed(2), quietWaitS: quiet.waitedS, attempt, hidIdleS: hidIdle(), displayAwakeAssertion: displayAwake() };
       try {
         const w = await watched(() => (engine === 'llmwasm' ? browserRun(model, 'wasm') : engine === 'llmwasm-webgpu' ? browserRun(model, 'webgpu')
           : nativeRun(model, engine === 'llamacpp' ? 0 : 99)));
         const r = w.result, d = r.runs.map((x) => x.decodeTokS);
-        row = { ...row, ...r, seconds: Math.round((Date.now() - t0) / 1000), decode: stats(d), firstToLast: d.length > 1 ? +(d.at(-1) / d[0]).toFixed(3) : null, thermal: thermal() };
+        row = { ...row, ...r, hidIdleEndS: hidIdle(), seconds: Math.round((Date.now() - t0) / 1000), decode: stats(d), firstToLast: d.length > 1 ? +(d.at(-1) / d[0]).toFixed(3) : null, thermal: thermal() };
         if (r.runs[0]?.windows?.length) row.windowFirstToLast = r.runs.map((x) => +(x.windows.at(-1) / x.windows[0]).toFixed(3));
         if (w.foreign.length) { row.contended = w.foreign.slice(0, 20); attempts.push({ attempt, contended: row.contended.slice(0, 5), decode: d }); log(`${row.model} ${engine}: contended (${w.foreign[0].name} ${w.foreign[0].cpu}%), retrying`); continue; }
       } catch (e) { row.error = String(e?.message || e).split('\n')[0]; }
@@ -135,7 +144,7 @@ for (const model of opts.models) {
     }
     if (attempts.length) row.discardedAttempts = attempts;
     results.rows.push(row);
-    log(`${row.model} [load ${row.load1}] ${engine.padEnd(15)} ${row.error ? 'ERROR ' + row.error : `runs ${row.runs.map((x) => x.decodeTokS).join(' / ')} tok/s; last/first run ${row.firstToLast}${row.windowFirstToLast ? `; last/first ${opts.window}-token window ${row.windowFirstToLast.join(' ')}` : ''}; ${row.thermal ?? ''}`}`);
+    log(`${row.model} [load ${row.load1}, idle ${row.hidIdleS} s, display-awake ${row.displayAwakeAssertion}] ${engine.padEnd(15)} ${row.error ? 'ERROR ' + row.error : `runs ${row.runs.map((x) => x.decodeTokS).join(' / ')} tok/s; last/first run ${row.firstToLast}${row.windowFirstToLast ? `; last/first ${opts.window}-token window ${row.windowFirstToLast.join(' ')}` : ''}; ${row.thermal ?? ''}`}`);
     save();
   }
 }

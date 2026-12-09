@@ -39,6 +39,8 @@ results/*
 !results/kit-2*.md
 !results/kit-2*.svg
 !results/subgroup-*.md
+!results/sustained-*.json
+!results/sustained-*.md
 !results/readback-*.json
 !results/readback-*.md
 !results/eval-*.json

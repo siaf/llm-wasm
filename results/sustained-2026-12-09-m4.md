@@ -1,0 +1,18 @@
+### Sustained generation — 2026-12-09 (m4)
+
+Apple M4 Max, 128 GB, Darwin 27.2.0; llm.wasm 7beada1. 2048 greedy tokens after a 128-token prompt (EOS ignored, speculative off), 5 runs back to back per engine; ctx 4096. Each engine block started after 60 s with no foreign process above 20 % CPU and was rerun if one passed it during the block.
+
+| model | engine | load1 at start | decode tok/s per run (back to back) | median | last / first run | llm.wasm: last / first 256-token window per run | thermal after |
+|---|---|---:|---|---:|---:|---|---|
+| Qwen3-0.6B-Q8_0.gguf | llmwasm | 3.33 | 243.6 / 242 / 236 / 229.5 / 226.6 | 236.0 (226.6–243.6) | 0.93 | 0.654 0.64 0.619 0.616 0.617 | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen3-0.6B-Q8_0.gguf | llmwasm-webgpu | 3.84 | 302 / 306.2 / 297.5 / 286.6 / 290.2 | 297.5 (286.6–306.2) | 0.961 | 0.948 0.892 0.824 0.896 0.924 | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen3-0.6B-Q8_0.gguf | llamacpp | 2.78 | 178.8 / 174.5 / 169.1 / 167.9 / 167.1 | 169.1 (167.1–178.8) | 0.935 | – (llama-bench reports a mean per run) | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen3-0.6B-Q8_0.gguf | llamacpp-gpu | 4.64 | 328.2 / 328.8 / 328.5 / 328.9 / 329 | 328.8 (328.2–329.0) | 1.002 | – (llama-bench reports a mean per run) | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen3.5-4B-Q4_K_M.gguf | llmwasm | 3.57 | 62.2 / 59.8 / 59.4 / 58.9 / 58.4 | 59.4 (58.4–62.2) | 0.939 | 0.855 0.891 0.902 0.895 0.895 | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen3.5-4B-Q4_K_M.gguf | llmwasm-webgpu | 1.91 | 81.9 / 77.9 / 77.2 / 77.1 / 76.9 (contended) | 77.2 (76.9–81.9) | 0.939 | 0.918 0.976 0.983 0.986 0.986 | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen3.5-4B-Q4_K_M.gguf | llamacpp | 2.52 | 67 / 62.4 / 61.7 / 62.1 / 63.3 | 62.4 (61.7–67.0) | 0.945 | – (llama-bench reports a mean per run) | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen3.5-4B-Q4_K_M.gguf | llamacpp-gpu | 3.15 | 106.1 / 100.8 / 98.6 / 94.6 / 92.8 | 98.6 (92.8–106.1) | 0.875 | – (llama-bench reports a mean per run) | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf | llmwasm | 2.13 | 43.8 / 45.1 / 46.4 / 46.6 / 46.5 (contended) | 46.4 (43.8–46.6) | 1.062 | 1 0.823 0.833 0.817 0.817 | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf | llmwasm-webgpu | 4.05 | 71.5 / 72 / 69.8 / 70.9 / 70.4 | 70.9 (69.8–72.0) | 0.985 | 0.96 0.981 1.014 1.027 0.986 | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf | llamacpp | 6.42 | 44.6 / 44.1 / 44.1 / 44 / 44 (contended) | 44.1 (44.0–44.6) | 0.987 | – (llama-bench reports a mean per run) | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
+| Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf | llamacpp-gpu | 6.3 | 72.7 / 71.5 / 70.8 / 70.5 / 70.8 | 70.8 (70.5–72.7) | 0.974 | – (llama-bench reports a mean per run) | Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded |
