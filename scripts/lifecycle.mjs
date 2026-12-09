@@ -30,6 +30,7 @@ import { Tokenizer } from '../src/js/tokenizer.js';
 import { createBrowserEngine } from './lib/engines/browser.mjs';
 
 import { scrubbedJson } from './lib/scrub.mjs';
+import { loadavg } from 'node:os';
 const a = parseArgs();
 const opts = {
   models: list(a.models, ['models/Qwen3-0.6B-Q8_0.gguf']).map(resolveModel),
@@ -186,7 +187,7 @@ try {
         const order = engines.map((_, i) => engines[(i + r) % engines.length]);
         for (const engine of order) {
           const idle = await waitForIdle({ threshold: opts.idle });
-          const row = { engine, ctx, run: r, idle };
+          const row = { engine, ctx, run: r, idle, load1: +loadavg()[0].toFixed(2) };
           try {
             if (natives[engine]) {
               row.native = await natives[engine].load({ model, ctx, threads: opts.threads, promptFile: opts.shortPromptFile, promptIds });
@@ -197,7 +198,7 @@ try {
             }
           } catch (e) { row.error = String(e?.stack || e); }
           M.runs.push(row);
-          log(`  run ${r + 1} ${engine.padEnd(8)} ctx ${String(ctx).padEnd(5)} ${row.error ? 'ERROR ' + row.error.split('\n')[0] : line(row)}`);
+          log(`  run ${r + 1} [load ${row.load1}] ${engine.padEnd(8)} ctx ${String(ctx).padEnd(5)} ${row.error ? 'ERROR ' + row.error.split('\n')[0] : line(row)}`);
           mkdirSync(dirname(out), { recursive: true });
           writeFileSync(out, scrubbedJson(results, 1));
         }

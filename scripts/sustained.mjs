@@ -12,6 +12,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { root, parseArgs, list, stats, fmtStat, startServer, resolveModel, modelUrl, machineInfo, today } from './lib/common.mjs';
 import { scrubbedJson } from './lib/scrub.mjs';
+import { loadavg } from 'node:os';
 
 const { chromium } = createRequire(join(root, 'package.json'))('playwright');
 const a = parseArgs();
@@ -83,7 +84,7 @@ for (const model of opts.models) {
   if (!existsSync(resolveModel(model))) { log(`skip ${model}: missing`); continue; }
   for (const engine of opts.engines) {
     const t0 = Date.now();
-    let row = { model: basename(model), engine };
+    let row = { model: basename(model), engine, load1: +loadavg()[0].toFixed(2) };
     try {
       const r = engine === 'llmwasm' ? await browserRun(model, 'wasm') : engine === 'llmwasm-webgpu' ? await browserRun(model, 'webgpu')
         : await nativeRun(model, engine === 'llamacpp' ? 0 : 99);
@@ -92,7 +93,7 @@ for (const model of opts.models) {
       if (r.runs[0]?.windows?.length) row.windowFirstToLast = r.runs.map((x) => +(x.windows.at(-1) / x.windows[0]).toFixed(3));
     } catch (e) { row.error = String(e?.message || e).split('\n')[0]; }
     results.rows.push(row);
-    log(`${row.model} ${engine.padEnd(15)} ${row.error ? 'ERROR ' + row.error : `runs ${row.runs.map((x) => x.decodeTokS).join(' / ')} tok/s; last/first run ${row.firstToLast}${row.windowFirstToLast ? `; last/first ${opts.window}-token window ${row.windowFirstToLast.join(' ')}` : ''}; ${row.thermal ?? ''}`}`);
+    log(`${row.model} [load ${row.load1}] ${engine.padEnd(15)} ${row.error ? 'ERROR ' + row.error : `runs ${row.runs.map((x) => x.decodeTokS).join(' / ')} tok/s; last/first run ${row.firstToLast}${row.windowFirstToLast ? `; last/first ${opts.window}-token window ${row.windowFirstToLast.join(' ')}` : ''}; ${row.thermal ?? ''}`}`);
     save();
   }
 }
@@ -100,10 +101,10 @@ results.thermalEnd = thermal();
 save();
 const L = [`### Sustained generation — ${results.date.slice(0, 10)} (${opts.label})`, '',
   `${results.machine.cpu}, ${(results.machine.ramBytes / 2 ** 30).toFixed(0)} GB, ${results.machine.os}; llm.wasm ${sha}. ${opts.tokens} greedy tokens after a 128-token prompt (EOS ignored, speculative off), ${opts.runs} runs back to back per engine; ctx 4096.`, '',
-  `| model | engine | decode tok/s per run (back to back) | median | last / first run | llm.wasm: last / first ${opts.window}-token window per run | thermal after |`, '|---|---|---|---:|---:|---|---|'];
+  `| model | engine | load1 at start | decode tok/s per run (back to back) | median | last / first run | llm.wasm: last / first ${opts.window}-token window per run | thermal after |`, '|---|---|---:|---|---:|---:|---|---|'];
 for (const r of results.rows) {
-  if (r.error) { L.push(`| ${r.model} | ${r.engine} | ERROR ${r.error} | | | | |`); continue; }
-  L.push(`| ${r.model} | ${r.engine} | ${r.runs.map((x) => x.decodeTokS).join(' / ')} | ${fmtStat(r.decode, 1)} | ${r.firstToLast ?? '–'} | ${r.windowFirstToLast?.join(' ') ?? '– (llama-bench reports a mean per run)'} | ${r.thermal ?? '–'} |`);
+  if (r.error) { L.push(`| ${r.model} | ${r.engine} | ${r.load1} | ERROR ${r.error} | | | | |`); continue; }
+  L.push(`| ${r.model} | ${r.engine} | ${r.load1} | ${r.runs.map((x) => x.decodeTokS).join(' / ')} | ${fmtStat(r.decode, 1)} | ${r.firstToLast ?? '–'} | ${r.windowFirstToLast?.join(' ') ?? '– (llama-bench reports a mean per run)'} | ${r.thermal ?? '–'} |`);
 }
 writeFileSync(out.replace(/\.json$/, '.md'), L.join('\n') + '\n');
 log('\n' + L.join('\n'));
