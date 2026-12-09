@@ -37,6 +37,24 @@ inference) to the web platform:
 - **Small**: one wasm module per architecture × quant set × SIMD tier, 24–75 KB (6–15 KB brotli; `npm run size`).
   Tokenizer, sampler and loader are plain JS.
 
+## Code mode: the model builds a web app, tests it and fixes it
+
+Click **Code** in the header and describe a small app. The model running in your browser writes one HTML / CSS / JS
+file into the editor as it streams. The app then runs in a sandboxed preview: an opaque-origin frame with no network
+and no access to the chat page. Uncaught errors, console errors and failed checks go back to the model, which writes a
+corrected file, for up to 5 rounds. The **Test suite** runs 8 example tasks with objective checks (DOM, clicks, known
+values, canvas pixels, localStorage across a reload) and reports pass rate, rounds, tokens, time to first token and
+tok/s ([details](docs/code-mode.md)).
+
+![Code mode: Qwen3.5-0.8B wrote a canvas particle simulation; 3 of its 4 checks pass in the sandboxed preview](docs/img/code-mode-particles.png)
+
+![A fix round (mock engine, to show the flow): round 1 fails a check and throws, the error goes back, round 2 passes all checks](docs/img/code-mode-fix-round.png)
+
+The same loop also runs in a real browser: a Node bridge drives **any W3C WebDriver endpoint** (verified with
+chromedriver and safaridriver). The model's app is served locally, the task's checks run in the browser, and an agent
+running in llm.wasm uses the app through constrained tool calls (click, type, select, …) and reports what works. Its
+findings go back to the model: generate → test in a real browser → fix. The agent opens local pages only.
+
 ## Headline numbers
 
 One laptop: AMD Ryzen AI 7 PRO 350 (8 cores / 16 threads), DDR5-5600, Radeon 860M iGPU, Chromium 159 / Chrome 158.
