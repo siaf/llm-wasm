@@ -3239,6 +3239,376 @@
      "text": " the invention of the transistor and the integrated circuit enabled the miniaturization of computers and the subsequent "
     }
    ]
+  },
+  {
+   "model": "Qwen3.5-4B",
+   "load1": 3.3,
+   "engine": "llmwasm",
+   "source": "Qwen3.5-4B-Q4_K_M.gguf",
+   "round": 1,
+   "loadMs": 5497.8149999994785,
+   "info": {
+    "backend": "webgpu",
+    "gpu": {
+     "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "isFallbackAdapter": false,
+      "subgroupMinSize": 32,
+      "subgroupMaxSize": 32,
+      "features": [
+       "atomic-vec2u-min-max",
+       "bgra8unorm-storage",
+       "clip-distances",
+       "core-features-and-limits",
+       "depth-clip-control",
+       "depth32float-stencil8",
+       "dual-source-blending",
+       "float32-blendable",
+       "float32-filterable",
+       "indirect-first-instance",
+       "primitive-index",
+       "rg11b10ufloat-renderable",
+       "shader-f16",
+       "subgroup-size-control",
+       "subgroups",
+       "texture-component-swizzle",
+       "texture-compression-astc",
+       "texture-compression-astc-sliced-3d",
+       "texture-compression-bc",
+       "texture-compression-bc-sliced-3d",
+       "texture-compression-etc2",
+       "texture-compression-unaligned",
+       "texture-formats-tier1",
+       "texture-formats-tier2",
+       "timestamp-query"
+      ],
+      "wgslLanguageFeatures": [
+       "buffer_view",
+       "immediate_address_space",
+       "linear_indexing",
+       "packed_4x8_integer_dot_product",
+       "pointer_composite_access",
+       "readonly_and_readwrite_storage_textures",
+       "subgroup_id",
+       "subgroup_uniformity",
+       "swizzle_assignment",
+       "texture_and_sampler_let",
+       "texture_formats_tier1",
+       "uniform_buffer_standard_layout",
+       "unrestricted_pointer_parameters"
+      ],
+      "limits": {
+       "maxBufferSize": 4294967292,
+       "maxStorageBufferBindingSize": 4294967292,
+       "maxComputeWorkgroupStorageSize": 32768,
+       "maxComputeInvocationsPerWorkgroup": 1024,
+       "maxStorageBuffersPerShaderStage": 10
+      }
+     },
+     "deviceFeatures": [
+      "core-features-and-limits",
+      "shader-f16",
+      "timestamp-query"
+     ],
+     "kernels": {
+      "weights": [
+       "q6_k",
+       "q4_k",
+       "q5_k",
+       "q8_0"
+      ],
+      "matvec": "f32 dequant, 256 threads, 64 per row, workgroup-memory reduction",
+      "matmul": "dequant to f16 tiles of 64x64x32 in workgroup memory, f32 accumulation",
+      "wgsl": {
+       "packed4x8Dot": true
+      },
+      "kv": "f16 (packed)",
+      "attention": "decode: 4 q heads per workgroup, split-K over up to 64 chunks of <= 256 keys; prefill: 16-query tiles, online softmax",
+      "greedy": "on-device argmax, speculative next step",
+      "deltanet": "conv + SiLU (thread per channel), L2 norm, delta rule (workgroup per head x 32 state rows, state in registers, tokens in order), gated RMSNorm; 2 state slots"
+     },
+     "chunks": 214,
+     "gpuMemory": null,
+     "mapPoll": {
+      "enabled": false,
+      "probeMs": 2.5,
+      "pokedMs": null
+     },
+     "tuning": {
+      "cached": false,
+      "matvec": {
+       "wg": 256,
+       "tpr": 64
+      },
+      "matmul": {
+       "bm": 64,
+       "bn": 64,
+       "bk": 32,
+       "f16": true,
+       "i8": false
+      },
+      "candidates": {
+       "matvec": [
+        {
+         "wg": 256,
+         "tpr": 64,
+         "ms": 0.458752
+        },
+        {
+         "wg": 256,
+         "tpr": 32,
+         "ms": 0.458752,
+         "slower": true
+        },
+        {
+         "wg": 128,
+         "tpr": 32,
+         "ms": 0.524288,
+         "slower": true
+        },
+        {
+         "wg": 64,
+         "tpr": 64,
+         "ms": 0.458752,
+         "slower": true
+        },
+        {
+         "wg": 128,
+         "tpr": 16,
+         "ms": 0.458752,
+         "slower": true
+        },
+        {
+         "wg": 64,
+         "tpr": 16,
+         "ms": 0.458752,
+         "slower": true
+        }
+       ],
+       "matmul": [
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 2.162688
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": false,
+         "i8": false,
+         "ms": 2.686976,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 1.507328
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 2.162688,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "f16": true,
+         "i8": false,
+         "ms": 1.769472
+        },
+        {
+         "bm": 64,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 8.978432,
+         "slower": true
+        },
+        {
+         "bm": 64,
+         "bn": 128,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 31.45728,
+         "slower": true
+        },
+        {
+         "bm": 32,
+         "bn": 64,
+         "bk": 32,
+         "i8": true,
+         "f16": false,
+         "ms": 5.373952,
+         "slower": true
+        }
+       ]
+      },
+      "timer": "timestamp-query"
+     }
+    },
+    "gpuBytes": 3181422592,
+    "offload": null,
+    "build": "webgpu",
+    "variant": "webgpu",
+    "threads": null,
+    "prefillThreads": null,
+    "poolSize": 0,
+    "ctx": 4096,
+    "batch": 256,
+    "memoryBytes": 0,
+    "weightBytes": 2726123520,
+    "kvBytes": 134217728,
+    "scratchBytes": 163008512,
+    "speculative": false,
+    "timings": {
+     "downloadMs": 3418.089999999851,
+     "headerMs": 322.81499999947846,
+     "deviceMs": 6.6650000009685755,
+     "compileMs": 190.73000000044703,
+     "selfTestMs": 10.830000000074506,
+     "uploadMs": 492.945000000298,
+     "readMs": 1622.1249999925494,
+     "tuneMs": 1034.8849999997765,
+     "totalMs": 5497.5800000000745
+    },
+    "wasmMemoryBytes": null
+   },
+   "gens": [
+    {
+     "prefillTokS": 870.4522271292177,
+     "decodeTokS": 85.36179622737578,
+     "decodeTokSWall": 85.3331183207432,
+     "ttftMs": 147.19500000029802,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit led to the miniaturization of computers and the rise of pers"
+    },
+    {
+     "prefillTokS": 863.7559889253095,
+     "decodeTokS": 85.48907153449304,
+     "decodeTokSWall": 85.46893507053298,
+     "ttftMs": 148.2999999988824,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit led to the miniaturization of computers and the rise of pers"
+    },
+    {
+     "prefillTokS": 864.8356474504382,
+     "decodeTokS": 85.5538601974282,
+     "decodeTokSWall": 85.5339812364553,
+     "ttftMs": 148.10500000044703,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit led to the miniaturization of computers and the rise of pers"
+    }
+   ],
+   "rerun": "2026-12-09, main 953d955, after the machine was quiet again"
+  },
+  {
+   "model": "Qwen3.5-4B",
+   "load1": 4.1,
+   "engine": "webllm",
+   "source": "Qwen3.5-4B-q4f16_1-MLC",
+   "round": 1,
+   "loadMs": 47529.69000000134,
+   "info": {
+    "modelId": "Qwen3.5-4B-q4f16_1-MLC",
+    "model": "https://huggingface.co/mlc-ai/Qwen3.5-4B-q4f16_1-MLC",
+    "modelLib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen3.5-4B-q4f16_1_cs1k-webgpu.wasm",
+    "vramRequiredMB": 3867.82,
+    "loadOpts": {
+     "context_window_size": 4096
+    }
+   },
+   "gens": [
+    {
+     "prefillTokS": 588.9796387918501,
+     "decodeTokS": 44.89083926424137,
+     "decodeTokSWall": 44.61541163863862,
+     "ttftMs": 217.53999999910593,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of hardware and software has led to the modern computing landscape.\n\n<think>\n\n</think>\n\nThe evolution of "
+    },
+    {
+     "prefillTokS": 590.0792919050524,
+     "decodeTokS": 44.9367435721833,
+     "decodeTokSWall": 44.70264819190226,
+     "ttftMs": 217.15499999932945,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of hardware and software has led to the modern computing landscape.\n\n<think>\n\n</think>\n\nThe evolution of "
+    },
+    {
+     "prefillTokS": 590.4603745751266,
+     "decodeTokS": 46.382273936690936,
+     "decodeTokSWall": 46.16788387504737,
+     "ttftMs": 216.97000000067055,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the evolution of hardware and software has led to the modern computing landscape.\n\n<think>\n\n</think>\n\nThe evolution of "
+    }
+   ],
+   "rerun": "2026-12-09, main 953d955, after the machine was quiet again"
+  },
+  {
+   "model": "Qwen3.5-4B",
+   "load1": 4.3,
+   "engine": "transformersjs",
+   "source": "Qwen3.5-4B-ONNX:q4f16",
+   "round": 1,
+   "loadMs": 57287.794999999925,
+   "info": {
+    "source": "onnx-community/Qwen3.5-4B-ONNX:q4f16",
+    "device": "webgpu"
+   },
+   "gens": [
+    {
+     "prefillTokS": 29.26336341210618,
+     "decodeTokS": 43.427414666841024,
+     "decodeTokSWall": 43.427414666841024,
+     "ttftMs": 4375.075000001118,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit enabled the miniaturization of computers and the subsequent "
+    },
+    {
+     "prefillTokS": 28.83561558970475,
+     "decodeTokS": 42.337002540217,
+     "decodeTokSWall": 42.337002540217,
+     "ttftMs": 4439.964999999851,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit enabled the miniaturization of computers and the subsequent "
+    },
+    {
+     "prefillTokS": 29.68246716956446,
+     "decodeTokS": 42.357830278528965,
+     "decodeTokSWall": 42.357830278528965,
+     "ttftMs": 4313.4749999996275,
+     "promptTokens": 128,
+     "genTokens": 128,
+     "text": " the invention of the transistor and the integrated circuit enabled the miniaturization of computers and the subsequent "
+    }
+   ],
+   "rerun": "2026-12-09, main 953d955, after the machine was quiet again"
   }
  ],
  "adapter": {
@@ -3740,123 +4110,123 @@
    "model": "Qwen3.5-4B",
    "engine": "llmwasm",
    "source": "Qwen3.5-4B-Q4_K_M.gguf",
-   "n": 3,
+   "n": 6,
    "errors": [],
    "loadMs": {
-    "median": 4820.284999966621,
+    "median": 5159.04999998305,
     "min": 4820.284999966621,
-    "max": 4820.284999966621,
-    "n": 1
+    "max": 5497.8149999994785,
+    "n": 2
    },
    "prefillTokS": {
-    "median": 861.807776606949,
+    "median": 863.362909206799,
     "min": 838.2449244271734,
-    "max": 862.9698294882885,
-    "n": 3
+    "max": 870.4522271292177,
+    "n": 6
    },
    "decodeTokS": {
-    "median": 90.01729462878268,
+    "median": 85.52146586596061,
     "min": 80.32687347655155,
     "max": 90.64209572798381,
-    "n": 3
+    "n": 6
    },
    "decodeTokSWall": {
-    "median": 89.91309580548774,
+    "median": 85.50145815349414,
     "min": 80.22057499882514,
     "max": 90.53289659271861,
-    "n": 3
+    "n": 6
    },
    "promptTokens": 128,
    "load1": {
-    "median": 4.6,
-    "min": 4.6,
+    "median": 3.9499999999999997,
+    "min": 3.3,
     "max": 4.6,
-    "n": 1
+    "n": 2
    },
-   "rounds": 1
+   "rounds": 2
   },
   {
    "model": "Qwen3.5-4B",
    "engine": "webllm",
    "source": "Qwen3.5-4B-q4f16_1-MLC",
-   "n": 3,
+   "n": 6,
    "errors": [],
    "loadMs": {
-    "median": 54665.390000104904,
-    "min": 54665.390000104904,
+    "median": 51097.54000005312,
+    "min": 47529.69000000134,
     "max": 54665.390000104904,
-    "n": 1
+    "n": 2
    },
    "prefillTokS": {
-    "median": 590.4467560934027,
+    "median": 590.2630239992275,
     "min": 571.0334367573215,
     "max": 592.3731953220774,
-    "n": 3
+    "n": 6
    },
    "decodeTokS": {
-    "median": 46.022163116766535,
+    "median": 45.47945334447492,
     "min": 44.38642753708582,
-    "max": 46.29705575889313,
-    "n": 3
+    "max": 46.382273936690936,
+    "n": 6
    },
    "decodeTokSWall": {
-    "median": 45.714697094744636,
+    "median": 45.20867264332345,
     "min": 44.13384718729426,
-    "max": 46.01999514506262,
-    "n": 3
+    "max": 46.16788387504737,
+    "n": 6
    },
    "promptTokens": 128,
    "load1": {
-    "median": 3.9,
+    "median": 4.0,
     "min": 3.9,
-    "max": 3.9,
-    "n": 1
+    "max": 4.1,
+    "n": 2
    },
-   "rounds": 1
+   "rounds": 2
   },
   {
    "model": "Qwen3.5-4B",
    "engine": "transformersjs",
    "source": "Qwen3.5-4B-ONNX:q4f16",
-   "n": 3,
+   "n": 6,
    "errors": [],
    "loadMs": {
-    "median": 61415.41499996185,
-    "min": 61415.41499996185,
+    "median": 59351.60499998089,
+    "min": 57287.794999999925,
     "max": 61415.41499996185,
-    "n": 1
+    "n": 2
    },
    "prefillTokS": {
-    "median": 26.08119810503795,
+    "median": 28.538642424612476,
     "min": 25.879550908868232,
-    "max": 28.2416692595202,
-    "n": 3
+    "max": 29.68246716956446,
+    "n": 6
    },
    "decodeTokS": {
-    "median": 40.22175807081506,
+    "median": 41.96161956589728,
     "min": 38.91628861223122,
-    "max": 41.58623659157755,
-    "n": 3
+    "max": 43.427414666841024,
+    "n": 6
    },
    "decodeTokSWall": {
-    "median": 40.22182176336787,
+    "median": 41.96161956589728,
     "min": 38.91628861223122,
-    "max": 41.58623659157755,
-    "n": 3
+    "max": 43.427414666841024,
+    "n": 6
    },
    "promptTokens": 128,
    "load1": {
-    "median": 5.6,
-    "min": 5.6,
+    "median": 4.949999999999999,
+    "min": 4.3,
     "max": 5.6,
-    "n": 1
+    "n": 2
    },
-   "rounds": 1
+   "rounds": 2
   }
  ],
  "discarded": {
   "runs": 3,
-  "reason": "Qwen3.5-4B round 2 ran under foreign load (rustc + another project's node jobs, 1-min load 7.0-8.8); discarded. Qwen3.5-4B is single-round (load 3.9-5.6).",
+  "reason": "Qwen3.5-4B round 2 ran under foreign load (rustc + another project's node jobs, 1-min load 7.0-8.8); discarded. Qwen3.5-4B is single-round (load 3.9-5.6). Rerun the next day under load 3.3-4.3 (main 953d955) and merged as round 2.",
   "load1": [
    7.2,
    7,

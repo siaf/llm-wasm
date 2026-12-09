@@ -6,7 +6,7 @@ Apple M4 Max, 128 GB, Darwin 27.2.0; adapter apple metal-3, installed Chrome. ll
 
 Method: `node scripts/compare-webgpu-libs.mjs --label m4 --rounds 2 --gens 3` (main at `649b49e`). Per round a fresh page: load, a 16-token warm-up, 3 measured generations of 128 greedy tokens after the 128-token raw prompt (EOS ignored); rounds interleave the engines (round 2 in reverse order). Prefill / decode are the engines' own figures (llm.wasm, WebLLM) or from token arrival times (transformers.js, which reports none); the token-arrival decode rate is the same method for all. Median (min–max) over all measured generations. Load s = the first round's includes downloads / compilation not cached; round 2 is warm.
 
-Machine load: the 1-min load average at each run's start was 2.5–5.0 for the kept runs. Qwen3.5-4B is **single-round**: its second round ran under foreign load (a rustc build and another project's node jobs, load 7.0–8.8; llm.wasm decode fell 90 → 62, WebLLM 46 → 35) and is discarded.
+Machine load: the 1-min load average at each run's start was 2.5–5.0. Qwen3.5-4B's original second round ran under foreign load (a rustc build and another project's node jobs, load 7.0–8.8; llm.wasm decode fell 90 → 62, WebLLM 46 → 35); it was discarded and rerun on 2026-12-09 on a quiet machine (load 3.3–4.3, main `953d955`, no engine changes in between) as round 2.
 
 | model | engine | weights | prompt tokens | prefill tok/s | decode tok/s | decode tok/s (token arrival) | rounds | load s |
 |---|---|---|---:|---:|---:|---:|---:|---:|
@@ -23,13 +23,13 @@ Machine load: the 1-min load average at each run's start was 2.5–5.0 for the k
 | Qwen3.5-0.8B | webllm | Qwen3.5-0.8B-q4f16_1-MLC | 128 | 1366 (1272–1373) | 90.1 (78.2–92.4) | 89.5 (77.6–91.8) | 2 | 5.4 (0.7–10.1) |
 | Qwen3.5-0.8B | webllm | Qwen3.5-0.8B-q0f16-MLC | 128 | 1326 (1244–1340) | 79.5 (77.4–80.8) | 79.0 (77.0–80.3) | 2 | 17.2 (1.2–33.3) |
 | Qwen3.5-0.8B | transformersjs | Qwen3.5-0.8B-ONNX:q4f16 | 128 | 51 (46–52) | 61.6 (60.8–62.8) | 61.6 (60.8–62.8) | 2 | 6.8 (1.0–12.6) |
-| Qwen3.5-4B | llmwasm | Qwen3.5-4B-Q4_K_M.gguf | 128 | 862 (838–863) | 90.0 (80.3–90.6) | 89.9 (80.2–90.5) | 1 | 4.8 |
-| Qwen3.5-4B | webllm | Qwen3.5-4B-q4f16_1-MLC | 128 | 590 (571–592) | 46.0 (44.4–46.3) | 45.7 (44.1–46.0) | 1 | 54.7 |
-| Qwen3.5-4B | transformersjs | Qwen3.5-4B-ONNX:q4f16 | 128 | 26 (26–28) | 40.2 (38.9–41.6) | 40.2 (38.9–41.6) | 1 | 61.4 |
+| Qwen3.5-4B | llmwasm | Qwen3.5-4B-Q4_K_M.gguf | 128 | 863 (838–870) | 85.5 (80.3–90.6) | 85.5 (80.2–90.5) | 2 | 5.2 (4.8–5.5) |
+| Qwen3.5-4B | webllm | Qwen3.5-4B-q4f16_1-MLC | 128 | 590 (571–592) | 45.5 (44.4–46.4) | 45.2 (44.1–46.2) | 2 | 51.1 (47.5–54.7) |
+| Qwen3.5-4B | transformersjs | Qwen3.5-4B-ONNX:q4f16 | 128 | 29 (26–30) | 42.0 (38.9–43.4) | 42.0 (38.9–43.4) | 2 | 59.4 (57.3–61.4) |
 
 **Findings** (medians; 4-bit pairs = GGUF Q4_K_M vs MLC q4f16_1 vs ONNX q4f16)
 
-- Decode: llm.wasm is 1.7–3.4× WebLLM and 1.9–5.0× transformers.js on the 4-bit pairs (Qwen3-0.6B 330 vs 126 / 170; Qwen3-1.7B 181 vs 106; Qwen3.5-0.8B 309 vs 90 / 62; Qwen3.5-4B 90 vs 46 / 40 tok/s). At 8 / 16 bits: Qwen3-0.6B Q8_0 350 vs q0f16 112; Qwen3.5-0.8B Q8_0 347 vs q0f16 80.
-- Prefill: on Qwen3 about even (0.6B 4749 vs WebLLM 4496; 1.7B 2086 vs WebLLM 2392, WebLLM ahead by 15 %); on Qwen3.5 (Gated DeltaNet hybrid) llm.wasm is 1.5–3.0× WebLLM (0.8B 4039 vs 1366; 4B 862 vs 590), and transformers.js manages 26–51 tok/s.
+- Decode: llm.wasm is 1.7–3.4× WebLLM and 1.9–5.0× transformers.js on the 4-bit pairs (Qwen3-0.6B 330 vs 126 / 170; Qwen3-1.7B 181 vs 106; Qwen3.5-0.8B 309 vs 90 / 62; Qwen3.5-4B 86 vs 46 / 42 tok/s). At 8 / 16 bits: Qwen3-0.6B Q8_0 350 vs q0f16 112; Qwen3.5-0.8B Q8_0 347 vs q0f16 80.
+- Prefill: on Qwen3 about even (0.6B 4749 vs WebLLM 4496; 1.7B 2086 vs WebLLM 2392, WebLLM ahead by 15 %); on Qwen3.5 (Gated DeltaNet hybrid) llm.wasm is 1.5–3.0× WebLLM (0.8B 4039 vs 1366; 4B 863 vs 590), and transformers.js manages 29–51 tok/s.
 - transformers.js cannot load `onnx-community/Qwen3-1.7B-ONNX` q4f16 in Chrome here: ONNX Runtime Web fails to create the session (`std::bad_alloc`; the export is a single 1.4 GB `.onnx` file). Both attempts failed the same way.
 - Load time: llm.wasm 1.2–4.8 s on the first round; WebLLM 8.5–55 s and transformers.js 13–61 s (shader / session compilation; the models were already in the browser cache), 0.6–2 s warm.
