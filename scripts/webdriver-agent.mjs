@@ -1,6 +1,6 @@
 // A browser agent over W3C WebDriver, with the model in llm.wasm. Three modes:
 //   --smoke                 a local signup form: type, select, check, submit, read the confirmation
-//   --goal "<text>" --url   any goal on any page
+//   --goal "<text>" --url   a goal on a local page (127.0.0.1 / localhost only: a test tool, not for live sites)
 //   --codegen               generate → test in a real browser → fix: the model writes each app of the code-generation
 //                           task set (web/code-tasks.js), the bridge serves it, the task's checks run in the browser and
 //                           the agent tests the app by using it; problems go back to the model (up to --rounds)
@@ -22,13 +22,14 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve, basename } from 'node:path';
 import { parseArgs, root, today, sleep } from './lib/common.mjs';
 import { WebDriver, capabilitiesFor, freePort } from './webdriver/client.mjs';
-import { runWebAgent, endpointChat } from './webdriver/agent.mjs';
+import { runWebAgent, endpointChat, isLocalUrl } from './webdriver/agent.mjs';
 import { startAppServer, webdriverEvaluator, endpointGenerator } from './webdriver/codegen.mjs';
 import { SIGNUP_PAGE, SIGNUP_GOAL, SIGNUP_EXPECTED } from './webdriver/pages.mjs';
 import { CODE_TASKS } from '../web/code-tasks.js';
 import { runSuite, suiteMarkdown } from '../web/code-gen.js';
 
 const a = parseArgs();
+if (a.url && !isLocalUrl(a.url)) { console.error(`--url ${a.url}: local pages only (http://127.0.0.1 or localhost)`); process.exit(2); }
 const mode = a.codegen ? 'codegen' : a.goal ? 'goal' : 'smoke';
 const driver = a['webdriver-url'] ? 'remote' : a.driver ?? 'chromedriver';
 const maxSteps = Number(a['max-steps'] ?? 12), toolChoice = a['tool-choice'] ?? 'auto', roles = a.roles ?? 'webdriver';

@@ -24,7 +24,7 @@ export const ACTIONS = [
   },
   { name: 'select', description: 'Choose an option of a drop-down (select) by its visible text.', parameters: { type: 'object', properties: { id: ID, option: { type: 'string' } }, required: ['id', 'option'] } },
   { name: 'scroll', description: 'Scroll the page by most of a screen.', parameters: { type: 'object', properties: { direction: { type: 'string', enum: ['down', 'up'] } }, required: ['direction'] } },
-  { name: 'navigate', description: 'Open a URL (http or https).', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
+  { name: 'navigate', description: 'Open a URL on this machine (http://127.0.0.1 or localhost).', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
   { name: 'back', description: 'Go back to the previous page.', parameters: { type: 'object', properties: {} } },
   { name: 'read_text', description: 'Read the full text of an element (the outline shortens long text).', parameters: { type: 'object', properties: { id: ID }, required: ['id'] } },
   {
@@ -62,6 +62,17 @@ export const pageFrame = (result, page) => `${result}\n\nThe content between <pa
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * The agent opens local pages only (the bridge's apps and fixtures, a local dev server): it is a test and benchmark
+ * tool, not a crawler of live sites. No user-agent or navigator.webdriver changes either: the browser says it is automated.
+ */
+export function isLocalUrl(url) {
+  try {
+    const u = new URL(String(url));
+    return /^https?:$/.test(u.protocol) && /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/i.test(u.hostname);
+  } catch { return false; }
+}
+
 /** Carry out one action. Returns {text, ok, note?} (note: a fallback was needed). */
 export async function act(wd, snap, name, args) {
   const node = (id) => {
@@ -73,6 +84,8 @@ export async function act(wd, snap, name, args) {
   switch (name) {
     case 'click': {
       const n = node(args.id);
+      const href = await wd.executeSync('const a = arguments[0].closest("a[href], area[href]"); return a ? a.href : null;', [n.ref]);
+      if (href && !isLocalUrl(href) && !/^(javascript:|#)/i.test(href) && new URL(href).origin !== 'null') throw new Error(`[${args.id}] is a link to ${new URL(href).origin}: only pages on this machine can be opened`);
       await wd.click(n.ref);
       return { ok: true, text: `Clicked ${label(n, args.id)}.` };
     }
@@ -104,7 +117,7 @@ export async function act(wd, snap, name, args) {
       return { ok: true, text: `Scrolled ${args.direction === 'up' ? 'up' : 'down'}.` };
     case 'navigate': {
       const u = new URL(String(args.url ?? ''));
-      if (!/^https?:$/.test(u.protocol)) throw new Error('only http(s) URLs');
+      if (!isLocalUrl(u)) throw new Error('only pages on this machine (http://127.0.0.1 or localhost) can be opened');
       await wd.navigate(u.href);
       return { ok: true, text: `Opened ${u.href}.` };
     }
@@ -125,6 +138,7 @@ export async function act(wd, snap, name, args) {
  * Returns {success, message, stopReason: 'done' | 'max_steps' | 'no_action' | 'loop' | 'error', steps, totals, messages}.
  */
 export async function runWebAgent({ wd, chat, goal, startUrl, maxSteps = 12, toolChoice = 'auto', roles = 'webdriver', maxTokens = 256, settleMs = 250, onStep, screenshot }) {
+  if (startUrl && !isLocalUrl(startUrl)) throw new Error(`${startUrl}: the agent opens local pages only (127.0.0.1 / localhost)`);
   if (startUrl) await wd.navigate(startUrl);
   const roleState = {};
   let snap = await snapshot(wd, { roles, state: roleState });
@@ -174,6 +188,13 @@ export async function runWebAgent({ wd, chat, goal, startUrl, maxSteps = 12, too
       try { result = await act(wd, snap, call.function.name, args); } catch (e) { result = { ok: false, text: `Error: ${e.error ? `${e.error}: ` : ''}${String(e.message ?? e).split('\n')[0].replace(/^[A-Z]+ \/session\S*: /, '')}` }; }
     }
     rec.actMs = performance.now() - t1;
+    // the page itself may have left the local pages (a script, a link the check above didn't see): go back
+    const now = await wd.getUrl().catch(() => null);
+    if (now && !isLocalUrl(now) && !/^about:blank/.test(now)) {
+      await wd.back().catch(() => {});
+      result = { ok: false, text: `Error: the page went to ${new URL(now).origin}; only pages on this machine are allowed, so the browser went back.` };
+      rec.leftLocal = new URL(now).origin;
+    }
     rec.ok = result.ok;
     rec.result = result.text;
     if (result.note) rec.note = result.note;

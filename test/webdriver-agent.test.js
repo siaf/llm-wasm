@@ -11,7 +11,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebDriver, capabilitiesFor } from '../scripts/webdriver/client.mjs';
 import { snapshot, formatSnapshot } from '../scripts/webdriver/snapshot.mjs';
-import { runWebAgent, pageFrame } from '../scripts/webdriver/agent.mjs';
+import { runWebAgent, pageFrame, isLocalUrl, act } from '../scripts/webdriver/agent.mjs';
 import { startAppServer, runChecks, webdriverEvaluator } from '../scripts/webdriver/codegen.mjs';
 import { SIGNUP_PAGE, SIGNUP_GOAL, SIGNUP_EXPECTED } from '../scripts/webdriver/pages.mjs';
 import { CODE_TASKS, taskById } from '../web/code-tasks.js';
@@ -44,6 +44,13 @@ before(async () => {
   server = await startAppServer();
 });
 after(async () => { await wd?.close(); await server?.close(); });
+
+test('local pages only: start URL and navigate', async () => {
+  for (const u of ['http://127.0.0.1:8080/x', 'http://localhost/', 'http://[::1]:9/']) assert.ok(isLocalUrl(u), u);
+  for (const u of ['https://example.com/', 'http://10.0.0.1/', 'file:///etc/passwd', 'http://127.0.0.1.evil.test/', 'javascript:alert(1)']) assert.ok(!isLocalUrl(u), u);
+  await assert.rejects(act(null, { nodes: [] }, 'navigate', { url: 'https://example.com/' }), /local pages only|only pages on this machine/);
+  await assert.rejects(runWebAgent({ wd: null, chat: null, goal: 'x', startUrl: 'https://example.com/' }), /local pages only/);
+});
 
 test('snapshot: roles, names, values, ids of a form', async (t) => {
   if (skip) return t.skip(skip);
@@ -97,6 +104,18 @@ test('agent loop (scripted model): type, select, check, submit, read, done; untr
   assert.equal(bodies[4].messages.length, 4 + 2 * 4, 'each action appends its call and the framed result');
   assert.equal(pageFrame('r', 'p').endsWith('<page>\np\n</page>'), true);
   t.diagnostic(`roles: ${ep.roles}; commands: ${wd.usage().map((u) => `${u.command} ×${u.count}${u.failed ? ` (${u.failed} failed)` : ''}`).join(', ')}`);
+});
+
+test('local pages only: a click on a link to another site is refused before the browser leaves', async (t) => {
+  if (skip) return t.skip(skip);
+  const url = server.put('links.html', '<!doctype html><a href="https://example.com/">out</a> <a href="#here">in</a>', { raw: true });
+  await wd.navigate(url);
+  const s = await snapshot(wd, { roles: 'script' });
+  const out = s.nodes.findIndex((n) => n.name === 'out') + 1, inside = s.nodes.findIndex((n) => n.name === 'in') + 1;
+  await assert.rejects(act(wd, s, 'click', { id: String(out) }), /link to https:\/\/example\.com/);
+  assert.equal(await wd.getUrl(), url);
+  await act(wd, s, 'click', { id: String(inside) });
+  assert.equal(await wd.getUrl(), url + '#here');
 });
 
 test('task checks over WebDriver: every reference app passes, each check on a fresh page; errors are captured', { timeout: 120e3 }, async (t) => {

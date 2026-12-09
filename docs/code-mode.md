@@ -107,11 +107,14 @@ chromedriver. With safaridriver, sessions need Safari → Settings → Developer
      small tester can be wrong.
   The report also gives how often the tester's verdict agrees with the checks.
 - Each run reports the WebDriver commands it used, and those that failed, on that remote end.
+- **Local pages only:** the start URL and the `navigate` action are limited to `127.0.0.1` / `localhost` (the
+  bridge's apps and fixtures, a local dev server). It is a test and benchmark tool, not for live sites. The browser
+  is not disguised: no user-agent changes, and `navigator.webdriver` stays as the driver sets it.
 
 ```sh
 node scripts/webdriver-agent.mjs --smoke --model models/Qwen3.5-0.8B-Q8_0.gguf            # chromedriver from tools/ or PATH
 node scripts/webdriver-agent.mjs --codegen --endpoint http://127.0.0.1:8091 [--driver safaridriver | --webdriver-url http://127.0.0.1:4444]
-node scripts/webdriver-agent.mjs --goal "…" --url https://… --endpoint …
+node scripts/webdriver-agent.mjs --goal "…" --url http://127.0.0.1:<port>/… --endpoint …   # local pages only
 ```
 
 `test/webdriver-agent.test.js` uses a scripted model to test the snapshot, an agent episode (type, select, check,
