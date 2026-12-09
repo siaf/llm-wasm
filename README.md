@@ -31,6 +31,8 @@ inference) to the web platform:
   - images (paste or drop);
   - tool calling with schema-constrained decoding, MCP servers over Streamable HTTP, built-in tools
     (calculator, dates, an opt-in sandboxed `run_js`);
+  - **Code mode**: the model writes a small web app that runs in a sandboxed live preview, and its errors and failed
+    checks go back to the model for a fix ([code mode](docs/code-mode.md));
   - models cached in the browser (OPFS).
 - **Small**: one wasm module per architecture × quant set × SIMD tier, 24–75 KB (6–15 KB brotli; `npm run size`).
   Tokenizer, sampler and loader are plain JS.
@@ -126,6 +128,8 @@ npm run bench:compare  # llm.wasm vs wllama / llama.cpp / llm.asm on the same GG
 npm run pack:bench     # portable benchmark kit for other machines (RTX 4090 laptop, Apple Silicon, ...)
 npm run eval:run -- --model <gguf>   # model-quality evals: lm-evaluation-harness tasks, llm.wasm vs llama-server (docs/evals.md)
 npm run eval:kl -- --model <gguf>    # fidelity vs llama.cpp: KL divergence / top-1 agreement on the same tokens
+npm run bench:codegen -- --model <url>   # code-generation task set through the UI's Code mode (docs/code-mode.md)
+npm run agent:webdriver -- --smoke --model <gguf>   # the model drives a browser over W3C WebDriver
 ```
 
 | Where | What |
@@ -134,7 +138,7 @@ npm run eval:kl -- --model <gguf>    # fidelity vs llama.cpp: KL divergence / to
 | `src/js/` | engine, GGUF loader, tokenizer, sampler, worker pool, WebGPU backend, tools / MCP, vision |
 | `web/` | chat UI and benchmark pages |
 | `scripts/` | build, dev server, benchmark harnesses, report generators |
-| `docs/` | [white paper](docs/white-paper.md), [technical notes](docs/technical-notes.md) (architecture, every milestone, measurements), benchmark reports, [model-quality evals](docs/evals.md), [agent readiness](docs/agent-readiness.md) (browser-driving agent: capability audit + BrowserGym benchmark), [parked ideas](docs/future-ideas.md) |
+| `docs/` | [white paper](docs/white-paper.md), [technical notes](docs/technical-notes.md) (architecture, every milestone, measurements), benchmark reports, [model-quality evals](docs/evals.md), [agent readiness](docs/agent-readiness.md) (browser-driving agent: capability audit + BrowserGym benchmark), [code mode + WebDriver agent](docs/code-mode.md), [parked ideas](docs/future-ideas.md) |
 
 ## Acknowledgements
 
