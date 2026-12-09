@@ -14,6 +14,10 @@ import { startMcpTestServer } from '../scripts/mcp-test-server.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shots = join(root, 'results');
 const localModel = existsSync(join(root, 'models', 'Qwen3-0.6B-Q8_0.gguf'));
+// without the local file the app fetches the catalog model from Hugging Face instead (app.js: a pinned /models/ URL
+// that isn't in the models/ listing), so the saved model key and the download path follow it
+const URL_06B = localModel ? null : 'https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf';
+const localQwen4 = existsSync(join(root, 'models', 'Qwen4-35B-A3B', 'Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf'));
 mkdirSync(shots, { recursive: true });
 
 let server, browser, base, skip = false;
@@ -193,7 +197,7 @@ test('first run, streaming chat, stop, thinking, regenerate, panels', { timeout:
   assert.equal(await page.isVisible('#reload-note'), true);
   await page.screenshot({ path: join(shots, 'ui-desktop-light-settings.png') });
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('llmwasm.settings.v1')));
-  assert.equal(saved.ctxByModel[new URL('/models/Qwen3-0.6B-Q8_0.gguf', base).href], '8192');
+  assert.equal(saved.ctxByModel[URL_06B ?? new URL('/models/Qwen3-0.6B-Q8_0.gguf', base).href], '8192');
   assert.equal(saved.ctx, undefined);
   assert.equal(saved.thinking, true);
   await page.click('#apply-reload');
@@ -228,7 +232,8 @@ test('load error shows retry; markdown output is not interpreted as HTML', { tim
   const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4&mockfail=1');
   await page.click('#load-btn');
   await page.waitForSelector('#load-error:not([hidden])');
-  assert.match(await page.textContent('#error-text'), /download was interrupted/);
+  // same-origin (models/) download: interrupted; the Hugging Face fallback is cross-origin: failed (offline / CORS)
+  assert.match(await page.textContent('#error-text'), localModel ? /download was interrupted/ : /^The download failed\. You may be offline, or the server may not allow cross-origin \(CORS\) requests\.$/);
   assert.match(await page.textContent('#error-raw'), /network error/);
   assert.match(await page.textContent('#retry-btn'), /^Try again \(resumes at \d+ MB\)$/);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'retry-btn');
@@ -369,6 +374,12 @@ test('GPU memory budget: Auto picks expert offload for a MoE model over the GPU 
   await rowMatches(page, /GPU \+ offload.*17\.\d+ GB of GPU memory \(set in Settings\).*~6\d% of the experts/);
   // load it (mock): the System panel reports the residency and the live hit rate
   await page.click(`${q4} button`);
+  // in models/ it loads right away; otherwise it is a 35 GB download that starts from the onboarding screen
+  if (!localQwen4) {
+    await page.waitForSelector('#onboard:not([hidden])');
+    assert.match(await page.textContent('#load-btn'), /^Download & start \(35\.18 GB\)$/);
+    await page.click('#load-btn');
+  }
   await page.waitForSelector('#empty:not([hidden])', { timeout: 30000 });
   assert.equal(await page.evaluate(() => window.llmUI.engine.info.offload?.active), true);
   await page.click('#open-system');
