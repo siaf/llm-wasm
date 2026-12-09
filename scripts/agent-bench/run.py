@@ -135,6 +135,41 @@ def step_timings(resp, request_ms):
     }
 
 
+def foreign_busy(own_root, min_cpu):
+    """Processes outside this run (this script, the engine server's tree) using more than min_cpu % CPU."""
+    import subprocess
+    out = subprocess.run(['ps', '-A', '-o', 'pid=,ppid=,pcpu=,comm='], capture_output=True, text=True).stdout
+    rows = [l.split(None, 3) for l in out.splitlines() if l.strip()]
+    kids = {}
+    for pid, ppid, *_ in rows:
+        kids.setdefault(int(ppid), []).append(int(pid))
+    own, stack = set(), [os.getpid(), *([own_root] if own_root else [])]
+    while stack:
+        p = stack.pop()
+        if p in own:
+            continue
+        own.add(p)
+        stack.extend(kids.get(p, []))
+    # Playwright's browser for the MiniWoB pages is a child of this script, so it is covered by os.getpid()
+    return [f'{r[3]} ({r[2]}%)' for r in rows if len(r) == 4 and int(r[0]) not in own and float(r[2]) > min_cpu and 'kernel_task' not in r[3]]
+
+
+def load_gate(a, own_root):
+    """Wait (polling every 20 s) while the 1-min load average is over --max-load or a foreign process is busy. Returns ms waited."""
+    if a.max_load <= 0:
+        return 0
+    t0, said = time.time(), None
+    while True:
+        load, busy = os.getloadavg()[0], foreign_busy(own_root, a.foreign_cpu)
+        if load <= a.max_load and not busy:
+            return (time.time() - t0) * 1000
+        msg = f'load gate: load {load:.1f} (max {a.max_load}), busy: {", ".join(busy[:4]) or "none"}'
+        if msg != said:
+            print(msg + ' - waiting', flush=True)
+            said = msg
+        time.sleep(20)
+
+
 def run_episode(env_id, seed, a, endpoint):
     import gymnasium as gym
     from browsergym.utils.obs import flatten_axtree_to_str
@@ -327,6 +362,8 @@ def main():
     p.add_argument('--decode-path', default='device', choices=['device', 'js'], help='llm.wasm constrained decoding: masked argmax on the device, or logits read back + JS mask (the previous path)')
     p.add_argument('--forced', default='default', choices=['default', 'step', 'batch', 'off'], help='llm.wasm grammar-forced tokens (default: the engine default)')
     p.add_argument('--strict-bid', action='store_true', help='no bid normalization ("[12] button" -> "12")')
+    p.add_argument('--max-load', type=float, default=0, help='load gate: before each episode wait while the 1-min load average is above this (0: off)')
+    p.add_argument('--foreign-cpu', type=float, default=60, help='load gate: also wait while a process outside this run uses more than this %% CPU')
     p.add_argument('--out')
     a = p.parse_args()
     if not os.environ.get('MINIWOB_URL'):
@@ -344,7 +381,7 @@ def main():
     R = {'date': dt.datetime.now().isoformat(timespec='seconds'), 'label': a.label, 'engine': health,
          'settings': {'benchmark': 'BrowserGym MiniWoB++', 'tasks': tasks, 'seeds': a.seeds, 'seed0': a.seed0, 'maxSteps': a.max_steps,
                       'maxTokens': a.max_tokens, 'obs': a.obs, 'history': a.history, 'bidEnum': a.bid_enum, 'greedy': True,
-                      'toolChoice': 'auto' if a.unconstrained or a.tool_choice == 'auto' else 'required', 'observation': a.observation, 'inject': a.inject, 'constrained': not a.unconstrained, 'decodePath': a.decode_path, 'forced': a.forced, 'thinking': False, 'bidNormalization': not a.strict_bid},
+                      'toolChoice': 'auto' if a.unconstrained or a.tool_choice == 'auto' else 'required', 'observation': a.observation, 'inject': a.inject, 'constrained': not a.unconstrained, 'decodePath': a.decode_path, 'forced': a.forced, 'thinking': False, 'bidNormalization': not a.strict_bid, 'maxLoad': a.max_load},
          'episodes': []}
     if os.path.exists(out):
         prev = json.load(open(out))
@@ -359,8 +396,10 @@ def main():
         for s in range(a.seed0, a.seed0 + a.seeds):
             if (task, s) in done:
                 continue
+            gate_ms = load_gate(a, health.get('pid'))
             try:
                 ep = run_episode(f'browsergym/miniwob.{task}', s, a, a.endpoint)
+                ep['gateWaitMs'] = gate_ms
             except Exception as e:  # environment failures are recorded, not fatal
                 ep = {'task': task, 'family': FAMILY_OF.get(task, 'other'), 'seed': s, 'success': False, 'outcome': 'harness_error', 'error': repr(e)[:500], 'steps': 0, 'stepsDetail': [], 'failures': {}}
             R['episodes'].append(ep)

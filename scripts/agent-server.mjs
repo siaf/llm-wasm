@@ -150,7 +150,7 @@ const srv = createServer(async (req, res) => {
   for await (const c of req) chunks.push(c);
   let body = {};
   try { if (chunks.length) body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { send(400, { error: { message: 'invalid JSON' } }); return; }
-  if (req.method === 'GET' && path === '/health') { send(200, { status: 'ok', ...engine.info }); return; }
+  if (req.method === 'GET' && path === '/health') { send(200, { status: 'ok', ...engine.info, pid: process.pid }); return; }
   if (req.method === 'GET' && path === '/memory') { send(200, { peakBytes: mem.peak, currentBytes: mem.current, procs: mem.procs, sinceMs: Date.now() - mem.since }); return; }
   if (req.method === 'POST' && path === '/memory/reset') { Object.assign(mem, { peak: mem.current, since: Date.now() }); send(200, { ok: true }); return; }
   const route = req.method === 'POST' && path === '/v1/chat/completions' ? () => engine.chat(body) : req.method === 'POST' && path === '/reset' ? async () => { await engine.reset(); return { ok: true }; } : null;

@@ -56,3 +56,4 @@ bench/pages/cache/
 !results/codegen-*.md
 !results/webdriver-*.json
 !results/webdriver-*.md
+__pycache__/
