@@ -1,9 +1,8 @@
 # Publish the chat UI to GitHub Pages (scripts/build-pages.mjs). Repository settings: Pages -> Source: GitHub Actions.
+# Manual for now (Actions -> Pages -> Run workflow); to deploy on every push to main, add:  push: { branches: [main] }
 name: Pages
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
