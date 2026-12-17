@@ -6,7 +6,9 @@ import {
   fetchLocalModels, searchHFPage, projectorFor, listHFFiles, fmtSize, repoVerdict, fileVerdict, fitsBudget, trustOf, trustScore, fmtParams, RUNS, getTabLimit,
 } from './models.js';
 
-const COMPAT_KEY = 'llmwasm.compat.v1';
+// v2: v1 could hold "qwen4exp architecture isn't supported" and the 4-bit file's size for every Qwen4 file
+const COMPAT_KEY = 'llmwasm.compat.v2';
+try { localStorage.removeItem('llmwasm.compat.v1'); } catch { /* storage unavailable */ }
 const abs = (url) => { try { return new URL(url, location.href).href; } catch { return url; } };
 
 // compatibility results survive reloads (keyed by URL + size; local files by name + size + mtime)

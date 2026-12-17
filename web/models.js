@@ -47,6 +47,30 @@ export const GPU_ARCHS = ['qwen4exp'];
 // Expert offload (src/js/webgpu-offload.js) for GPUs smaller than that (no MTP block): ~3.4 GB of non-expert weights, KV
 // cache and activations stay on the GPU, 20.3 GB of experts (GPU layout) are cached by use; every expert is copied to RAM
 const QWEN4_EXPERT_BYTES = 20.3e9, QWEN4_FIXED_BYTES = 3.4e9 + 0.27e9, QWEN4_OFFLOAD_MIN = QWEN4_FIXED_BYTES + 1.3e9, QWEN4_HOST_BYTES = 20.3e9 + 1.5e9;
+// The sizes above are the catalog file's (UD-Q4_K_M, whose weights take 23.72 GB on the GPU and 23.55 GB in wasm). Another
+// Qwen4 file (UD-Q8_K_XL, Q8_0, ...) adds its own weight difference, from the header (qwen4Weights): measured on the M4
+// Max, UD-Q8_K_XL peaks at 44 GB on WebGPU (estimate 45.5) and 37 GB in wasm (38.1); results/quant-2026-12-08-m4-qwen4-largest.md
+const QWEN4_Q4_GPU_WEIGHTS = 23.72e9, QWEN4_Q4_WASM_WEIGHTS = 23.55e9;
+/** A Qwen4 config's GPU / wasm bytes at a 2,048-token context, scale vs the catalog file, and wasm memories. */
+function qwen4Size(cfg) {
+  const gpu = cfg.gpuBytes ?? QWEN4_GPU_BYTES, wasm = cfg.wasmBytes ?? QWEN4_WASM_BYTES;
+  return { gpu, wasm, scale: gpu / QWEN4_GPU_BYTES, memories: Math.ceil(wasm / 2 ** 32) };
+}
+/**
+ * Weight bytes of a Qwen4 file on each backend, from its header (the n-gram table excluded: it stays in the file):
+ * F16 / BF16 / F32 matrices are stored as f32 on the GPU and re-quantized to Q8_0 by the wasm loader.
+ */
+function qwen4Weights(tensors) {
+  const FLOAT = new Set(['F32', 'F16', 'BF16']);
+  let gpu = 0, wasm = 0;
+  for (const t of tensors) {
+    if (t.name === 'per_layer_token_embd.weight') continue;
+    const float = t.dims.length >= 2 && FLOAT.has(t.typeName);
+    gpu += float ? t.nelements * 4 : t.nbytes;
+    wasm += float ? (t.nelements * 34) / 32 : t.nbytes;
+  }
+  return { gpu, wasm };
+}
 // GPU memory for those fits: { bytes (null = no cap / unknown), source, note } - app.js sets it from Settings -> GPU memory
 // budget or the adapter estimate (src/js/gpu-memory.js)
 let gpuMemory = null;
@@ -133,29 +157,31 @@ export function fitState(cfg, ctx, { deviceMemory = globalThis.navigator?.device
     // GPU-first models: WebGPU can't report the GPU's memory, so this is at best a "tight" fit; a GPU known (Settings,
     // adapter heaps) or assumed (discrete GPUs) to be smaller runs it with expert offload; without WebGPU (or when the
     // GPU is too small even for that) the CPU engine runs it with the weights split across WebAssembly memories
-    const c = q4ctx(ctx, cfg), bytes = (cfg.gpuBytes ?? QWEN4_GPU_BYTES) + q4grow(c), wasmBytes = QWEN4_WASM_BYTES + q4grow(c);
+    const q = qwen4Size(cfg), c = q4ctx(ctx, cfg), bytes = q.gpu + q4grow(c), wasmBytes = q.wasm + q4grow(c);
     // Safari: GPU buffers and the expert offload's RAM copies all count against the tab's memory limit
     const tf = tabFit(Math.min(bytes, wasmBytes), tab);
     if (tf) return { ...tf, ctx: c, capped: false, memories: 0, gpu: webgpu };
-    const cpu = `the CPU (WebAssembly) engine with the weights split across 6 memories (multi-memory) and ~${fmtSize(wasmBytes)} of free RAM`;
+    const cpu = `the CPU (WebAssembly) engine with the weights split across ${q.memories} memories (multi-memory) and ~${fmtSize(wasmBytes)} of free RAM`;
     const small = webgpu && gpu?.bytes > 0 && gpu.bytes < bytes;
-    if (small && gpu.bytes >= QWEN4_OFFLOAD_MIN + q4grow(c)) {
-      const ram = QWEN4_HOST_BYTES, gpuText = `${fmtSize(gpu.bytes)} of GPU memory${gpu.note ? ` (${gpu.note})` : ''}`;
+    // expert offload: the fixed part and the experts grow with the file's weights
+    const fixed = QWEN4_FIXED_BYTES * q.scale, experts = QWEN4_EXPERT_BYTES * q.scale;
+    if (small && gpu.bytes >= QWEN4_OFFLOAD_MIN * q.scale + q4grow(c)) {
+      const ram = QWEN4_HOST_BYTES * q.scale, gpuText = `${fmtSize(gpu.bytes)} of GPU memory${gpu.note ? ` (${gpu.note})` : ''}`;
       // navigator.deviceMemory is a power of two capped at 8: only "less than 8 GB" is conclusive
       if (deviceMemory > 0 && deviceMemory < 8 && ram > deviceMemory * 2 ** 30 * 2) {
         return { kind: 'bad', bytes, ctx: c, capped: false, memories: 0, gpu: true, offload: true,
           reason: `Not enough memory: ${gpuText} holds only part of this MoE model and the rest needs ~${fmtSize(ram)} of free RAM; this device reports ${deviceMemory} GB.` };
       }
-      const pct = Math.max(1, Math.min(99, Math.round((100 * (gpu.bytes - QWEN4_FIXED_BYTES - q4grow(c))) / QWEN4_EXPERT_BYTES)));
+      const pct = Math.max(1, Math.min(99, Math.round((100 * (gpu.bytes - fixed - q4grow(c))) / experts)));
       return { kind: 'tight', bytes: gpu.bytes, ram, ctx: c, capped: false, memories: 0, gpu: true, offload: true,
         reason: `GPU + offload: hottest experts on GPU, rest in RAM. ${gpuText} hold the attention and shared weights and ~${pct}% of the experts; needs ~${fmtSize(ram)} of free RAM for the expert copies (slower than all on the GPU; set the real size in Settings → GPU memory).` };
     }
     if (webgpu && !small) {
       return { kind: 'tight', bytes, ctx: c, capped: false, memories: 0, gpu: true,
-        reason: `Runs on the GPU: needs ~${fmtSize(bytes)} of GPU memory (a 24 GB+ GPU, or an integrated GPU / Apple Silicon with 32 GB+ of RAM; smaller GPUs keep part of the experts in RAM)${multiMemory ? `; otherwise ${cpu} (slower prompt processing)` : ''}.` };
+        reason: `Runs on the GPU: needs ~${fmtSize(bytes)} of GPU memory (a ${Math.round(24 * q.scale)} GB+ GPU, or an integrated GPU / Apple Silicon with ${Math.round(32 * q.scale)} GB+ of RAM; smaller GPUs keep part of the experts in RAM)${multiMemory ? `; otherwise ${cpu} (slower prompt processing)` : ''}.` };
     }
-    if (!multiMemory) return { kind: 'bad', bytes, ctx: c, capped: false, memories: 0, reason: `Needs WebGPU (~${fmtSize(bytes)} of GPU memory, or ${fmtSize(QWEN4_OFFLOAD_MIN)}+ with expert offload) or WebAssembly multi-memory; ${webgpu ? 'the GPU is too small and this browser lacks multi-memory' : 'this browser has neither'}.` };
-    return { kind: 'tight', bytes: wasmBytes, ctx: c, capped: false, memories: 6, reason: `${webgpu ? `The GPU (${fmtSize(gpu.bytes)}) is too small even for expert offload` : 'No WebGPU here'}: runs on ${cpu}.` };
+    if (!multiMemory) return { kind: 'bad', bytes, ctx: c, capped: false, memories: 0, reason: `Needs WebGPU (~${fmtSize(bytes)} of GPU memory, or ${fmtSize(QWEN4_OFFLOAD_MIN * q.scale)}+ with expert offload) or WebAssembly multi-memory; ${webgpu ? 'the GPU is too small and this browser lacks multi-memory' : 'this browser has neither'}.` };
+    return { kind: 'tight', bytes: wasmBytes, ctx: c, capped: false, memories: q.memories, reason: `${webgpu ? `The GPU (${fmtSize(gpu.bytes)}) is too small even for expert offload` : 'No WebGPU here'}: runs on ${cpu}.` };
   }
   const est = estimateMemory(cfg, ctx);
   const target = Math.min(4096, cfg.ctxLen || 4096);
@@ -292,7 +318,10 @@ export function checkCompat(header, { webgpu = !!globalThis.navigator?.gpu } = {
     for (const n of ['token_embd.weight', 'output.weight', 'output_hc_norm.weight', 'blk.0.ffn_gate_exps.weight']) {
       if (!header.tensorMap.has(n)) return { ok: false, name, cfg, reason: `Missing tensor ${n} (not a standard Qwen4 GGUF).` };
     }
-    return { ok: true, name, cfg: { ...cfg, gpuBytes: QWEN4_GPU_BYTES }, quant: cfg.fileType, gpu: true };
+    // sizes from this file's weights (a split file's first part holds every tensor but the n-gram table)
+    const w = qwen4Weights(header.tensors);
+    const sizes = { gpuBytes: QWEN4_GPU_BYTES + w.gpu - QWEN4_Q4_GPU_WEIGHTS, wasmBytes: QWEN4_WASM_BYTES + w.wasm - QWEN4_Q4_WASM_WEIGHTS };
+    return { ok: true, name, cfg: { ...cfg, ...sizes }, quant: cfg.fileType, gpu: true };
   }
   // F32 / F16 / BF16 matrices (e.g. the small ssm_alpha / ssm_beta of unsloth's Qwen3.5 UD files) are re-quantized
   // to Q8_0 by the wasm loader and kept as f32 rows on the GPU
@@ -338,7 +367,7 @@ export { planMemory, SOFT_LIMIT, HARD_LIMIT };
  * the weights are split across several WebAssembly memories (models over 4 GB, multi-memory).
  */
 export function estimateMemory(cfg, ctx, threads = 4) {
-  if (GPU_ARCHS.includes(cfg.arch)) { const c = q4ctx(ctx, cfg); return { bytes: (cfg.gpuBytes ?? QWEN4_GPU_BYTES) + q4grow(c), ctx: c, clamped: false, memories: 0, gpu: true }; }
+  if (GPU_ARCHS.includes(cfg.arch)) { const c = q4ctx(ctx, cfg); return { bytes: qwen4Size(cfg).gpu + q4grow(c), ctx: c, clamped: false, memories: 0, gpu: true }; }
   let c;
   try { c = chooseCtx(cfg, { ctx, tmax: 128, threads, memories: memOpt() }); } catch { c = 256; }
   let p;
@@ -349,7 +378,7 @@ export function estimateMemory(cfg, ctx, threads = 4) {
 /** Context-length choices for a model: [{ ctx, bytes, high (over the ~2 GiB target), fits (in wasm memory), overMax }]. */
 export function ctxOptions(cfg, values = [1024, 2048, 4096, 8192, 16384, 32768], threads = 4, { webgpu = !!globalThis.navigator?.gpu } = {}) {
   // GPU-first models: weights dominate; ~24 KB per token of context
-  if (GPU_ARCHS.includes(cfg.arch)) return values.map((c) => ({ ctx: c, bytes: (cfg.gpuBytes ?? QWEN4_GPU_BYTES) + q4grow(c), high: true, fits: true, overMax: !!cfg.ctxLen && c > cfg.ctxLen }));
+  if (GPU_ARCHS.includes(cfg.arch)) return values.map((c) => ({ ctx: c, bytes: qwen4Size(cfg).gpu + q4grow(c), high: true, fits: true, overMax: !!cfg.ctxLen && c > cfg.ctxLen }));
   // as the engine: several memories only for a model that doesn't fit one at all
   const big = planMemory(cfg, { ctx: 256, tmax: 128, threads }).total > HARD_LIMIT, multi = multiMemory && big;
   // without multi-memory such a model runs on WebGPU only (fitState), where the 4 GB limit of one wasm memory doesn't apply
@@ -369,6 +398,7 @@ export const slimCfg = (c) => c && {
   valueDim: c.valueDim, hiddenDim: c.hiddenDim, vocabSize: c.vocabSize, ctxLen: c.ctxLen, tiedEmbeddings: c.tiedEmbeddings, fileType: c.fileType,
   ...(c.arch === 'qwen35' ? { layerTypes: c.layerTypes, ssm: c.ssm, ropeDims: c.ropeDims, attnGate: c.attnGate } : {}),
   ...(c.gpuBytes ? { gpuBytes: c.gpuBytes } : {}),
+  ...(c.wasmBytes ? { wasmBytes: c.wasmBytes } : {}),
 };
 /** Why an architecture is rejected. */
 const archReason = (arch) => `The ${arch || 'unknown'} architecture isn't supported (this engine runs Qwen3, Qwen3.5 and Qwen4 MoE text models).`;
@@ -455,7 +485,7 @@ export async function checkModel(source, { signal, fetch = globalThis.fetch, siz
     const head = await reader(0, Math.min(64 * 1024, total ?? Infinity));
     if (head.length >= 4 && new DataView(head.buffer, head.byteOffset).getUint32(0, true) !== 0x46554747) return { ok: false, reason: 'Not a GGUF file.' };
     const arch = peekArchitecture(head);
-    if (arch && !ARCHS.includes(arch)) return { ok: false, reason: archReason(arch), bytesRead: head.length };
+    if (arch && !ARCHS.includes(arch) && !GPU_ARCHS.includes(arch)) return { ok: false, reason: archReason(arch), bytesRead: head.length };
     const { header, bytesRead } = await readGGUFHeader(reader, { size: total, initial: head });
     return { ...checkCompat(header, webgpu === undefined ? undefined : { webgpu }), bytesRead };
   } catch (e) {

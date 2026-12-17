@@ -1080,7 +1080,7 @@ test('HF search lists only supported models: metadata pre-filter, header checks,
   // header checks run one at a time through page.route, slow under full-suite load (it hit Playwright's 30 s default)
   const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
   page.setDefaultTimeout(120000);
-  await page.evaluate(() => localStorage.removeItem('llmwasm.compat.v1'));
+  await page.evaluate(() => localStorage.removeItem('llmwasm.compat.v2'));
   const hits = await stubHF(page);
   await page.click('#choose-model');
   await page.click('#pk-search button[type=submit]');
@@ -1194,7 +1194,7 @@ const PAGED_TREES = {
 test('HF search pages through results (Link cursor) to find compatible repos; embeddings and near misses not listed', { timeout: 90000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {
   if (skip) return t.skip(skip);
   const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
-  await page.evaluate(() => localStorage.removeItem('llmwasm.compat.v1'));
+  await page.evaluate(() => localStorage.removeItem('llmwasm.compat.v2'));
   const hits = await stubHF(page, { pages: PAGED, trees: PAGED_TREES });
   await page.click('#choose-model');
   await page.fill('#pk-q', 'qwen');

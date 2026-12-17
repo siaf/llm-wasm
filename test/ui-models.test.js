@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, openAsBlob } from 'node:fs';
+import { existsSync, openAsBlob, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ggufBytes } from './fixtures/gguf-writer.js';
@@ -99,12 +99,17 @@ test('header reader asks for more bytes incrementally', async () => {
 });
 
 for (const entry of CATALOG) {
-  const file = join(root, 'models', entry.file);
-  test(`catalog ${entry.name}: header check matches the catalog entry`, { skip: !existsSync(file) && 'model not downloaded' }, async () => {
+  // models/<file>, or models/<name>/<file> for split files (scripts/get-models.mjs: models/Qwen4-35B-A3B/...)
+  const file = [join(root, 'models', entry.file), join(root, 'models', entry.name, entry.file)].find((f) => existsSync(f));
+  test(`catalog ${entry.name} ${entry.quant}: header check matches the catalog entry`, { skip: !file && 'model not downloaded' }, async () => {
     const blob = await openAsBlob(file);
     const r = await checkModel(Object.assign(blob, { name: entry.file }));
     assert.equal(r.ok, true, r.reason);
-    for (const k of Object.keys(entry.cfg)) assert.deepEqual(r.cfg[k], entry.cfg[k], k);
+    for (const k of Object.keys(entry.cfg)) {
+      // sizes computed from the header (Qwen4): within 1 % of the catalog's
+      if (k === 'gpuBytes') assert.ok(Math.abs(r.cfg[k] / entry.cfg[k] - 1) < 0.01, `${k}: ${r.cfg[k]} vs ${entry.cfg[k]}`);
+      else assert.deepEqual(r.cfg[k], entry.cfg[k], k);
+    }
     const { header } = await readGGUFHeader(blobRangeReader(blob), { size: blob.size });
     assert.ok(header.dataOffset < 12 * 2 ** 20); // Qwen3.5: ~9 MB (248k-token vocabulary + merges)
   });
@@ -203,6 +208,48 @@ test('Qwen4 MoE (GPU first): catalog entry, fit states with / without WebGPU and
     assert.equal(fitState(e.cfg, undefined, { webgpu: false }).kind, 'bad');
     assert.doesNotMatch(fitState(e.cfg, undefined, { webgpu: true }).reason, /CPU/);
   } finally { setMultiMemory(true); }
+});
+
+// Qwen4 files besides the catalog's (UD-Q8_K_XL, Q8_0, ...): the quick architecture peek let them through only after
+// the qwen4exp fix, and their sizes come from the header (measured: results/quant-2026-12-08-m4-qwen4-largest.md)
+const qwen4Dir = join(root, 'models', 'Qwen4-35B-A3B');
+const qwen4Files = existsSync(qwen4Dir) ? readdirSync(qwen4Dir).filter((f) => /^Qwen4-.*-00001-of-\d+\.gguf$/.test(f)) : [];
+test('local Qwen4 files pass the header check, sized from their weights', { skip: !qwen4Files.length && 'no Qwen4 files in models/Qwen4-35B-A3B/' }, async () => {
+  const { fitState } = await import('../web/models.js');
+  for (const f of qwen4Files) {
+    const blob = await openAsBlob(join(qwen4Dir, f));
+    for (const webgpu of [true, false]) {
+      const r = await checkModel(Object.assign(blob, { name: f }), { webgpu });
+      assert.equal(r.ok, true, `${f}: ${r.reason}`);
+      assert.equal(r.cfg.arch, 'qwen4exp');
+      assert.ok(r.cfg.gpuBytes > 20e9 && r.cfg.wasmBytes > 20e9, f);
+    }
+    const r = await checkModel(Object.assign(blob, { name: f }));
+    if (/UD-Q8_K_XL/.test(f)) {
+      // measured peaks 44 GB (WebGPU: BF16 matrices as f32) and 37 GB (wasm: BF16 re-quantized to Q8_0)
+      assert.ok(r.cfg.gpuBytes > 43e9 && r.cfg.gpuBytes < 48e9, String(r.cfg.gpuBytes));
+      assert.ok(r.cfg.wasmBytes > 36e9 && r.cfg.wasmBytes < 40e9, String(r.cfg.wasmBytes));
+      assert.equal(fitState(r.cfg, undefined, { webgpu: false }).memories, 10); // measured: Q8_0 used 10
+      assert.match(fitState(r.cfg, undefined, { webgpu: true }).reason, /needs ~4[5-9]\.\d+ GB of GPU memory \(a 45 GB\+ GPU, or an integrated GPU \/ Apple Silicon with 61 GB\+ of RAM/);
+    }
+  }
+});
+
+test('fitState: a larger Qwen4 file (UD-Q8_K_XL sizes) needs more GPU memory, wasm memories and expert-offload RAM than the catalog file', async () => {
+  const { fitState } = await import('../web/models.js');
+  const q4 = CATALOG.find((e) => e.cfg.arch === 'qwen4exp').cfg, GiB = 2 ** 30;
+  const q8 = { ...q4, fileType: 'Q8_0', gpuBytes: q4.gpuBytes + 21.73e9, wasmBytes: 24.4e9 + 14.59e9 };
+  const a = fitState(q4, undefined, { webgpu: true, gpu: null }), b = fitState(q8, undefined, { webgpu: true, gpu: null });
+  assert.ok(b.bytes - a.bytes > 21e9, `${a.bytes} -> ${b.bytes}`);
+  assert.equal(fitState(q4, undefined, { webgpu: false }).memories, 6);
+  assert.equal(fitState(q8, undefined, { webgpu: false }).memories, 10);
+  assert.match(fitState(q8, undefined, { webgpu: false }).reason, /split across 10 memories/);
+  // a 24 GiB GPU: the catalog file fits whole, the larger one needs expert offload with more RAM for the expert copies
+  const gpu = { bytes: 24 * GiB, source: 'settings' };
+  assert.ok(!fitState(q4, undefined, { webgpu: true, gpu, deviceMemory: 8 }).offload);
+  const off = fitState(q8, undefined, { webgpu: true, gpu, deviceMemory: 8 });
+  assert.equal(off.offload, true);
+  assert.ok(off.ram > 30e9, String(off.ram));
 });
 
 test('fitState: Qwen4 MoE on a GPU smaller than its weights -> expert offload (RAM shown), too little RAM -> not supported', async () => {
