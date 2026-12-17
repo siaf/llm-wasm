@@ -1,5 +1,8 @@
 # llm.wasm benchmark report v1 — baseline before optimization
 
+> Like the code and its benchmark harnesses, this report was written by LLM coding agents under the maintainer's
+> direction ([agent log](agent-log/)).
+
 > Superseded for llm.wasm's numbers by [report v2](benchmark-report-v2.md) (after the optimization
 > pass, with before/after tables). This report is kept unchanged as the baseline.
 

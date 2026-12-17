@@ -11,6 +11,11 @@ inference) to the web platform:
 - a contiguous KV cache;
 - all Web Workers running the same forward pass in lockstep over one shared memory, meeting at atomic barriers.
 
+**Built with AI coding agents.** The code, tests, benchmark harnesses and docs were written by LLM coding agents under
+the maintainer's direction: several agent sessions on different machines, coordinated through files in this repository
+([agent log](docs/agent-log/)). The test suite checks the engine against llama.cpp, and every benchmark number links to
+the committed raw data under `results/`.
+
 ![Chat with Qwen3.5-0.8B: tool call and image input](docs/img/m5-qwen35-tools-chat.png)
 
 ## What it does
@@ -57,10 +62,12 @@ findings go back to the model: generate → test in a real browser → fix. The 
 
 ## Headline numbers
 
-One laptop: AMD Ryzen AI 7 PRO 350 (8 cores / 16 threads), DDR5-5600, Radeon 860M iGPU, Chromium 159 / Chrome 158.
-Medians of 3–5 interleaved runs, 128-token prompt, greedy.
-[Full methodology and raw data](docs/benchmark-report-v2.md).
-**White paper** (benchmarks on both machines, correctness, engineering process, limitations): [docs/white-paper.md](docs/white-paper.md) ([PDF](docs/white-paper.pdf)).
+**Full benchmarking report: the [white paper](docs/white-paper.md) ([PDF](docs/white-paper.pdf))**: both machines, every
+model including Qwen4-35B-A3B, correctness against llama.cpp, where llm.wasm loses, and the engineering process.
+
+The table below: one laptop, AMD Ryzen AI 7 PRO 350 (8 cores / 16 threads), DDR5-5600, Radeon 860M iGPU, Chromium 159 /
+Chrome 158. Medians of 3–5 interleaved runs, 128-token prompt, greedy. Methodology and raw data:
+[benchmark report v2](docs/benchmark-report-v2.md).
 **Which settings to use** (backend, threads, GPU memory budget, speculative decoding, context) per machine and model: [best settings](docs/best-settings.md).
 Apple M4 Max (Chrome / Safari / Firefox, native llama.cpp CPU / Metal, incl. Qwen4-35B-A3B): [bench kit results](results/kit-2026-12-08-m4-consolidated-summary.md) (consolidated run on `ece7e80`: WebGPU decode 0.76–1.33× llama.cpp Metal, Qwen4 73.2 vs 72.7 tok/s; [first run](results/kit-2026-12-08-m4-summary.md)).
 
@@ -97,8 +104,6 @@ Apple M4 Max (Chrome / Safari / Firefox, native llama.cpp CPU / Metal, incl. Qwe
 - **Qwen3.5-0.8B with an image**: a 768×768 image (576 tokens) encodes in 0.77 s on WebGPU.
 - **Tool calling** (24-prompt eval): Qwen3.5-4B Q4_K_M picks the right tool with the right arguments 100 % of the time.
 - **Correctness**: greedy output matches llama.cpp, and all five engines in the comparison produce the same first 64 tokens.
-
-Report v1 has the pre-optimization baseline: [docs/benchmark-report-v1.md](docs/benchmark-report-v1.md).
 
 ## Run it
 
@@ -161,7 +166,7 @@ npm run agent:webdriver -- --smoke --model <gguf>   # the model drives a browser
 | `src/js/` | engine, GGUF loader, tokenizer, sampler, worker pool, WebGPU backend, tools / MCP, vision |
 | `web/` | chat UI and benchmark pages |
 | `scripts/` | build, dev server, benchmark harnesses, report generators |
-| `docs/` | [white paper](docs/white-paper.md), [technical notes](docs/technical-notes.md) (architecture, every milestone, measurements), benchmark reports, [model-quality evals](docs/evals.md), [agent readiness](docs/agent-readiness.md) (browser-driving agent: capability audit + BrowserGym benchmark), [code mode + WebDriver agent](docs/code-mode.md), [parked ideas](docs/future-ideas.md) |
+| `docs/` | [white paper](docs/white-paper.md), [technical notes](docs/technical-notes.md) (architecture, every milestone, measurements), benchmark reports ([v2](docs/benchmark-report-v2.md), [v1: the pre-optimization baseline](docs/benchmark-report-v1.md)), [model-quality evals](docs/evals.md), [agent readiness](docs/agent-readiness.md) (browser-driving agent: capability audit + BrowserGym benchmark), [code mode + WebDriver agent](docs/code-mode.md), [parked ideas](docs/future-ideas.md) |
 
 ## Acknowledgements
 

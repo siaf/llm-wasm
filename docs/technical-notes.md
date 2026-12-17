@@ -3150,7 +3150,7 @@ src/js/bench.js, bench-e2e.js   matvec bench, end-to-end bench (browser + Node)
 web/index.html, app.js, markdown.js, style.css   streaming chat UI (?mock=1 uses web/mock-engine.js)
 web/smoke.html       minimal browser check (fetchModel + OPFS + greedy answer);  web/bench*.html  bench pages
 scripts/bench.mjs, bench-node.mjs, bench-e2e.mjs   Playwright / Node drivers;  scripts/pack.mjs  portable zip
-scripts/compare.mjs, lifecycle.mjs   M3 engine comparison / model lifecycle drivers (bench/STATUS.md: run status)
+scripts/compare.mjs, lifecycle.mjs   M3 engine comparison / model lifecycle drivers (docs/agent-log/STATUS.md: run status)
 scripts/regimes.mjs, report-charts.mjs   M3 regime benchmarks; SVG charts for docs/benchmark-report-v1.md / -v2.md (before/after: --before-*, --prefix v2-)
 scripts/lib/engines/*.mjs   engine adapters: browser.mjs (llm.wasm, llm.wasm WebGPU, wllama), llamacpp.mjs (native CPU / Vulkan), llmasm.mjs (llm.asm + llama.cpp in WSL2)
 scripts/gguf-to-asmbin.py   GGUF Q8_0 -> llm.asm .asmbin v2, bit-exact weights (runs in WSL2, imports llm.asm's exporter)

@@ -4,6 +4,8 @@ subtitle: "A benchmarking and engineering report"
 date: "Version 1, 8 December 2026 (repository state: main `80dba7a`). Pending sections will be filled in a follow-up update."
 ---
 
+> **How this was built.** llm.wasm, its benchmark harnesses and this report were written by LLM coding agents under the maintainer's direction (§10). In the coordination logs this report cites (`docs/agent-log/`), "the user" is the maintainer; "leader", "board keeper" and "worker" are agent sessions.
+
 > **Status.** Every number in this report comes from a file committed under `results/` or `docs/` in `siaf/llm-wasm`, and the file is cited next to the number. Measurements that are still running or not yet taken are marked **[PENDING]** and carry no numbers: the Intel + RTX 4090 laptop, a same-machine comparison with WebLLM and transformers.js, memory footprint and load time on the Mac, sustained and long-generation runs, tokenizer cost on large HTML pages, and browser-agent success rate and step latency (§7.8). They will be added in a follow-up update.
 
 ## Abstract
@@ -88,7 +90,7 @@ This report asks three questions:
 - **MTP speculative decoding**, using Qwen4's own draft block. It is adaptive: drafting turns off where it doesn't pay, and the greedy output is unchanged.
 - **Vision encoders** for Qwen3.5 and Qwen4.
 
-(`bench/STATUS.md` items 12–14, `results/kit-2026-12-08-m4-mtp-adaptive.md`)
+(`docs/agent-log/STATUS.md` items 12–14, `results/kit-2026-12-08-m4-mtp-adaptive.md`)
 
 **Size.** The per-model wasm modules (relaxed SIMD + threads) measure as follows, from `npm run size` at `c75187d` (KB = 1024 B):
 
@@ -112,7 +114,7 @@ This report asks three questions:
 | Qwen3.5 | 0.8B, 2B, 4B | Gated DeltaNet hybrid; image input (mmproj); XML tool calls |
 | Qwen4 | 35B-A3B | 256 experts (top 8) plus a shared expert, hyper-connections, per-layer n-gram embeddings, QSA, MTP block, image input |
 
-**Weight formats read from GGUF on both backends.** Q8_0, Q6_K, Q5_K, Q4_K_M, Q4_0, Q4_1, IQ4_XS, IQ4_NL, Q3_K and Q2_K are supported. The IQ1–IQ3 codebook formats are not; files that use them are rejected with the reason (`README.md`, `bench/STATUS.md` item 7). For Qwen4, the largest quant that runs is Q8_0. Its per-layer n-gram table may be stored in IQ4_NL, Q6_K, Q8_0 or (since `b4e420f`) Q5_1, and an unsupported table type is rejected while the header is read. BF16 matrices are re-quantized to Q8_0 on the CPU and stored as f32 on the GPU (`results/quant-2026-12-08-m4-qwen4-largest.md`).
+**Weight formats read from GGUF on both backends.** Q8_0, Q6_K, Q5_K, Q4_K_M, Q4_0, Q4_1, IQ4_XS, IQ4_NL, Q3_K and Q2_K are supported. The IQ1–IQ3 codebook formats are not; files that use them are rejected with the reason (`README.md`, `docs/agent-log/STATUS.md` item 7). For Qwen4, the largest quant that runs is Q8_0. Its per-layer n-gram table may be stored in IQ4_NL, Q6_K, Q8_0 or (since `b4e420f`) Q5_1, and an unsupported table type is rejected while the header is read. BF16 matrices are re-quantized to Q8_0 on the CPU and stored as f32 on the GPU (`results/quant-2026-12-08-m4-qwen4-largest.md`).
 
 ## 5. Methodology
 
@@ -144,7 +146,7 @@ Sources: `results/kit-2026-12-08-m4-consolidated.md` "Machines", `docs/benchmark
 - native llama.cpp CUDA and Vulkan baselines;
 - Qwen4 expert offload at a 15 GB budget.
 
-It has not joined yet (`bench/COORDINATION.md` "Intel + RTX 4090 laptop").
+It has not joined yet (`docs/agent-log/COORDINATION.md` "Intel + RTX 4090 laptop").
 
 ### 5.2 Workload and metrics
 
@@ -186,9 +188,9 @@ It has not joined yet (`bench/COORDINATION.md` "Intel + RTX 4090 laptop").
 - `scripts/native-bench.mjs`, which downloads the prebuilt llama.cpp b13041 for the platform;
 - `scripts/kit-report.mjs`, which merges the results across machines.
 
-For browser engines the kit reports the best thread count, as the median of 3 runs (2 for Qwen4). Its end-to-end test is `test/kit.e2e.mjs`. (`bench/STATUS.md` item 9, `bench/RUNS.md`)
+For browser engines the kit reports the best thread count, as the median of 3 runs (2 for Qwen4). Its end-to-end test is `test/kit.e2e.mjs`. (`docs/agent-log/STATUS.md` item 9, `bench/RUNS.md`)
 
-**Per-change A/B.** Every optimization is measured against its parent commit on the same machine in one session. The two builds alternate as A1 B1 A2 B2, with 3 runs each. Raw files are committed under `results/` (`bench/COORDINATION.md` "Protocol", rule 6).
+**Per-change A/B.** Every optimization is measured against its parent commit on the same machine in one session. The two builds alternate as A1 B1 A2 B2, with 3 runs each. Raw files are committed under `results/` (`docs/agent-log/COORDINATION.md` "Protocol", rule 6).
 
 ### 5.4 Comparison rules
 
@@ -322,7 +324,7 @@ One pass over a bf16 K/V cache serves both query heads of a GQA pair. Prefill fa
 | AMD, llama.cpp CPU | 10.6 | – | 10.3 | 10.2 |
 | AMD, llama.cpp Vulkan | 12.8 | – | 12.1 | 12.4 |
 
-*Sources: `results/qsa-depth-2026-12-08-m4.json` and `results/qsa-depth-2026-12-08.json`; one run per engine and depth. The tables in `results/kit-2026-12-08-m4-qwen4-summary.md` and in `bench/STATUS.md` item 12 summarize them.*
+*Sources: `results/qsa-depth-2026-12-08-m4.json` and `results/qsa-depth-2026-12-08.json`; one run per engine and depth. The tables in `results/kit-2026-12-08-m4-qwen4-summary.md` and in `docs/agent-log/STATUS.md` item 12 summarize them.*
 
 **Findings.**
 
@@ -340,7 +342,7 @@ One pass over a bf16 K/V cache serves both query heads of a GQA pair. Prefill fa
 2. **n-gram table on the GPU** (`0885cb5`, `2951a52`): decode went from 60.8 to 73.8 tok/s (1.21×) with MTP off. The cost is 11.5 GB more GPU memory and about 5 s more load time. (`results/kit-2026-12-08-m4-ple-table.md`)
 3. **Adaptive MTP** (`6c9bf88`): going from always drafting to adaptive raised decode from 62.4 to 70.4 tok/s. With the table on the GPU, a draft-and-verify cycle costs about 2.2 plain steps, so drafting is switched off on WebGPU. (`results/kit-2026-12-08-m4-mtp-adaptive.md`)
 
-**MTP speculative decoding.** The pay-off depends on the hardware. On the AMD laptop, greedy MTP raised WebGPU decode by 15–27 % and wasm decode by 15–29 %; each range spans three prompts (prose, chat, code), one run each, with output identical to plain greedy (`bench/STATUS.md` item 13, `results/mtp-spec-2026-12-08.json`). On the M4 Max, the adaptive policy keeps drafting on wasm, where a 2-token verification costs barely more than one step, and drops it on WebGPU.
+**MTP speculative decoding.** The pay-off depends on the hardware. On the AMD laptop, greedy MTP raised WebGPU decode by 15–27 % and wasm decode by 15–29 %; each range spans three prompts (prose, chat, code), one run each, with output identical to plain greedy (`docs/agent-log/STATUS.md` item 13, `results/mtp-spec-2026-12-08.json`). On the M4 Max, the adaptive policy keeps drafting on wasm, where a 2-token verification costs barely more than one step, and drops it on WebGPU.
 
 **Largest quant on 128 GB.** Q8_0 (60 GB) and UD-Q8_K_XL (62 GB) both run, on WebGPU and on wasm, and so does UD-Q5_K_XL (43 GB) since `b4e420f`. The check is correctness and fit: llm.wasm is teacher-forced on llama.cpp's greedy output (3 prompts × 48 tokens) and we count top-1 agreement. The source file also lists decode speeds, but they come from a best-of-2 smoke run, so we don't report them as results.
 
@@ -373,7 +375,7 @@ One pass over a bf16 K/V cache serves both query heads of a GQA pair. Prefill fa
 | 12 GiB | 7.5 | 6.1 | 96.2 % / 93.3 % |
 | 8 GiB | 3.4 | 4.0 | 85.5 % / 83.9 % |
 
-*Source: `results/offload-2026-12-07.md`. For reference, llama.cpp Vulkan with its experts of the first 0 / 20 / 40 layers in RAM (`-ncmoe`) decoded at 12.5 / 10.9 / 8.9 tok/s on the same machine, in another session (`bench/STATUS.md` item 8); its split is by layer, not by budget, so the two are not directly comparable.*
+*Source: `results/offload-2026-12-07.md`. For reference, llama.cpp Vulkan with its experts of the first 0 / 20 / 40 layers in RAM (`-ncmoe`) decoded at 12.5 / 10.9 / 8.9 tok/s on the same machine, in another session (`docs/agent-log/STATUS.md` item 8); its split is by layer, not by budget, so the two are not directly comparable.*
 
 The real 16 GB discrete-GPU case is the Intel + RTX 4090 laptop's item, **[PENDING]**.
 
@@ -382,7 +384,7 @@ The real 16 GB discrete-GPU case is the Intel + RTX 4090 laptop's item, **[PENDI
 - Time to first token (TTFT), image plus question: llm.wasm WebGPU 3.9 s against llama.cpp Vulkan 3.0 s (0.77×), and llm.wasm wasm 15.6 s against llama.cpp CPU 9.3 s (0.60×). The image encode alone takes 1.36 s on WebGPU and 6.8 s on wasm.
 - Greedy output matches llama.cpp CPU for 32 of 32 tokens on this photo. On three synthetic images both backends fork at near-ties, as llama.cpp Vulkan also does against llama.cpp CPU.
 
-(`bench/STATUS.md` item 14)
+(`docs/agent-log/STATUS.md` item 14)
 
 ### 7.5 Browsers
 
@@ -426,7 +428,7 @@ Unrolled kernels doubled the v1 module, from 11.2 KB to 22.0 KB. Everything need
 - **Medium (provisional): prefix reuse on hybrid models.** When the page changes every step, Qwen3.5 / Qwen4 resume only from a checkpoint, so only the system prompt and tools are reused.
 - **Medium: context overflow.** A prompt that doesn't fit returns `stopReason: 'ctx'`; there is no truncation policy.
 
-The three open gaps are on the board as user-approved Mac items (`bench/COORDINATION.md`).
+The three open gaps are on the board as user-approved Mac items (`docs/agent-log/COORDINATION.md`).
 
 **Host engines.** For Qwen4 the practical host is a Chromium page. WebKit caps a tab at about 16 GB (§7.5), below Qwen4's footprint, and Servo 0.8 has threads disabled.
 
@@ -434,7 +436,7 @@ The three open gaps are on the board as user-approved Mac items (`bench/COORDINA
 
 ### 7.8 Pending measurements
 
-These are running or scheduled (`bench/COORDINATION.md`, Mac and Intel lanes). This report quotes no numbers for them; a follow-up update will add them.
+These are running or scheduled (`docs/agent-log/COORDINATION.md`, Mac and Intel lanes). This report quotes no numbers for them; a follow-up update will add them.
 
 - **[PENDING] Intel + RTX 4090 laptop:** x86 AVX2, NVIDIA WebGPU, llama.cpp CUDA / Vulkan, expert offload at 15 GB (§5.1).
 - **[PENDING] WebLLM and transformers.js** on the same machines and models where they overlap.
@@ -449,7 +451,7 @@ Five checks compare llm.wasm with llama.cpp:
 
 | Check | Result | Source |
 |---|---|---|
-| Greedy equality vs llama.cpp (oracle fixtures in `npm test`) | All five engines (llm.wasm, wllama, llama.cpp Windows / WSL2, llm.asm) produce the same first 64 tokens on the benchmark prompt. Qwen3.5 32/32 tokens vs llama.cpp. Qwen4 = llama.cpp on 24 tokens (code prompt) on both backends | `results/compare-2026-12-07-v2.md`, `bench/STATUS.md` items 4, 6 |
+| Greedy equality vs llama.cpp (oracle fixtures in `npm test`) | All five engines (llm.wasm, wllama, llama.cpp Windows / WSL2, llm.asm) produce the same first 64 tokens on the benchmark prompt. Qwen3.5 32/32 tokens vs llama.cpp. Qwen4 = llama.cpp on 24 tokens (code prompt) on both backends | `results/compare-2026-12-07-v2.md`, `docs/agent-log/STATUS.md` items 4, 6 |
 | Perplexity vs `llama-perplexity` | Within 1 % on the dense-model files; within 2 % for Qwen4 on WebGPU (see the fidelity table). Example: Qwen3-0.6B Q2_K 43.219 vs 43.634 after the K-quant prefill change (−0.95 %; it was −2.1 % before) | `README.md`, `docs/technical-notes.md` "K-quant prefill", `results/quant-2026-12-07-lowbit.md` |
 | KL divergence / top-1 agreement, same token ids, every model file | At llama.cpp's own Metal-vs-CPU floor (see table) | `results/eval-2026-12-08-m4-summary.md` (`abddc8d`) |
 | Task evals (lm-evaluation-harness 0.4.13 through both servers) | Qwen4: equal within one stderr on four generative tasks; 13 of 496 docs differ in right / wrong (8 in llm.wasm's favour, 5 in llama-server's; exact sign test p = 0.58). Small models: 3 of 214 differ | `results/eval-2026-12-08-m4-summary.md` |
@@ -493,7 +495,7 @@ Every task difference is within one stderr. A paired test on the documents where
 
 **Small-model smoke suite** (wasm CPU vs llama-server CPU). On Qwen3-0.6B and Qwen3.5-0.8B the engines disagree on right / wrong for 3 of 214 documents, all in llm.wasm's favour. The subsets are 10–57 documents (stderrs ±10–17 points), so they show parity only, not model quality.
 
-**Cross-architecture verification.** A shared kernel or hot-path change counts as done only after the other architectures verify it at that SHA or later. Each verifier runs the full `npm test` and a targeted check (`bench/COORDINATION.md` "Cross-architecture acceptance gate"):
+**Cross-architecture verification.** A shared kernel or hot-path change counts as done only after the other architectures verify it at that SHA or later. Each verifier runs the full `npm test` and a targeted check (`docs/agent-log/COORDINATION.md` "Cross-architecture acceptance gate"):
 
 - **Mac:** ARM64, plus x86 V8 under Rosetta 2, which has no AVX and no FMA.
 - **AMD:** native x86 with AVX-512.
@@ -506,7 +508,7 @@ The x86-versus-ARM hazard is specific to relaxed SIMD. `relaxed_dot_i8x16_i7x16`
 
 The default kernel uses the sign trick (|x| and sign(x)·w), which is exact on both. A load-time probe enables a signed-only kernel only where the dot is signed, the kernel matches the scalar kernel bit for bit, and it wins a micro-benchmark. (`docs/technical-notes.md` "Architecture")
 
-The gate caught **three ARM-only correctness bugs**, all uninitialized memory that happened to be zero on x86 (`3d234fe`, `778d2f2`, `182a6e5`; `bench/COORDINATION.md` "Done"):
+The gate caught **three ARM-only correctness bugs**, all uninitialized memory that happened to be zero on x86 (`3d234fe`, `778d2f2`, `182a6e5`; `docs/agent-log/COORDINATION.md` "Done"):
 
 - the model descriptor was not initialized before optional fields were set;
 - the arena scratch used by signed-kernel qualification was not cleared;
@@ -549,7 +551,7 @@ On the M4 Max, CPU prefill is 0.67–0.90× of llama.cpp CPU, a range over the f
 - **Decode has no gap on x86.** It is 0.96–1.16× of llama.cpp CPU over six files and two thread settings, and Qwen3.5-4B Q4_K_M is at 1.06–1.09×. So the M4's 0.81× appears specific to ARM; it was not profiled on ARM. It is parked: on Macs the recommended path is WebGPU, which decodes that model at 90.3 tok/s against Metal's 94.2.
 - **The prefill gap is limited to K-quant files.** Q8_0 files prefill at 0.93–1.17× and K-quant files at 0.72–0.79×, the same on Qwen3 as on Qwen3.5, so the Gated DeltaNet path (8 % of prefill time) is not the cause. The cause is the per-thread rate of the int8 dot product. Wasm SIMD is 128-bit, so `relaxed_dot` does 16 int8 MACs per instruction; AVX-512 VNNI does 64. The same limit explains why llm.asm's AVX2 kernel is still 1.35× faster at 8 threads (`docs/benchmark-report-v2.md` §6).
 
-The item was closed with no code change (`bench/COORDINATION.md`). The AMD result does not fully explain the M4: there, Q8_0 files also trail in prefill (Qwen3.5-4B Q8_0 0.67×, Qwen3-0.6B Q8_0 0.82×), so the cause on ARM is not established.
+The item was closed with no code change (`docs/agent-log/COORDINATION.md`). The AMD result does not fully explain the M4: there, Q8_0 files also trail in prefill (Qwen3.5-4B Q8_0 0.67×, Qwen3-0.6B Q8_0 0.82×), so the cause on ARM is not established.
 
 ### 9.4 Load time
 
@@ -571,7 +573,7 @@ WebGPU decode is close to Chrome's in both browsers (§7.5), so on Safari and Fi
 
 ## 10. Engineering process and lessons
 
-**Timeline.** Between 2026-12-06 and 2026-12-08 the project went through these milestones (`git log`, `bench/STATUS.md`):
+**Timeline.** Between 2026-12-06 and 2026-12-08 the project went through these milestones (`git log`, `docs/agent-log/STATUS.md`):
 
 - the Qwen3 engine and its benchmark harness;
 - the v2 optimization pass;
@@ -584,7 +586,7 @@ WebGPU decode is close to Chrome's in both browsers (§7.5), so on Safari and Fi
 
 At `80dba7a`, `main` has 298 commits: 62 on 2026-12-06, 84 on 2026-12-07 and 152 on 2026-12-08.
 
-**Multi-machine coordination through the repository.** Since 2026-12-08, several machines work on `main` at the same time under a written protocol (`bench/COORDINATION.md`):
+**Multi-machine coordination through the repository.** Since 2026-12-08, AI coding agent sessions on several machines work on `main` at the same time under a written protocol (`docs/agent-log/COORDINATION.md`):
 
 - **Roles.** A leader session owns the backlog and acceptance. A board-keeper session applies the leader's decisions. Each worker session works on one machine and has a lane: AMD owns the shared WAT kernels and x86; the Mac owns Apple/Metal tuning, Safari and ARM correctness.
 - **Pushes.** Fast-forward only.
@@ -600,7 +602,7 @@ At `80dba7a`, `main` has 298 commits: 62 on 2026-12-06, 84 on 2026-12-07 and 152
 4. **Compare against the tuned baseline.** A subgroup-reduction prototype first showed +3–6 % decode. The comparison was against the matvec's untuned default; against the configuration the autotune actually picks, the gain vanished. (`results/subgroup-matvec-2026-12-08-m4.md`)
 5. **Benchmark order matters.** Running the in-cache kernel micro-benchmark first in a page depressed the next prefill numbers by about 20–25 %. The regimes driver now runs it last. (`docs/benchmark-report-v2.md` §3.1)
 6. **Native baselines drift too.** The same llama.cpp binary measured Qwen4 CPU decode at 45.9, 32.4 and 35.7 tok/s across sessions on one day. Only same-session ratios are claims. (§5.4)
-7. **Measure limits, don't infer them.** A first reading put Safari's per-tab limit at about 8 GB; that was a misread notification threshold. The probe page measured about 16 GB, which matches WebKit's source. (`results/kit-2026-12-08-m4-safari-memprobe.md`, `bench/COORDINATION.md`)
+7. **Measure limits, don't infer them.** A first reading put Safari's per-tab limit at about 8 GB; that was a misread notification threshold. The probe page measured about 16 GB, which matches WebKit's source. (`results/kit-2026-12-08-m4-safari-memprobe.md`, `docs/agent-log/COORDINATION.md`)
 8. **Tests that use wall-clock timing fail under load.** The adaptive-MTP policy tests failed under the full AMD suite. They now use an injected clock and pass 10 / 10 under a 16-process CPU burn (`4f936b4`).
 
 ## 11. Threats to validity
@@ -633,7 +635,7 @@ At `80dba7a`, `main` has 298 commits: 62 on 2026-12-06, 84 on 2026-12-07 and 152
 
 ## 12. Status and outlook
 
-llm.wasm is in **maintenance mode**: the roadmap is closed, and new items need evidence of a meaningful user-facing gain (`bench/COORDINATION.md`, roadmap status). Measured against native llama.cpp, its CPU decode is at or near native speed on both machines (in Chrome). On the GPU it reaches native decode speed on most models, and on Qwen4-35B-A3B on Apple Silicon with the GPU n-gram table. Its output is close to the reference's own noise floor.
+llm.wasm is in **maintenance mode**: the roadmap is closed, and new items need evidence of a meaningful user-facing gain (`docs/agent-log/COORDINATION.md`, roadmap status). Measured against native llama.cpp, its CPU decode is at or near native speed on both machines (in Chrome). On the GPU it reaches native decode speed on most models, and on Qwen4-35B-A3B on Apple Silicon with the GPU n-gram table. Its output is close to the reference's own noise floor.
 
 The remaining items that matter:
 
@@ -642,7 +644,7 @@ The remaining items that matter:
 3. **Re-measure the comparisons the reviews questioned** (no code change): native llama.cpp CPU with a thread sweep on every M4 model, Qwen4 CPU with MTP off in the same session, a KL check on WebGPU for the dense models, KL at long context (4K–16K), and a per-kernel profile of Qwen4 prefill.
 4. **Close the browser-agent gaps** in §7.7 (Mac lane, user-approved): serving several conversations from one engine, checkpoints at message boundaries for hybrid models, and a context-overflow policy.
 
-Parked, with a reason (`bench/COORDINATION.md`):
+Parked, with a reason (`docs/agent-log/COORDINATION.md`):
 
 - **Subgroup-matrix prefill on WebGPU,** estimated at 0.74–0.80× of Metal: revisit when Chrome ships the extension without a flag.
 - **The ARM CPU decode gap on Qwen3.5-4B Q4_K_M (0.81×):** WebGPU is the recommended path on Macs.

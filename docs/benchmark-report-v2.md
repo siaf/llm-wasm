@@ -1,5 +1,8 @@
 # llm.wasm benchmark report v2 — after the optimization pass
 
+> Like the code and its benchmark harnesses, this report was written by LLM coding agents under the maintainer's
+> direction ([agent log](agent-log/)).
+
 *Date: 2026-12-07. Same machine, model and engines as [report v1](benchmark-report-v1.md): one AMD
 Ryzen AI 7 PRO 350 laptop (Windows 11 + WSL2), Qwen3-0.6B Q8_0; llm.wasm (this project), wllama
 4.0.0, llama.cpp b13041 (native, Windows and WSL2), llm.asm 4329d9d (native, WSL2). This report
