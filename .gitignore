@@ -2,6 +2,7 @@ node_modules/
 models/
 *.gguf
 dist/
+_site/
 
 /tools/
 test-results/*

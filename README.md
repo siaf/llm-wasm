@@ -102,11 +102,16 @@ Report v1 has the pre-optimization baseline: [docs/benchmark-report-v1.md](docs/
 
 ## Run it
 
-Needs Node 18+. There are no runtime dependencies; the devDependencies are only for build and test.
+**In your browser:** <https://siaf.github.io/llm-wasm/> (the chat UI on GitHub Pages; models download from Hugging Face
+and stay cached in the browser). GitHub Pages can't send the cross-origin isolation headers that threads need, so a
+small service worker adds them: the first visit reloads once.
+
+**Locally:** needs Node 18+. There are no runtime dependencies; the devDependencies are only for build and test.
 
 ```sh
 npm install && npm run build      # assemble dist/*.wasm from src/wat (wabt)
 npm run serve                     # http://localhost:8080/  (sends the COOP/COEP headers needed for threads)
+npm run build:pages               # the static site in _site/ (deployed by .github/workflows/pages.yml)
 ```
 
 Open the page and pick a model: the default, Qwen3.5-0.8B Q8_0 (~0.8 GB), downloads once and is cached in

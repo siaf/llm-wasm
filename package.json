@@ -5,6 +5,7 @@
   "scripts": {
     "test": "node scripts/build.mjs && node --test \"test/*.test.js\"",
     "build": "node scripts/build.mjs",
+    "build:pages": "node scripts/build.mjs && node scripts/build-pages.mjs",
     "serve": "node scripts/serve.mjs",
     "bench": "node scripts/build.mjs && node scripts/bench.mjs",
     "bench:node": "node scripts/build.mjs && node scripts/bench-node.mjs",
