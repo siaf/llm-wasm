@@ -280,7 +280,7 @@ body += box(30, 210, 200, 50, 'Tokenizer, template', 'sampler, grammar (JS)')
 body += box(30, 290, 200, 50, 'Engine API', 'createEngine / generate')
 body += box(30, 370, 200, 50, 'Chat UI, tools, MCP', 'vision, OPFS cache')
 body += [arrow(130, 100, 130, 130), arrow(130, 180, 130, 210), arrow(130, 260, 130, 290), arrow(130, 370, 130, 340)]
-body.append(text(375, 70, 'CPU backend (WAT, hand-written)', 12.5, 'middle', C['wasm'], 'bold'))
+body.append(text(375, 70, 'CPU backend (WAT, no compiler)', 12.5, 'middle', C['wasm'], 'bold'))
 body += box(270, 85, 210, 50, 'Per-model wasm module', 'arch × quant set × SIMD tier', '#dafbe1', C['wasm'])
 body += box(270, 160, 210, 50, 'int8 kernels', 'relaxed SIMD / SIMD128 / scalar', '#dafbe1', C['wasm'])
 body += box(270, 235, 210, 50, 'Lockstep Web Workers', 'shared memory, atomic barriers', '#dafbe1', C['wasm'])

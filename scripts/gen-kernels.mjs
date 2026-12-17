@@ -1,7 +1,7 @@
 // Generates the unrolled matrix kernels of src/wat/llm.wat (the region between the
 // `;; @gen-kernels:begin` and `;; @gen-kernels:end` markers) and rewrites that region in place.
-// llm.wat stays the committed source of truth; this script only saves typing the unrolled
-// bodies (8 column quads per block, 2 row halves, 4 tokens) by hand.
+// llm.wat stays the committed source of truth; this script only saves writing out the unrolled
+// bodies (8 column quads per block, 2 row halves, 4 tokens) one by one.
 //
 //   node scripts/gen-kernels.mjs            rewrite the region
 //   node scripts/gen-kernels.mjs --check    exit 1 if the region is out of date
@@ -231,7 +231,7 @@ function mvSimd(name) {
         (br $rows))))`;
 }
 
-// ---------------------------------------------------------------- scalar reference (hand-written)
+// ---------------------------------------------------------------- scalar reference (not generated)
 const scalar = `
   ;; Reference kernel: one row at a time, plain i32 multiply-adds (reads xq only).
   (func $matvec_q8_scalar (export "matvec_q8_scalar") (type $mv)

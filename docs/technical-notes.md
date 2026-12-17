@@ -2,8 +2,8 @@
 
 The full engineering log: architecture, every milestone, design decisions, measurements and limits. For an overview see the [README](../README.md).
 
-A WebAssembly port of the [llm.asm](https://github.com/alesha-pro/llm.asm) design: hand-written
-WAT for quantized LLM inference (Qwen3-0.6B / 1.7B, Qwen3.5-0.8B; Q8_0, Q6_K, Q5_K, Q4_K_M, Q4_0, IQ4, Q3_K and Q2_K weights) in the
+A WebAssembly port of the [llm.asm](https://github.com/alesha-pro/llm.asm) design: WAT written
+directly (no compiler) for quantized LLM inference (Qwen3-0.6B / 1.7B, Qwen3.5-0.8B; Q8_0, Q6_K, Q5_K, Q4_K_M, Q4_0, IQ4, Q3_K and Q2_K weights) in the
 browser. No C, no Rust, no Emscripten: `src/wat/llm.wat` is the whole compute module — kernels
 **and** the complete forward pass. A page loads one per-model module: **24.0 KB** of wasm for
 Qwen3 Q8_0 files, **34.6 KB** for Q4_K_M, up to **75.1 KB** for Qwen4 (11 KB before the v2 optimization pass, Q8_0 only).

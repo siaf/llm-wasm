@@ -1,6 +1,6 @@
 # llm.wasm
 
-**Local LLM inference in the browser, written by hand in WebAssembly text (WAT) and WGSL.**
+**Local LLM inference in the browser, written directly in WebAssembly text (WAT) and WGSL.**
 No C, no Rust, no Emscripten. A Qwen3 Q8_0 model needs a **24 KB** wasm module. Multi-threaded
 CPU decode runs within ~6 % of native llama.cpp on this laptop, and an optional WebGPU backend
 matches llama.cpp's Vulkan decode.

@@ -1,7 +1,7 @@
 {
   "name": "llm-wasm",
   "version": "1.0.0",
-  "description": "Hand-written WAT kernels for Q8_0 LLM inference (Qwen3-0.6B) in the browser",
+  "description": "Local LLM inference in the browser, written directly in WebAssembly text (WAT) and WGSL",
   "scripts": {
     "test": "node scripts/build.mjs && node --test \"test/*.test.js\"",
     "build": "node scripts/build.mjs",

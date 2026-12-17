@@ -1,5 +1,5 @@
 ---
-title: "llm.wasm: Native-Class LLM Inference in the Browser from Hand-Written WebAssembly and WGSL"
+title: "llm.wasm: Native-Class LLM Inference in the Browser, Written Directly in WebAssembly and WGSL"
 subtitle: "A benchmarking and engineering report"
 date: "Version 1, 8 December 2026 (repository state: main `80dba7a`). Pending sections will be filled in a follow-up update."
 ---
@@ -8,7 +8,7 @@ date: "Version 1, 8 December 2026 (repository state: main `80dba7a`). Pending se
 
 ## Abstract
 
-llm.wasm runs large language models locally in a web page. Its CPU engine is hand-written WebAssembly text (WAT) and its GPU engine is WGSL; it uses no C, Rust or Emscripten. A page loads one wasm module of 24–75 KB for its model. The engine reads GGUF files directly and runs Qwen3, Qwen3.5 (including image input) and Qwen4-35B-A3B, a 256-expert mixture-of-experts model with 35 GB of weights.
+llm.wasm runs large language models locally in a web page. Its CPU engine is written directly in WebAssembly text (WAT) and its GPU engine in WGSL; it uses no C, Rust or Emscripten. A page loads one wasm module of 24–75 KB for its model. The engine reads GGUF files directly and runs Qwen3, Qwen3.5 (including image input) and Qwen4-35B-A3B, a 256-expert mixture-of-experts model with 35 GB of weights.
 
 We compare it against native llama.cpp (build b13041) on the same machine and in the same session. On an Apple M4 Max in Chrome, WebGPU decode is 0.76–1.33× of llama.cpp Metal; the range spans seven models, not run-to-run variation. Qwen4-35B-A3B decodes at 73.2 tok/s against llama.cpp Metal's 72.7, with its 11.5 GB n-gram table on the GPU (a non-default setting; about 61 tok/s without it). The wasm CPU engine decodes the six dense models at 0.81–1.26× of llama.cpp's CPU backend, which ran at its default thread count. On an AMD Ryzen AI 7 laptop, CPU decode is 0.94× and iGPU decode 1.06× of native for Qwen3-0.6B. Section 7.1 discloses two asymmetries in the M4 comparison that favour llm.wasm.
 
@@ -44,7 +44,7 @@ Running a language model in the browser has three practical benefits:
 
 Browser inference has usually been treated as a compromise: slower than native, and limited to small models. WebLLM (Ruan et al., arXiv:2412.15803), built on compiler-generated kernels, reports up to 80 % of native performance on the same device. wllama compiles llama.cpp to wasm.
 
-llm.wasm takes a different route. It ports the *design* of llm.asm, a bare-metal x86-assembly Qwen3 engine, to the web platform, writing the kernels by hand for the two instruction sets a browser offers: WebAssembly SIMD and WGSL compute shaders.
+llm.wasm takes a different route. It ports the *design* of llm.asm, a bare-metal x86-assembly Qwen3 engine, to the web platform, writing the kernels directly in the two instruction sets a browser offers: WebAssembly SIMD and WGSL compute shaders.
 
 This report asks three questions:
 
@@ -60,7 +60,7 @@ This report asks three questions:
 
 **Two backends behind one API.** `createEngine({ backend: 'auto' | 'wasm' | 'webgpu' })` picks a backend at load time. Tokenizer, chat templates, sampler, constrained-decoding grammar and GGUF loader are plain JavaScript and are shared by both backends. (`README.md`, `docs/technical-notes.md` "Engine API")
 
-**CPU backend (hand-written WAT).**
+**CPU backend (WAT, no compiler).**
 
 - **Kernels.** int8 dot-product kernels come in three SIMD tiers, chosen when the page loads:
   - relaxed SIMD, using `i32x4.relaxed_dot_i8x16_i7x16_add_s`;
@@ -206,7 +206,7 @@ For browser engines the kit reports the best thread count, as the median of 3 ru
 
 llm.wasm differs from these engines in three ways:
 
-- its kernels are written by hand rather than compiled;
+- its kernels are written directly in WAT and WGSL rather than compiled from another language;
 - its CPU and GPU engines are both first-class;
 - its modules are tens of kilobytes rather than megabytes.
 
@@ -693,6 +693,6 @@ python3 scripts/white-paper/make_figures.py      # writes docs/img/white-paper/*
 pip install markdown && python3 scripts/white-paper/render.py   # writes docs/white-paper.pdf
 ```
 
-The script parses the tables and JSON files directly and asserts that every value it plots by hand is present in its cited file. Figures 3 and 7 are committed SVGs: `results/kit-2026-12-08-m4-consolidated-qwen4-35b-a3b-ud-q4_k_m.svg` and `docs/img/v2-code-size.svg`.
+The script parses the tables and JSON files directly and asserts that every hard-coded value it plots is present in its cited file. Figures 3 and 7 are committed SVGs: `results/kit-2026-12-08-m4-consolidated-qwen4-35b-a3b-ud-q4_k_m.svg` and `docs/img/v2-code-size.svg`.
 
 **Commit references.** Every llm.wasm SHA cited here resolves on `main`. The history before 2026-12-08 was rewritten once; `a8c3416` mapped the old SHAs in the older documents to the current ones. The v2 optimizations, for example, are `4f67552` (Q8_0x8 layout and 8×4 prefill kernel), `626fab0` (work-stealing decode split), `6347d26` (query-tiled attention) and `2070ffa` (fused q/k/v and attention).

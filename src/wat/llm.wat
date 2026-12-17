@@ -1,4 +1,4 @@
-;; llm.wat - hand-written WebAssembly kernels for llm.wasm (Qwen3; Q8_0, Q4_0/Q4_1, Q4_K, Q6_K).
+;; llm.wat - WebAssembly kernels for llm.wasm, written directly in WAT (Qwen3; Q8_0, Q4_0/Q4_1, Q4_K, Q6_K).
 ;;
 ;; Port of the llm.asm design: int8 x int8 dot products (vpmaddubsw-style), JS-owned
 ;; flat memory map, and N worker threads that run the same code in lockstep, split
