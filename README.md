@@ -107,11 +107,7 @@ Apple M4 Max (Chrome / Safari / Firefox, native llama.cpp CPU / Metal, incl. Qwe
 
 ## Run it
 
-**In your browser:** <https://siaf.github.io/llm-wasm/> (the chat UI on GitHub Pages; models download from Hugging Face
-and stay cached in the browser). GitHub Pages can't send the cross-origin isolation headers that threads need, so a
-small service worker adds them: the first visit reloads once.
-
-**Locally:** needs Node 18+. There are no runtime dependencies; the devDependencies are only for build and test.
+Needs Node 18+. There are no runtime dependencies; the devDependencies are only for build and test.
 
 ```sh
 npm install && npm run build      # assemble dist/*.wasm from src/wat (wabt)
