@@ -58,3 +58,4 @@ bench/pages/cache/
 !results/webdriver-*.json
 !results/webdriver-*.md
 __pycache__/
+.DS_Store
