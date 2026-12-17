@@ -286,7 +286,8 @@ export function createPicker(ui) {
   let searchSeq = 0;
   let searchAc = null;
   let search = null; // { q, items: [{ r, v, files, error, i }], scanned, next, scanning, done, autoOpened }
-  const filters = () => ({ supported: $('pk-f-supported').checked, fits: $('pk-f-fits').checked });
+  // search lists only models this engine runs: other architectures, formats and near misses are never shown
+const filters = () => ({ fits: $('pk-f-fits').checked });
 
   async function runSearch(q) {
     searchAc?.abort();
@@ -295,8 +296,6 @@ export function createPicker(ui) {
     const seq = ++searchSeq;
     search = { q, items: [], ids: new Set(), scanned: 0, next: null, scanning: true, done: false, autoOpened: false, error: null };
     $('pk-hf-results').replaceChildren();
-    $('pk-hf-near').replaceChildren();
-    $('pk-hf-near').hidden = true;
     renderSearch();
     await scan(seq);
   }
@@ -332,7 +331,7 @@ export function createPicker(ui) {
         verifyUnknown(fresh);
         if (!s.next) s.done = true;
         const found = s.items.filter((it) => repoState(it).kind === 'ok').length;
-        const stop = s.done || !filters().supported || s.scanned - start >= SCAN.maxRepos
+        const stop = s.done || s.scanned - start >= SCAN.maxRepos
           || performance.now() - t0 > SCAN.budgetMs || found >= SCAN.enough;
         if (stop) break;
         renderSearch();
@@ -394,21 +393,18 @@ export function createPicker(ui) {
   function renderSearch({ autoOpen = false } = {}) {
     if (!search) return;
     const s = search;
-    const { supported } = filters();
-    const groups = { ok: [], near: [], bad: [] };
-    for (const it of s.items) { it.state = repoState(it); groups[it.state.kind].push(it); }
+    for (const it of s.items) it.state = repoState(it);
     const rank = (a, b) => trustScore(b.r.id) - trustScore(a.r.id) || a.i - b.i; // official, trusted, then downloads
-    groups.ok.sort(rank); groups.near.sort(rank);
-    const main = supported ? groups.ok : [...groups.ok, ...groups.near, ...groups.bad].sort((a, b) => (a.state.kind === 'bad') - (b.state.kind === 'bad') || rank(a, b));
+    const main = s.items.filter((it) => it.state.kind === 'ok').sort(rank);
 
-    // status: progress while scanning, then a summary with "show unsupported" / "scan more"
+    // status: progress while scanning, then a summary with "scan more"
     const status = $('pk-hf-status');
     const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
     if (s.error && !s.items.length) {
       status.textContent = `Couldn't reach Hugging Face (${s.error}). Local models and the URL option still work.`;
     } else {
       const parts = [];
-      const nOk = groups.ok.length, unsupported = groups.bad.length + groups.near.length;
+      const nOk = main.length;
       const scope = s.done ? '' : ` in the first ${s.scanned.toLocaleString()} results`;
       parts.push(s.scanning
         ? `Scanning Hugging Face… ${n(s.scanned, 'repository', 'repositories')} checked, ${nOk} compatible.`
@@ -419,28 +415,13 @@ export function createPicker(ui) {
       const link = (label, fn) => { const b = el('button', { type: 'button', class: 'link-btn', text: label }); b.addEventListener('click', fn); status.append(' ', b); };
       if (s.scanning) link('Stop', () => { searchAc.abort(); });
       else if (!s.done && s.next) link('Scan more', () => scan(searchSeq));
-      // one count for everything the filter hides (other architectures, near misses, errors)
-      if (supported && unsupported) link(`Show ${unsupported} unsupported`, () => { $('pk-f-supported').checked = false; renderSearch(); });
     }
 
     const open = new Set([...document.querySelectorAll('#pk-hf .repo-btn[aria-expanded=true]')].map((b) => b.dataset.id));
     const out = $('pk-hf-results');
     out.replaceChildren(...main.map((it) => repoItem(it, open.has(it.r.id))));
-    if (supported && !groups.ok.length && !s.scanning && !(s.error && !s.items.length)) out.append(emptyState(s.q));
-
-    // near misses: Qwen3 chat models in formats this engine can't run yet
-    const near = $('pk-hf-near');
-    near.hidden = !supported || !groups.near.length;
-    if (!near.hidden) {
-      const list = el('ul', { class: 'repo-list' }, ...groups.near.map((it) => repoItem(it, open.has(it.r.id))));
-      const wasOpen = near.querySelector('details')?.open;
-      const det = el('details', { class: 'near' }, el('summary', {},
-        el('span', { text: `${n(groups.near.length, 'Qwen3 repository', 'Qwen3 repositories')} in formats not supported yet` }),
-        el('span', { class: 'hint', text: ' — other quantizations (IQ, Q5, Q3, F16, …) or too large for browser memory.' })), list);
-      det.open = !!wasOpen;
-      near.replaceChildren(det);
-    }
-    if ((autoOpen || !s.autoOpened) && groups.ok.length) {
+    if (!main.length && !s.scanning && !(s.error && !s.items.length)) out.append(emptyState(s.q));
+    if ((autoOpen || !s.autoOpened) && main.length) {
       s.autoOpened = true;
       if (!open.size) out.querySelector('.repo-btn:not([disabled])')?.click(); // show the best match's files
     }
@@ -454,22 +435,21 @@ export function createPicker(ui) {
     }));
     return el('li', { class: 'empty-search' },
       el('p', {}, el('strong', { text: 'No compatible models found. ' }),
-        `Most Qwen GGUFs on Hugging Face are newer architectures (Qwen3.8, Qwen4, MoE, vision / audio variants) that this engine doesn't support yet. It runs Qwen3 and Qwen3.5 (text) chat models with Q8_0, Q6_K, Q5_K, Q4_K or Q4_0 weights — try:`),
+        `Most Qwen GGUFs on Hugging Face use architectures this engine doesn't run. Search lists Qwen3 and Qwen3.5 chat models (Qwen4-35B-A3B is in the list above); ${RUNS} — try:`),
       sugg);
   }
 
   function repoItem(it, wasOpen) {
     const { r, state } = it;
-    const { supported, fits } = filters();
-    const li = el('li', { class: 'repo' + (state.kind === 'bad' ? ' unsupported' : state.kind === 'near' ? ' near-miss' : '') });
+    const { fits } = filters();
+    const li = el('li', { class: 'repo' });
     const filesId = 'pk-files-' + r.id.replace(/\W/g, '-');
     const files = el('ul', { class: 'model-list files', id: filesId, hidden: true });
     const trust = trustOf(r.id);
     // the size range of the files this repo is counted for (projectors, unsupported and filtered-out files excluded)
     const sizes = (it.files || []).filter((x) => { const k = fileState(x).kind; return k === 'ok' || (k === 'large' && !fits); }).map((x) => x.f.size);
     const count = state.ok + (fits ? 0 : state.large);
-    const summary = state.kind !== 'ok' ? state.reason
-      : `${count} compatible file${count === 1 ? '' : 's'}`
+    const summary = `${count} compatible file${count === 1 ? '' : 's'}`
         + (sizes.length ? ` · ${fmtSize(Math.min(...sizes))}${sizes.length > 1 ? ` – ${fmtSize(Math.max(...sizes))}` : ''}` : '');
     const btn = el('button', { type: 'button', class: 'repo-btn', 'aria-expanded': 'false', 'aria-controls': filesId },
       el('span', { class: 'chev', 'aria-hidden': 'true' }), el('span', { class: 'repo-id', text: r.id }),
@@ -478,7 +458,7 @@ export function createPicker(ui) {
       r.arch ? el('span', { class: 'tag', text: r.arch }) : null,
       r.params ? el('span', { class: 'tag', text: fmtParams(r.params) }) : null,
       el('span', { class: 'repo-stats', text: `${compact(r.downloads)} downloads · ${compact(r.likes)} likes` }),
-      el('span', { class: 'repo-summary' + (state.kind === 'ok' ? '' : ' bad'), text: summary }));
+      el('span', { class: 'repo-summary', text: summary }));
     btn.dataset.id = r.id;
     if (!it.files?.length) { btn.disabled = true; btn.removeAttribute('aria-expanded'); }
     btn.addEventListener('click', () => {
@@ -488,14 +468,10 @@ export function createPicker(ui) {
       if (open && !files.childElementCount) fillFiles();
     });
     function fillFiles() {
-      const sorted = it.files.map((x) => ({ ...x, s: fileState(x) }))
-        .sort((a, b) => (a.s.kind === 'bad') - (b.s.kind === 'bad') || a.f.size - b.f.size);
-      // near-miss repos show their files with reasons; otherwise the filters apply
-      const hide = (x) => state.kind === 'ok' && ((supported && x.s.kind === 'bad') || (fits && x.s.kind === 'large'));
-      const visible = sorted.filter((x) => !hide(x));
+      // only files that run here (and fit, with the fits filter on); projectors and other formats are left out
+      const visible = it.files.map((x) => ({ ...x, s: fileState(x) }))
+        .filter((x) => x.s.kind === 'ok' || (!fits && x.s.kind === 'large')).sort((a, b) => a.f.size - b.f.size);
       const rows = visible.map((x) => fileRow(x, it.files.map((y) => y.f)));
-      const nHidden = sorted.length - visible.length;
-      if (nHidden) rows.push(el('li', { class: 'hint', text: `${nHidden} other file${nHidden === 1 ? '' : 's'} hidden (${[supported && 'unsupported', fits && 'too large'].filter(Boolean).join(' or ')}).` }));
       files.replaceChildren(...rows);
     }
     li.append(btn, files);
@@ -573,14 +549,7 @@ export function createPicker(ui) {
   }
 
   $('pk-search').addEventListener('submit', (e) => { e.preventDefault(); const q = $('pk-q').value.trim(); if (q) runSearch(q); });
-  for (const id of ['pk-f-supported', 'pk-f-fits']) {
-    $(id).addEventListener('change', () => {
-      renderSearch();
-      // turning "Supported only" back on after a shallow scan: keep looking for compatible repos
-      const s = search;
-      if (s && !s.scanning && !s.done && s.next && filters().supported && s.items.filter((it) => it.state?.kind === 'ok').length < SCAN.enough) scan(searchSeq);
-    });
-  }
+  $('pk-f-fits').addEventListener('change', () => renderSearch());
   $('pk-url-form').addEventListener('submit', (e) => { e.preventDefault(); useUrl($('pk-url').value.trim()); });
   $('pk-file').addEventListener('change', (e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; if (fs.length) useFile(fs.length > 1 ? fs : fs[0]); });
 

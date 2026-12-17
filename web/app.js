@@ -586,7 +586,7 @@ function describeLoadError(msg, src) {
       ? 'The download failed. You may be offline, or the server may not allow cross-origin (CORS) requests.'
       : 'The download was interrupted. Check your connection and try again.';
   }
-  if (/gguf|magic|tensor|arch|unsupported/i.test(msg)) return 'This file doesn\'t look like a supported Qwen3 GGUF model (Q8_0, Q6_K, Q4_K_M or Q4_0).';
+  if (/gguf|magic|tensor|arch|unsupported/i.test(msg)) return 'This file doesn\'t look like a supported Qwen3 / Qwen3.5 / Qwen4 GGUF model (Q8_0, Q6_K, Q5_K, Q4_K, Q4_0, IQ4_XS / IQ4_NL, Q3_K or Q2_K).';
   return 'Something went wrong while loading the model.';
 }
 

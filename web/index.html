@@ -295,16 +295,14 @@
         <button type="submit" class="btn">Search</button>
       </form>
       <div class="pk-filters" role="group" aria-label="Search filters">
-        <label class="check"><input type="checkbox" id="pk-f-supported" checked> Supported only</label>
         <label class="check"><input type="checkbox" id="pk-f-fits" checked> Fits in memory (≤ 2 GB)</label>
       </div>
       <p id="pk-hf-status" class="hint" role="status"></p>
       <ul class="repo-list" id="pk-hf-results"></ul>
-      <div id="pk-hf-near" hidden></div>
     </section>
     <section aria-labelledby="pk-other-h" id="pk-other">
       <h3 id="pk-other-h" tabindex="-1">Other sources</h3>
-      <p class="hint">This engine runs <strong>Qwen3</strong> and <strong>Qwen3.5</strong> models with <strong>Q8_0, Q6_K, Q5_K, Q4_K or Q4_0</strong> weights. Every file is checked (by reading its header) before it can be started.</p>
+      <p class="hint">This engine runs <strong>Qwen3</strong>, <strong>Qwen3.5</strong> and <strong>Qwen4-35B-A3B</strong> models with <strong>Q8_0, Q6_K, Q5_K, Q4_K, Q4_0, IQ4_XS / IQ4_NL, Q3_K or Q2_K</strong> weights. Every file is checked (by reading its header) before it can be started.</p>
       <form id="pk-url-form" class="field-row">
         <label for="pk-url">Model URL</label>
         <div class="inline">

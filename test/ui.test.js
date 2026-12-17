@@ -864,6 +864,7 @@ const HF_TREES = {
     { type: 'file', path: 'README.md', size: 6236 },
     { type: 'file', path: 'Qwen3-0.6B-Q8_0.gguf', size: 639446688, lfs: { size: 639446688 } },
     { type: 'file', path: 'Qwen3-0.6B-Q4_K_M.gguf', size: 396705472, lfs: { size: 396705472 } },
+    { type: 'file', path: 'Qwen3-0.6B-IQ2_M.gguf', size: 256000000 }, // unsupported: never listed
   ],
   'meta-llama/Llama-Test-GGUF': [{ type: 'file', path: 'Llama-Test-Q8_0.gguf', size: 1321082528 }],
   'mystery/Some-GGUF': [{ type: 'file', path: 'model-Q8_0.gguf', size: 1321082528 }],
@@ -1071,7 +1072,7 @@ test('model picker screenshots: dark desktop, mobile search', { timeout: 90000, 
   }
 });
 
-test('HF search filters: metadata pre-filter, supported-only and fits-in-memory toggles, trusted first, reasons', { timeout: 240000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {
+test('HF search lists only supported models: metadata pre-filter, header checks, fits-in-memory toggle, trusted first', { timeout: 240000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {
   if (skip) return t.skip(skip);
   // everything is stubbed (search, trees, Range reads): the outcome is fixed, only the time to get there varies - the
   // header checks run one at a time through page.route, slow under full-suite load (it hit Playwright's 30 s default)
@@ -1087,40 +1088,26 @@ test('HF search filters: metadata pre-filter, supported-only and fits-in-memory 
   // official repo first despite fewer downloads; repos without runnable files hidden, and a repo
   // without architecture metadata only after a file header confirms it (here: it's llama)
   assert.deepEqual(await ids(), ['Qwen/Qwen3-0.6B-GGUF', 'unsloth/Qwen3-1.7B-GGUF']);
-  await page.waitForFunction(() => /Show 6 unsupported/.test(document.querySelector('#pk-hf-status').textContent));
-  assert.match(await page.textContent('#pk-hf-status'), /2 compatible repositories \(official and trusted publishers first\)\./);
-  // near misses (qwen3, but only 4-bit files / too large) are grouped separately
-  const near = await page.textContent('#pk-hf-near summary');
-  assert.match(near, /3 Qwen3 repositories in formats not supported yet.*other quantizations/);
-  await page.click('#pk-hf-near summary');
-  const nearText = await page.textContent('#pk-hf-near');
-  assert.match(nearText, /random\/Qwen3-0\.6B-GGUF.*Only IQ2_M, Q5_0, BF16 files \(this engine runs Q8_0, Q6_K, Q5_K, Q4_K, Q4_0, IQ4_XS \/ IQ4_NL, Q3_K and Q2_K files\)/);
-  assert.match(nearText, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
-  assert.match(nearText, /mid\/Qwen3-4B-GGUF.*more than the ~2 GB memory budget/);
-  // the opened repo lists its Q4_K_M and Q8_0 files, both header-checked
+  await page.waitForFunction(() => /2 compatible repositories/.test(document.querySelector('#pk-hf-status').textContent));
+  const status = await page.textContent('#pk-hf-status');
+  assert.match(status, /^2 compatible repositories \(official and trusted publishers first\)\.$/);
+  assert.doesNotMatch(status, /unsupported/i, 'no way to list unsupported repositories');
+  assert.equal(await page.$('#pk-f-supported'), null, 'no "Supported only" toggle: search is always supported-only');
+  assert.equal(await page.$('#pk-hf-near'), null, 'no near-miss section');
+  // the opened repo lists its Q4_K_M and Q8_0 files, both header-checked; its IQ2_M file is not listed at all
   const qwen = page.locator('#pk-hf-results .repo:has-text("Qwen/Qwen3-0.6B-GGUF")');
   await page.waitForFunction(() => document.querySelectorAll('.repo:has(.badge.current) .model-row .badge.ok').length >= 2);
   assert.equal(await qwen.locator('.model-row').count(), 2);
   assert.match(await qwen.textContent(), /Official.*2 compatible files · 397 MB – 639 MB/);
+  assert.doesNotMatch(await qwen.textContent(), /IQ2_M|hidden/);
   // only plausible candidates (supported quantizations) were Range-read
   assert.deepEqual([...new Set(hits.ranges)].sort(), ['Qwen3-0.6B-Q4_K_M.gguf', 'Qwen3-0.6B-Q8_0.gguf', 'model-Q8_0.gguf']);
-  // "Show N unsupported" reveals everything with reasons
-  await page.click('#pk-hf-status button:has-text("unsupported")');
-  assert.equal(await page.isChecked('#pk-f-supported'), false);
+  // other architectures, other formats, too-large and unverifiable repos never appear
   const all = await page.textContent('#pk-hf-results');
-  assert.match(all, /random\/Qwen3-0\.6B-GGUFCommunity/, 'other publishers are tagged Community');
-  assert.match(all, /someone\/Qwen3\.8-27B-GGUF.*qwen38 architecture isn't supported/);
-  assert.match(all, /big\/Qwen3-8B-GGUF.*Too large: 8\.2B parameters/);
-  assert.match(all, /random\/Qwen3-0\.6B-GGUF.*Only IQ2_M, Q5_0, BF16 files/);
-  assert.match(all, /mystery\/Some-GGUF.*llama architecture/);
-  assert.equal(await page.isVisible('#pk-hf-near'), false, 'one list when the filter is off');
-  await page.click('.repo-btn:has-text("random/Qwen3-0.6B-GGUF")');
-  const files = await page.textContent('.repo:has-text("random/Qwen3-0.6B-GGUF") .files');
-  for (const re of [/Q5_0 isn't supported yet/, /IQ2_M: IQ1 \/ IQ2 \/ IQ3 codebook quants aren't supported yet/, /Vision projector \(image input\)/, /Importance-matrix/, /BF16 isn't supported yet/]) assert.match(files, re);
+  for (const id of ['random/', 'someone/', 'big/', 'mid/', 'meta-llama/', 'mystery/']) assert.ok(!all.includes(id), `${id} is not listed`);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(shots, 'ui-picker-search-all.png') });
-  // fits-in-memory filter
-  await page.check('#pk-f-supported');
+  await page.screenshot({ path: join(shots, 'ui-picker-search-supported.png') });
+  // fits-in-memory filter: off, the 4 GB Qwen3 file is listed (it runs; it just exceeds the ~2 GB budget)
   await page.uncheck('#pk-f-fits');
   assert.match(await page.textContent('#pk-hf-results'), /mid\/Qwen3-4B-GGUF.*1 compatible file · 4\.28 GB/);
   assert.deepEqual(errors, []);
@@ -1202,7 +1189,7 @@ const PAGED_TREES = {
   'quant/Qwen3-1.7B-Q4-only-GGUF': [{ type: 'file', path: 'Qwen3-1.7B-UD-IQ2_XXS.gguf', size: 607409472 }],
 };
 
-test('HF search pages through results (Link cursor) to find compatible repos; embeddings excluded; near misses grouped', { timeout: 90000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {
+test('HF search pages through results (Link cursor) to find compatible repos; embeddings and near misses not listed', { timeout: 90000, skip: !localModel && 'needs the local model for the stubbed header' }, async (t) => {
   if (skip) return t.skip(skip);
   const { ctx, page, errors } = await open({}, 'mock=1&mockspeed=4');
   await page.evaluate(() => localStorage.removeItem('llmwasm.compat.v1'));
@@ -1217,14 +1204,11 @@ test('HF search pages through results (Link cursor) to find compatible repos; em
   assert.deepEqual(hits.trees.sort(), ['Qwen/Qwen3-0.6B-GGUF', 'quant/Qwen3-1.7B-Q4-only-GGUF']);
   assert.deepEqual(await page.$$eval('#pk-hf-results .repo-id', (e) => e.map((x) => x.textContent)), ['Qwen/Qwen3-0.6B-GGUF']);
   await page.locator('#pk-hf-results .model-row:has-text("Qwen3-0.6B-Q8_0") .badge.ok').waitFor();
-  assert.match(await page.textContent('#pk-hf-near summary'), /1 Qwen3 repository in formats not supported yet/);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(shots, 'ui-picker-paged.png') });
-  // the embedding model is listed as unsupported with its reason, never startable
-  await page.click('#pk-hf-status button:has-text("unsupported")');
-  const emb = page.locator('#pk-hf-results .repo:has-text("Qwen/Qwen3-Embedding-0.6B-GGUF")');
-  assert.match(await emb.textContent(), /Embedding \/ reranker model — not a chat model/);
-  assert.equal(await emb.locator('.repo-btn').isDisabled(), true);
+  // the embedding model and the Q4-only near miss are not listed
+  const listed = await page.textContent('#pk-hf-results');
+  assert.ok(!listed.includes('Embedding') && !listed.includes('Q4-only'), listed);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -1237,8 +1221,9 @@ test('HF search: empty state with suggestions; a new query cancels the running s
   await page.fill('#pk-q', 'qwen');
   await page.click('#pk-search button[type=submit]');
   await page.waitForSelector('#pk-hf-results .empty-search');
-  assert.match(await page.textContent('#pk-hf-results .empty-search'), /No compatible models found.*newer architectures.*Qwen3 and Qwen3\.5/);
-  assert.match(await page.textContent('#pk-hf-status'), /^No compatible repositories\..*Show 240 unsupported/);
+  assert.match(await page.textContent('#pk-hf-results .empty-search'), /No compatible models found.*architectures this engine doesn't run.*Qwen3 and Qwen3\.5.*Qwen4-35B-A3B/);
+  assert.match(await page.textContent('#pk-hf-status'), /^No compatible repositories\./);
+  assert.doesNotMatch(await page.textContent('#pk-hf-status'), /unsupported/i);
   const sugg = await page.$$eval('.empty-search button', (b) => b.map((x) => x.textContent));
   assert.deepEqual(sugg, ['Qwen3-0.6B', 'Qwen3-1.7B', 'Qwen3.5-0.8B']);
   await page.locator('#pk-hf').scrollIntoViewIfNeeded();
