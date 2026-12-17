@@ -1723,9 +1723,10 @@ async function boot() {
   localModels = models ? await models.fetchLocalModels() : null;
   if (models && source.kind === 'url') {
     const cat = models.catalogEntry(source.url, source.size);
-    // a catalog model that isn't in this server's models/ folder: fetch it from Hugging Face instead
+    // a catalog model that isn't in this server's models/ folder (or there is no models/ folder: static hosting, e.g.
+    // GitHub Pages): fetch it from Hugging Face instead
     const local = new URL(source.url, location.href);
-    if (cat && localModels && local.origin === location.origin && local.pathname.startsWith('/models/') && !localModels.some((m) => m.url === source.url)) {
+    if (cat && local.origin === location.origin && local.pathname.startsWith('/models/') && !localModels?.some((m) => m.url === source.url)) {
       source = { kind: 'url', url: models.hfFileUrl(cat.repo, cat.path ?? cat.file), name: cat.name, size: cat.size, cfg: cat.cfg };
     } else if (cat && !source.size) source = { ...source, name: cat.name, size: cat.size, cfg: cat.cfg }; // saved before modelInfo existed
   }

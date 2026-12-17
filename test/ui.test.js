@@ -1038,6 +1038,8 @@ test('model picker degrades: no /api/models (static hosting), Hugging Face offli
   await page.waitForSelector('body[data-ready="1"]');
   assert.match(await page.textContent('#load-btn'), /^Download & start \(812 MB\)$/);
   assert.match(await page.textContent('#onboard-title'), /Chat with Qwen3\.5-0\.8B/);
+  // no models/ folder (GitHub Pages): the default model downloads from Hugging Face, not from /models/ (a 404 there)
+  assert.equal(await page.evaluate(() => window.llmUI.source.url), 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q8_0.gguf');
   await page.click('#choose-model');
   await page.waitForFunction(() => /Not available here/.test(document.querySelector('#pk-local-note').textContent));
   assert.match(await page.textContent('#pk-catalog'), /639 MB download/);
