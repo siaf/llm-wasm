@@ -2,7 +2,7 @@
 // Zero dependencies (Node 18+). Resumable: partial downloads are kept as <file>.part and continued with HTTP Range
 // requests (also after Ctrl+C); every file is checked for its size and the GGUF magic (--sha256: also its hash).
 //
-//   node scripts/get-models.mjs --machine minimal|4090|m4 [--dry-run] [--curl] [--models-dir dir] [--only id,id] [--skip id,id]
+//   node scripts/get-models.mjs --machine minimal|4090|m4|strix-halo [--dry-run] [--curl] [--models-dir dir] [--only id,id] [--skip id,id]
 //     [--sha256] [--verify]
 //
 //   --dry-run   print the plan (files, sizes, what is already there, total to download, free disk space) and exit
@@ -144,4 +144,4 @@ for (const f of files) {
   if (err) bad++;
 }
 if (bad) { console.error(`\n${bad} file(s) missing or bad`); process.exit(1); }
-console.log(`\nall ${files.length} files ok. Next: start the kit server (start-bench.cmd / ./start-bench.sh) and open /web/bench-kit.html?profile=${machine}`);
+console.log(`\nall ${files.length} files ok. Next: start the kit server (start-bench.cmd / ./start-bench.sh; in a repo checkout: npm run serve) and open /web/bench-kit.html?profile=${machine}`);

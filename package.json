@@ -20,6 +20,7 @@
     "mcp:test-server": "node scripts/mcp-test-server.mjs",
     "size": "node scripts/size.mjs",
     "pack:bench": "node scripts/pack.mjs --bench",
+    "bench:kit": "node scripts/bench-kit.mjs",
     "bench:regimes": "node scripts/build.mjs && node scripts/regimes.mjs",
     "bench:quant": "node scripts/build.mjs && node scripts/quant-bench.mjs",
     "bench:quants-kernels": "node scripts/build.mjs && node scripts/bench-quants.mjs",

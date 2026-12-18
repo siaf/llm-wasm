@@ -1,5 +1,9 @@
 # Benchmark kit — run list
 
+**From a clone of the repository, one command does all of this:** `npm run bench:kit -- --label <name>`
+([instructions](https://github.com/siaf/llm-wasm/blob/main/docs/independent-benchmarks.md)). The steps below are for the kit zip
+(`npm run pack:bench`), or for other browsers; in a clone, run `npm run build` first and start the server with `npm run serve`.
+
 What to run on each machine, in order. Everything writes into `results/` of the kit folder; at the end send back
 **all `results/kit-*.json` files** (browser + native). Machine info (CPU, cores, RAM, GPU, OS, power, browser UA,
 WebGPU adapter, GPU memory budget, expert-offload stats) is recorded automatically; the files name the machine by its
@@ -16,6 +20,7 @@ with `&models=<model id>&resume=0`.
 | `minimal` (any machine) | Qwen3-0.6B Q8_0, Qwen3.5-0.8B Q8_0 (+ vision, mmproj F16) | 1.66 GB | ~10–15 min | ~10 min |
 | `4090` (Intel + RTX 4090 laptop, 16 GB VRAM) | minimal + Qwen3-1.7B Q4_K_M, Qwen3.5-2B / 4B Q4_K_M, Qwen3.5-4B Q8_0, **Qwen4-35B-A3B UD-Q4_K_M** | 46.45 GB | ~40–50 min | ~20–30 min |
 | `m4` (Apple M4, ~128 GB) | same as 4090 | 46.45 GB | ~40–50 min (Safari less: no multi-memory) | ~15–25 min |
+| `strix-halo` (AMD Ryzen AI Max, 64–128 GB) | same as 4090 | 46.45 GB | ~40–50 min (estimated) | ~15–25 min (Vulkan) |
 | `m4-gpu` (any GPU; for the M4's WebGPU tuning) | Qwen3-0.6B Q8_0, Qwen3.5-0.8B Q8_0, Qwen4-35B-A3B — **llm.wasm WebGPU only**, + autotune picks + per-kernel GPU profile | 36.64 GB (subset of `m4`) | ~10 min | – |
 
 Model ids: `qwen3-0.6b-q8_0`, `qwen3.5-0.8b-q8_0`, `qwen3-1.7b-q4_k_m`, `qwen3.5-2b-q4_k_m`, `qwen3.5-4b-q4_k_m`,

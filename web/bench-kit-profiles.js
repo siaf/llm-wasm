@@ -91,6 +91,14 @@ export const PROFILES = {
     models: [BASELINE, QWEN35_08, ...LARGER, { ...QWEN4, note: 'everything resident (unified memory, no offload); wasm: 6 memories (not in Safari: no multi-memory)' }],
     native: { backend: { darwin: 'metal' }, nCpuMoe: [0] },
   },
+  'strix-halo': {
+    // unified memory, so no expert offload; on Windows / Linux the GPU can use system RAM beyond the BIOS's VRAM carve-out
+    title: 'AMD Strix Halo (Ryzen AI Max, 64-128 GB unified memory), Windows / Linux: Chrome + Edge',
+    gpuBudget: Infinity, expectGpuVendor: 'amd',
+    downloads: ['qwen3-0.6b-q8_0', 'qwen3.5-0.8b-q8_0', 'qwen3.5-0.8b-mmproj-f16', 'qwen3-1.7b-q4_k_m', 'qwen3.5-2b-q4_k_m', 'qwen3.5-4b-q4_k_m', 'qwen3.5-4b-q8_0', 'qwen4-35b-a3b-ud-q4_k_m'],
+    models: [BASELINE, QWEN35_08, ...LARGER, { ...QWEN4, note: 'everything resident (unified memory, no offload; ~35 GB of GPU memory with the n-gram table); wasm: 6 memories' }],
+    native: { backend: { win32: 'vulkan', linux: 'vulkan' }, nCpuMoe: [0] },
+  },
   'm4-gpu': {
     // ~10 min: llm.wasm WebGPU only, for validating Apple / Metal WebGPU tuning on the M4 (and any GPU): decode / prefill,
     // the autotune's picks (matvec / matmul tiles) and a per-kernel GPU-time breakdown (timestamp queries) per model

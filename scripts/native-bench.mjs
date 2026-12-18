@@ -2,15 +2,15 @@
 // llama-bench / llama-batched-bench on the same GGUF files as the browser kit. Zero dependencies (Node 18+, uses the
 // system `tar`, which also unpacks .zip on Windows 10+ and macOS).
 //
-//   node scripts/native-bench.mjs --machine minimal|4090|m4 [--backend cpu|cuda|cuda13|vulkan|metal] [--label name]
-//     [--models id,id] [--n-cpu-moe 16,20,30] [--quick] [--reps 3] [--models-dir dir] [--build b13041] [--dir tools/...]
+//   node scripts/native-bench.mjs --machine minimal|4090|m4|strix-halo [--backend cpu|cuda|cuda13|vulkan|metal] [--label name]
+//     [--models id,id] [--n-cpu-moe 16,20,30] [--quick] [--gpu-only] [--reps 3] [--models-dir dir] [--build b13041] [--dir tools/...]
 //   node scripts/native-bench.mjs --model models/Qwen3-0.6B-Q8_0.gguf [--backend ...] [--threads 1,4,8,auto]   (one file)
 //
 // Backends (release b13041): Windows x64: cpu, cuda (CUDA 12.4 build + runtime DLLs, ~770 MB), cuda13 (CUDA 13.5),
 // vulkan; macOS arm64: metal (the same build also runs CPU-only with -ngl 0); Linux x64: cpu, vulkan. With --machine
-// the default backend is the profile's (4090: cuda, m4: metal, minimal: the platform's CPU build / Metal on a Mac).
+// the default backend is the profile's (4090: cuda, m4: metal, strix-halo: vulkan, minimal: the platform's CPU build / Metal on a Mac).
 //
-// Per model: CPU (-ngl 0) and, on GPU backends, all layers on the GPU (-ngl 99): pp128 / tg128, --reps (3) repetitions.
+// Per model: CPU (-ngl 0 -dev none: with -ngl 0 alone, a GPU build still runs large prompt batches on the GPU) and, on GPU backends, all layers on the GPU (-ngl 99): pp128 / tg128, --reps (3) repetitions.
 // The baseline model (Qwen3-0.6B Q8_0, or the single --model) also gets threads 1/4/8/auto, a prefill sweep
 // (32-2048), decode at depth 2K/8K/16K and llama-batched-bench (unless --quick). MoE models on a GPU backend are run once
 // per --n-cpu-moe value (llama.cpp -ncmoe n: the experts of the first n layers stay in RAM; profile 4090: 16, 20, 30 —
@@ -128,6 +128,7 @@ const out = {
 mkdirSync(join(root, 'results'), { recursive: true });
 const name = `kit-native-${String(out.label || 'machine').replace(/[^\w.-]+/g, '_')}-${backend}-${out.date.replace(/[:.]/g, '-')}.json`;
 const write = () => writeFileSync(join(root, 'results', name), scrubbedJson(out, 1));
+const CPU_ONLY = ['-ngl', '0', '-dev', 'none'];
 const lb = async (m, suite, args, extra = {}) => {
   console.log(`[${m.id}] llama-bench ${suite}: ${args.join(' ')}`);
   const t0 = Date.now();
@@ -147,12 +148,12 @@ const lb = async (m, suite, args, extra = {}) => {
 };
 for (const m of models) {
   const full = m.baseline && !quick;
-  if (full) {
-    for (const t of threads) await lb(m, `cpu t=${t}`, ['-ngl', '0', '-p', '128', '-n', '128', ...(t === 'auto' ? [] : ['-t', String(t)])]);
-    await lb(m, 'cpu prefill sweep', ['-ngl', '0', '-p', '32,128,512,2048', '-n', '0']);
-    await lb(m, 'cpu depth', ['-ngl', '0', '-p', '0', '-n', '32', '-d', '2048,8192,16384']);
+  if (flag('gpu-only') && gpu) { /* no CPU rows */ } else if (full) {
+    for (const t of threads) await lb(m, `cpu t=${t}`, [...CPU_ONLY, '-p', '128', '-n', '128', ...(t === 'auto' ? [] : ['-t', String(t)])]);
+    await lb(m, 'cpu prefill sweep', [...CPU_ONLY, '-p', '32,128,512,2048', '-n', '0']);
+    await lb(m, 'cpu depth', [...CPU_ONLY, '-p', '0', '-n', '32', '-d', '2048,8192,16384']);
   } else {
-    await lb(m, 'cpu', ['-ngl', '0', '-p', '128', '-n', '128']);
+    await lb(m, 'cpu', [...CPU_ONLY, '-p', '128', '-n', '128']);
   }
   if (gpu) {
     for (const n of m.moe ? ncmoeList : [0]) {
@@ -163,9 +164,9 @@ for (const m of models) {
     }
   }
   if (full && bbench) {
-    for (const ngl of gpu ? [0, 99] : [0]) {
+    for (const ngl of !gpu ? [0] : flag('gpu-only') ? [99] : [0, 99]) {
       console.log(`[${m.id}] llama-batched-bench ngl=${ngl}`);
-      const r = await run(bbench, ['-m', m.path, '-c', '8192', '-b', '2048', '-ub', '512', '-npp', '128', '-ntg', '128', '-npl', '1,2,4,8,16', '-ngl', String(ngl), '--output-format', 'jsonl'], { env, cwd: binDir });
+      const r = await run(bbench, ['-m', m.path, '-c', '8192', '-b', '2048', '-ub', '512', '-npp', '128', '-ntg', '128', '-npl', '1,2,4,8,16', ...(ngl ? ['-ngl', String(ngl)] : CPU_ONLY), '--output-format', 'jsonl'], { env, cwd: binDir });
       for (const l of r.stdout.split(/\r?\n/).filter((x) => x.startsWith('{'))) {
         const x = JSON.parse(l);
         out.batched.push({ model: m.id, ngl, sequences: x.pl, tgTokS: x.speed_tg, ppTokS: x.speed_pp });

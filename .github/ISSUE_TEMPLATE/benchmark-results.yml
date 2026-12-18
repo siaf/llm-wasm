@@ -1,0 +1,40 @@
+name: Benchmark results
+description: Share llm.wasm vs llama.cpp numbers measured on your machine
+title: "Benchmark: <CPU / GPU>"
+labels: [benchmark]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        How to measure: [docs/independent-benchmarks.md](https://github.com/siaf/llm-wasm/blob/main/docs/independent-benchmarks.md).
+        Results where llm.wasm loses, or doesn't run, are just as useful.
+  - type: input
+    id: machine
+    attributes:
+      label: Machine
+      description: CPU, GPU, RAM (size and speed), OS, GPU driver version
+      placeholder: Ryzen AI Max+ 395, Radeon 8060S, 128 GB LPDDR5X-8000, Fedora 43, Mesa 25.2.8
+    validations: { required: true }
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      placeholder: npm run bench:kit -- --machine strix-halo --label evo-x2 --fidelity
+    validations: { required: true }
+  - type: textarea
+    id: archive
+    attributes:
+      label: Results archive
+      description: Attach `results/bench-<label>-<date>.tgz`. It has the raw JSON, the commit measured and a description of the hardware.
+    validations: { required: true }
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything unusual
+      description: Errors, a power limit, VRAM carve-out in the BIOS, other programs running, a virtual machine
+  - type: checkboxes
+    id: publish
+    attributes:
+      label: Publishing
+      options:
+        - label: These files may be added to this repository under its MIT license, credited to my GitHub account.

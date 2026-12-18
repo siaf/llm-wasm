@@ -1,13 +1,14 @@
 // Portable benchmark kit, browser side (web/bench-kit.html). Runs the models of a machine profile
-// (web/bench-kit-profiles.js: minimal / 4090 / m4, or a custom model) one after the other on llm.wasm (CPU / wasm
+// (web/bench-kit-profiles.js: minimal / 4090 / m4 / strix-halo, or a custom model) one after the other on llm.wasm (CPU / wasm
 // backend), llm.wasm's WebGPU backend (engine 'llmwasm-webgpu', when the browser has a hardware adapter) and wllama,
 // through the same page API as the Playwright harness (web/compare-*.html, one fresh same-origin iframe per
 // measurement). Every model's results go to the kit server after each step (POST /api/bench-results?id= ->
 // results/kit-browser-<label>-<model>-<id>.json, complete: false until the model is done), so a crash or reload
 // loses at most one step; with "resume" the page continues from the saved steps (an engine whose step was running
-// when the page died is skipped for that model and recorded as crashed).
+// when the page died is skipped for that model and recorded as crashed). Only results of the same build are resumed: a
+// repo checkout also holds the committed results of other machines, under labels like m4-chrome.
 //
-// Query parameters: profile (minimal | 4090 | m4 | custom), auto=1 (start immediately), machine, label, budget
+// Query parameters: profile (minimal | 4090 | m4 | strix-halo | custom), auto=1 (start immediately), machine, label, budget
 // (auto | none | GiB), resume=0, models (subset of model ids), runs, threads (e.g. 1,4,8,auto), gen, engines,
 // regimes=0, vision=0, depths (e.g. 2048,8192); custom: model (URL), ctx.
 
@@ -364,7 +365,7 @@ async function main() {
   };
   for (const [i, p] of plan.entries()) {
     if (!p.present) { log(`${p.name}: ${p.meta?.files[0].local} not in models/ (node scripts/get-models.mjs --machine ${profile})`); continue; }
-    const mine = prevDocs.filter((d) => d.model?.id === p.model && d.version === 2).sort((a, b) => a.date.localeCompare(b.date));
+    const mine = prevDocs.filter((d) => d.model?.id === p.model && d.version === 2 && (d.build?.sha ?? null) === (env.build?.sha ?? null)).sort((a, b) => a.date.localeCompare(b.date));
     const last = mine.at(-1);
     if (last?.complete) { setStatus(i, 'st-done', `done (saved: ${last.file})`); saved.push(last); estDone += p.estMin; log(`${p.name}: already done for label ${ctx.label} (${last.file}); skipped`); continue; }
     ctx.current = p.name; ctx.curEst = p.estMin; ctx.stepIdx = 0; ctx.curSteps = p.engines.length * (p.runs * p.threads.length + 2);
@@ -403,7 +404,7 @@ async function init() {
   const [browser, machine, build, models] = await Promise.all([
     browserInfo(),
     fetch('/api/machine').then((r) => r.json()).catch(() => null),
-    fetch('/version.json').then((r) => (r.ok ? r.json() : null)).catch(() => null), // the kit zip's build id (none in a repo checkout)
+    fetch('/version.json').then((r) => (r.ok ? r.json() : null)).catch(() => null), // the kit zip's build id; in a repo checkout the server answers with the commit
     fetch('/api/models').then((r) => r.json()).then((x) => x.models ?? []).catch(() => []),
   ]);
   Object.assign(env, { browser, machine, build, models });

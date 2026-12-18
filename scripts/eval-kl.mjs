@@ -6,12 +6,13 @@
 //   node scripts/eval-kl.mjs --model models/Qwen3-0.6B-Q8_0.gguf [--texts bench/ppl/alice-ch1-2.txt,...] [--ctx 512]
 //     [--chunks N] [--backend wasm|webgpu] [--threads 6] [--no-gpu-floor] [--keep-base] [--label m4] [--out ...json]
 //
-// Method as llama-perplexity: n_ctx-token chunks, the second half of each scored. The base is llama.cpp CPU (-ngl 0).
+// Method as llama-perplexity: n_ctx-token chunks, the second half of each scored. The base is llama.cpp CPU (-ngl 0
+// --device none: with -ngl 0 alone, a GPU build still runs large batches on the GPU).
 // Ours: the first half prefilled, then every scored position through the decode path (forward). KL(llama.cpp || ours)
 // excludes the entries at the dump's quantization floor (scripts/lib/kl-base.mjs). Bases are large (n positions x
 // vocab x 2 bytes: ~0.3 MB per position) and deleted after use unless --keep-base. Output: results/eval-kl-*.json + .md.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { root, parseArgs, list, machineInfo, today } from './lib/common.mjs';
 import { readKlBase, logSoftmax, compareLogProbs } from './lib/kl-base.mjs';
@@ -28,16 +29,19 @@ const label = a.label ?? null;
 const out = resolve(root, a.out ?? `results/eval-kl-${today()}-${label ? label + '-' : ''}${modelName.toLowerCase()}${backend === 'webgpu' ? '-webgpu' : ''}.json`);
 mkdirSync(work, { recursive: true });
 
+const perplexity = process.platform === 'win32' ? 'llama-perplexity.exe' : 'llama-perplexity';
 function llamaDir() {
-  if (a['llama-dir']) return resolve(root, a['llama-dir']);
+  // the release archives unpack into a llama-<build>/ folder on macOS / Linux, flat on Windows
+  const holder = (d) => [d, ...(existsSync(d) ? readdirSync(d).map((x) => join(d, x)).filter((x) => statSync(x).isDirectory()) : [])].find((x) => existsSync(join(x, perplexity)));
+  if (a['llama-dir']) return holder(resolve(root, a['llama-dir'])) ?? resolve(root, a['llama-dir']);
   const tools = join(root, 'tools');
-  const d = readdirSync(tools).filter((x) => x.startsWith('llama.cpp-') && existsSync(join(tools, x, 'llama-perplexity'))).sort().reverse()[0];
+  const d = (existsSync(tools) ? readdirSync(tools) : []).filter((x) => x.startsWith('llama.cpp-') && holder(join(tools, x))).sort().reverse()[0];
   if (!d) { console.error('llama-perplexity not found: node scripts/native-bench.mjs fetches tools/llama.cpp-<build>-<backend>/ (or --llama-dir)'); process.exit(1); }
-  return join(tools, d);
+  return holder(join(tools, d));
 }
 const ldir = llamaDir();
 const run = (args) => new Promise((res, rej) => {
-  const p = spawn(join(ldir, 'llama-perplexity'), args, { cwd: ldir, env: { ...process.env, DYLD_LIBRARY_PATH: ldir, LD_LIBRARY_PATH: ldir }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(join(ldir, perplexity), args, { cwd: ldir, env: { ...process.env, DYLD_LIBRARY_PATH: ldir, LD_LIBRARY_PATH: ldir }, stdio: ['ignore', 'pipe', 'pipe'] });
   const o = [];
   p.stdout.on('data', (d) => o.push(d)); p.stderr.on('data', (d) => o.push(d));
   p.on('error', rej);
@@ -76,7 +80,7 @@ for (const text of texts) {
   let t0 = performance.now();
   if (!existsSync(base)) {
     console.log(`[${basename(text)}] llama-perplexity -ngl 0 (base) ...`);
-    const r = await run(['-m', model, '-f', text, '-c', String(nCtx), '-b', String(nCtx), '-ngl', '0', '-t', String(threads), ...chunkArgs, '--kl-divergence-base', base]);
+    const r = await run(['-m', model, '-f', text, '-c', String(nCtx), '-b', String(nCtx), '-ngl', '0', '--device', 'none', '-t', String(threads), ...chunkArgs, '--kl-divergence-base', base]);
     if (r.code !== 0) { T.error = r.text.slice(-1000); console.log(T.error); save(); continue; }
     T.llamaCpu = { ...pplOf(r.text), seconds: (performance.now() - t0) / 1000 };
   }
@@ -117,7 +121,7 @@ await engine?.dispose();
 
 const f = (x, d = 4) => (x == null ? '–' : x.toFixed(d)), e3 = (x) => (x == null ? '–' : x.toExponential(2)), p = (x) => (x == null ? '–' : `${(100 * x).toFixed(2)}%`);
 const L = [`# Fidelity vs llama.cpp: ${modelName} (${R.date.slice(0, 10)})`, '',
-  `Same GGUF, same token ids (from llama-perplexity's dump), n_ctx ${nCtx}, second half of each chunk scored. Base: llama.cpp CPU (\`llama-perplexity -ngl 0\`, ${basename(ldir)}). `
+  `Same GGUF, same token ids (from llama-perplexity's dump), n_ctx ${nCtx}, second half of each chunk scored. Base: llama.cpp CPU (\`llama-perplexity -ngl 0 --device none\`, ${basename(ldir)}). `
   + `llm.wasm: ${backend} backend${backend === 'wasm' ? `, ${threads} threads` : ''}, scored positions through the decode path. Floor: llama.cpp GPU (-ngl 99) vs the same CPU base. `
   + 'KL = KL(llama.cpp CPU || other) per position (nats); top-1 = same argmax.', '',
   '| text | positions | comparison | mean KL | median KL | p99 KL | max KL | top-1 agree | PPL other | PPL llama.cpp CPU |', '|---|---:|---|---:|---:|---:|---:|---:|---:|---:|'];

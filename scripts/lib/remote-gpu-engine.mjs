@@ -4,7 +4,7 @@
 // finishEngine() as in the browser, over a backend proxy. Logits cross the CDP bridge only when a step asks for
 // them (sampling / constrained decoding: ~1 MB per token for a 248k vocabulary); greedy steps return the GPU argmax.
 import { chromium } from 'playwright';
-import { startServer, modelParts } from './common.mjs';
+import { startServer, modelParts, WEBGPU_ARGS } from './common.mjs';
 import { openSource, readHeader } from '../../src/js/model.js';
 import { modelConfig } from '../../src/js/gguf.js';
 import { Tokenizer } from '../../src/js/tokenizer.js';
@@ -17,7 +17,7 @@ export async function createRemoteGpuEngine({ model, ctx = 2048, channel = proce
   await src.close();
   const cfg = modelConfig(header.metadata, header.tensors), tokenizer = Tokenizer.fromGGUF(header.metadata);
   const server = await startServer();
-  const browser = await chromium.launch({ channel, headless: !headed });
+  const browser = await chromium.launch({ channel, headless: !headed, args: WEBGPU_ARGS });
   try {
     const page = await browser.newPage();
     page.on('console', (m) => onLog(m.text()));

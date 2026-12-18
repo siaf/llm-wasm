@@ -3,9 +3,11 @@
 // binds 127.0.0.1 by default). /models/* is served from the models directory (default: models/).
 // GET /api/models lists the .gguf files in models/ for the chat UI's model picker.
 // GET /api/machine, POST /api/bench-results (?id=: overwrite that result file) and GET /api/bench-results?label=
-// (saved results of a label, for resuming) serve the benchmark kit (web/bench-kit.html).
+// (saved results of a label, for resuming) serve the benchmark kit (web/bench-kit.html). In a repo checkout
+// /version.json (the kit zip's build id, recorded in every result) is the current commit and /RUNS.md is bench/RUNS.md.
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { createReadStream, statSync, readdirSync, readFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
+import { createReadStream, existsSync, statSync, readdirSync, readFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join, extname, normalize, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +20,14 @@ const modelsDir = resolve(root, (mi >= 0 && argv[mi + 1]) || process.env.LLM_WAS
 const port = Number(argv.find((x, i) => /^\d+$/.test(x) && (mi < 0 || i !== mi + 1)) || process.env.PORT || 8080);
 const host = process.env.HOST || '127.0.0.1';
 let machineInfo = null;
+/** The build id of a repo checkout: version + commit, "-dirty" when the engine, the pages or the kernels are modified. */
+function checkoutVersion() {
+  const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  try {
+    const dirty = git('status', '--porcelain', '--untracked-files=no', '--', 'src', 'web') ? '-dirty' : '';
+    return { version: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version, sha: git('rev-parse', '--short=7', 'HEAD') + dirty };
+  } catch { return null; }
+}
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -105,6 +115,13 @@ createServer((req, res) => {
     }).catch((e) => { res.writeHead(500, headers).end(String(e)); });
     return;
   }
+  if (path === '/version.json' && !existsSync(join(root, 'version.json'))) {
+    const v = checkoutVersion();
+    if (!v) { res.writeHead(404, headers).end('not found'); return; }
+    res.writeHead(200, { ...headers, 'Content-Type': 'application/json' }).end(JSON.stringify(v));
+    return;
+  }
+  if (path === '/RUNS.md' && !existsSync(join(root, 'RUNS.md'))) path = '/bench/RUNS.md';
   if (path === '/') path = '/web/index.html';
   const base = path.startsWith('/models/') ? modelsDir : root;
   const file = normalize(join(base, base === root ? path : path.slice('/models/'.length)));

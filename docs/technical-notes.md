@@ -104,6 +104,10 @@ page with machine profiles, a model downloader, the native llama.cpp script, the
 list below) and `bench/kit-reference.json` (this machine's results, the report's reference column). Needs only
 Node 18+ on the target machine. The model set and settings live in one place, `web/bench-kit-profiles.js`.
 
+From a clone, `npm run bench:kit -- --label <name> [--machine <profile>]` (`scripts/bench-kit.mjs`) runs all of it and writes one archive:
+[independent benchmarks](independent-benchmarks.md). CPU baselines use `-ngl 0 -dev none`: with `-ngl 0` alone a GPU build of llama.cpp still
+runs large prompt batches on the GPU.
+
 1. Here: `npm run pack:bench` → copy `results/llm-wasm-bench-<version>-<sha>.zip` to the machine.
 2. There: unzip; **models**: `node scripts/get-models.mjs --machine minimal|4090|m4 [--dry-run]` prints the files, sizes,
    total and free disk space, then downloads them from Hugging Face (resumable: `.part` files continued with HTTP Range

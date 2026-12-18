@@ -65,6 +65,9 @@ findings go back to the model: generate → test in a real browser → fix. The 
 **Full benchmarking report: the [white paper](docs/white-paper.md) ([PDF](docs/white-paper.pdf))**: both machines, every
 model including Qwen4-35B-A3B, correctness against llama.cpp, where llm.wasm loses, and the engineering process.
 
+**Measure it on your hardware**: `npm ci && npm run bench:kit -- --label my-pc` runs llm.wasm and native llama.cpp on the same
+machine ([how to run and share results](docs/independent-benchmarks.md)). Strix Halo and NVIDIA GPUs are still unmeasured.
+
 The table below: one laptop, AMD Ryzen AI 7 PRO 350 (8 cores / 16 threads), DDR5-5600, Radeon 860M iGPU, Chromium 159 /
 Chrome 158. Medians of 3–5 interleaved runs, 128-token prompt, greedy. Methodology and raw data:
 [benchmark report v2](docs/benchmark-report-v2.md).
@@ -149,6 +152,7 @@ Tool calling (`runAgent`), MCP (`connectMcp`) and image input are separate modul
 npm test               # kernels vs reference, forward pass vs a JS reference and llama.cpp, engine, UI (Playwright), security
 npm run size           # per-module size report + budgets
 npm run bench:compare  # llm.wasm vs wllama / llama.cpp / llm.asm on the same GGUF
+npm run bench:kit -- --label my-pc   # the whole benchmark on this machine, from a clone (docs/independent-benchmarks.md)
 npm run pack:bench     # portable benchmark kit for other machines (RTX 4090 laptop, Apple Silicon, ...)
 npm run eval:run -- --model <gguf>   # model-quality evals: lm-evaluation-harness tasks, llm.wasm vs llama-server (docs/evals.md)
 npm run eval:kl -- --model <gguf>    # fidelity vs llama.cpp: KL divergence / top-1 agreement on the same tokens

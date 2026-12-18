@@ -51,6 +51,8 @@ export async function startServer() {
 
 /** Chromium launch options shared by all browser engines (same flags for every engine). */
 export const CHROMIUM_ARGS = ['--js-flags=--expose-gc', '--enable-precise-memory-info'];
+/** Linux: Chrome leaves Vulkan off, and WebGPU with it on most GPUs (reported for a Radeon 8060S), unless started with these. */
+export const WEBGPU_ARGS = process.platform === 'linux' ? ['--ignore-gpu-blocklist', '--enable-unsafe-webgpu', '--enable-features=Vulkan'] : [];
 
 export function fileInfo(path) {
   const buf = readFileSync(path);
