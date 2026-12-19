@@ -548,6 +548,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
     maxTokens = 1024, temperature = 0.7, topK = 20, topP = 0.8, minP = 0, repetitionPenalty = 1,
     seed, enableThinking = false, signal, raw = false, stopTokens = [], ignoreEos = false, logitsProcessor, onImage, images, speculative = true,
     constraint = null, maskOnDevice = true, forced = 'step', priority, checkpointAt = [], overflow = 'error', overflowReserve,
+    onPrefill,
   } = {}) {
     if (disposed) throw new Error('engine disposed');
     if (sess.closed) throw new Error('session closed');
@@ -569,8 +570,10 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
     const waitTimed = async () => { const t = now(), n0 = mgr?.preemptions(), ok = await yieldPoint(); waitedMs += now() - t; return { ok, preempted: mgr?.preemptions() !== n0 }; };
     // prefill pushing to S.kv; several sessions: in chunks of the backend's batch with preemption points between them
     // (after a preemption the remaining snapshot marks are dropped: their slots may hold the restored checkpoints)
+    // opts.onPrefill: also in chunks, each waited for (a chunk without a readback only queues WebGPU's work)
+    let reading = 0;
     const prefillRun = async (toks, p0, w, snaps = []) => {
-      if (!multi()) { const k = await be.prefill(toks, p0, signal, w, snaps); S.kv.push(...toks.slice(0, k)); return k; }
+      if (!multi() && !onPrefill) { const k = await be.prefill(toks, p0, signal, w, snaps); S.kv.push(...toks.slice(0, k)); return k; }
       const step = info.batch || toks.length;
       let done = 0;
       for (let i = 0; i < toks.length; i += step) {
@@ -580,6 +583,10 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
         const k = await be.prefill(part, a, signal, last ? w : 'none', sn);
         S.kv.push(...part.slice(0, k));
         done += k;
+        if (onPrefill) {
+          if (!last && be.sync) await be.sync();
+          onPrefill({ done: a + k, total: reading });
+        }
         if (k < part.length) break;
       }
       return done;
@@ -655,6 +662,8 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
       }
       let t0 = now();
       let done;
+      reading = tokens.length;
+      onPrefill?.({ done: p, total: reading });
       if (recurrent) {
         // Checkpoints, most useful first, up to stateSlots: the end of a leading system turn (system + tools: the next
         // step of an agent that rebuilds its messages, a new conversation with the same tools), host-chosen positions
@@ -680,8 +689,13 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
           if (marks.at(-1) !== n - 1) marks.push(n - 1); // the segments end with the last token's forward
           for (const c of marks) {
             if (c > at) {
-              const k = await be.prefill(tokens.slice(at, c), at, signal, 'none');
-              S.kv.push(...tokens.slice(at, at + k));
+              const part = tokens.slice(at, c);
+              let k;
+              if (onPrefill && !multi()) k = await prefillRun(part, at, 'none');
+              else {
+                k = await be.prefill(part, at, signal, 'none');
+                S.kv.push(...part.slice(0, k));
+              }
               done += k;
               if (k < c - at) break;
               at = c;
@@ -803,6 +817,8 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
      * ('step': one decode forward each, without a readback; 'batch': a run of them in one prefill); stats.forcedTokens.
      * Images: {type: 'image', image} content items (or opts.images for a raw prompt with <|image_pad|> tokens); events
      * {type: 'image', status: 'encoding' | 'encoded', ...} while new ones are encoded, opts.onImage({done, total}) progress.
+     * opts.onPrefill({done, total}): how much of the prompt is read, in tokens: at the start (done = what the cache
+     * already holds), then after each chunk (the backend's batch) until the first token.
      * opts.speculative (MTP draft block loaded): true (default: adaptive - drafts only while it beats plain decoding,
      * see speculative.js) | 'always' (draft every step) | false (plain decoding); stats.spec reports drafts / acceptance.
      */
