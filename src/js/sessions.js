@@ -151,6 +151,12 @@ export function createSessions(c) {
         get state() { return c.S() === s ? 'live' : s.store ? 'parked' : 'empty'; },
         /** position of its waiting request in the queue (1 = next), 0 if none is waiting */
         get queuePosition() { const o = queueOrder(), i = o.findIndex((r) => r.s === s); return i + 1; },
+        /** Give it another priority, its requests under way and waiting too (but those given one of their own): the
+         * conversation the user looks at now goes before the ones they left. */
+        prioritize(p) {
+          s.priority = p;
+          for (const r of [ses.running, ...ses.waiting]) if (r?.s === s && !r.ownPriority) r.priority = p;
+        },
         reset() { drop(s, 'reset'); s.kv.length = 0; if (c.S() === s) { s.cks = []; s.pinned = new Set(); } },
         /** Release its memory; requests already queued still run, later ones throw. */
         close() { s.closed = true; drop(s, 'closed'); ses.list.delete(s); },

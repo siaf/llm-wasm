@@ -85,6 +85,26 @@ for (const file of ['Qwen3-0.6B-Q8_0.gguf', 'Qwen3.5-0.8B-Q8_0.gguf']) {
       lo.close(); hi.close();
     });
 
+    test('prioritize: a waiting conversation given a higher priority goes first, midway; the other resumes, same tokens', { timeout: LOADED_TIMEOUT }, async () => {
+      const ref = await solo();
+      const refB = (engine.reset(), await collect(engine.generate(B1, G)));
+      engine.reset();
+      const ev = [];
+      const a = await engine.session({ onEvent: (e) => ev.push(e.type) }), b = await engine.session();
+      const order = [];
+      let second;
+      const first = collect(a.generate(A1, G), (n) => {
+        if (n === 2) second = collect(b.generate(B1, G)).then((r) => { order.push('b'); return r; });
+        if (n === 5) b.prioritize(1);
+      }).then((r) => { order.push('a'); return r; });
+      const a1 = await first, b1 = await second;
+      assert.deepEqual(order, ['b', 'a']);
+      assert.deepEqual(a1.ids, ref.r1.ids);
+      assert.deepEqual(b1.ids, refB.ids);
+      assert.deepEqual(ev, ['started', 'preempted', 'queued', 'resumed']);
+      a.close(); b.close();
+    });
+
     test('evicted (budget too small): the conversation re-prefills, also when evicted while preempted; same tokens', { timeout: LOADED_TIMEOUT }, async () => {
       const ref = await solo();
       engine.raw.setSessions({ maxBytes: 1 });

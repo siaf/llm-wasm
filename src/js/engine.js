@@ -552,7 +552,7 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
   } = {}) {
     if (disposed) throw new Error('engine disposed');
     if (sess.closed) throw new Error('session closed');
-    const req = { s: sess, priority: priority ?? sess.priority, signal }, tq = now();
+    const req = { s: sess, priority: priority ?? sess.priority, ownPriority: priority != null, signal }, tq = now();
     if (!(await lock(req))) {
       yield { type: 'done', stats: { promptTokens: 0, cachedTokens: 0, genTokens: 0, prefillMs: 0, decodeMs: 0, prefillTokS: 0, decodeTokS: 0, queueMs: now() - tq, stopReason: 'abort' } };
       return;
@@ -827,7 +827,8 @@ export function finishEngine({ be, tokenizer, ctxLen, info, template = 'qwen3', 
      * A conversation with its own state (several agent tabs / clients on one engine). opts: priority (default 0; per
      * request: generate(input, { priority })), partition (host-supplied, e.g. a site or profile: prefix rows are shared
      * only between sessions of the same partition; default none), onEvent({session, type: 'queued' (position) |
-     * 'started' | 'preempted' | 'resumed' | 'evicted'}). Requests of all sessions run one at a time by priority; see
+     * 'started' | 'preempted' | 'resumed' | 'evicted'}). Requests of all sessions run one at a time by priority (which
+     * session.prioritize(p) changes, for a request under way too); see
      * the sessions block of finishEngine for parking, eviction and preemption. engine.generate is the default session.
      */
     async session(opts = {}) {
